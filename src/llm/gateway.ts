@@ -5,6 +5,7 @@ import { logger } from "../logger.js";
 import type { Usage } from "./cost.js";
 import { costUsd } from "./cost.js";
 import { mockStream } from "./mock.js";
+import { anthropicStream } from "./provider-anthropic.js";
 
 /**
  * gateway — ĐIỂM DUY NHẤT gọi LLM (CLAUDE.md bất biến).
@@ -13,10 +14,11 @@ import { mockStream } from "./mock.js";
  *   → log usage/cached_tokens/latency/cost đồng nhất; đổi provider/model/fallback
  *     không đụng consultant/evaluation. Mock mode cho contract test + FE dev không key.
  *
- * DashScope OpenAI-compatible:
- *   - `enable_thinking` truyền TOP-LEVEL (Node SDK cho phép field lạ), không phải extra_body.
- *   - cache_control trên content part: { type:"text", text, cache_control:{type:"ephemeral"} }.
- *   - usage.prompt_tokens_details.cached_tokens = số token hit cache.
+ * Contract nội bộ = OpenAI chat format (messages/tools). Provider:
+ *   - dashscope: OpenAI-compatible + `enable_thinking` top-level + cache_control trên content part.
+ *   - openai: OpenAI-compatible chuẩn (OpenAI/Gemini/OpenRouter/DeepSeek) — strip field lạ.
+ *   - anthropic: SDK Anthropic, convert format trong provider-anthropic.ts.
+ * Đổi provider = đổi env LLM_PROVIDER/LLM_BASE_URL/LLM_API_KEY/CHAT_MODEL, KHÔNG sửa caller.
  */
 
 export type LlmMessage = ChatCompletionMessageParam;
@@ -43,6 +45,8 @@ export interface StreamParams {
     onToken?: (token: string) => void;
     /** Nhãn để log/mock chọn kịch bản (consultant | evaluation | eval-judge). */
     purpose: string;
+    /** Override model (mặc định: consultant → CHAT_MODEL, evaluation → EVAL_MODEL). */
+    model?: string;
 }
 
 export interface StreamResult {
@@ -60,8 +64,8 @@ let client: OpenAI | null = null;
 function openai(): OpenAI {
     if (!client) {
         client = new OpenAI({
-            apiKey: config.dashscope.apiKey,
-            baseURL: config.dashscope.baseUrl,
+            apiKey: config.llm.apiKey,
+            baseURL: config.llm.baseUrl,
             timeout: config.chat.llmTimeoutMs,
             maxRetries: 0,
         });
@@ -69,13 +73,19 @@ function openai(): OpenAI {
     return client;
 }
 
+function defaultModel(p: StreamParams): string {
+    if (p.model) return p.model;
+    return p.purpose === "evaluation" ? config.llm.evalModel : config.llm.chatModel;
+}
+
 export async function streamChat(p: StreamParams): Promise<StreamResult> {
     if (config.llmMode === "mock") return mockStream(p);
+    const model = defaultModel(p);
     try {
-        return await streamWithModel(config.dashscope.chatModel, p);
+        return await streamWithModel(model, p);
     } catch (e) {
-        const fb = config.dashscope.fallbackModel;
-        if (!fb || p.signal?.aborted) throw e;
+        const fb = config.llm.fallbackModel;
+        if (!fb || fb === model || p.signal?.aborted) throw e;
         logger.warn({ err: e, purpose: p.purpose }, "primary model failed → fallback");
         return streamWithModel(fb, p);
     }
@@ -83,20 +93,51 @@ export async function streamChat(p: StreamParams): Promise<StreamResult> {
 
 async function streamWithModel(model: string, p: StreamParams): Promise<StreamResult> {
     const t0 = Date.now();
+    const res = config.llm.provider === "anthropic" ? await anthropicStream(model, p) : await openaiCompatStream(model, p);
+    logger.info(
+        {
+            purpose: p.purpose,
+            provider: config.llm.provider,
+            model,
+            prompt: res.usage.promptTokens,
+            cached: res.usage.cachedTokens,
+            out: res.usage.completionTokens,
+            cost: res.costUsd,
+            ms: Date.now() - t0,
+            ttft: res.ttftMs,
+            tools: res.toolCalls.map((t) => t.name),
+        },
+        "llm",
+    );
+    return res;
+}
+
+/** Bỏ cache_control (chỉ DashScope/Anthropic hiểu) → content thành string cho endpoint OpenAI chuẩn. */
+function stripCacheMarkers(messages: LlmMessage[]): LlmMessage[] {
+    return messages.map((m) => {
+        if (!Array.isArray(m.content)) return m;
+        const text = (m.content as { type: string; text?: string }[]).map((c) => (c.type === "text" ? c.text ?? "" : "")).join("");
+        return { ...m, content: text } as LlmMessage;
+    });
+}
+
+async function openaiCompatStream(model: string, p: StreamParams): Promise<StreamResult> {
+    const t0 = Date.now();
     let ttft: number | null = null;
     let content = "";
     const toolAcc = new Map<number, ToolCallOut>();
     let usage: Usage = { promptTokens: 0, cachedTokens: 0, completionTokens: 0 };
     let finishReason: string | null = null;
+    const dashscope = config.llm.provider === "dashscope";
 
-    // Field ngoài OpenAI spec (DashScope) → ép kiểu 1 chỗ ở đây.
-    const extra: Record<string, unknown> = { enable_thinking: p.thinking === true };
-    if (p.thinking && p.thinkingBudget) extra.thinking_budget = p.thinkingBudget;
+    // Field ngoài OpenAI spec chỉ gửi cho DashScope (endpoint khác có thể 400 vì field lạ).
+    const extra: Record<string, unknown> = dashscope ? { enable_thinking: p.thinking === true } : {};
+    if (dashscope && p.thinking && p.thinkingBudget) extra.thinking_budget = p.thinkingBudget;
 
     const stream = await openai().chat.completions.create(
         {
             model,
-            messages: p.messages,
+            messages: dashscope ? p.messages : stripCacheMarkers(p.messages),
             stream: true,
             stream_options: { include_usage: true },
             temperature: p.temperature ?? config.chat.temperature,
@@ -127,8 +168,7 @@ async function streamWithModel(model: string, p: StreamParams): Promise<StreamRe
             if (choice.finish_reason) finishReason = choice.finish_reason;
         }
         if (chunk.usage) {
-            const details = (chunk.usage as { prompt_tokens_details?: { cached_tokens?: number } })
-                .prompt_tokens_details;
+            const details = (chunk.usage as { prompt_tokens_details?: { cached_tokens?: number } }).prompt_tokens_details;
             usage = {
                 promptTokens: chunk.usage.prompt_tokens ?? 0,
                 cachedTokens: details?.cached_tokens ?? 0,
@@ -137,7 +177,7 @@ async function streamWithModel(model: string, p: StreamParams): Promise<StreamRe
         }
     }
 
-    const res: StreamResult = {
+    return {
         content,
         toolCalls: [...toolAcc.values()],
         usage,
@@ -147,26 +187,18 @@ async function streamWithModel(model: string, p: StreamParams): Promise<StreamRe
         model,
         finishReason,
     };
-    logger.info(
-        {
-            purpose: p.purpose,
-            model,
-            prompt: usage.promptTokens,
-            cached: usage.cachedTokens,
-            out: usage.completionTokens,
-            cost: res.costUsd,
-            ms: res.latencyMs,
-            ttft,
-            tools: res.toolCalls.map((t) => t.name),
-        },
-        "llm",
-    );
-    return res;
 }
 
-/** Embedding — Phase 2 dùng cho KB. Để sẵn cùng gateway để log usage 1 chỗ. */
+let embClient: OpenAI | null = null;
+
+/** Embedding — luôn OpenAI-compatible (EMB_*). Ép `dimensions` = 1024 khớp schema pgvector. */
 export async function embed(texts: string[]): Promise<number[][]> {
-    if (config.llmMode === "mock") return texts.map(() => new Array(1024).fill(0));
-    const r = await openai().embeddings.create({ model: config.dashscope.embModel, input: texts });
-    return r.data.map((d) => d.embedding);
+    if (config.llmMode === "mock") return texts.map(() => new Array(config.emb.dimensions).fill(0));
+    if (!embClient) embClient = new OpenAI({ apiKey: config.emb.apiKey, baseURL: config.emb.baseUrl, timeout: 30_000, maxRetries: 1 });
+    const r = await embClient.embeddings.create({ model: config.emb.model, input: texts, dimensions: config.emb.dimensions });
+    const out = r.data.map((d) => d.embedding);
+    if (out[0] && out[0].length !== config.emb.dimensions) {
+        throw new Error(`embedding dims ${out[0].length} != ${config.emb.dimensions} (model ${config.emb.model})`);
+    }
+    return out;
 }

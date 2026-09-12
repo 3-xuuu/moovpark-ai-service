@@ -52,11 +52,15 @@ Node 22, TypeScript strict (NodeNext ESM — import nội bộ phải có đuôi
 @fastify/websocket, `openai` SDK (baseURL DashScope), Drizzle + postgres.js, pino, vitest.
 `npm run dev` (port 8090), `npm test`, `npm run eval`, `npm run db:migrate`, `npm run typecheck`.
 
-## Model
-- Chat: `qwen3.7-flash`, thinking OFF (`enable_thinking:false` top-level), temp 0.3, max_tokens 600, stream.
-- Evaluation (Phase 3): `qwen3.7-flash`, thinking ON, JSON mode.
-- Embedding (Phase 2): `text-embedding-v4` dims 1024.
-- Đổi model chỉ qua env `CHAT_MODEL` / `EMB_MODEL`. Đổi EMB_MODEL = phải re-index toàn bộ kb_chunks.
+## Model / provider (đổi bằng ENV, không sửa code)
+- `LLM_PROVIDER=dashscope|openai|anthropic` + `LLM_API_KEY` + `LLM_BASE_URL` + `CHAT_MODEL` + `EVAL_MODEL` (xem .env.example).
+  `gateway.ts` giữ contract OpenAI-format; `provider-anthropic.ts` convert sang Anthropic (system/cache_control/tool_use).
+  `openai` = mọi endpoint OpenAI-compatible (OpenAI, Gemini, OpenRouter…) — strip `enable_thinking`/`cache_control`.
+- Mặc định: Qwen `qwen3.7-flash` (thinking OFF chat / ON evaluation). Khuyến nghị khi đổi: Claude Haiku 4.5 chat +
+  Sonnet 5 evaluation (Haiku dùng `budget_tokens`, 4.6+/5 dùng adaptive — `thinkingParam()` tự chọn).
+- Embedding LUÔN OpenAI-compatible (`EMB_BASE_URL/EMB_API_KEY/EMB_MODEL`), ép `dimensions=1024` khớp `vector(1024)`.
+  Anthropic không có embedding → Voyage/OpenAI. Đổi EMB_MODEL = re-index toàn bộ KB.
+- Giá tính cost_usd qua `PRICE_*_PER_M` — nhớ đổi khi đổi model.
 
 ## Khi sửa prompt
 1. Sửa `prompts/*.md`. 2. `npm run eval` → so score với CHANGELOG. 3. Ghi 1 dòng CHANGELOG.

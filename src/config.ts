@@ -23,6 +23,7 @@ function num(name: string, def: number): number {
 }
 
 export type LlmMode = "live" | "mock";
+export type LlmProvider = "dashscope" | "openai" | "anthropic";
 
 export const config = {
     port: num("PORT", 8090),
@@ -30,12 +31,29 @@ export const config = {
     corsOrigins: str("CORS_ORIGINS", "*"),
     llmMode: str("LLM_MODE", "live") as LlmMode,
 
-    dashscope: {
-        apiKey: str("DASHSCOPE_API_KEY", ""),
-        baseUrl: str("DASHSCOPE_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"),
+    /**
+     * LLM provider (plan §2: đổi model/provider không sửa code ngoài gateway).
+     *   dashscope  = Qwen qua OpenAI-compatible (enable_thinking, cache_control kiểu OpenAI-compat)
+     *   openai     = OpenAI / bất kỳ endpoint OpenAI-compatible chuẩn (Gemini, OpenRouter, DeepSeek…)
+     *   anthropic  = Claude qua SDK Anthropic (system/cache_control/tool_use format riêng)
+     * DASHSCOPE_* giữ làm alias cũ của LLM_*.
+     */
+    llm: {
+        provider: str("LLM_PROVIDER", "dashscope") as LlmProvider,
+        apiKey: str("LLM_API_KEY", str("DASHSCOPE_API_KEY", "")),
+        baseUrl: str("LLM_BASE_URL", str("DASHSCOPE_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1")),
         chatModel: str("CHAT_MODEL", "qwen3.7-flash"),
+        /** Model cho evaluation (nháp báo cáo) — mặc định = CHAT_MODEL. */
+        evalModel: str("EVAL_MODEL", str("CHAT_MODEL", "qwen3.7-flash")),
         fallbackModel: str("LLM_FALLBACK_MODEL", ""),
-        embModel: str("EMB_MODEL", "text-embedding-v4"),
+    },
+    /** Embedding luôn qua endpoint OpenAI-compatible (DashScope/OpenAI/Gemini/Voyage đều có). Mặc định dùng chung LLM_*. */
+    emb: {
+        baseUrl: str("EMB_BASE_URL", str("LLM_BASE_URL", str("DASHSCOPE_BASE_URL", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1"))),
+        apiKey: str("EMB_API_KEY", str("LLM_API_KEY", str("DASHSCOPE_API_KEY", ""))),
+        model: str("EMB_MODEL", "text-embedding-v4"),
+        /** Schema kb_chunks.embedding = vector(1024) → provider nào cũng phải ra 1024 (truyền `dimensions`). */
+        dimensions: 1024,
     },
     price: {
         inPerM: num("PRICE_IN_PER_M", 0.03),
@@ -72,8 +90,9 @@ export const config = {
     },
 } as const;
 
-if (config.llmMode === "live" && !config.dashscope.apiKey) {
-    throw new Error(
-        "DASHSCOPE_API_KEY required when LLM_MODE=live (set LLM_MODE=mock for dev without key)",
-    );
+if (config.llmMode === "live" && !config.llm.apiKey) {
+    throw new Error("LLM_API_KEY (or DASHSCOPE_API_KEY) required when LLM_MODE=live (set LLM_MODE=mock for dev without key)");
+}
+if (!["dashscope", "openai", "anthropic"].includes(config.llm.provider)) {
+    throw new Error(`LLM_PROVIDER must be dashscope|openai|anthropic, got ${config.llm.provider}`);
 }

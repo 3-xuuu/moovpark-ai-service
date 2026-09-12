@@ -108,7 +108,7 @@ async function indexDocument(docId: string, partnerId: number, title: string, by
 
 /** Embed với cache sha256 (plan §16.4). Batch 25. */
 export async function embedCached(texts: string[]): Promise<number[][]> {
-    const model = config.dashscope.embModel;
+    const model = config.emb.model;
     const keys = texts.map((t) => createHash("sha256").update(`${model}\n${t}`).digest("hex"));
     const out: (number[] | null)[] = new Array(texts.length).fill(null);
     const hits = keys.length ? await db.select().from(embCache).where(inArray(embCache.sha256, keys)) : [];

@@ -42,11 +42,18 @@ services:
       PORT: 8090
       LOG_LEVEL: ${AI_LOG_LEVEL:-info}
       LLM_MODE: ${AI_LLM_MODE:-live}
-      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY}
-      DASHSCOPE_BASE_URL: ${DASHSCOPE_BASE_URL:-https://dashscope-intl.aliyuncs.com/compatible-mode/v1}
+      LLM_PROVIDER: ${LLM_PROVIDER:-dashscope}
+      LLM_API_KEY: ${LLM_API_KEY:-${DASHSCOPE_API_KEY:-}}
+      LLM_BASE_URL: ${LLM_BASE_URL:-${DASHSCOPE_BASE_URL:-https://dashscope-intl.aliyuncs.com/compatible-mode/v1}}
       CHAT_MODEL: ${CHAT_MODEL:-qwen3.7-flash}
+      EVAL_MODEL: ${EVAL_MODEL:-${CHAT_MODEL:-qwen3.7-flash}}
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+      EMB_BASE_URL: ${EMB_BASE_URL:-}
+      EMB_API_KEY: ${EMB_API_KEY:-}
       EMB_MODEL: ${EMB_MODEL:-text-embedding-v4}
+      PRICE_IN_PER_M: ${PRICE_IN_PER_M:-0.03}
+      PRICE_CACHED_PER_M: ${PRICE_CACHED_PER_M:-0.003}
+      PRICE_OUT_PER_M: ${PRICE_OUT_PER_M:-0.13}
       DATABASE_URL: postgres://${AI_DB_USER:-moovpark_ai}:${AI_DB_PASSWORD}@ai-db:5432/${AI_DB_NAME:-moovpark-ai}
       BE_BASE_URL: ${AI_BE_BASE_URL:-http://moovpark-backend:8080}
       AI_SERVICE_KEY: ${APP_AI_SERVICE_KEY}

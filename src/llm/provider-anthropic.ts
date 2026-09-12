@@ -1,0 +1,151 @@
+import Anthropic from "@anthropic-ai/sdk";
+import { config } from "../config.js";
+import { costUsd } from "./cost.js";
+import type { LlmMessage, LlmTool, StreamParams, StreamResult, ToolCallOut } from "./gateway.js";
+
+/**
+ * provider-anthropic — chuyển contract nội bộ (OpenAI chat format) sang Anthropic Messages API.
+ *
+ * Map:
+ *   system (content parts + cache_control)  → `system: [{type:"text", text, cache_control}]` (giữ 3 marker)
+ *   assistant.tool_calls                     → content blocks `tool_use {id,name,input}`
+ *   role "tool" (tool_call_id, content)      → user message chứa `tool_result`
+ *   tools (function {name,description,parameters}) → {name, description, input_schema}
+ *   toolChoice "none"                        → tool_choice {type:"none"}; "auto" → auto
+ *   jsonMode                                 → không có JSON mode; prompt đã yêu cầu JSON, caller tự parse.
+ *   thinking                                 → Haiku 4.5: {type:"enabled", budget_tokens}; model 4.6+/5: {type:"adaptive"}.
+ *   usage                                    → cachedTokens = cache_read_input_tokens; promptTokens = input + cache_read + cache_creation.
+ * cache_control ở history (tin áp chót) giữ nguyên → 4 breakpoint như DashScope (Anthropic max 4).
+ */
+
+let client: Anthropic | null = null;
+function anthropic(): Anthropic {
+    if (!client) {
+        client = new Anthropic({
+            apiKey: config.llm.apiKey,
+            ...(config.llm.baseUrl && !config.llm.baseUrl.includes("aliyuncs") ? { baseURL: config.llm.baseUrl } : {}),
+            timeout: Math.max(config.chat.llmTimeoutMs, 60_000),
+            maxRetries: 0,
+        });
+    }
+    return client;
+}
+
+type Part = { type: string; text?: string; cache_control?: { type: "ephemeral" } };
+
+function textParts(content: LlmMessage["content"]): Anthropic.TextBlockParam[] {
+    if (typeof content === "string") return content ? [{ type: "text", text: content }] : [];
+    if (!Array.isArray(content)) return [];
+    return (content as Part[])
+        .filter((c) => c.type === "text" && c.text)
+        .map((c) => ({ type: "text", text: c.text!, ...(c.cache_control ? { cache_control: c.cache_control } : {}) }));
+}
+
+export function convertMessages(messages: LlmMessage[]): { system: Anthropic.TextBlockParam[]; messages: Anthropic.MessageParam[] } {
+    const system: Anthropic.TextBlockParam[] = [];
+    const out: Anthropic.MessageParam[] = [];
+    // Anthropic yêu cầu user/assistant xen kẽ; gom tool_result liên tiếp vào 1 user message.
+    const push = (m: Anthropic.MessageParam) => {
+        const last = out[out.length - 1];
+        if (last && last.role === m.role && Array.isArray(last.content) && Array.isArray(m.content)) {
+            (last.content as Anthropic.ContentBlockParam[]).push(...(m.content as Anthropic.ContentBlockParam[]));
+            return;
+        }
+        out.push(m);
+    };
+    for (const m of messages) {
+        if (m.role === "system") {
+            system.push(...textParts(m.content));
+        } else if (m.role === "user") {
+            push({ role: "user", content: textParts(m.content) });
+        } else if (m.role === "assistant") {
+            const blocks: Anthropic.ContentBlockParam[] = [...textParts(m.content)];
+            for (const tc of m.tool_calls ?? []) {
+                if (tc.type !== "function") continue;
+                let input: unknown = {};
+                try {
+                    input = JSON.parse(tc.function.arguments || "{}");
+                } catch {
+                    input = {};
+                }
+                blocks.push({ type: "tool_use", id: tc.id, name: tc.function.name, input });
+            }
+            if (blocks.length) push({ role: "assistant", content: blocks });
+        } else if (m.role === "tool") {
+            push({
+                role: "user",
+                content: [{ type: "tool_result", tool_use_id: m.tool_call_id, content: typeof m.content === "string" ? m.content : JSON.stringify(m.content) }],
+            });
+        }
+    }
+    return { system, messages: out };
+}
+
+export function convertTools(tools: LlmTool[] | undefined): Anthropic.Tool[] | undefined {
+    if (!tools?.length) return undefined;
+    return tools
+        .filter((t) => t.type === "function")
+        .map((t) => ({
+            name: t.function.name,
+            description: t.function.description ?? "",
+            input_schema: (t.function.parameters ?? { type: "object", properties: {} }) as Anthropic.Tool["input_schema"],
+        }));
+}
+
+/** Haiku 4.5 (và cũ hơn) dùng budget_tokens; 4.6+/5 dùng adaptive. */
+function thinkingParam(model: string, p: StreamParams): Anthropic.MessageCreateParams["thinking"] | undefined {
+    if (!p.thinking) return undefined;
+    const legacy = /haiku-4-5|sonnet-4-5|opus-4-5|opus-4-1|sonnet-4(?!-6)|opus-4(?!-[678])/.test(model);
+    if (legacy) return { type: "enabled", budget_tokens: Math.max(1024, p.thinkingBudget ?? 2000) };
+    return { type: "adaptive" };
+}
+
+export async function anthropicStream(model: string, p: StreamParams): Promise<StreamResult> {
+    const t0 = Date.now();
+    let ttft: number | null = null;
+    const { system, messages } = convertMessages(p.messages);
+    const tools = convertTools(p.tools);
+    const thinking = thinkingParam(model, p);
+    // thinking bật → Anthropic bắt buộc max_tokens > budget_tokens (chế độ enabled).
+    const maxTokens = Math.max(p.maxTokens ?? config.chat.maxTokens, thinking?.type === "enabled" ? thinking.budget_tokens + 512 : 0);
+
+    const stream = anthropic().messages.stream(
+        {
+            model,
+            max_tokens: maxTokens,
+            ...(system.length ? { system } : {}),
+            messages,
+            ...(tools ? { tools, tool_choice: p.toolChoice === "none" ? { type: "none" } : { type: "auto" } } : {}),
+            // temperature không dùng cùng thinking (API từ chối) → chỉ set khi thinking tắt.
+            ...(thinking ? { thinking } : { temperature: p.temperature ?? config.chat.temperature }),
+        },
+        { signal: p.signal },
+    );
+    stream.on("text", (delta) => {
+        if (ttft === null) ttft = Date.now() - t0;
+        p.onToken?.(delta);
+    });
+    const msg = await stream.finalMessage();
+
+    const content = msg.content.filter((b): b is Anthropic.TextBlock => b.type === "text").map((b) => b.text).join("");
+    const toolCalls: ToolCallOut[] = msg.content
+        .filter((b): b is Anthropic.ToolUseBlock => b.type === "tool_use")
+        .map((b) => ({ id: b.id, name: b.name, arguments: JSON.stringify(b.input ?? {}) }));
+    const u = msg.usage;
+    const cached = u.cache_read_input_tokens ?? 0;
+    const usage = {
+        promptTokens: u.input_tokens + cached + (u.cache_creation_input_tokens ?? 0),
+        cachedTokens: cached,
+        completionTokens: u.output_tokens,
+    };
+    return {
+        content,
+        toolCalls,
+        usage,
+        costUsd: costUsd(usage),
+        latencyMs: Date.now() - t0,
+        ttftMs: ttft,
+        model,
+        finishReason: msg.stop_reason,
+    };
+}

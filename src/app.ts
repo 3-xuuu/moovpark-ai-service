@@ -23,7 +23,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     app.get("/healthz", async (_req, reply) => {
         try {
             await sql`SELECT 1`;
-            return { ok: true, llm: config.llmMode, model: config.dashscope.chatModel };
+            return { ok: true, llm: config.llmMode, provider: config.llm.provider, model: config.llm.chatModel };
         } catch (e) {
             return reply.code(503).send({ ok: false, error: (e as Error).message });
         }

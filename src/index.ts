@@ -14,7 +14,7 @@ if (skipped.length) logger.warn({ skipped }, "migrations skipped — KB/RAG disa
 
 const app = await buildApp();
 await app.listen({ port: config.port, host: "0.0.0.0" });
-logger.info({ port: config.port, llm: config.llmMode, model: config.dashscope.chatModel }, "moovpark-ai-service up");
+logger.info({ port: config.port, llm: config.llmMode, model: config.llm.chatModel }, "moovpark-ai-service up");
 
 let closing = false;
 async function shutdown(sig: string) {

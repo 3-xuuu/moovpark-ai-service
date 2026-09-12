@@ -15,6 +15,7 @@
 | 1 Tools + create_lead + handoff + quota + BE B1/B2/B3/B5 + FE pilot | ✅ code | ai-service `71fd0da`, BE `1fe60a0`, web `b4a04bd`, family-web `d880742`, center-web `4ff42d7` | `search_docs` trả rỗng cố ý (chờ Phase 2). `aiEnabled=true`, `aiMonthlyTurns=-1` hardcode ở BE (chờ §14 câu 6). |
 | 2 KB upload + pgvector + BE B6/B7/B8/B9 + admin 3 tab + tenant_settings | ✅ code | ai-service `66d1d4f`, BE `a56e69a`, web `142ca04` | Migration 0003 gated `requires-extension: vector` (dev PG bỏ qua, VM pgvector chạy). Ingest test thật qua tunnel VM OK. Semantic cache hoãn (§16.3). |
 | 3 Evaluation + BE B4 + teacher-web nút draft | ✅ code | ai-service `c63b1f8`, BE `98e35e4` (migration V20260912_02), teacher-web `6804dbe` | Radar recharts từ section_scores CHƯA vẽ (FE trả về sectionScores sẵn). "Tạo nháp cả lớp" chưa làm. |
+| 4a Provider abstraction (đổi model bằng env) | ✅ code | ai-service (commit dưới) | dashscope/openai/anthropic; Claude adapter có test map. Chưa chạy live provider nào. |
 | 4 Messenger / CSAT / dashboard / RN | ⬜ | — | |
 
 **Chưa verify thật (mọi thứ trên chạy với LLM mock):**
@@ -28,7 +29,8 @@
 **CẦN TỪ USER (chặn):**
 1. **DashScope API key** (Model Studio, region intl/Singapore) — điền vào `~/moovpark-ai/.env` trên VM (`DASHSCOPE_API_KEY=` + `AI_LLM_MODE=live`) rồi `docker compose up -d`. (§14 câu 4)
 1b. **DNS** `ai.moovpark.com` → `34.142.129.242` (Cloudflare).
-2. **Phase 2 môi trường**: ai-db trên VM đã là pgvector → có thể dev KB qua SSH tunnel `-L 5433:localhost:5433` (không cần Docker local). Hoặc bật Docker Desktop.
+2. **LLM provider**: Alibaba không thanh toán được → chọn Claude Haiku 4.5 (chat) + Sonnet 5 (eval) + Voyage/OpenAI embedding, hoặc OpenAI gpt-4.1-mini; Gemini free tier để test. Chỉ cần đổi env.
+2b. **Phase 2 môi trường**: ai-db trên VM đã là pgvector → có thể dev KB qua SSH tunnel `-L 5433:localhost:5433` (không cần Docker local). Hoặc bật Docker Desktop.
 3. **Gate theo gói** (§14 câu 6): Trial 200 lượt/tháng, Pro 3.000, Hyper unlimited? Chốt thì thêm cột `plan_limits.allow_ai_chat` + `ai_monthly_turns` (migration mới) và bỏ hardcode.
 4. **Remote GitHub** cho `moovpark-ai-service` + secrets CI (DOCKERHUB_*, SERVER_*), `.env` trên VPS (DASHSCOPE_API_KEY, AI_DB_PASSWORD, APP_AI_SERVICE_KEY, AI_PII_KEY).
 5. **Lệnh push** 4 repo — BE push `main` = deploy prod ngay.
