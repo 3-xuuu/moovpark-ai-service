@@ -194,3 +194,20 @@ export async function savePiiRefs(chatId: string, added: PiiMap): Promise<void> 
         .values([...added].map(([ref, v]) => ({ chatId, ref, cipher: encryptPii(v) })))
         .onConflictDoNothing();
 }
+
+// ── Side-effect từ tool ──────────────────────────────────────────────────────
+
+export async function markLead(chatId: string, leadId: number): Promise<void> {
+    await db.update(chats).set({ leadId, updatedAt: new Date() }).where(eq(chats.id, chatId));
+}
+
+export async function markHandoff(chatId: string): Promise<void> {
+    await db.update(chats).set({ handoffAt: new Date(), updatedAt: new Date() }).where(eq(chats.id, chatId));
+}
+
+export async function bumpLeads(rootId: number, day: string): Promise<void> {
+    await db
+        .insert(usageDaily)
+        .values({ rootId, day, leads: 1 })
+        .onConflictDoUpdate({ target: [usageDaily.rootId, usageDaily.day], set: { leads: dsql`${usageDaily.leads} + 1` } });
+}

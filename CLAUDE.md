@@ -15,8 +15,14 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
 - **Phase 0 DONE 2026-09-12**: scaffold, WS+REST contract, Qwen stream (gateway + mock), PII guard,
   META filter, chats/messages/usage_daily, migration runner, Dockerfile/compose/CI, contract test 28/28.
   CHƯA: chạy thật với DashScope key (LLM_MODE=live), chưa trỏ FE, chưa deploy.
-- Phase 1 (tiếp theo): tools ai-context (7 tool trong `prompts/consultant.tools.json` đã soạn, gateway đã
-  hỗ trợ `tools` — chỉ còn tool loop trong `consultant.ts`), `create_lead` + BE B1/B2/B3/B5, quota tháng, FE pilot env.
+- **Phase 1 DONE (code) 2026-09-12**: tool loop ≤4 vòng (`src/chat/tools.ts` 7 tool; search_docs trả rỗng
+  tới Phase 2), create_lead → BE `/api/public/ai/leads` (dedupe 7 ngày), request_handoff → `/api/public/ai/handoff`,
+  resource `lead_captured`/`handoff`, quota tháng theo `profile.aiMonthlyTurns` (BE hiện trả -1 = unlimited,
+  gate gói chưa chốt), sandbox không tạo lead. BE: LeadSource.AI_CHAT, AiIntakeController, StaffNotice.AI_HANDOFF,
+  profile +rootTenantId/timezone/aiEnabled/aiMonthlyTurns, classes +enrolledCount/open thật. FE web+family-web:
+  pilot env `NEXT_PUBLIC_AI_CHAT_PILOT_TENANTS` + `*_V2` (libs/ai-chat-endpoints.ts). Test 32/32.
+  CHƯA: chạy live DashScope, eval thật, deploy, push.
+- Phase 2 (tiếp theo): KB upload + pgvector + search_docs thật, BE B6/B8/B9 proxy admin, admin 3 tab, tenant_settings UI.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`

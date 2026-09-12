@@ -132,6 +132,61 @@ describe("WS contract", () => {
     });
 });
 
+describe("Tool loop (Phase 1)", () => {
+    it("hỏi lịch → tool get_schedule → câu trả lời có dữ liệu tool", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-t1", "Lịch học tuần này thế nào?", { chat_id: "moov-12-tool" }));
+        const done = await c.next((f) => f.type === "done" && f.id === "req-t1");
+        expect(String(done.data!.final_content)).toContain("schedule");
+        expect(be.calls.some((x) => x === "12/schedule")).toBe(true);
+        c.ws.close();
+    });
+
+    it("SĐT → create_lead: BE nhận số THẬT, resource lead_captured trước done", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-t2", "SĐT của em là 0987654321", { chat_id: "moov-12-lead" }));
+        const done = await c.next((f) => f.type === "done" && f.id === "req-t2");
+        const lead = c.frames.find((f) => f.type === "resource" && f.id === "req-t2" && f.data?.type === "lead_captured");
+        expect(lead).toBeTruthy();
+        expect(c.frames.indexOf(lead!)).toBeLessThan(c.frames.indexOf(done));
+        const sent = be.leads.find((l) => l.chatId === "moov-12-lead");
+        expect(sent?.parentPhone).toBe("0987654321");
+        expect(sent?.intent).toBe("HOT");
+        // LLM (mock) chỉ thấy ref, BE thấy số thật, DB lưu mask.
+        const rows = (await (await fetch(`${base}/api/conversation/partner/12/chats/moov-12-lead/messages`)).json()) as { content: string }[];
+        expect(rows.map((r) => r.content).join()).not.toContain("0987654321");
+        const chats = (await (await fetch(`${base}/api/conversation/partner/12/chats`)).json()) as { chat_id: string; lead_id: number | null }[];
+        expect(chats.find((x) => x.chat_id === "moov-12-lead")?.lead_id).toBe(lead!.data!.lead_id);
+        c.ws.close();
+    });
+
+    it("sandbox: create_lead KHÔNG gọi BE, chat không lộ ở list live", async () => {
+        const before = be.leads.length;
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-t3", "SĐT 0911222333", { chat_id: "sbx-12-x", mode: "sandbox" }));
+        await c.next((f) => f.type === "done" && f.id === "req-t3");
+        expect(be.leads.length).toBe(before);
+        const live = (await (await fetch(`${base}/api/conversation/partner/12/chats`)).json()) as { chat_id: string }[];
+        expect(live.some((x) => x.chat_id === "sbx-12-x")).toBe(false);
+        const sbx = await fetch(`${base}/api/conversation/partner/12/chats?sandbox=true`, { headers: { "X-AI-Service-Key": process.env.AI_SERVICE_KEY! } });
+        expect(((await sbx.json()) as { chat_id: string }[]).some((x) => x.chat_id === "sbx-12-x")).toBe(true);
+        c.ws.close();
+    });
+
+    it("đòi gặp nhân viên → request_handoff → BE notif + resource handoff", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-t4", "Cho tôi gặp nhân viên tư vấn", { chat_id: "moov-12-ho" }));
+        await c.next((f) => f.type === "done" && f.id === "req-t4");
+        expect(c.frames.some((f) => f.id === "req-t4" && f.type === "resource" && f.data?.type === "handoff")).toBe(true);
+        expect(be.handoffs.some((h) => h.chatId === "moov-12-ho")).toBe(true);
+        c.ws.close();
+    });
+});
+
 describe("REST history contract", () => {
     it("messages by (pid, cid, chatId) sau khi chat", async () => {
         const r = await fetch(`${base}/api/conversation/partner/12/user/123456789/chats/moov-12-abc/messages`);

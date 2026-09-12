@@ -1,6 +1,6 @@
 # MOOV AI — Kế hoạch tự xây `moovpark-ai-service` (Qwen 3.7 Flash)
 
-> Trạng thái: **PHASE 0 DONE** — 2026-09-12 (repo `d:/moovpark/moovpark-ai-service`, contract test 28/28, chưa chạy live/deploy). Phase 1 tiếp.
+> Trạng thái: **PHASE 0 + 1 DONE (code)** — 2026-09-12 (repo `d:/moovpark/moovpark-ai-service`, test 32/32, BE/FE đã sửa kèm; chưa chạy live/deploy). Phase 2 tiếp.
 > Thay thế service ngoài `ai.moovpark.asia` bằng service tự viết, giữ nguyên contract FE.
 
 ---

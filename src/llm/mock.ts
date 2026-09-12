@@ -20,11 +20,42 @@ function lastUserText(p: StreamParams): string {
     return "";
 }
 
+/** Kịch bản tool: từ khoá trong message → tool. Chỉ ở vòng 1 (chưa có tool result) và khi được phép. */
+function pickMockTool(q: string, p: StreamParams): { name: string; args: Record<string, unknown> } | null {
+    if (!p.tools?.length || p.toolChoice === "none") return null;
+    if (p.messages.some((m) => m.role === "tool")) return null;
+    const l = q.toLowerCase();
+    const ref = /<PHONE_\d+>/i.exec(q)?.[0];
+    if (ref) return { name: "create_lead", args: { phone_ref: ref, summary: "Mock lead from chat", intent: "HOT", child_age: 5 } };
+    if (/gặp nhân viên|talk to (a )?human|nhân viên tư vấn/.test(l)) return { name: "request_handoff", args: { reason: "visitor asked for a human" } };
+    if (/lịch|schedule|timetable/.test(l)) return { name: "get_schedule", args: {} };
+    if (/còn chỗ|seats|lớp nào/.test(l)) return { name: "get_classes", args: {} };
+    return null;
+}
+
 export async function mockStream(p: StreamParams): Promise<StreamResult> {
     const t0 = Date.now();
     const user = lastUserText(p);
     // Lấy dòng cuối (message thật) — bỏ tag <state .../> ở đầu.
     const q = user.split("\n").pop()?.trim() ?? "";
+
+    const tool = p.purpose === "consultant" ? pickMockTool(q, p) : null;
+    if (tool) {
+        await sleep(5);
+        return {
+            content: "",
+            toolCalls: [{ id: `call_mock_${tool.name}`, name: tool.name, arguments: JSON.stringify(tool.args) }],
+            usage: { promptTokens: 1100, cachedTokens: 1000, completionTokens: 20 },
+            costUsd: 0,
+            latencyMs: Date.now() - t0,
+            ttftMs: null,
+            model: "mock",
+            finishReason: "tool_calls",
+        };
+    }
+    // Có tool result → nhắc lại trong câu trả lời để test thấy dữ liệu đi qua.
+    const lastTool = [...p.messages].reverse().find((m) => m.role === "tool");
+    const toolNote = lastTool ? ` (theo dữ liệu tool: ${String(lastTool.content).slice(0, 80)}…)` : "";
 
     let visible: string;
     let meta: Record<string, unknown>;
@@ -37,7 +68,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         });
         meta = {};
     } else {
-        visible = `Dạ, em đã nhận câu hỏi: "${q}". Đây là câu trả lời **mock** (LLM_MODE=mock). Anh/chị muốn em tư vấn thêm về lớp nào ạ?`;
+        visible = `Dạ, em đã nhận câu hỏi: "${q}". Đây là câu trả lời **mock** (LLM_MODE=mock).${toolNote} Anh/chị muốn em tư vấn thêm về lớp nào ạ?`;
         meta = {
             lead_state: {},
             suggest: ["Học phí bao nhiêu?", "Lịch học thế nào?", "Có học thử không?"],

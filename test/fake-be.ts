@@ -4,9 +4,35 @@ import Fastify from "fastify";
  * Fake Spring BE — phục vụ /api/public/ai-context/{pid}/{slice} cho contract test.
  * pid 12 = tenant VN hợp lệ; pid khác → 404.
  */
-export async function startFakeBe(): Promise<{ url: string; close: () => Promise<void>; calls: string[] }> {
+export interface FakeBe {
+    url: string;
+    close: () => Promise<void>;
+    calls: string[];
+    /** Body các POST intake nhận được (leads / handoff). */
+    leads: Record<string, unknown>[];
+    handoffs: Record<string, unknown>[];
+}
+
+export async function startFakeBe(): Promise<FakeBe> {
     const app = Fastify({ logger: false });
     const calls: string[] = [];
+    const leads: Record<string, unknown>[] = [];
+    const handoffs: Record<string, unknown>[] = [];
+
+    // B2/B3 — intake từ ai-service (gate service-key giống BE thật).
+    const gate = (req: { headers: Record<string, unknown> }) =>
+        !process.env.AI_SERVICE_KEY || req.headers["x-ai-service-key"] === process.env.AI_SERVICE_KEY;
+    app.post<{ Body: Record<string, unknown> }>("/api/public/ai/leads", async (req, reply) => {
+        if (!gate(req)) return reply.code(401).send({ error: "key" });
+        leads.push(req.body);
+        const dup = leads.filter((l) => l.parentPhone === req.body.parentPhone).length > 1;
+        return { leadId: dup ? 501 : 500 + leads.length, updated: dup };
+    });
+    app.post<{ Body: Record<string, unknown> }>("/api/public/ai/handoff", async (req, reply) => {
+        if (!gate(req)) return reply.code(401).send({ error: "key" });
+        handoffs.push(req.body);
+        return { ok: true };
+    });
     const slice = (pid: number, data: unknown) => ({ partnerId: pid, lang: "vi", data });
 
     app.get<{ Params: { pid: string; slice: string } }>("/api/public/ai-context/:pid/:slice", async (req, reply) => {
@@ -32,6 +58,12 @@ export async function startFakeBe(): Promise<{ url: string; close: () => Promise
                 return slice(pid, { average: 4.8, count: 12, items: [], testimonials: [{ customerName: "Chị Hoa", customerRole: "PH", rating: 5, content: "Con rất thích", program: "STEM", pending: false }] });
             case "suggested-questions":
                 return slice(pid, ["Học phí bao nhiêu?", "Lịch học thế nào?"]);
+            case "classes":
+                return slice(pid, [{ className: "Kids A", teacherName: "Cô Lan", capacity: 12, numberOfSessions: 12, open: true, enrolledCount: 10 }]);
+            case "schedule":
+                return slice(pid, [{ date: "2026-09-13", startTime: "09:00:00", endTime: "10:30:00", className: "Kids A", courseTitle: "Level 1", teacherName: "Cô Lan", status: "SCHEDULED" }]);
+            case "events":
+                return slice(pid, []);
             default:
                 return slice(pid, []);
         }
@@ -39,5 +71,5 @@ export async function startFakeBe(): Promise<{ url: string; close: () => Promise
     await app.listen({ port: 0, host: "127.0.0.1" });
     const addr = app.server.address();
     const port = typeof addr === "object" && addr ? addr.port : 0;
-    return { url: `http://127.0.0.1:${port}`, close: () => app.close(), calls };
+    return { url: `http://127.0.0.1:${port}`, close: () => app.close(), calls, leads, handoffs };
 }

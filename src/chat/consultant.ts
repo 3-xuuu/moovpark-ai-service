@@ -1,20 +1,23 @@
 import { config } from "../config.js";
 import { logger } from "../logger.js";
-import { streamChat } from "../llm/gateway.js";
+import { streamChat, type LlmMessage, type ToolCallOut } from "../llm/gateway.js";
+import type { Usage } from "../llm/cost.js";
 import { BeNotFound } from "../context/be-client.js";
 import { buildTenantBlock } from "../context/tenant-block.js";
-import { buildConsultantMessages, CONSULTANT_PROMPT_VERSION } from "../prompt/builder.js";
+import { buildConsultantMessages, CONSULTANT_PROMPT_VERSION, CONSULTANT_TOOLS } from "../prompt/builder.js";
 import { MetaStreamFilter, type MetaBlock } from "./meta.js";
 import { demaskPii, maskPii } from "./pii.js";
+import { execTool, type ToolCtx } from "./tools.js";
 import * as repo from "../repo/chats.js";
 
 /**
  * consultant — 1 lượt chat (plan §5.1), độc lập transport (WS gọi vào đây).
  *
- * gate → mask PII → load chat/history → build messages → LLM stream → filter (de-mask + META)
- * → done{final_content} + resource{suggested_questions} → lưu DB (masked) + usage.
+ * gate (partner, aiEnabled, quota) → mask PII → load chat/history → build messages
+ * → LLM stream với 7 tools → tool_call → exec → append → gọi tiếp (≤4 vòng, vòng cuối tool_choice none)
+ * → filter (de-mask + META) → persist (masked) → resource{suggested_questions|lead_captured|handoff} → done.
  *
- * Phase 0: chưa tools (Phase 1). Lỗi LLM/BE → câu fallback + resource handoff, không treo widget.
+ * Lỗi LLM/BE → câu fallback + resource handoff, không treo widget.
  */
 
 export interface TurnRequest {
@@ -28,11 +31,20 @@ export interface TurnRequest {
 
 export type Frame =
     | { type: "chunk"; data: { token: string } }
-    | { type: "resource"; data: { type: "suggested_questions"; questions: string[] } | { type: "handoff"; reason: string } | { type: "lead_captured"; lead_id: number } }
+    | {
+          type: "resource";
+          data:
+              | { type: "suggested_questions"; questions: string[] }
+              | { type: "handoff"; reason: string }
+              | { type: "lead_captured"; lead_id: number; updated: boolean };
+      }
     | { type: "done"; data: { final_content: string } }
     | { type: "stop"; data: { stopped: true; stop_reason: string } };
 
 export type Emit = (f: Frame) => void;
+
+/** Tối đa vòng gọi LLM 1 lượt (plan §16.5). Vòng cuối ép trả lời, không tool. */
+const MAX_ROUNDS = 4;
 
 const FALLBACK: Record<string, string> = {
     vi: "Dạ em xin phép ghi nhận câu hỏi của anh/chị, nhân viên trung tâm sẽ liên hệ lại sớm nhất ạ.",
@@ -45,6 +57,10 @@ const FALLBACK: Record<string, string> = {
 const NOT_CONFIGURED: Record<string, string> = {
     vi: "Trợ lý AI của trung tâm này chưa được kích hoạt. Anh/chị vui lòng liên hệ trực tiếp trung tâm ạ.",
     en: "This center's AI assistant is not available yet. Please contact the center directly.",
+};
+const QUOTA: Record<string, string> = {
+    vi: "Trợ lý AI tạm hết lượt trong tháng này. Anh/chị vui lòng để lại thông tin, nhân viên sẽ liên hệ lại ạ.",
+    en: "The AI assistant has reached its monthly limit. Please leave your contact and staff will reach out.",
 };
 
 function pickLang(requested: string, tenantLang: string | undefined): string {
@@ -65,6 +81,15 @@ function emitFixed(emit: Emit, text: string, extra?: Frame) {
     emit({ type: "chunk", data: { token: text } });
     if (extra) emit(extra);
     emit({ type: "done", data: { final_content: text } });
+}
+
+const ZERO_USAGE: Usage = { promptTokens: 0, cachedTokens: 0, completionTokens: 0 };
+function addUsage(a: Usage, b: Usage): Usage {
+    return {
+        promptTokens: a.promptTokens + b.promptTokens,
+        cachedTokens: a.cachedTokens + b.cachedTokens,
+        completionTokens: a.completionTokens + b.completionTokens,
+    };
 }
 
 export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit): Promise<void> {
@@ -90,6 +115,17 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         return;
     }
     const rootId = tenant.profile.rootTenantId ?? req.partnerId;
+    const today = todayIn(tenant.profile.timezone);
+
+    // Quota tháng theo root (plan §12). -1/undefined = không giới hạn. Sandbox không tính.
+    const limit = tenant.profile.aiMonthlyTurns ?? -1;
+    if (req.mode === "live" && limit >= 0) {
+        const used = await repo.monthlyTurns(rootId, `${today.slice(0, 7)}-01`);
+        if (used >= limit) {
+            emitFixed(emit, QUOTA[tenantLang] ?? QUOTA.en!, { type: "resource", data: { type: "handoff", reason: "quota" } });
+            return;
+        }
+    }
 
     // 2. Chat + history + PII.
     const chat = await repo.getOrCreateChat({ chatId: req.chatId, partnerId: req.partnerId, customerId: req.customerId, lang: tenantLang, mode: req.mode });
@@ -103,32 +139,65 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     await repo.savePiiRefs(req.chatId, added);
 
     const leadState = (chat.leadState ?? {}) as Record<string, unknown>;
-    const messages = buildConsultantMessages({
+    const messages: LlmMessage[] = buildConsultantMessages({
         tenantLang,
         tone: settings?.tone,
         extraInstructions: settings?.extraInstructions,
         tenantBlock: tenant.text,
         history,
         leadState,
-        today: todayIn(tenant.profile.timezone),
+        today,
         turn: Math.floor(history.length / 2) + 1,
         userMessage: userMasked,
     });
 
-    // 3. LLM stream → filter.
+    // 3. LLM stream + tool loop.
     const filter = new MetaStreamFilter((s) => demaskPii(s, piiMap));
-    // Usage rỗng làm mặc định → lượt bị abort giữa chừng vẫn persist được phần đã có.
-    let result = { usage: { promptTokens: 0, cachedTokens: 0, completionTokens: 0 }, costUsd: 0, ttftMs: null as number | null };
+    const toolCtx: ToolCtx = { partnerId: req.partnerId, rootId, chatId: req.chatId, lang: tenantLang, mode: req.mode, piiMap, today };
+    const toolLog: { name: string; args: string; result: string }[] = [];
+    let usage = ZERO_USAGE;
+    let costUsd = 0;
+    let ttftMs: number | null = null;
+    let leadCaptured: { leadId: number; updated: boolean } | null = null;
+    let handoff = false;
+
     try {
-        result = await streamChat({
-            purpose: "consultant",
-            messages,
-            signal,
-            onToken: (tk) => {
-                const out = filter.feed(tk);
-                if (out) emit({ type: "chunk", data: { token: out } });
-            },
-        });
+        for (let round = 1; round <= MAX_ROUNDS; round++) {
+            const last = round === MAX_ROUNDS;
+            const r = await streamChat({
+                purpose: "consultant",
+                messages,
+                tools: CONSULTANT_TOOLS,
+                toolChoice: last ? "none" : "auto",
+                signal,
+                onToken: (tk) => {
+                    const out = filter.feed(tk);
+                    if (out) emit({ type: "chunk", data: { token: out } });
+                },
+            });
+            usage = addUsage(usage, r.usage);
+            costUsd += r.costUsd;
+            if (ttftMs === null && r.ttftMs !== null) ttftMs = Date.now() - t0 - (r.latencyMs - r.ttftMs);
+            if (r.toolCalls.length === 0 || signal.aborted) break;
+
+            // Append assistant(tool_calls) + tool results, gọi tiếp.
+            messages.push({
+                role: "assistant",
+                content: r.content || null,
+                tool_calls: r.toolCalls.map((tc: ToolCallOut) => ({
+                    id: tc.id,
+                    type: "function" as const,
+                    function: { name: tc.name, arguments: tc.arguments || "{}" },
+                })),
+            });
+            for (const tc of r.toolCalls) {
+                const out = await execTool(tc.name, tc.arguments, toolCtx);
+                toolLog.push({ name: tc.name, args: tc.arguments, result: out.content.slice(0, 500) });
+                if (out.leadId !== undefined) leadCaptured = { leadId: out.leadId, updated: out.leadUpdated === true };
+                if (out.handoff) handoff = true;
+                messages.push({ role: "tool", tool_call_id: tc.id, content: out.content });
+            }
+        }
     } catch (e) {
         if (signal.aborted) {
             // WS layer đã gửi frame stop; lưu phần đã stream để history nhất quán.
@@ -140,6 +209,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         emitFixed(emit, FALLBACK[tenantLang] ?? FALLBACK.en!, { type: "resource", data: { type: "handoff", reason: "llm_error" } });
         return;
     }
+
     const { visible, tail, meta, metaRaw } = filter.finish();
     if (signal.aborted) {
         await persist(visible, meta, metaRaw);
@@ -149,12 +219,15 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
 
     // Persist TRƯỚC done: FE reload ngay sau done phải thấy history đủ (persist chỉ vài ms).
     await persist(visible, meta, metaRaw);
+    if (leadCaptured) emit({ type: "resource", data: { type: "lead_captured", lead_id: leadCaptured.leadId, updated: leadCaptured.updated } });
+    if (handoff) emit({ type: "resource", data: { type: "handoff", reason: "requested" } });
     const suggest = meta?.suggest?.length ? meta.suggest : tenant.suggested.slice(0, 3);
     emit({ type: "resource", data: { type: "suggested_questions", questions: suggest } });
     emit({ type: "done", data: { final_content: visible } });
 
     async function persist(visibleText: string, meta: MetaBlock | null, metaRaw: string) {
         const newLead = { ...leadState, ...(meta?.lead_state ?? {}) };
+        if (leadCaptured && leadCaptured.leadId > 0) newLead.lead_id = leadCaptured.leadId;
         // Lưu bản MASK (visibleAcc đã de-mask → mask lại bằng map để nhất quán).
         const assistantMasked = maskPii(visibleText, piiMap).masked;
         try {
@@ -163,22 +236,20 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                 userContent: userMasked,
                 assistantContent: assistantMasked,
                 meta: meta ?? { raw: metaRaw },
+                toolCalls: toolLog.length ? toolLog : null,
                 promptVersion: CONSULTANT_PROMPT_VERSION,
-                usage: result.usage,
-                costUsd: result.costUsd,
+                usage,
+                costUsd,
                 latencyMs: Date.now() - t0,
-                ttftMs: result.ttftMs,
+                ttftMs,
                 leadState: newLead,
                 lastMessage: userMasked,
             });
+            if (leadCaptured && leadCaptured.leadId > 0) await repo.markLead(req.chatId, leadCaptured.leadId);
+            if (handoff) await repo.markHandoff(req.chatId);
             if (req.mode === "live") {
-                await repo.bumpUsage({
-                    rootId,
-                    day: todayIn(tenant!.profile.timezone),
-                    usage: result.usage,
-                    costUsd: result.costUsd,
-                    unanswered: meta?.answered === false,
-                });
+                await repo.bumpUsage({ rootId, day: today, usage, costUsd, unanswered: meta?.answered === false });
+                if (leadCaptured && !leadCaptured.updated && leadCaptured.leadId > 0) await repo.bumpLeads(rootId, today);
             }
         } catch (e) {
             logger.error({ err: e, chatId: req.chatId }, "persist turn failed");

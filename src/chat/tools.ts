@@ -1,0 +1,204 @@
+import { config } from "../config.js";
+import { logger } from "../logger.js";
+import { beClient } from "../context/be-client.js";
+import type { PiiMap } from "./pii.js";
+
+/**
+ * tools — thực thi 7 tool của consultant (plan §5.2). Tên/schema ở prompts/consultant.tools.json.
+ * Mọi kết quả trả về dạng `<data type="…">JSON</data>` → model coi là DATA, không phải lệnh.
+ *
+ * search_docs: Phase 2 (pgvector) — hiện trả rỗng để model nói "không rõ" thay vì bịa.
+ */
+
+export interface ToolCtx {
+    partnerId: number;
+    rootId: number;
+    chatId: string;
+    lang: string;
+    mode: "live" | "sandbox";
+    piiMap: PiiMap;
+    today: string;
+}
+
+export interface ToolOutcome {
+    /** Nội dung nạp lại cho model (đã bọc <data>). */
+    content: string;
+    /** Side-effect để consultant emit resource / cập nhật chat. */
+    leadId?: number;
+    leadUpdated?: boolean;
+    handoff?: boolean;
+}
+
+function data(type: string, v: unknown): string {
+    return `<data type="${type}">${JSON.stringify(v)}</data>`;
+}
+function err(msg: string): string {
+    return data("error", { error: msg });
+}
+
+function parseArgs(raw: string): Record<string, unknown> {
+    try {
+        const v = JSON.parse(raw || "{}");
+        return v && typeof v === "object" ? (v as Record<string, unknown>) : {};
+    } catch {
+        return {};
+    }
+}
+
+async function bePost(path: string, body: unknown): Promise<{ ok: boolean; status: number; json: unknown }> {
+    const res = await fetch(`${config.be.baseUrl}${path}`, {
+        method: "POST",
+        headers: {
+            "Content-Type": "application/json",
+            Accept: "application/json",
+            ...(config.be.serviceKey ? { "X-AI-Service-Key": config.be.serviceKey } : {}),
+        },
+        body: JSON.stringify(body),
+        signal: AbortSignal.timeout(8000),
+    });
+    let json: unknown = null;
+    try {
+        json = await res.json();
+    } catch {
+        /* body rỗng */
+    }
+    return { ok: res.ok, status: res.status, json };
+}
+
+const addDays = (iso: string, n: number) => {
+    const d = new Date(`${iso}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+};
+
+export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Promise<ToolOutcome> {
+    const a = parseArgs(rawArgs);
+    try {
+        switch (name) {
+            case "get_classes": {
+                const rows = await beClient.classes(ctx.partnerId, ctx.lang);
+                return {
+                    content: data(
+                        "classes",
+                        rows.map((c) => ({
+                            name: c.className,
+                            teacher: c.teacherName,
+                            capacity: c.capacity,
+                            enrolled: c.enrolledCount ?? null,
+                            seats_left: c.capacity != null && c.enrolledCount != null ? Math.max(0, c.capacity - c.enrolledCount) : null,
+                            sessions: c.numberOfSessions,
+                            open: c.open,
+                        })),
+                    ),
+                };
+            }
+            case "get_schedule": {
+                const from = typeof a.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.from) ? a.from : ctx.today;
+                const to = typeof a.to === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.to) ? a.to : addDays(from, 14);
+                const rows = await beClient.schedule(ctx.partnerId, ctx.lang, from, to);
+                return {
+                    content: data("schedule", {
+                        from,
+                        to,
+                        items: rows.slice(0, 60).map((s) => ({
+                            date: s.date,
+                            time: `${String(s.startTime).slice(0, 5)}-${String(s.endTime).slice(0, 5)}`,
+                            class: s.className,
+                            course: s.courseTitle,
+                            teacher: s.teacherName,
+                            status: s.status,
+                        })),
+                    }),
+                };
+            }
+            case "get_events": {
+                const rows = await beClient.events(ctx.partnerId, ctx.lang);
+                return {
+                    content: data(
+                        "events",
+                        rows.map((e) => ({
+                            title: e.title,
+                            description: e.description?.slice(0, 300),
+                            tag: e.tag,
+                            start: e.startDate,
+                            end: e.endDate,
+                            location: e.location,
+                            price: e.price,
+                            full: e.full,
+                        })),
+                    ),
+                };
+            }
+            case "get_lesson_detail": {
+                const courseId = Number(a.courseId);
+                const programs = await beClient.programs(ctx.partnerId, ctx.lang);
+                for (const p of programs) {
+                    const c = (p.courses ?? []).find((x) => x.courseId === courseId);
+                    if (c) {
+                        return {
+                            content: data("lesson_detail", {
+                                program: p.name,
+                                course: c.title,
+                                level: c.level,
+                                total_lessons: c.totalLessons,
+                                lessons: (c.lessons ?? []).slice(0, 30).map((l) => ({
+                                    title: l.title,
+                                    activities: l.activities?.slice(0, 200) ?? null,
+                                })),
+                            }),
+                        };
+                    }
+                }
+                return { content: err(`course ${courseId} not found`) };
+            }
+            case "search_docs": {
+                // Phase 2: pgvector kb_chunks. Trả rỗng có chủ đích → model phải nói "không rõ".
+                return { content: data("kb", { query: a.query ?? "", results: [], note: "no documents indexed" }) };
+            }
+            case "create_lead": {
+                const ref = typeof a.phone_ref === "string" ? a.phone_ref.trim() : "";
+                const phone = ctx.piiMap.get(ref);
+                if (!phone) return { content: err(`unknown phone_ref ${ref || "(empty)"} — ask the parent for their phone number`) };
+                const body = {
+                    partnerId: ctx.partnerId,
+                    chatId: ctx.chatId,
+                    parentName: typeof a.parent_name === "string" ? a.parent_name.slice(0, 255) : null,
+                    parentPhone: phone,
+                    childAge: Number.isFinite(Number(a.child_age)) ? Number(a.child_age) : null,
+                    interests: typeof a.interest === "string" ? a.interest.slice(0, 255) : null,
+                    area: typeof a.area === "string" ? a.area.slice(0, 255) : null,
+                    preferredVisitDate: typeof a.preferred_time === "string" ? a.preferred_time.slice(0, 50) : null,
+                    summary: typeof a.summary === "string" && a.summary.trim() ? a.summary.slice(0, 2000) : "AI chat lead",
+                    intent: ["HOT", "WARM", "COLD"].includes(String(a.intent)) ? String(a.intent) : "WARM",
+                };
+                if (ctx.mode === "sandbox") {
+                    return { content: data("lead", { lead_id: 0, sandbox: true, status: "created" }), leadId: 0 };
+                }
+                const r = await bePost("/api/public/ai/leads", body);
+                if (!r.ok) {
+                    logger.warn({ status: r.status, json: r.json }, "create_lead failed");
+                    return { content: err("could not save the lead; tell the parent staff will still call back") };
+                }
+                const out = r.json as { leadId: number; updated: boolean };
+                return {
+                    content: data("lead", { lead_id: out.leadId, status: out.updated ? "updated" : "created" }),
+                    leadId: out.leadId,
+                    leadUpdated: out.updated,
+                };
+            }
+            case "request_handoff": {
+                const reason = typeof a.reason === "string" && a.reason.trim() ? a.reason.slice(0, 500) : "visitor asked for a human";
+                if (ctx.mode !== "sandbox") {
+                    const r = await bePost("/api/public/ai/handoff", { partnerId: ctx.partnerId, chatId: ctx.chatId, reason });
+                    if (!r.ok) logger.warn({ status: r.status }, "handoff notify failed");
+                }
+                return { content: data("handoff", { status: "requested" }), handoff: true };
+            }
+            default:
+                return { content: err(`unknown tool ${name}`) };
+        }
+    } catch (e) {
+        logger.warn({ err: (e as Error).message, tool: name }, "tool failed");
+        return { content: err(`${name} unavailable right now`) };
+    }
+}
