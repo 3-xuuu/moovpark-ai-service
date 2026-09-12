@@ -1,0 +1,176 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import WebSocket from "ws";
+import { startFakeBe } from "./fake-be.js";
+
+/**
+ * Contract test (plan §18): server THẬT + LLM mock + fake BE → client WS chạy kịch bản
+ * đúng như hook useTenantChat: ack → generate → chunk×n → resource → done; stop giữa chừng;
+ * 2 generate liên tiếp; REST history.
+ */
+
+type Frame = { id?: string; type: string; data?: Record<string, unknown> };
+
+let be: Awaited<ReturnType<typeof startFakeBe>>;
+let app: Awaited<ReturnType<typeof import("../src/app.js").buildApp>>;
+let base = "";
+let wsUrl = "";
+
+beforeAll(async () => {
+    be = await startFakeBe();
+    process.env.BE_BASE_URL = be.url;
+    const { buildApp } = await import("../src/app.js");
+    app = await buildApp();
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const addr = app.server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    base = `http://127.0.0.1:${port}`;
+    wsUrl = `ws://127.0.0.1:${port}/api/chat/ws`;
+});
+afterAll(async () => {
+    await app?.close();
+    await be?.close();
+    const { sql } = await import("../src/db/client.js");
+    await sql.end();
+});
+
+function connect(): Promise<{ ws: WebSocket; frames: Frame[]; next: (pred: (f: Frame) => boolean, ms?: number) => Promise<Frame> }> {
+    return new Promise((resolve, reject) => {
+        const ws = new WebSocket(wsUrl);
+        const frames: Frame[] = [];
+        const waiters: { pred: (f: Frame) => boolean; res: (f: Frame) => void }[] = [];
+        ws.on("message", (raw) => {
+            const f = JSON.parse(raw.toString()) as Frame;
+            frames.push(f);
+            for (let i = waiters.length - 1; i >= 0; i--) {
+                if (waiters[i]!.pred(f)) waiters.splice(i, 1)[0]!.res(f);
+            }
+        });
+        ws.on("error", reject);
+        const next = (pred: (f: Frame) => boolean, ms = 5000) =>
+            new Promise<Frame>((res, rej) => {
+                const hit = frames.find(pred);
+                if (hit) return res(hit);
+                const t = setTimeout(() => rej(new Error("timeout waiting frame")), ms);
+                waiters.push({ pred, res: (f) => { clearTimeout(t); res(f); } });
+            });
+        ws.once("open", () => resolve({ ws, frames, next }));
+    });
+}
+
+const gen = (id: string, message: string, extra: Record<string, unknown> = {}) =>
+    JSON.stringify({
+        id, type: "request", event: "chat.generate",
+        data: { partner_id: 12, customer_id: 123456789, chat_id: "moov-12-abc", language: "vi", message, ...extra },
+    });
+
+describe("WS contract", () => {
+    it("ack → generate → chunk×n → resource → done(final_content)", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-1", "Bé 5 tuổi học lớp nào?"));
+        const done = await c.next((f) => f.type === "done" && f.id === "req-1");
+        const chunks = c.frames.filter((f) => f.type === "chunk" && f.id === "req-1");
+        expect(chunks.length).toBeGreaterThan(3);
+        const joined = chunks.map((f) => f.data!.token as string).join("");
+        expect(joined).toBe(done.data!.final_content);
+        expect(joined).toContain("mock");
+        expect(joined).not.toContain("<<<META>>>");
+        const res = c.frames.find((f) => f.type === "resource" && f.id === "req-1");
+        expect(res?.data?.type).toBe("suggested_questions");
+        expect((res?.data?.questions as string[]).length).toBeGreaterThan(0);
+        // resource phải tới TRƯỚC done (hook đọc suggested rồi mới chốt lượt).
+        expect(c.frames.indexOf(res!)).toBeLessThan(c.frames.indexOf(done));
+        c.ws.close();
+    });
+
+    it("chat.stop giữa chừng → frame stop, không còn chunk sau đó", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-2", "Học phí bao nhiêu?", { chat_id: "moov-12-stop" }));
+        await c.next((f) => f.type === "chunk" && f.id === "req-2");
+        c.ws.send(JSON.stringify({ id: "req-2", type: "request", event: "chat.stop", data: { chat_id: "moov-12-stop" } }));
+        const stop = await c.next((f) => f.type === "stop" && f.id === "req-2");
+        expect(stop.data).toEqual({ stopped: true, stop_reason: "user" });
+        const after = c.frames.length;
+        await new Promise((r) => setTimeout(r, 300));
+        expect(c.frames.slice(after).filter((f) => f.id === "req-2")).toHaveLength(0);
+        c.ws.close();
+    });
+
+    it("2 generate liên tiếp → lượt 1 bị superseded, lượt 2 done", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-3", "A", { chat_id: "moov-12-dup" }));
+        c.ws.send(gen("req-4", "B", { chat_id: "moov-12-dup" }));
+        const s = await c.next((f) => f.type === "stop" && f.id === "req-3");
+        expect(s.data!.stop_reason).toBe("superseded");
+        await c.next((f) => f.type === "done" && f.id === "req-4");
+        c.ws.close();
+    });
+
+    it("partner không tồn tại → reply cố định + done, không crash", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-5", "hi", { partner_id: 999, chat_id: "moov-999-x" }));
+        const done = await c.next((f) => f.type === "done" && f.id === "req-5");
+        expect(String(done.data!.final_content)).toMatch(/chưa được kích hoạt|not available/);
+        c.ws.close();
+    });
+
+    it("PII: SĐT bị mask trong DB, khách vẫn thấy số thật", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-6", "SĐT em là 0912345678", { chat_id: "moov-12-pii" }));
+        const done = await c.next((f) => f.type === "done" && f.id === "req-6");
+        // mock echo lại message → phải là số thật (đã de-mask)
+        expect(String(done.data!.final_content)).toContain("0912345678");
+        const r = await fetch(`${base}/api/conversation/partner/12/chats/moov-12-pii/messages`);
+        const rows = (await r.json()) as { role: string; content: string }[];
+        expect(rows.map((x) => x.content).join("\n")).not.toContain("0912345678");
+        expect(rows[0]!.content).toContain("<PHONE_1>");
+        c.ws.close();
+    });
+});
+
+describe("REST history contract", () => {
+    it("messages by (pid, cid, chatId) sau khi chat", async () => {
+        const r = await fetch(`${base}/api/conversation/partner/12/user/123456789/chats/moov-12-abc/messages`);
+        expect(r.status).toBe(200);
+        const rows = (await r.json()) as { role: string; content: string }[];
+        expect(rows.length).toBe(2);
+        expect(rows[0]).toMatchObject({ role: "user", content: "Bé 5 tuổi học lớp nào?" });
+        expect(rows[1]!.role).toBe("assistant");
+    });
+    it("404 khi chat chưa có / sai customer", async () => {
+        expect((await fetch(`${base}/api/conversation/partner/12/user/1/chats/moov-12-abc/messages`)).status).toBe(404);
+        expect((await fetch(`${base}/api/conversation/partner/12/user/123456789/chats/nope/messages`)).status).toBe(404);
+    });
+    it("list chats theo partner", async () => {
+        const rows = (await (await fetch(`${base}/api/conversation/partner/12/chats`)).json()) as Record<string, unknown>[];
+        expect(rows.length).toBeGreaterThanOrEqual(1);
+        expect(rows[0]).toMatchObject({ partner_id: 12 });
+        expect(rows[0]).toHaveProperty("chat_id");
+        expect(rows[0]).toHaveProperty("customer_id");
+        expect(rows[0]).toHaveProperty("last_message");
+        expect(rows.some((r) => r.chat_id === "moov-999-x")).toBe(false);
+    });
+    it("messages theo partner + chatId; sai partner → 404", async () => {
+        expect((await fetch(`${base}/api/conversation/partner/12/chats/moov-12-abc/messages`)).status).toBe(200);
+        expect((await fetch(`${base}/api/conversation/partner/13/chats/moov-12-abc/messages`)).status).toBe(404);
+    });
+    it("DELETE user chats cần service key", async () => {
+        const noKey = await fetch(`${base}/api/conversation/partner/12/user/123456789`, { method: "DELETE" });
+        expect(noKey.status).toBe(401);
+        const ok = await fetch(`${base}/api/conversation/partner/12/user/123456789`, {
+            method: "DELETE",
+            headers: { "X-AI-Service-Key": process.env.AI_SERVICE_KEY! },
+        });
+        expect(ok.status).toBe(200);
+        expect((await fetch(`${base}/api/conversation/partner/12/user/123456789/chats/moov-12-abc/messages`)).status).toBe(404);
+    });
+    it("healthz", async () => {
+        const r = await fetch(`${base}/healthz`);
+        expect(r.status).toBe(200);
+        expect(((await r.json()) as { llm: string }).llm).toBe("mock");
+    });
+});

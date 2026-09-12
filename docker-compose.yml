@@ -1,0 +1,52 @@
+# Prod VPS — 2 service này GHÉP vào docker-compose.yml chung của moovpark-backend
+# (cùng network với BE). CI scp file này lên rồi `docker compose -f docker-compose.yml -f docker-compose.ai.yml up -d`.
+# RAM VM 4G: PG 800m + BE 2000m → ai-db 400m + ai-service 400m (plan §11).
+services:
+  ai-db:
+    image: pgvector/pgvector:pg16
+    container_name: moovpark-ai-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${AI_DB_NAME:-moovpark-ai}
+      POSTGRES_USER: ${AI_DB_USER:-moovpark_ai}
+      POSTGRES_PASSWORD: ${AI_DB_PASSWORD}
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ai-db-data:/var/lib/postgresql/data
+    mem_limit: 400m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${AI_DB_USER:-moovpark_ai} -d ${AI_DB_NAME:-moovpark-ai}"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+  ai-service:
+    image: ${DOCKERHUB_USERNAME}/moovpark-ai-service:latest
+    container_name: moovpark-ai-service
+    restart: unless-stopped
+    depends_on:
+      ai-db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8090:8090"
+    environment:
+      NODE_ENV: production
+      PORT: 8090
+      LOG_LEVEL: ${AI_LOG_LEVEL:-info}
+      LLM_MODE: ${AI_LLM_MODE:-live}
+      DASHSCOPE_API_KEY: ${DASHSCOPE_API_KEY}
+      DASHSCOPE_BASE_URL: ${DASHSCOPE_BASE_URL:-https://dashscope-intl.aliyuncs.com/compatible-mode/v1}
+      CHAT_MODEL: ${CHAT_MODEL:-qwen3.7-flash}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+      EMB_MODEL: ${EMB_MODEL:-text-embedding-v4}
+      DATABASE_URL: postgres://${AI_DB_USER:-moovpark_ai}:${AI_DB_PASSWORD}@ai-db:5432/${AI_DB_NAME:-moovpark-ai}
+      BE_BASE_URL: ${AI_BE_BASE_URL:-https://api.moovpark.com}
+      AI_SERVICE_KEY: ${APP_AI_SERVICE_KEY}
+      AI_PII_KEY: ${AI_PII_KEY}
+      CORS_ORIGINS: ${AI_CORS_ORIGINS:-*}
+    mem_limit: 400m
+    stop_grace_period: 20s
+
+volumes:
+  ai-db-data:

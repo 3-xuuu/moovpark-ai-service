@@ -1,0 +1,94 @@
+[
+  {
+    "type": "function",
+    "function": {
+      "name": "get_classes",
+      "description": "Classes currently open for enrollment with capacity and enrolled count. Use before making any claim about available seats.",
+      "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_schedule",
+      "description": "Public class schedule between two dates (default: next 14 days). Use when the parent asks about days, hours, or timetable.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "from": { "type": "string", "description": "yyyy-MM-dd" },
+          "to": { "type": "string", "description": "yyyy-MM-dd" }
+        },
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_events",
+      "description": "Upcoming public events: workshops, camps, open days.",
+      "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "get_lesson_detail",
+      "description": "Lesson-by-lesson content of one course. Use only when the parent asks what exactly is taught in a course.",
+      "parameters": {
+        "type": "object",
+        "properties": { "courseId": { "type": "integer" } },
+        "required": ["courseId"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "search_docs",
+      "description": "Search the center's uploaded documents (policies, rules, detailed price lists, syllabus) and chain-wide policies.",
+      "parameters": {
+        "type": "object",
+        "properties": { "query": { "type": "string" } },
+        "required": ["query"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "create_lead",
+      "description": "Hand the parent over to staff. Call as soon as a phone reference (<PHONE_n>) is known. Do not wait for the parent's name.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "phone_ref": { "type": "string", "description": "e.g. <PHONE_1>" },
+          "parent_name": { "type": "string" },
+          "child_age": { "type": "integer" },
+          "interest": { "type": "string" },
+          "area": { "type": "string" },
+          "preferred_time": { "type": "string" },
+          "summary": { "type": "string", "description": "3-5 line summary of the conversation for staff" },
+          "intent": { "type": "string", "enum": ["HOT", "WARM", "COLD"] }
+        },
+        "required": ["phone_ref", "summary", "intent"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "request_handoff",
+      "description": "Ask a human staff member to take over: the parent insists on talking to a person, complains, or you could not answer twice in a row.",
+      "parameters": {
+        "type": "object",
+        "properties": { "reason": { "type": "string" } },
+        "required": ["reason"],
+        "additionalProperties": false
+      }
+    }
+  }
+]

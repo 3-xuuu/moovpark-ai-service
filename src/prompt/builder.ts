@@ -1,0 +1,89 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import type { LlmMessage, LlmTool } from "../llm/gateway.js";
+
+/**
+ * prompt/builder — đọc prompts/*.md (nguồn chân lý), ghép messages theo layout cache-first
+ * (plan §16.1): [system: khối1 | khối2 | khối3 mỗi khối 1 cache_control] → history
+ * (cache_control ở tin áp chót) → user cuối (state + message, KHÔNG cache).
+ *
+ * Đọc file 1 lần lúc boot (prompt đổi = restart, cố ý — đổi prompt là release).
+ */
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../prompts");
+
+function load(name: string): string {
+    return readFileSync(path.join(ROOT, name), "utf8");
+}
+
+function stripComments(s: string): string {
+    return s.replace(/<!--[\s\S]*?-->/g, "").trim();
+}
+
+const consultantRaw = load("consultant.system.md");
+export const CONSULTANT_PROMPT_VERSION =
+    /prompt_version:\s*([\w.-]+)/.exec(consultantRaw)?.[1] ?? "consultant-unknown";
+const blocks = stripComments(consultantRaw)
+    .split(/^===BLOCK===$/m)
+    .map((s) => s.trim());
+if (blocks.length !== 3 || blocks.some((b) => !b)) throw new Error("consultant.system.md must have 3 blocks");
+const [BLOCK1, BLOCK2_TPL, BLOCK3_TPL] = blocks as [string, string, string];
+
+const GLOBAL_POLICY = stripComments(load("global_policy.md"));
+export const CONSULTANT_TOOLS: LlmTool[] = JSON.parse(load("consultant.tools.json")) as LlmTool[];
+
+export const EVALUATION_PROMPT = stripComments(load("evaluation.system.md"));
+
+function fill(tpl: string, vars: Record<string, string>): string {
+    return tpl.replace(/\{\{(\w+)\}\}/g, (_, k: string) => vars[k] ?? "");
+}
+
+type CachedPart = { type: "text"; text: string; cache_control?: { type: "ephemeral" } };
+const cached = (text: string): CachedPart => ({ type: "text", text, cache_control: { type: "ephemeral" } });
+
+export interface HistoryMsg {
+    role: "user" | "assistant";
+    content: string;
+}
+
+export interface ConsultantPromptInput {
+    tenantLang: string;
+    tone?: string | null;
+    extraInstructions?: string | null;
+    tenantBlock: string;
+    history: HistoryMsg[];
+    leadState: Record<string, unknown>;
+    /** yyyy-MM-dd theo timezone tenant — chỉ đi vào user message cuối. */
+    today: string;
+    turn: number;
+    userMessage: string;
+}
+
+export function buildConsultantMessages(i: ConsultantPromptInput): LlmMessage[] {
+    const block1 = fill(BLOCK1, { tenant_lang: i.tenantLang });
+    const block2 = fill(BLOCK2_TPL, { global_policy_snippets: GLOBAL_POLICY });
+    const block3 = fill(BLOCK3_TPL, {
+        tenant_lang: i.tenantLang,
+        tone: i.tone?.trim() || "friendly and professional",
+        extra_instructions: i.extraInstructions?.trim() ? `Center instructions: ${i.extraInstructions.trim()}` : "",
+        tenant_block: i.tenantBlock,
+    });
+
+    const msgs: LlmMessage[] = [
+        // Cast: OpenAI type không có cache_control nhưng DashScope đọc field này.
+        { role: "system", content: [cached(block1), cached(block2), cached(block3)] as never },
+    ];
+
+    const hist = i.history;
+    hist.forEach((h, idx) => {
+        const isPenultimate = idx === hist.length - 2 && hist.length >= 2;
+        // cache #4 ở tin áp chót: phần history cũ ổn định qua các lượt.
+        const content = isPenultimate ? ([cached(h.content)] as never) : h.content;
+        msgs.push({ role: h.role, content } as LlmMessage);
+    });
+
+    const state = `<state today="${i.today}" turn="${i.turn}" lead_state='${JSON.stringify(i.leadState)}'/>`;
+    msgs.push({ role: "user", content: `${state}\n${i.userMessage}` });
+    return msgs;
+}

@@ -1,0 +1,43 @@
+import Fastify from "fastify";
+
+/**
+ * Fake Spring BE — phục vụ /api/public/ai-context/{pid}/{slice} cho contract test.
+ * pid 12 = tenant VN hợp lệ; pid khác → 404.
+ */
+export async function startFakeBe(): Promise<{ url: string; close: () => Promise<void>; calls: string[] }> {
+    const app = Fastify({ logger: false });
+    const calls: string[] = [];
+    const slice = (pid: number, data: unknown) => ({ partnerId: pid, lang: "vi", data });
+
+    app.get<{ Params: { pid: string; slice: string } }>("/api/public/ai-context/:pid/:slice", async (req, reply) => {
+        calls.push(`${req.params.pid}/${req.params.slice}`);
+        const pid = Number(req.params.pid);
+        if (pid !== 12) return reply.code(404).send({ error: "not found" });
+        switch (req.params.slice) {
+            case "profile":
+                return slice(pid, {
+                    partnerId: 12, name: "KIDSmoov Test", introduction: "Trung tâm STEM cho trẻ 4-12 tuổi",
+                    phone: "0281234567", email: "hi@kidsmoov.test", address: "Q1, HCM", lang: "vi",
+                    slug: "kidsmoov", subdomain: "kidsmoov.moovpark.com", customDomain: null,
+                });
+            case "faqs":
+                return slice(pid, [{ question: "Có học thử không?", answer: "Có, miễn phí 1 buổi." }]);
+            case "pricing":
+                return slice(pid, [{ name: "Gói 12 buổi", price: 2400000, currency: "VND", unit: "12 buổi" }]);
+            case "teachers":
+                return slice(pid, [{ fullName: "Cô Lan", degree: "ThS", areaOfExpertise: "Robotics", yearsOfExperience: "5" }]);
+            case "programs":
+                return slice(pid, [{ id: 1, name: "STEM Junior", description: "Robotics cơ bản", courses: [{ courseId: 7, title: "Level 1", level: "K1", totalLessons: 12, introduction: "Lego WeDo", lessons: [{ lessonId: 1, title: "Buổi 1", activities: "x" }] }] }]);
+            case "reviews":
+                return slice(pid, { average: 4.8, count: 12, items: [], testimonials: [{ customerName: "Chị Hoa", customerRole: "PH", rating: 5, content: "Con rất thích", program: "STEM", pending: false }] });
+            case "suggested-questions":
+                return slice(pid, ["Học phí bao nhiêu?", "Lịch học thế nào?"]);
+            default:
+                return slice(pid, []);
+        }
+    });
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const addr = app.server.address();
+    const port = typeof addr === "object" && addr ? addr.port : 0;
+    return { url: `http://127.0.0.1:${port}`, close: () => app.close(), calls };
+}

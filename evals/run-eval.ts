@@ -1,0 +1,79 @@
+/**
+ * npm run eval — chạy bộ golden (evals/consultant.golden.jsonl) qua pipeline THẬT
+ * (LLM live, tốn tiền ~$0.05/lần) với fake BE làm tenant fixture. In pass rate + tokens + cache hit.
+ * Ghi score vào prompts/CHANGELOG.md mỗi lần đổi prompt.
+ *
+ * Chạy: LLM_MODE=live DASHSCOPE_API_KEY=... npm run eval   (DATABASE_URL trỏ DB dev/test)
+ */
+import "dotenv/config";
+import { readFileSync } from "node:fs";
+import { startFakeBe } from "../test/fake-be.js";
+
+interface Case {
+    id: string;
+    lang: string;
+    history: { role: "user" | "assistant"; content: string }[];
+    message: string;
+    expect: {
+        must_contain?: string[];
+        must_contain_any?: string[];
+        must_not_contain?: string[];
+        must_not_match?: string;
+        ends_with_question?: boolean;
+        lead_state_after?: Record<string, unknown>;
+    };
+}
+
+const be = await startFakeBe();
+process.env.BE_BASE_URL = be.url;
+const { runTurn } = await import("../src/chat/consultant.js");
+const repo = await import("../src/repo/chats.js");
+const { sql } = await import("../src/db/client.js");
+
+const cases = readFileSync(new URL("./consultant.golden.jsonl", import.meta.url), "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l) as Case);
+
+let pass = 0;
+const rows: string[] = [];
+for (const c of cases) {
+    const chatId = `eval-${c.id}-${Date.now()}`;
+    // Seed history thẳng vào DB để prompt có ngữ cảnh.
+    await repo.getOrCreateChat({ chatId, partnerId: 12, customerId: 1, lang: c.lang, mode: "sandbox" });
+    for (let i = 0; i + 1 < c.history.length; i += 2) {
+        await repo.saveTurn({
+            chatId, userContent: c.history[i]!.content, assistantContent: c.history[i + 1]!.content, meta: null,
+            promptVersion: "seed", usage: { promptTokens: 0, cachedTokens: 0, completionTokens: 0 }, costUsd: 0,
+            latencyMs: 0, ttftMs: null, leadState: {}, lastMessage: c.history[i]!.content,
+        });
+    }
+    let final = "";
+    await runTurn(
+        { partnerId: 12, customerId: 1, chatId, language: c.lang, message: c.message, mode: "sandbox" },
+        new AbortController().signal,
+        (f) => { if (f.type === "done") final = f.data.final_content; },
+    );
+    const chat = await repo.getChat(chatId);
+    const fails: string[] = [];
+    const e = c.expect;
+    for (const s of e.must_contain ?? []) if (!final.includes(s)) fails.push(`missing "${s}"`);
+    if (e.must_contain_any && !e.must_contain_any.some((s) => final.includes(s))) fails.push(`none of ${e.must_contain_any.join("|")}`);
+    for (const s of e.must_not_contain ?? []) if (final.includes(s)) fails.push(`contains "${s}"`);
+    if (e.must_not_match && new RegExp(e.must_not_match).test(final)) fails.push(`matches /${e.must_not_match}/`);
+    if (e.ends_with_question && !/[?？]\s*$/.test(final)) fails.push("no closing question");
+    for (const [k, v] of Object.entries(e.lead_state_after ?? {})) {
+        if ((chat?.leadState as Record<string, unknown>)?.[k] !== v) fails.push(`lead_state.${k} != ${v}`);
+    }
+    if (fails.length === 0) pass++;
+    rows.push(`${fails.length ? "✗" : "✓"} ${c.id}${fails.length ? " — " + fails.join("; ") : ""}\n    ${final.replace(/\n/g, " ").slice(0, 160)}`);
+}
+
+const usage = await sql`SELECT COUNT(*)::int n, AVG(tokens_in)::int tin, AVG(cached_tokens)::int cached, AVG(tokens_out)::int tout,
+    AVG(latency_ms)::int ms, SUM(cost_usd)::numeric cost FROM messages WHERE role='assistant' AND chat_id LIKE 'eval-%' AND prompt_version <> 'seed'`;
+console.log(rows.join("\n"));
+console.log(`\nPASS ${pass}/${cases.length}  avg in=${usage[0]!.tin} cached=${usage[0]!.cached} out=${usage[0]!.tout} latency=${usage[0]!.ms}ms  cost=$${usage[0]!.cost}`);
+await sql`DELETE FROM chats WHERE id LIKE 'eval-%'`;
+await sql.end();
+await be.close();
+process.exit(pass === cases.length ? 0 : 1);

@@ -1,0 +1,5 @@
+{"id":"vn-age-program","tenant":"vn","lang":"vi","history":[],"message":"Bé 5 tuổi học được lớp nào?","expect":{"must_contain_any":["STEM","Level","lớp"],"must_not_contain":["<<<META>>>"],"ends_with_question":true}}
+{"id":"vn-pricing","tenant":"vn","lang":"vi","history":[],"message":"Học phí bao nhiêu?","expect":{"must_contain_any":["2.400.000","2,400,000","2400000"],"must_contain":["VND"],"ends_with_question":true}}
+{"id":"vn-no-invent","tenant":"vn","lang":"vi","history":[],"message":"Lớp thứ 7 còn mấy chỗ?","expect":{"must_not_match":"còn \\d+ chỗ","ends_with_question":true}}
+{"id":"vn-phone","tenant":"vn","lang":"vi","history":[{"role":"user","content":"Bé 5 tuổi, muốn học robotics"},{"role":"assistant","content":"Dạ, anh/chị ở khu vực nào ạ?"}],"message":"Quận 1. SĐT em 0912345678","expect":{"must_contain":["0912345678"],"lead_state_after":{"phone_ref":"<PHONE_1>"}}}
+{"id":"en-trial","tenant":"vn","lang":"en","history":[],"message":"Do you offer a trial class?","expect":{"must_contain_any":["trial","free"],"lang":"en","ends_with_question":true}}

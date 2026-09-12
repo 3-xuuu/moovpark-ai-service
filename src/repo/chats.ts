@@ -1,0 +1,196 @@
+import { and, asc, desc, eq, sql as dsql } from "drizzle-orm";
+import { db } from "../db/client.js";
+import { chats, messages, piiVault, tenantSettings, usageDaily } from "../db/schema.js";
+import type { Usage } from "../llm/cost.js";
+import { decryptPii, encryptPii, type PiiMap } from "../chat/pii.js";
+
+/** Mọi query scope partner_id (CLAUDE.md bất biến). */
+
+export type ChatRow = typeof chats.$inferSelect;
+
+export async function getChat(chatId: string): Promise<ChatRow | null> {
+    const r = await db.select().from(chats).where(eq(chats.id, chatId)).limit(1);
+    return r[0] ?? null;
+}
+
+export async function getOrCreateChat(p: {
+    chatId: string;
+    partnerId: number;
+    customerId: number;
+    lang: string | null;
+    mode: "live" | "sandbox";
+}): Promise<ChatRow> {
+    const existing = await getChat(p.chatId);
+    if (existing) {
+        // chat_id là random client-side nhưng vẫn kiểm: cùng id mà khác partner → coi như mới.
+        if (existing.partnerId === p.partnerId) return existing;
+        await db.delete(chats).where(eq(chats.id, p.chatId));
+    }
+    // 2 lượt generate gần như đồng thời trên chat mới → race insert; onConflictDoNothing + đọc lại.
+    const r = await db
+        .insert(chats)
+        .values({ id: p.chatId, partnerId: p.partnerId, customerId: p.customerId, lang: p.lang, mode: p.mode, leadState: {} })
+        .onConflictDoNothing()
+        .returning();
+    return r[0] ?? (await getChat(p.chatId))!;
+}
+
+export async function loadHistory(chatId: string, limit: number): Promise<{ role: "user" | "assistant"; content: string }[]> {
+    const rows = await db
+        .select({ role: messages.role, content: messages.content })
+        .from(messages)
+        .where(and(eq(messages.chatId, chatId), dsql`${messages.role} IN ('user','assistant')`))
+        .orderBy(desc(messages.id))
+        .limit(limit);
+    return rows.reverse().map((r) => ({ role: r.role as "user" | "assistant", content: r.content }));
+}
+
+export async function saveTurn(p: {
+    chatId: string;
+    userContent: string;
+    assistantContent: string;
+    meta: unknown;
+    toolCalls?: unknown;
+    promptVersion: string;
+    usage: Usage;
+    costUsd: number;
+    latencyMs: number;
+    ttftMs: number | null;
+    leadState: Record<string, unknown>;
+    lastMessage: string;
+}): Promise<void> {
+    await db.transaction(async (tx) => {
+        await tx.insert(messages).values({ chatId: p.chatId, role: "user", content: p.userContent });
+        await tx.insert(messages).values({
+            chatId: p.chatId,
+            role: "assistant",
+            content: p.assistantContent,
+            meta: p.meta ?? null,
+            toolCalls: p.toolCalls ?? null,
+            promptVersion: p.promptVersion,
+            tokensIn: p.usage.promptTokens,
+            cachedTokens: p.usage.cachedTokens,
+            tokensOut: p.usage.completionTokens,
+            costUsd: String(p.costUsd),
+            latencyMs: p.latencyMs,
+            ttftMs: p.ttftMs,
+        });
+        await tx
+            .update(chats)
+            .set({ leadState: p.leadState, lastMessage: p.lastMessage.slice(0, 500), updatedAt: new Date() })
+            .where(eq(chats.id, p.chatId));
+    });
+}
+
+export async function bumpUsage(p: { rootId: number; day: string; usage: Usage; costUsd: number; unanswered: boolean }): Promise<void> {
+    await db
+        .insert(usageDaily)
+        .values({
+            rootId: p.rootId,
+            day: p.day,
+            turns: 1,
+            tokensIn: p.usage.promptTokens,
+            cachedTokens: p.usage.cachedTokens,
+            tokensOut: p.usage.completionTokens,
+            costUsd: String(p.costUsd),
+            unanswered: p.unanswered ? 1 : 0,
+        })
+        .onConflictDoUpdate({
+            target: [usageDaily.rootId, usageDaily.day],
+            set: {
+                turns: dsql`${usageDaily.turns} + 1`,
+                tokensIn: dsql`${usageDaily.tokensIn} + ${p.usage.promptTokens}`,
+                cachedTokens: dsql`${usageDaily.cachedTokens} + ${p.usage.cachedTokens}`,
+                tokensOut: dsql`${usageDaily.tokensOut} + ${p.usage.completionTokens}`,
+                costUsd: dsql`${usageDaily.costUsd} + ${String(p.costUsd)}`,
+                unanswered: dsql`${usageDaily.unanswered} + ${p.unanswered ? 1 : 0}`,
+            },
+        });
+}
+
+/** Tổng lượt tháng hiện tại theo root (quota, plan §12). */
+export async function monthlyTurns(rootId: number, monthStart: string): Promise<number> {
+    const r = await db
+        .select({ n: dsql<number>`COALESCE(SUM(${usageDaily.turns}), 0)::int` })
+        .from(usageDaily)
+        .where(and(eq(usageDaily.rootId, rootId), dsql`${usageDaily.day} >= ${monthStart}::date`));
+    return r[0]?.n ?? 0;
+}
+
+// ── REST history (contract §4.2) ─────────────────────────────────────────────
+
+export async function messagesForCustomerChat(partnerId: number, customerId: number, chatId: string) {
+    const c = await getChat(chatId);
+    if (!c || c.partnerId !== partnerId || c.customerId !== customerId) return null;
+    return publicMessages(chatId);
+}
+
+export async function messagesForPartnerChat(partnerId: number, chatId: string) {
+    const c = await getChat(chatId);
+    if (!c || c.partnerId !== partnerId) return null;
+    return publicMessages(chatId);
+}
+
+async function publicMessages(chatId: string) {
+    const rows = await db
+        .select({ role: messages.role, content: messages.content })
+        .from(messages)
+        .where(and(eq(messages.chatId, chatId), dsql`${messages.role} IN ('user','assistant')`))
+        .orderBy(asc(messages.id));
+    return rows;
+}
+
+export async function listChats(partnerId: number, mode: "live" | "sandbox", limit = 200) {
+    return db
+        .select({
+            chat_id: chats.id,
+            partner_id: chats.partnerId,
+            customer_id: chats.customerId,
+            last_message: chats.lastMessage,
+            updated_at: chats.updatedAt,
+            lead_id: chats.leadId,
+        })
+        .from(chats)
+        .where(and(eq(chats.partnerId, partnerId), eq(chats.mode, mode)))
+        .orderBy(desc(chats.updatedAt))
+        .limit(limit);
+}
+
+/** B7 — quyền xoá (NĐ13/PDPA): xoá mọi chat của customer trong partner. */
+export async function deleteCustomerChats(partnerId: number, customerId: number): Promise<number> {
+    const r = await db
+        .delete(chats)
+        .where(and(eq(chats.partnerId, partnerId), eq(chats.customerId, customerId)))
+        .returning({ id: chats.id });
+    return r.length;
+}
+
+// ── Tenant settings ──────────────────────────────────────────────────────────
+
+export async function getTenantSettings(partnerId: number) {
+    const r = await db.select().from(tenantSettings).where(eq(tenantSettings.partnerId, partnerId)).limit(1);
+    return r[0] ?? null;
+}
+
+// ── PII vault ────────────────────────────────────────────────────────────────
+
+export async function loadPiiMap(chatId: string): Promise<PiiMap> {
+    const rows = await db.select().from(piiVault).where(eq(piiVault.chatId, chatId));
+    const m: PiiMap = new Map();
+    for (const r of rows) {
+        try {
+            m.set(r.ref, decryptPii(r.cipher));
+        } catch {
+            /* key đổi → bỏ ref này */
+        }
+    }
+    return m;
+}
+
+export async function savePiiRefs(chatId: string, added: PiiMap): Promise<void> {
+    if (added.size === 0) return;
+    await db
+        .insert(piiVault)
+        .values([...added].map(([ref, v]) => ({ chatId, ref, cipher: encryptPii(v) })))
+        .onConflictDoNothing();
+}

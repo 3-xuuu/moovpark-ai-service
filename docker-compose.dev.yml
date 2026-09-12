@@ -1,0 +1,16 @@
+# Dev local: chỉ ai-db (pgvector). App chạy `npm run dev` ngoài container.
+# Máy không có Docker → dùng PostgreSQL local (Phase 0 chưa cần pgvector).
+services:
+  ai-db:
+    image: pgvector/pgvector:pg16
+    container_name: moovpark-ai-db-dev
+    environment:
+      POSTGRES_DB: moovpark-ai
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - ai-db-dev:/var/lib/postgresql/data
+volumes:
+  ai-db-dev:

@@ -1,0 +1,101 @@
+import { config } from "../config.js";
+import { logger } from "../logger.js";
+
+/**
+ * be-client — gọi Spring BE `/api/public/ai-context/{pid}/{slice}` (gate X-AI-Service-Key)
+ * + cache TTL in-memory theo (pid, slice, lang). Shape khớp AiContextResponse.java.
+ */
+
+export interface Profile {
+    partnerId: number;
+    name: string;
+    introduction: string | null;
+    phone: string | null;
+    email: string | null;
+    address: string | null;
+    lang: string;
+    slug: string | null;
+    subdomain: string | null;
+    customDomain: string | null;
+    // B5 (Phase 1) — BE sẽ thêm; optional để không vỡ khi chưa có.
+    rootTenantId?: number;
+    timezone?: string;
+    aiEnabled?: boolean;
+    aiMonthlyTurns?: number;
+}
+export interface Lesson { lessonId: number; title: string; activities: string | null }
+export interface Course {
+    courseId: number; title: string; level: string | null; totalLessons: number | null;
+    introduction: string | null; lessons: Lesson[] | null;
+}
+export interface Program { id: number; name: string; description: string | null; courses: Course[] | null }
+export interface Teacher { fullName: string; degree: string | null; areaOfExpertise: string | null; yearsOfExperience: string | null }
+export interface Faq { question: string; answer: string }
+export interface Pricing { name: string; price: number | string; currency: string; unit: string | null }
+export interface Review { rating: number; comment: string; author: string; targetLabel: string | null }
+export interface Testimonial { customerName: string; customerRole: string | null; rating: number; content: string; program: string | null; pending: boolean }
+export interface Reviews { average: number; count: number; items: Review[]; testimonials: Testimonial[] }
+export interface EventItem { title: string; description: string | null; tag: string | null; startDate: string; endDate: string | null; location: string | null; price: number | string | null; full: boolean }
+export interface ClassInfo { className: string; teacherName: string | null; capacity: number | null; numberOfSessions: number | null; open: boolean; enrolledCount?: number }
+export interface ScheduleItem { date: string; startTime: string; endTime: string; className: string; courseTitle: string | null; teacherName: string | null; status: string | null }
+
+interface Slice<T> { partnerId: number; lang: string; data: T }
+
+export class BeNotFound extends Error {}
+
+type Entry = { at: number; value: unknown };
+const cache = new Map<string, Entry>();
+const inflight = new Map<string, Promise<unknown>>();
+
+async function fetchSlice<T>(pid: number, slice: string, lang: string | undefined, ttlMs: number, query = ""): Promise<T> {
+    const k = `${pid}|${slice}|${lang ?? ""}|${query}`;
+    const hit = cache.get(k);
+    if (hit && Date.now() - hit.at < ttlMs) return hit.value as T;
+    const running = inflight.get(k);
+    if (running) return running as Promise<T>;
+
+    const qs = new URLSearchParams();
+    if (lang && lang !== "auto") qs.set("lang", lang);
+    const url = `${config.be.baseUrl}/api/public/ai-context/${pid}/${slice}?${qs}${query ? `&${query}` : ""}`;
+    const p = (async () => {
+        const res = await fetch(url, {
+            headers: { Accept: "application/json", ...(config.be.serviceKey ? { "X-AI-Service-Key": config.be.serviceKey } : {}) },
+            signal: AbortSignal.timeout(8000),
+        });
+        if (res.status === 404) throw new BeNotFound(`partner ${pid} not found`);
+        if (!res.ok) throw new Error(`BE ${slice} ${res.status}`);
+        const body = (await res.json()) as Slice<T>;
+        cache.set(k, { at: Date.now(), value: body.data });
+        return body.data;
+    })();
+    inflight.set(k, p);
+    try {
+        return await p;
+    } finally {
+        inflight.delete(k);
+    }
+}
+
+const T = config.chat.tenantCacheMs;
+const TWO_MIN = 2 * 60_000;
+const FIVE_MIN = 5 * 60_000;
+
+export const beClient = {
+    profile: (pid: number, lang?: string) => fetchSlice<Profile>(pid, "profile", lang, config.chat.profileCacheMs),
+    faqs: (pid: number, lang?: string) => fetchSlice<Faq[]>(pid, "faqs", lang, T),
+    pricing: (pid: number, lang?: string) => fetchSlice<Pricing[]>(pid, "pricing", lang, T),
+    teachers: (pid: number, lang?: string) => fetchSlice<Teacher[]>(pid, "teachers", lang, T),
+    programs: (pid: number, lang?: string) => fetchSlice<Program[]>(pid, "programs", lang, T),
+    reviews: (pid: number, lang?: string) => fetchSlice<Reviews>(pid, "reviews", lang, T),
+    suggested: (pid: number, lang?: string) => fetchSlice<string[]>(pid, "suggested-questions", lang, T),
+    classes: (pid: number, lang?: string) => fetchSlice<ClassInfo[]>(pid, "classes", lang, TWO_MIN),
+    events: (pid: number, lang?: string) => fetchSlice<EventItem[]>(pid, "events", lang, FIVE_MIN),
+    schedule: (pid: number, lang: string | undefined, from?: string, to?: string) =>
+        fetchSlice<ScheduleItem[]>(pid, "schedule", lang, TWO_MIN, [from && `from=${from}`, to && `to=${to}`].filter(Boolean).join("&")),
+
+    /** Bỏ cache 1 partner (BE gọi khi center sửa FAQ/pricing… — B9). */
+    invalidate(pid: number) {
+        for (const k of cache.keys()) if (k.startsWith(`${pid}|`)) cache.delete(k);
+        logger.info({ pid }, "be cache invalidated");
+    },
+};

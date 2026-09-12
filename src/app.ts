@@ -1,0 +1,30 @@
+import Fastify, { type FastifyInstance } from "fastify";
+import cors from "@fastify/cors";
+import websocket from "@fastify/websocket";
+import { config } from "./config.js";
+import { sql } from "./db/client.js";
+import { registerChatWs } from "./ws/chat-ws.js";
+import { registerConversationRoutes } from "./http/conversation.js";
+
+/** buildApp tách khỏi listen → contract test khởi động server thật trên port ngẫu nhiên. */
+export async function buildApp(): Promise<FastifyInstance> {
+    // logger: false → request log Fastify tắt (ồn); log nghiệp vụ dùng pino riêng (logger.ts).
+    const app = Fastify({ logger: false, trustProxy: true });
+
+    const origins = config.corsOrigins === "*" ? true : config.corsOrigins.split(",").map((s) => s.trim());
+    await app.register(cors, { origin: origins });
+    await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
+
+    app.get("/healthz", async (_req, reply) => {
+        try {
+            await sql`SELECT 1`;
+            return { ok: true, llm: config.llmMode, model: config.dashscope.chatModel };
+        } catch (e) {
+            return reply.code(503).send({ ok: false, error: (e as Error).message });
+        }
+    });
+
+    registerChatWs(app);
+    registerConversationRoutes(app);
+    return app;
+}
