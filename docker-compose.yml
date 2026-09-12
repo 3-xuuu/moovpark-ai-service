@@ -1,6 +1,7 @@
-# Prod VPS — 2 service này GHÉP vào docker-compose.yml chung của moovpark-backend
-# (cùng network với BE). CI scp file này lên rồi `docker compose -f docker-compose.yml -f docker-compose.ai.yml up -d`.
+# Prod VPS — compose project riêng (~/moovpark-ai), join network `moovpark_default` của
+# project BE để gọi `http://moovpark-backend:8080` nội bộ (không qua Caddy/internet).
 # RAM VM 4G: PG 800m + BE 2000m → ai-db 400m + ai-service 400m (plan §11).
+# Image: `build: .` để build tại VM (chưa có CI); khi CI push Docker Hub thì `docker compose pull` đè.
 services:
   ai-db:
     image: pgvector/pgvector:pg16
@@ -15,6 +16,11 @@ services:
     volumes:
       - ai-db-data:/var/lib/postgresql/data
     mem_limit: 400m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${AI_DB_USER:-moovpark_ai} -d ${AI_DB_NAME:-moovpark-ai}"]
       interval: 15s
@@ -22,7 +28,8 @@ services:
       retries: 5
 
   ai-service:
-    image: ${DOCKERHUB_USERNAME}/moovpark-ai-service:latest
+    image: ${DOCKERHUB_USERNAME:-tandat883}/moovpark-ai-service:latest
+    build: .
     container_name: moovpark-ai-service
     restart: unless-stopped
     depends_on:
@@ -41,12 +48,22 @@ services:
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
       EMB_MODEL: ${EMB_MODEL:-text-embedding-v4}
       DATABASE_URL: postgres://${AI_DB_USER:-moovpark_ai}:${AI_DB_PASSWORD}@ai-db:5432/${AI_DB_NAME:-moovpark-ai}
-      BE_BASE_URL: ${AI_BE_BASE_URL:-https://api.moovpark.com}
+      BE_BASE_URL: ${AI_BE_BASE_URL:-http://moovpark-backend:8080}
       AI_SERVICE_KEY: ${APP_AI_SERVICE_KEY}
       AI_PII_KEY: ${AI_PII_KEY}
       CORS_ORIGINS: ${AI_CORS_ORIGINS:-*}
     mem_limit: 400m
     stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  default:
+    name: moovpark_default
+    external: true
 
 volumes:
   ai-db-data:

@@ -7,7 +7,7 @@
 
 ## 0.1 TIẾN ĐỘ (cập nhật mỗi phiên — đọc trước khi làm)
 
-**Trạng thái 2026-09-12:** Phase 0 + Phase 1 xong về CODE, chưa chạy live, chưa deploy, chưa push.
+**Trạng thái 2026-09-12:** Phase 0 + 1 xong CODE. **ĐÃ DEPLOY VM** (`~/moovpark-ai`, compose ai-db pgvector + ai-service, `LLM_MODE=mock` vì chưa có key, Caddy `ai.moovpark.com` → :8090 — DNS CHƯA trỏ). BE `1fe60a0` đã lên prod (origin/main, CI deploy 09:57). Fix reviews-400 `3c66f79` CHƯA push.
 
 | Phase | Trạng thái | Commit | Ghi chú |
 |---|---|---|---|
@@ -21,11 +21,14 @@
 - [ ] Chạy `LLM_MODE=live` với DashScope key → xem Qwen tuân thủ META block, tool calling, `cached_tokens > 0` lượt 2.
 - [ ] `npm run eval` thật → ghi score vào `prompts/CHANGELOG.md`.
 - [ ] BE local chạy + widget web trỏ `ws://localhost:8090` → chat end-to-end, lead xuất hiện `/admin/leads` source AI_CHAT.
-- [ ] Deploy VPS (compose ai-db + ai-service), domain `ai.moovpark.com`, pilot 1 tenant 2–3 ngày.
+- [x] Deploy VPS: `bash scripts/deploy-vm.sh` (build tại VM, chưa CI). WS test nội bộ với BE thật partner 1 OK (mock).
+- [ ] DNS Cloudflare `ai.moovpark.com` A → 34.142.129.242 (hiện trỏ 66.33.60.66) → Caddy tự cấp cert.
+- [ ] Pilot 1 tenant 2–3 ngày (web env `NEXT_PUBLIC_AI_CHAT_PILOT_TENANTS` + `*_V2`).
 
 **CẦN TỪ USER (chặn):**
-1. **DashScope API key** (Model Studio, region intl/Singapore) — không có thì không test được gì ngoài mock. (§14 câu 4)
-2. **Phase 2 môi trường**: cài pgvector cho PG16 local (cần build tools Windows) HAY bật Docker Desktop (`docker-compose.dev.yml` đã sẵn). Đề xuất: Docker.
+1. **DashScope API key** (Model Studio, region intl/Singapore) — điền vào `~/moovpark-ai/.env` trên VM (`DASHSCOPE_API_KEY=` + `AI_LLM_MODE=live`) rồi `docker compose up -d`. (§14 câu 4)
+1b. **DNS** `ai.moovpark.com` → `34.142.129.242` (Cloudflare).
+2. **Phase 2 môi trường**: ai-db trên VM đã là pgvector → có thể dev KB qua SSH tunnel `-L 5433:localhost:5433` (không cần Docker local). Hoặc bật Docker Desktop.
 3. **Gate theo gói** (§14 câu 6): Trial 200 lượt/tháng, Pro 3.000, Hyper unlimited? Chốt thì thêm cột `plan_limits.allow_ai_chat` + `ai_monthly_turns` (migration mới) và bỏ hardcode.
 4. **Remote GitHub** cho `moovpark-ai-service` + secrets CI (DOCKERHUB_*, SERVER_*), `.env` trên VPS (DASHSCOPE_API_KEY, AI_DB_PASSWORD, APP_AI_SERVICE_KEY, AI_PII_KEY).
 5. **Lệnh push** 4 repo — BE push `main` = deploy prod ngay.
