@@ -22,7 +22,10 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   profile +rootTenantId/timezone/aiEnabled/aiMonthlyTurns, classes +enrolledCount/open thật. FE web+family-web:
   pilot env `NEXT_PUBLIC_AI_CHAT_PILOT_TENANTS` + `*_V2` (libs/ai-chat-endpoints.ts). Test 32/32.
   CHƯA: chạy live DashScope, eval thật, deploy, push.
-- Phase 2 (tiếp theo): KB upload + pgvector + search_docs thật, BE B6/B8/B9 proxy admin, admin 3 tab, tenant_settings UI.
+- **Phase 2 DONE (code) 2026-09-12**: KB pgvector (`src/kb/*`, migration 0003 gated), `/api/kb/*` + `/api/settings/*` + feedback,
+  search_docs thật; BE `AiServiceClient` + `AiAdminController` (/api/ai/**) + `SystemAiController` (/api/system/ai/**) +
+  B7/B9 hooks; web admin 3 tab mới + /admin/system/ai-knowledge + hook `sandbox`. Test 43/43 (KB ingest chạy khi có pgvector).
+- Phase 3 (tiếp theo): Evaluation endpoint + BE B4 `/api/reports/ai-draft` + teacher-web nút draft + radar.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
