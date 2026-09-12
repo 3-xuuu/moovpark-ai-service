@@ -25,7 +25,11 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
 - **Phase 2 DONE (code) 2026-09-12**: KB pgvector (`src/kb/*`, migration 0003 gated), `/api/kb/*` + `/api/settings/*` + feedback,
   search_docs thật; BE `AiServiceClient` + `AiAdminController` (/api/ai/**) + `SystemAiController` (/api/system/ai/**) +
   B7/B9 hooks; web admin 3 tab mới + /admin/system/ai-knowledge + hook `sandbox`. Test 43/43 (KB ingest chạy khi có pgvector).
-- Phase 3 (tiếp theo): Evaluation endpoint + BE B4 `/api/reports/ai-draft` + teacher-web nút draft + radar.
+- **Phase 3 DONE (code) 2026-09-12**: `POST /api/evaluation/report-draft` (`src/evaluation/report-draft.ts`, TypeBox in/out,
+  thinking ON + JSON mode, retry 1); BE `ReportServiceImpl.generateAiDraft` + `ReportAiDraftSupport` (section score, Levenshtein)
+  + `/api/reports/ai-draft` + cột `reports.ai_draft_used/ai_draft_edit_ratio` (V20260912_02); teacher-web nút "AI gợi ý".
+  CHƯA: radar recharts, nháp cả lớp, eval prompt evaluation với Qwen thật.
+- Phase 4 (sau): Messenger adapter, CSAT UI, dashboard containment/cost, RN widget, semantic cache (§16.3).
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`

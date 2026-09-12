@@ -7,14 +7,14 @@
 
 ## 0.1 TIẾN ĐỘ (cập nhật mỗi phiên — đọc trước khi làm)
 
-**Trạng thái 2026-09-12:** Phase 0 + 1 + 2 xong CODE. **ĐÃ DEPLOY VM** (`~/moovpark-ai`, compose ai-db pgvector + ai-service, `LLM_MODE=mock` vì chưa có key, Caddy `ai.moovpark.com` → :8090 — DNS CHƯA trỏ). BE `1fe60a0` đã lên prod (origin/main, CI deploy 09:57). Fix reviews-400 `3c66f79` CHƯA push.
+**Trạng thái 2026-09-12:** Phase 0 + 1 + 2 + 3 xong CODE. **ĐÃ DEPLOY VM** (`~/moovpark-ai`, compose ai-db pgvector + ai-service, `LLM_MODE=mock` vì chưa có key, Caddy `ai.moovpark.com` → :8090 — DNS CHƯA trỏ). BE `1fe60a0` đã lên prod (origin/main, CI deploy 09:57). Fix reviews-400 `3c66f79` CHƯA push.
 
 | Phase | Trạng thái | Commit | Ghi chú |
 |---|---|---|---|
 | 0 Scaffold + contract + Qwen stream + PII + DB + Docker/CI | ✅ code | ai-service `ec81911` | Test 28 → 32/32 (mock LLM + fake BE). Boot local OK. |
 | 1 Tools + create_lead + handoff + quota + BE B1/B2/B3/B5 + FE pilot | ✅ code | ai-service `71fd0da`, BE `1fe60a0`, web `b4a04bd`, family-web `d880742`, center-web `4ff42d7` | `search_docs` trả rỗng cố ý (chờ Phase 2). `aiEnabled=true`, `aiMonthlyTurns=-1` hardcode ở BE (chờ §14 câu 6). |
 | 2 KB upload + pgvector + BE B6/B7/B8/B9 + admin 3 tab + tenant_settings | ✅ code | ai-service `66d1d4f`, BE `a56e69a`, web `142ca04` | Migration 0003 gated `requires-extension: vector` (dev PG bỏ qua, VM pgvector chạy). Ingest test thật qua tunnel VM OK. Semantic cache hoãn (§16.3). |
-| 3 Evaluation + BE B4 + teacher-web nút draft | ⬜ | — | Prompt `evaluation.system.md` đã có khung. |
+| 3 Evaluation + BE B4 + teacher-web nút draft | ✅ code | ai-service `c63b1f8`, BE `98e35e4` (migration V20260912_02), teacher-web `6804dbe` | Radar recharts từ section_scores CHƯA vẽ (FE trả về sectionScores sẵn). "Tạo nháp cả lớp" chưa làm. |
 | 4 Messenger / CSAT / dashboard / RN | ⬜ | — | |
 
 **Chưa verify thật (mọi thứ trên chạy với LLM mock):**
