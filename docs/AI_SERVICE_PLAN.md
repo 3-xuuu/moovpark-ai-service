@@ -5,6 +5,34 @@
 
 ---
 
+## 0.1 TIẾN ĐỘ (cập nhật mỗi phiên — đọc trước khi làm)
+
+**Trạng thái 2026-09-12:** Phase 0 + Phase 1 xong về CODE, chưa chạy live, chưa deploy, chưa push.
+
+| Phase | Trạng thái | Commit | Ghi chú |
+|---|---|---|---|
+| 0 Scaffold + contract + Qwen stream + PII + DB + Docker/CI | ✅ code | ai-service `ec81911` | Test 28 → 32/32 (mock LLM + fake BE). Boot local OK. |
+| 1 Tools + create_lead + handoff + quota + BE B1/B2/B3/B5 + FE pilot | ✅ code | ai-service `71fd0da`, BE `1fe60a0`, web `b4a04bd`, family-web `d880742`, center-web `4ff42d7` | `search_docs` trả rỗng cố ý (chờ Phase 2). `aiEnabled=true`, `aiMonthlyTurns=-1` hardcode ở BE (chờ §14 câu 6). |
+| 2 KB upload + pgvector + BE B6/B8/B9 + admin 3 tab + tenant_settings | ⬜ | — | Máy dev không có Docker, PG local không pgvector → chọn cách trước khi làm. |
+| 3 Evaluation + BE B4 + teacher-web nút draft | ⬜ | — | Prompt `evaluation.system.md` đã có khung. |
+| 4 Messenger / CSAT / dashboard / RN | ⬜ | — | |
+
+**Chưa verify thật (mọi thứ trên chạy với LLM mock):**
+- [ ] Chạy `LLM_MODE=live` với DashScope key → xem Qwen tuân thủ META block, tool calling, `cached_tokens > 0` lượt 2.
+- [ ] `npm run eval` thật → ghi score vào `prompts/CHANGELOG.md`.
+- [ ] BE local chạy + widget web trỏ `ws://localhost:8090` → chat end-to-end, lead xuất hiện `/admin/leads` source AI_CHAT.
+- [ ] Deploy VPS (compose ai-db + ai-service), domain `ai.moovpark.com`, pilot 1 tenant 2–3 ngày.
+
+**CẦN TỪ USER (chặn):**
+1. **DashScope API key** (Model Studio, region intl/Singapore) — không có thì không test được gì ngoài mock. (§14 câu 4)
+2. **Phase 2 môi trường**: cài pgvector cho PG16 local (cần build tools Windows) HAY bật Docker Desktop (`docker-compose.dev.yml` đã sẵn). Đề xuất: Docker.
+3. **Gate theo gói** (§14 câu 6): Trial 200 lượt/tháng, Pro 3.000, Hyper unlimited? Chốt thì thêm cột `plan_limits.allow_ai_chat` + `ai_monthly_turns` (migration mới) và bỏ hardcode.
+4. **Remote GitHub** cho `moovpark-ai-service` + secrets CI (DOCKERHUB_*, SERVER_*), `.env` trên VPS (DASHSCOPE_API_KEY, AI_DB_PASSWORD, APP_AI_SERVICE_KEY, AI_PII_KEY).
+5. **Lệnh push** 4 repo — BE push `main` = deploy prod ngay.
+6. Chưa chốt: §14 câu 1 (Zalo — đề xuất bỏ), 2 (ai soạn Global KB), 5 (alias tên trẻ — đã code theo đề xuất `{{child}}`), 7 (lịch sử chat cũ — đề xuất bỏ), 8 (persona PH — sau Phase 3).
+
+---
+
 ## 0. Bối cảnh & quyết định
 
 | Trước | Sau |
