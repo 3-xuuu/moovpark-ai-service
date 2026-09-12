@@ -1,0 +1,91 @@
+import { Type, type Static } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
+import { streamChat } from "../llm/gateway.js";
+import { EVALUATION_PROMPT } from "../prompt/builder.js";
+import { logger } from "../logger.js";
+
+/**
+ * evaluation — nháp nhận xét báo cáo tiến độ (plan §7). BE gọi server-to-server.
+ * BE đã tính section_scores; AI KHÔNG sinh số, chỉ văn. Tên trẻ = literal {{child}} (BE thay sau).
+ * Qwen thinking ON + JSON mode; validate TypeBox, fail → retry 1 lần kèm lỗi.
+ */
+
+export const DraftRequest = Type.Object({
+    lang: Type.String({ minLength: 2, maxLength: 5 }),
+    student: Type.Object({
+        placeholder: Type.Optional(Type.String()),
+        age: Type.Optional(Type.Union([Type.Number(), Type.Null()])),
+        gender: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+    }),
+    course: Type.Object({
+        title: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+        level: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+        term: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+    }),
+    criteria: Type.Array(
+        Type.Object({
+            section: Type.Union([Type.String(), Type.Null()]),
+            label: Type.String(),
+            type: Type.String(),
+            value: Type.Union([Type.String(), Type.Null()]),
+            max: Type.Optional(Type.Union([Type.Number(), Type.Null()])),
+        }),
+    ),
+    section_scores: Type.Array(Type.Object({ section: Type.String(), score: Type.Number() })),
+    attendance: Type.Optional(
+        Type.Union([Type.Object({ present: Type.Number(), absent: Type.Number(), late: Type.Number(), total: Type.Number() }), Type.Null()]),
+    ),
+    moovpass: Type.Optional(Type.Union([Type.Object({ scans: Type.Number(), period_days: Type.Number() }), Type.Null()])),
+    teacher_notes: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+    previous_report_summary: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+});
+export type DraftRequestT = Static<typeof DraftRequest>;
+
+export const DraftResponse = Type.Object({
+    comment: Type.String({ minLength: 20 }),
+    strengths: Type.Array(Type.String()),
+    improvements: Type.Array(Type.String()),
+    next_steps: Type.Array(Type.String()),
+});
+export type DraftResponseT = Static<typeof DraftResponse>;
+
+function extractJson(s: string): unknown {
+    const t = s.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    const a = t.indexOf("{");
+    const b = t.lastIndexOf("}");
+    if (a < 0 || b <= a) throw new Error("no JSON object in model output");
+    return JSON.parse(t.slice(a, b + 1));
+}
+
+export async function generateReportDraft(input: DraftRequestT, signal?: AbortSignal): Promise<DraftResponseT & { usage: { promptTokens: number; completionTokens: number }; model: string }> {
+    const userMsg = `<data type="report_input">${JSON.stringify(input)}</data>\nWrite the report now in language "${input.lang}".`;
+    const messages = [
+        { role: "system" as const, content: EVALUATION_PROMPT },
+        { role: "user" as const, content: userMsg },
+    ];
+    let lastErr = "";
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        const r = await streamChat({
+            purpose: "evaluation",
+            messages: attempt === 1 ? messages : [...messages, { role: "user" as const, content: `Your previous output was invalid: ${lastErr}. Return ONLY the JSON object.` }],
+            thinking: true,
+            thinkingBudget: 2000,
+            temperature: 0.5,
+            maxTokens: 1500,
+            jsonMode: true,
+            signal,
+        });
+        try {
+            const obj = extractJson(r.content);
+            if (!Value.Check(DraftResponse, obj)) {
+                lastErr = [...Value.Errors(DraftResponse, obj)].slice(0, 3).map((e) => `${e.path} ${e.message}`).join("; ");
+                throw new Error(lastErr);
+            }
+            return { ...obj, usage: { promptTokens: r.usage.promptTokens, completionTokens: r.usage.completionTokens }, model: r.model };
+        } catch (e) {
+            lastErr = (e as Error).message;
+            logger.warn({ attempt, err: lastErr }, "report draft invalid");
+        }
+    }
+    throw new Error(`report draft failed: ${lastErr}`);
+}

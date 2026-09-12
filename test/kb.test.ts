@@ -115,3 +115,29 @@ describe("settings + feedback", () => {
         expect(ok.status).toBe(200);
     });
 });
+
+describe("evaluation report-draft", () => {
+    const body = {
+        lang: "vi",
+        student: { placeholder: "{{child}}", age: 5, gender: "F" },
+        course: { title: "STEM Junior", level: "K2", term: "TERM 2" },
+        criteria: [{ section: "Vận động", label: "Giữ thăng bằng", type: "STARS", value: "4", max: 5 }],
+        section_scores: [{ section: "Vận động", score: 0.8 }],
+        attendance: { present: 18, absent: 2, late: 1, total: 21 },
+        moovpass: { scans: 14, period_days: 60 },
+        teacher_notes: "Bé còn nhút nhát khi làm nhóm",
+    };
+    it("gate key + validate body", async () => {
+        expect((await fetch(`${base}/api/evaluation/report-draft`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status).toBe(401);
+        const bad = await fetch(`${base}/api/evaluation/report-draft`, { method: "POST", headers: { ...KEY(), "Content-Type": "application/json" }, body: JSON.stringify({ lang: "vi" }) });
+        expect(bad.status).toBe(400);
+    });
+    it("mock → JSON hợp lệ có {{child}}", async () => {
+        const r = await fetch(`${base}/api/evaluation/report-draft`, { method: "POST", headers: { ...KEY(), "Content-Type": "application/json" }, body: JSON.stringify(body) });
+        expect(r.status).toBe(200);
+        const j = (await r.json()) as { comment: string; strengths: string[]; next_steps: string[] };
+        expect(j.comment).toContain("{{child}}");
+        expect(Array.isArray(j.strengths)).toBe(true);
+        expect(j.next_steps.length).toBeGreaterThan(0);
+    });
+});
