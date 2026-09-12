@@ -9,6 +9,7 @@ import { registerConversationRoutes } from "./http/conversation.js";
 import { registerKbRoutes } from "./http/kb.js";
 import { registerSettingsRoutes } from "./http/settings.js";
 import { registerEvaluationRoutes } from "./http/evaluation.js";
+import { registerUsageRoutes } from "./http/usage.js";
 
 /** buildApp tách khỏi listen → contract test khởi động server thật trên port ngẫu nhiên. */
 export async function buildApp(): Promise<FastifyInstance> {
@@ -34,5 +35,6 @@ export async function buildApp(): Promise<FastifyInstance> {
     registerKbRoutes(app);
     registerSettingsRoutes(app);
     registerEvaluationRoutes(app);
+    registerUsageRoutes(app);
     return app;
 }

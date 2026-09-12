@@ -141,3 +141,17 @@ describe("evaluation report-draft", () => {
         expect(j.next_steps.length).toBeGreaterThan(0);
     });
 });
+
+describe("usage", () => {
+    it("per-root + all-roots, gate key", async () => {
+        expect((await fetch(`${base}/api/usage/12`)).status).toBe(401);
+        const r = await fetch(`${base}/api/usage/12?from=2026-01-01`, { headers: KEY() });
+        expect(r.status).toBe(200);
+        const j = (await r.json()) as { total: { turns: number; cacheHitRate: number }; days: unknown[]; csat: { up: number; down: number }; unanswered: unknown[] };
+        expect(j.total.turns).toBeGreaterThanOrEqual(0);
+        expect(Array.isArray(j.days)).toBe(true);
+        expect(j.csat.down).toBeGreaterThanOrEqual(1); // feedback test ở trên đã ghi 1 down
+        const all = (await (await fetch(`${base}/api/usage?from=2026-01-01`, { headers: KEY() })).json()) as { roots: { rootId: number }[] };
+        expect(Array.isArray(all.roots)).toBe(true);
+    });
+});
