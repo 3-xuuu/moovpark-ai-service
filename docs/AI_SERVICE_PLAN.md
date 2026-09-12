@@ -7,7 +7,7 @@
 
 ## 0.1 TIẾN ĐỘ (cập nhật mỗi phiên — đọc trước khi làm)
 
-**Trạng thái 2026-09-12:** Phase 0 + 1 + 2 + 3 xong CODE. **ĐÃ DEPLOY VM** (`~/moovpark-ai`, compose ai-db pgvector + ai-service, `LLM_MODE=mock` vì chưa có key, Caddy `ai.moovpark.com` → :8090 — DNS CHƯA trỏ). BE `1fe60a0` đã lên prod (origin/main, CI deploy 09:57). Fix reviews-400 `3c66f79` CHƯA push.
+**Trạng thái 2026-09-12:** Phase 0–3 + 4a/4b xong CODE (provider abstraction, CSAT, usage dashboard). **ĐÃ DEPLOY VM** (`~/moovpark-ai`, compose ai-db pgvector + ai-service, `LLM_MODE=mock` vì chưa có key, Caddy `ai.moovpark.com` → :8090 — DNS CHƯA trỏ). BE `1fe60a0` đã lên prod (origin/main, CI deploy 09:57). Fix reviews-400 `3c66f79` CHƯA push.
 
 | Phase | Trạng thái | Commit | Ghi chú |
 |---|---|---|---|
@@ -16,7 +16,8 @@
 | 2 KB upload + pgvector + BE B6/B7/B8/B9 + admin 3 tab + tenant_settings | ✅ code | ai-service `66d1d4f`, BE `a56e69a`, web `142ca04` | Migration 0003 gated `requires-extension: vector` (dev PG bỏ qua, VM pgvector chạy). Ingest test thật qua tunnel VM OK. Semantic cache hoãn (§16.3). |
 | 3 Evaluation + BE B4 + teacher-web nút draft | ✅ code | ai-service `c63b1f8`, BE `98e35e4` (migration V20260912_02), teacher-web `6804dbe` | Radar recharts từ section_scores CHƯA vẽ (FE trả về sectionScores sẵn). "Tạo nháp cả lớp" chưa làm. |
 | 4a Provider abstraction (đổi model bằng env) | ✅ code | ai-service (commit dưới) | dashscope/openai/anthropic; Claude adapter có test map. Chưa chạy live provider nào. |
-| 4 Messenger / CSAT / dashboard / RN | ⬜ | — | |
+| 4b CSAT thumbs widget + usage dashboard (tenant tab + system admin) | ✅ code | ai-service usage endpoints, BE `796b55c`, web `49beff0`, family-web `f8f0536` | Dashboard = bảng + stat tiles, chưa chart. |
+| 4c Messenger adapter / RN widget / semantic cache | ⬜ | — | Sau khi có model chạy thật. |
 
 **Chưa verify thật (mọi thứ trên chạy với LLM mock):**
 - [ ] Chạy `LLM_MODE=live` với DashScope key → xem Qwen tuân thủ META block, tool calling, `cached_tokens > 0` lượt 2.

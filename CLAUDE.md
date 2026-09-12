@@ -29,7 +29,9 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   thinking ON + JSON mode, retry 1); BE `ReportServiceImpl.generateAiDraft` + `ReportAiDraftSupport` (section score, Levenshtein)
   + `/api/reports/ai-draft` + cột `reports.ai_draft_used/ai_draft_edit_ratio` (V20260912_02); teacher-web nút "AI gợi ý".
   CHƯA: radar recharts, nháp cả lớp, eval prompt evaluation với Qwen thật.
-- Phase 4 (sau): Messenger adapter, CSAT UI, dashboard containment/cost, RN widget, semantic cache (§16.3).
+- **Phase 4a/4b DONE (code) 2026-09-12**: provider abstraction (`LLM_PROVIDER`), `/api/usage[/:rootId]`, CSAT thumbs
+  ở widget web+family (POST feedback qua proxy Next), tab Thống kê + bảng usage system admin.
+- Còn: Messenger adapter, RN widget, semantic cache (§16.3), radar recharts, nháp cả lớp — làm sau khi có model chạy thật.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
