@@ -7,7 +7,7 @@
 
 ## 0.1 TIẾN ĐỘ (cập nhật mỗi phiên — đọc trước khi làm)
 
-**Trạng thái 2026-09-12:** Phase 0–3 + 4a/4b xong CODE (provider abstraction, CSAT, usage dashboard). **ĐÃ DEPLOY VM** (`~/moovpark-ai`, compose ai-db pgvector + ai-service, `LLM_MODE=mock` vì chưa có key, Caddy `ai.moovpark.com` → :8090 — DNS CHƯA trỏ). BE `1fe60a0` đã lên prod (origin/main, CI deploy 09:57). Fix reviews-400 `3c66f79` CHƯA push.
+**Trạng thái 2026-09-12 (chiều):** Phase 0–3 + 4a/4b xong. **PROD LIVE**: ai-service trên VM chạy Qwen 3.7 Flash thật (eval 4/5, cache 97%, $0.0001/lượt), CI GitHub → Docker Hub → VM tự deploy (secrets đủ). BE prod có đủ endpoint AI. FE 4 repo đã push (author TanDat883). Còn: Cloudflare TLS cho ai.moovpark.com (tắt proxy), Vercel env pilot, test tay lead end-to-end.
 
 | Phase | Trạng thái | Commit | Ghi chú |
 |---|---|---|---|
@@ -20,11 +20,11 @@
 | 4c Messenger adapter / RN widget / semantic cache | ⬜ | — | Sau khi có model chạy thật. |
 
 **Chưa verify thật (mọi thứ trên chạy với LLM mock):**
-- [ ] Chạy `LLM_MODE=live` với DashScope key → xem Qwen tuân thủ META block, tool calling, `cached_tokens > 0` lượt 2.
-- [ ] `npm run eval` thật → ghi score vào `prompts/CHANGELOG.md`.
+- [x] Live DashScope: META/tool/cache OK (cached 1923/1966 từ lượt 2).
+- [x] `npm run eval` thật: 4/5 (CHANGELOG).
 - [ ] BE local chạy + widget web trỏ `ws://localhost:8090` → chat end-to-end, lead xuất hiện `/admin/leads` source AI_CHAT.
 - [x] Deploy VPS: `bash scripts/deploy-vm.sh` (build tại VM, chưa CI). WS test nội bộ với BE thật partner 1 OK (mock).
-- [ ] DNS Cloudflare `ai.moovpark.com` A → 34.142.129.242 (hiện trỏ 66.33.60.66) → Caddy tự cấp cert.
+- [x] DNS ai.moovpark.com → VM, Caddy có cert LE. ⚠️ Cloudflare Proxied → edge TLS handshake fail → tắt proxy (DNS only) hoặc chờ Universal SSL.
 - [ ] Pilot 1 tenant 2–3 ngày (web env `NEXT_PUBLIC_AI_CHAT_PILOT_TENANTS` + `*_V2`).
 
 **CẦN TỪ USER (chặn):**
