@@ -1,0 +1,180 @@
+import { createHash } from "node:crypto";
+import { and, desc, eq, inArray } from "drizzle-orm";
+import { db, sql } from "../db/client.js";
+import { embCache, kbChunks, kbDocuments } from "../db/schema.js";
+import { config } from "../config.js";
+import { logger } from "../logger.js";
+import { embed } from "../llm/gateway.js";
+import { chunkText, embedText } from "./chunk.js";
+import { detectKind, extractText } from "./extract.js";
+
+/**
+ * kb — ingest + search tài liệu (plan §6). Mọi hàm scope partner_id; GLOBAL = 0.
+ * Server không có pgvector (dev) → `kbAvailable()` false → upload trả 503, search trả rỗng.
+ */
+
+let available: boolean | null = null;
+export async function kbAvailable(): Promise<boolean> {
+    if (available !== null) return available;
+    const r = await sql`SELECT to_regclass('public.kb_chunks') AS t`;
+    available = r[0]?.t != null;
+    if (!available) logger.warn("kb_chunks missing (no pgvector) — KB disabled");
+    return available;
+}
+
+export type KbDoc = typeof kbDocuments.$inferSelect;
+
+/** Queue ingest in-process tuần tự (plan §2: volume nhỏ, không cần Redis). */
+let queue: Promise<void> = Promise.resolve();
+function enqueue(job: () => Promise<void>) {
+    queue = queue.then(job).catch((e) => logger.error({ err: e }, "ingest job crashed"));
+}
+
+/** Regex chặn chuỗi giống lệnh trong tài liệu (plan §16.5) — log, không xoá. */
+const INJECTION = /ignore (all )?(previous|above) instructions|system\s*:|you are now|disregard/i;
+
+export async function createDocument(p: {
+    partnerId: number;
+    title: string;
+    fileName?: string;
+    mime?: string;
+    bytes: Buffer;
+    createdBy?: string;
+    /** Re-upload cùng id → xoá chunk cũ, index lại. */
+    docId?: string;
+}): Promise<KbDoc> {
+    const kind = detectKind(p.fileName, p.mime);
+    if (!kind) throw new Error("unsupported file type (pdf, docx, txt, md)");
+    let doc: KbDoc;
+    if (p.docId) {
+        const r = await db
+            .update(kbDocuments)
+            .set({ title: p.title, fileName: p.fileName, mime: p.mime, size: p.bytes.length, status: "PENDING", error: null, chunkCount: 0, updatedAt: new Date() })
+            .where(and(eq(kbDocuments.id, p.docId), eq(kbDocuments.partnerId, p.partnerId)))
+            .returning();
+        if (!r[0]) throw new Error("document not found");
+        doc = r[0];
+        await db.delete(kbChunks).where(eq(kbChunks.docId, doc.id));
+    } else {
+        const r = await db
+            .insert(kbDocuments)
+            .values({ partnerId: p.partnerId, title: p.title, fileName: p.fileName, mime: p.mime, size: p.bytes.length, createdBy: p.createdBy })
+            .returning();
+        doc = r[0]!;
+    }
+    const bytes = p.bytes;
+    enqueue(() => indexDocument(doc.id, doc.partnerId, doc.title, bytes, kind));
+    return doc;
+}
+
+async function indexDocument(docId: string, partnerId: number, title: string, bytes: Buffer, kind: "pdf" | "docx" | "text") {
+    const t0 = Date.now();
+    try {
+        const text = await extractText(bytes, kind);
+        if (text.length < 20) throw new Error("no extractable text (scanned PDF? OCR not supported yet)");
+        const chunks = chunkText(text);
+        if (chunks.length === 0) throw new Error("no chunks");
+        for (const c of chunks) {
+            if (INJECTION.test(c.content)) logger.warn({ docId, seq: c.seq }, "possible prompt injection in document");
+        }
+        const vectors = await embedCached(chunks.map((c) => embedText(title, c)));
+        await db.transaction(async (tx) => {
+            await tx.delete(kbChunks).where(eq(kbChunks.docId, docId));
+            // Batch 50 row/insert.
+            for (let i = 0; i < chunks.length; i += 50) {
+                await tx.insert(kbChunks).values(
+                    chunks.slice(i, i + 50).map((c, j) => ({
+                        docId,
+                        partnerId,
+                        seq: c.seq,
+                        heading: c.heading,
+                        content: c.content,
+                        embedding: vectors[i + j]!,
+                    })),
+                );
+            }
+            await tx
+                .update(kbDocuments)
+                .set({ status: "INDEXED", error: null, chunkCount: chunks.length, updatedAt: new Date() })
+                .where(eq(kbDocuments.id, docId));
+        });
+        logger.info({ docId, partnerId, chunks: chunks.length, ms: Date.now() - t0 }, "kb indexed");
+    } catch (e) {
+        const msg = (e as Error).message.slice(0, 500);
+        logger.warn({ docId, err: msg }, "kb index failed");
+        await db.update(kbDocuments).set({ status: "FAILED", error: msg, updatedAt: new Date() }).where(eq(kbDocuments.id, docId));
+    }
+}
+
+/** Embed với cache sha256 (plan §16.4). Batch 25. */
+export async function embedCached(texts: string[]): Promise<number[][]> {
+    const model = config.dashscope.embModel;
+    const keys = texts.map((t) => createHash("sha256").update(`${model}\n${t}`).digest("hex"));
+    const out: (number[] | null)[] = new Array(texts.length).fill(null);
+    const hits = keys.length ? await db.select().from(embCache).where(inArray(embCache.sha256, keys)) : [];
+    const byKey = new Map(hits.map((h) => [h.sha256, h.embedding]));
+    const missing: number[] = [];
+    keys.forEach((k, i) => {
+        const v = byKey.get(k);
+        if (v) out[i] = v;
+        else missing.push(i);
+    });
+    for (let i = 0; i < missing.length; i += 25) {
+        const idx = missing.slice(i, i + 25);
+        const vecs = await embed(idx.map((j) => texts[j]!));
+        idx.forEach((j, k) => (out[j] = vecs[k]!));
+        await db
+            .insert(embCache)
+            .values(idx.map((j, k) => ({ sha256: keys[j]!, model, embedding: vecs[k]! })))
+            .onConflictDoNothing();
+    }
+    return out as number[][];
+}
+
+export async function listDocuments(partnerId: number): Promise<KbDoc[]> {
+    return db.select().from(kbDocuments).where(eq(kbDocuments.partnerId, partnerId)).orderBy(desc(kbDocuments.createdAt));
+}
+
+export async function getDocument(partnerId: number, id: string): Promise<KbDoc | null> {
+    const r = await db.select().from(kbDocuments).where(and(eq(kbDocuments.id, id), eq(kbDocuments.partnerId, partnerId))).limit(1);
+    return r[0] ?? null;
+}
+
+export async function deleteDocument(partnerId: number, id: string): Promise<boolean> {
+    const r = await db.delete(kbDocuments).where(and(eq(kbDocuments.id, id), eq(kbDocuments.partnerId, partnerId))).returning({ id: kbDocuments.id });
+    return r.length > 0;
+}
+
+export interface SearchHit {
+    doc_title: string;
+    heading: string | null;
+    text: string;
+    score: number;
+}
+
+/**
+ * Hybrid search (plan §6.3): cosine × 0.8 + ts_rank('simple') × 0.2, top 6,
+ * scope partner_id IN (0, root), chỉ doc INDEXED. Ngưỡng score < 0.35 → loại.
+ */
+export async function searchDocs(rootId: number, query: string, topK = 6, minScore = 0.35): Promise<SearchHit[]> {
+    if (!(await kbAvailable())) return [];
+    const q = query.trim().slice(0, 500);
+    if (!q) return [];
+    const [qv] = await embedCached([q]);
+    const vec = `[${qv!.join(",")}]`;
+    const rows = await sql<{ doc_title: string; heading: string | null; content: string; score: number }[]>`
+        SELECT d.title AS doc_title, c.heading, c.content,
+               (0.8 * (1 - (c.embedding <=> ${vec}::vector))
+                + 0.2 * LEAST(1, ts_rank(c.tsv, plainto_tsquery('simple', ${q})))) AS score
+        FROM kb_chunks c
+        JOIN kb_documents d ON d.id = c.doc_id
+        WHERE c.partner_id IN (0, ${rootId}) AND d.status = 'INDEXED'
+        ORDER BY c.embedding <=> ${vec}::vector
+        LIMIT ${topK * 3}`;
+    return rows
+        .map((r) => ({ doc_title: r.doc_title, heading: r.heading, text: r.content, score: Number(r.score) }))
+        .filter((r) => r.score >= minScore)
+        .sort((a, b) => b.score - a.score)
+        .slice(0, topK);
+}
+

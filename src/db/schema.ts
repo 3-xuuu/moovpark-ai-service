@@ -9,6 +9,9 @@ import {
     numeric,
     date,
     primaryKey,
+    uuid,
+    vector,
+    boolean,
 } from "drizzle-orm/pg-core";
 
 /**
@@ -65,6 +68,8 @@ export const tenantSettings = pgTable("tenant_settings", {
     partnerId: integer("partner_id").primaryKey(),
     tone: text("tone"),
     extraInstructions: text("extra_instructions"),
+    scarcityEnabled: boolean("scarcity_enabled").notNull().default(true),
+    handoffKeywords: text("handoff_keywords").array().notNull().default([]),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
@@ -83,3 +88,50 @@ export const usageDaily = pgTable(
     },
     (t) => [primaryKey({ columns: [t.rootId, t.day] })],
 );
+
+// ── Phase 2: KB (pgvector) + feedback ────────────────────────────────────────
+// kb_* chỉ tồn tại khi server có pgvector (migration 0003 gated) — kiểm `kbAvailable()` trước khi query.
+
+export const kbDocuments = pgTable("kb_documents", {
+    id: uuid("id").primaryKey().defaultRandom(),
+    partnerId: integer("partner_id").notNull(),
+    title: text("title").notNull(),
+    fileName: text("file_name"),
+    mime: text("mime"),
+    size: integer("size"),
+    status: text("status").notNull().default("PENDING"),
+    error: text("error"),
+    chunkCount: integer("chunk_count").notNull().default(0),
+    createdBy: text("created_by"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const kbChunks = pgTable("kb_chunks", {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    docId: uuid("doc_id")
+        .notNull()
+        .references(() => kbDocuments.id, { onDelete: "cascade" }),
+    partnerId: integer("partner_id").notNull(),
+    seq: integer("seq").notNull(),
+    heading: text("heading"),
+    content: text("content").notNull(),
+    embedding: vector("embedding", { dimensions: 1024 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const embCache = pgTable("emb_cache", {
+    sha256: text("sha256").primaryKey(),
+    model: text("model").notNull(),
+    embedding: vector("embedding", { dimensions: 1024 }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+export const chatFeedback = pgTable("chat_feedback", {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    chatId: text("chat_id").notNull(),
+    messageId: bigint("message_id", { mode: "number" }),
+    thumbs: text("thumbs").notNull(),
+    comment: text("comment"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});

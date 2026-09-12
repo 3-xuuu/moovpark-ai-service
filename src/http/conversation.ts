@@ -1,7 +1,7 @@
-import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { config } from "../config.js";
+import type { FastifyInstance } from "fastify";
 import * as repo from "../repo/chats.js";
 import { beClient } from "../context/be-client.js";
+import { requireServiceKey } from "./auth.js";
 
 /**
  * REST lịch sử (plan §4.2) — proxy Next gọi, shape BẤT BIẾN:
@@ -16,14 +16,6 @@ import { beClient } from "../context/be-client.js";
  */
 
 type P = { pid: string; cid?: string; chatId?: string };
-
-/** Key blank ở dev = bỏ gate (giống BE). Prod bắt buộc khớp. */
-function requireServiceKey(req: FastifyRequest, reply: FastifyReply): boolean {
-    if (!config.be.serviceKey) return true;
-    if (req.headers["x-ai-service-key"] === config.be.serviceKey) return true;
-    reply.code(401).send({ error: "Invalid AI service key" });
-    return false;
-}
 
 export function registerConversationRoutes(app: FastifyInstance) {
     app.get<{ Params: P }>("/api/conversation/partner/:pid/user/:cid/chats/:chatId/messages", async (req, reply) => {

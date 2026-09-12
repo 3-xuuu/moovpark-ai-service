@@ -1,0 +1,117 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { startFakeBe } from "./fake-be.js";
+
+/**
+ * KB + settings + feedback (Phase 2). Phần ingest/search chỉ chạy khi DB test có pgvector
+ * (CI dùng pgvector/pgvector:pg16; máy dev PG thường → skip, vẫn test đường 503/rỗng).
+ */
+
+let be: Awaited<ReturnType<typeof startFakeBe>>;
+let app: Awaited<ReturnType<typeof import("../src/app.js").buildApp>>;
+let base = "";
+let kbOn = false;
+const KEY = () => ({ "X-AI-Service-Key": process.env.AI_SERVICE_KEY! });
+
+beforeAll(async () => {
+    be = await startFakeBe();
+    process.env.BE_BASE_URL = be.url;
+    const { buildApp } = await import("../src/app.js");
+    app = await buildApp();
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const addr = app.server.address();
+    base = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}`;
+    const { kbAvailable } = await import("../src/kb/index.js");
+    kbOn = await kbAvailable();
+});
+afterAll(async () => {
+    await app?.close();
+    await be?.close();
+    const { sql } = await import("../src/db/client.js");
+    await sql.end();
+});
+
+async function waitIndexed(id: string, ms = 8000) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+        const d = (await (await fetch(`${base}/api/kb/documents/${id}?partnerId=12`, { headers: KEY() })).json()) as { status: string; error?: string; chunkCount: number };
+        if (d.status !== "PENDING") return d;
+        await new Promise((r) => setTimeout(r, 150));
+    }
+    throw new Error("index timeout");
+}
+
+describe("KB routes", () => {
+    it("gate service-key", async () => {
+        expect((await fetch(`${base}/api/kb/documents?partnerId=12`)).status).toBe(401);
+    });
+
+    it("không pgvector → list rỗng, upload 503", async () => {
+        if (kbOn) return;
+        const list = await fetch(`${base}/api/kb/documents?partnerId=12`, { headers: KEY() });
+        expect(await list.json()).toEqual([]);
+        const fd = new FormData();
+        fd.set("partnerId", "12");
+        fd.set("file", new Blob(["hello"], { type: "text/plain" }), "a.txt");
+        expect((await fetch(`${base}/api/kb/documents`, { method: "POST", headers: KEY(), body: fd })).status).toBe(503);
+    });
+
+    it("upload txt → INDEXED → search trả chunk → delete", async () => {
+        if (!kbOn) return;
+        const fd = new FormData();
+        fd.set("partnerId", "12");
+        fd.set("title", "Bảng giá 2026");
+        fd.set("file", new Blob(["# Học phí\n\nGói 12 buổi giá 2.400.000đ.\n\n# Nội quy\n\nĐúng giờ."], { type: "text/plain" }), "gia.txt");
+        const up = await fetch(`${base}/api/kb/documents`, { method: "POST", headers: KEY(), body: fd });
+        expect(up.status).toBe(202);
+        const doc = (await up.json()) as { id: string };
+        const done = await waitIndexed(doc.id);
+        expect(done.status, done.error).toBe("INDEXED");
+        expect(done.chunkCount).toBeGreaterThanOrEqual(1);
+        // mock embed = vector 0 → cosine không phân biệt; ts_rank vẫn cho điểm → chỉ kiểm shape.
+        const s = await fetch(`${base}/api/kb/search`, { method: "POST", headers: { ...KEY(), "Content-Type": "application/json" }, body: JSON.stringify({ partnerId: 12, query: "học phí" }) });
+        expect(s.status).toBe(200);
+        expect(Array.isArray(await s.json())).toBe(true);
+        const list = (await (await fetch(`${base}/api/kb/documents?partnerId=12`, { headers: KEY() })).json()) as { id: string }[];
+        expect(list.some((d) => d.id === doc.id)).toBe(true);
+        // partner khác không thấy / không xoá được
+        expect((await fetch(`${base}/api/kb/documents/${doc.id}?partnerId=13`, { method: "DELETE", headers: KEY() })).status).toBe(404);
+        expect((await fetch(`${base}/api/kb/documents/${doc.id}?partnerId=12`, { method: "DELETE", headers: KEY() })).status).toBe(200);
+    });
+
+    it("file không hỗ trợ → 400", async () => {
+        if (!kbOn) return;
+        const fd = new FormData();
+        fd.set("partnerId", "12");
+        fd.set("file", new Blob([new Uint8Array([1, 2, 3])], { type: "image/png" }), "x.png");
+        expect((await fetch(`${base}/api/kb/documents`, { method: "POST", headers: KEY(), body: fd })).status).toBe(400);
+    });
+});
+
+describe("settings + feedback", () => {
+    it("GET mặc định → PUT → GET", async () => {
+        const d = (await (await fetch(`${base}/api/settings/12`, { headers: KEY() })).json()) as { scarcityEnabled: boolean };
+        expect(d.scarcityEnabled).toBe(true);
+        const put = await fetch(`${base}/api/settings/12`, {
+            method: "PUT",
+            headers: { ...KEY(), "Content-Type": "application/json" },
+            body: JSON.stringify({ tone: "thân thiện", extraInstructions: "Luôn mời học thử", scarcityEnabled: false, handoffKeywords: ["gặp người", ""] }),
+        });
+        expect(put.status).toBe(200);
+        const g = (await (await fetch(`${base}/api/settings/12`, { headers: KEY() })).json()) as Record<string, unknown>;
+        expect(g.tone).toBe("thân thiện");
+        expect(g.scarcityEnabled).toBe(false);
+        expect(g.handoffKeywords).toEqual(["gặp người"]);
+        expect((await fetch(`${base}/api/settings/12`)).status).toBe(401);
+    });
+
+    it("feedback cần chat tồn tại + thumbs hợp lệ", async () => {
+        const bad = await fetch(`${base}/api/conversation/partner/12/chats/nope/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thumbs: "up" }) });
+        expect(bad.status).toBe(404);
+        const { getOrCreateChat } = await import("../src/repo/chats.js");
+        await getOrCreateChat({ chatId: "moov-12-fb", partnerId: 12, customerId: 1, lang: "vi", mode: "live" });
+        const inv = await fetch(`${base}/api/conversation/partner/12/chats/moov-12-fb/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thumbs: "meh" }) });
+        expect(inv.status).toBe(400);
+        const ok = await fetch(`${base}/api/conversation/partner/12/chats/moov-12-fb/feedback`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thumbs: "down", comment: "sai giá" }) });
+        expect(ok.status).toBe(200);
+    });
+});

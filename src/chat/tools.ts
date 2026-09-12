@@ -2,12 +2,13 @@ import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { beClient } from "../context/be-client.js";
 import type { PiiMap } from "./pii.js";
+import { searchDocs } from "../kb/index.js";
 
 /**
  * tools — thực thi 7 tool của consultant (plan §5.2). Tên/schema ở prompts/consultant.tools.json.
  * Mọi kết quả trả về dạng `<data type="…">JSON</data>` → model coi là DATA, không phải lệnh.
  *
- * search_docs: Phase 2 (pgvector) — hiện trả rỗng để model nói "không rõ" thay vì bịa.
+ * search_docs: hybrid pgvector (kb/index.ts); server không pgvector → rỗng → model nói "không rõ".
  */
 
 export interface ToolCtx {
@@ -152,8 +153,15 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                 return { content: err(`course ${courseId} not found`) };
             }
             case "search_docs": {
-                // Phase 2: pgvector kb_chunks. Trả rỗng có chủ đích → model phải nói "không rõ".
-                return { content: data("kb", { query: a.query ?? "", results: [], note: "no documents indexed" }) };
+                const query = typeof a.query === "string" ? a.query : "";
+                const hits = await searchDocs(ctx.rootId, query);
+                return {
+                    content: data("kb", {
+                        query,
+                        results: hits.map((h) => ({ doc: h.doc_title, heading: h.heading, text: h.text, score: Number(h.score.toFixed(3)) })),
+                        ...(hits.length === 0 ? { note: "no matching documents — say you are not sure" } : {}),
+                    }),
+                };
             }
             case "create_lead": {
                 const ref = typeof a.phone_ref === "string" ? a.phone_ref.trim() : "";

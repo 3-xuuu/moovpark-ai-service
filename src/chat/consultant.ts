@@ -142,7 +142,10 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     const messages: LlmMessage[] = buildConsultantMessages({
         tenantLang,
         tone: settings?.tone,
-        extraInstructions: settings?.extraInstructions,
+        // Tắt scarcity (settings) → ép qua extra instruction thay vì đổi khối tĩnh (giữ cache).
+        extraInstructions: [settings?.extraInstructions, settings?.scarcityEnabled === false ? "Never mention seat scarcity or urgency." : null]
+            .filter(Boolean)
+            .join("\n"),
         tenantBlock: tenant.text,
         history,
         leadState,

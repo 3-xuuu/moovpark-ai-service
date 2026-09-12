@@ -1,10 +1,13 @@
 import Fastify, { type FastifyInstance } from "fastify";
 import cors from "@fastify/cors";
 import websocket from "@fastify/websocket";
+import multipart from "@fastify/multipart";
 import { config } from "./config.js";
 import { sql } from "./db/client.js";
 import { registerChatWs } from "./ws/chat-ws.js";
 import { registerConversationRoutes } from "./http/conversation.js";
+import { registerKbRoutes } from "./http/kb.js";
+import { registerSettingsRoutes } from "./http/settings.js";
 
 /** buildApp tách khỏi listen → contract test khởi động server thật trên port ngẫu nhiên. */
 export async function buildApp(): Promise<FastifyInstance> {
@@ -14,6 +17,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     const origins = config.corsOrigins === "*" ? true : config.corsOrigins.split(",").map((s) => s.trim());
     await app.register(cors, { origin: origins });
     await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
+    await app.register(multipart, { limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
 
     app.get("/healthz", async (_req, reply) => {
         try {
@@ -26,5 +30,7 @@ export async function buildApp(): Promise<FastifyInstance> {
 
     registerChatWs(app);
     registerConversationRoutes(app);
+    registerKbRoutes(app);
+    registerSettingsRoutes(app);
     return app;
 }

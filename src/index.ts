@@ -1,6 +1,6 @@
 import { config } from "./config.js";
 import { logger } from "./logger.js";
-import { runMigrations } from "./db/migrate.js";
+import { runMigrations, skipped } from "./db/migrate.js";
 import { buildApp } from "./app.js";
 import { sql } from "./db/client.js";
 
@@ -10,6 +10,7 @@ import { sql } from "./db/client.js";
  */
 const applied = await runMigrations(config.databaseUrl);
 if (applied.length) logger.info({ applied }, "migrations applied");
+if (skipped.length) logger.warn({ skipped }, "migrations skipped — KB/RAG disabled on this server");
 
 const app = await buildApp();
 await app.listen({ port: config.port, host: "0.0.0.0" });
