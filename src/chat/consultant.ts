@@ -66,12 +66,13 @@ const QUOTA: Record<string, string> = {
 function pickLang(requested: string, tenantLang: string | undefined): string {
     const l = (requested || "").toLowerCase().slice(0, 2);
     if (l && l !== "au") return l;
-    return (tenantLang || "vi").toLowerCase().slice(0, 2);
+    // Không biết ngôn ngữ tenant → mặc định tiếng Anh (sản phẩm đa quốc gia).
+    return (tenantLang || "en").toLowerCase().slice(0, 2);
 }
 
 function todayIn(tz: string | undefined): string {
     try {
-        return new Intl.DateTimeFormat("en-CA", { timeZone: tz || "Asia/Ho_Chi_Minh" }).format(new Date());
+        return new Intl.DateTimeFormat("en-CA", { timeZone: tz || "Asia/Singapore" }).format(new Date()); // khớp BE TimeZoneResolver.DEFAULT_ZONE
     } catch {
         return new Date().toISOString().slice(0, 10);
     }
