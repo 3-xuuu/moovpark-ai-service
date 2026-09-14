@@ -1,0 +1,113 @@
+import { Type, type Static } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
+import { streamChat } from "../llm/gateway.js";
+import { MIGRATION_MAP_PROMPT } from "../prompt/builder.js";
+import { config } from "../config.js";
+import { logger } from "../logger.js";
+
+/**
+ * migration/map-columns — gợi ý map cột file nguồn → trường MoovOS cho Migration Center
+ * (docs/MIGRATION_CENTER_PLAN.md B10). BE gọi server-to-server, luôn có fallback heuristic
+ * phía BE nên endpoint này được phép thất bại (502) mà không chặn user.
+ *
+ * PII: dòng mẫu chứa tên/SĐT thật → mask SĐT/email trước khi gửi LLM (giữ đủ hình dạng để
+ * model nhận ra "đây là SĐT"). Không log body.
+ */
+
+export const MapRequest = Type.Object({
+    partnerId: Type.Optional(Type.Number()),
+    sheets: Type.Array(
+        Type.Object({
+            name: Type.String(),
+            headers: Type.Array(Type.String()),
+            sampleRows: Type.Array(Type.Array(Type.String())),
+        }),
+        { minItems: 1, maxItems: 20 },
+    ),
+    fields: Type.Array(Type.Object({ key: Type.String(), label: Type.String() }), { minItems: 1 }),
+});
+export type MapRequestT = Static<typeof MapRequest>;
+
+export const MapResponse = Type.Object({
+    sheets: Type.Array(
+        Type.Object({
+            name: Type.String(),
+            entity: Type.Optional(Type.String()),
+            columns: Type.Array(
+                Type.Object({
+                    index: Type.Number(),
+                    target: Type.String(),
+                    confidence: Type.Optional(Type.Number()),
+                }),
+            ),
+            warnings: Type.Optional(Type.Array(Type.String())),
+        }),
+    ),
+});
+export type MapResponseT = Static<typeof MapResponse>;
+
+function maskCell(v: string): string {
+    // SĐT: giữ 3 số đầu + độ dài. Email: giữ domain. Còn lại giữ nguyên (tên/ngày/số tiền cần cho ngữ cảnh).
+    const digits = v.replace(/[^0-9]/g, "");
+    if (digits.length >= 8 && digits.length <= 15 && /^[+0-9()\s.\-]+$/.test(v.trim())) {
+        return digits.slice(0, 3) + "x".repeat(digits.length - 3);
+    }
+    const at = v.indexOf("@");
+    if (at > 0) return "user@" + v.slice(at + 1);
+    return v.length > 40 ? v.slice(0, 40) + "…" : v;
+}
+
+function extractJson(s: string): unknown {
+    const t = s.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+    const a = t.indexOf("{");
+    const b = t.lastIndexOf("}");
+    if (a < 0 || b <= a) throw new Error("no JSON object in model output");
+    return JSON.parse(t.slice(a, b + 1));
+}
+
+export async function mapColumns(input: MapRequestT, signal?: AbortSignal): Promise<MapResponseT & { model: string }> {
+    if (config.llmMode === "mock") {
+        // Mock: không có LLM → trả rỗng để BE dùng heuristic (đúng hành vi fallback).
+        return { sheets: input.sheets.map((s) => ({ name: s.name, entity: "AUTO", columns: [], warnings: ["mock mode — heuristic only"] })), model: "mock" };
+    }
+    const masked = input.sheets.map((s) => ({
+        name: s.name,
+        headers: s.headers,
+        sampleRows: s.sampleRows.slice(0, 5).map((r) => r.map(maskCell)),
+    }));
+    const allowed = new Set(input.fields.map((f) => f.key));
+    const userMsg =
+        `<catalog>${JSON.stringify(input.fields)}</catalog>\n` +
+        `<sheets>${JSON.stringify(masked)}</sheets>\n` +
+        `Map every column of every sheet. Return ONLY the JSON object.`;
+    const messages = [
+        { role: "system" as const, content: MIGRATION_MAP_PROMPT },
+        { role: "user" as const, content: userMsg },
+    ];
+    let lastErr = "";
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        const r = await streamChat({
+            purpose: "evaluation",
+            messages: attempt === 1 ? messages : [...messages, { role: "user" as const, content: `Your previous output was invalid: ${lastErr}. Return ONLY the JSON object.` }],
+            thinking: false,
+            temperature: 0.1,
+            maxTokens: 2500,
+            jsonMode: true,
+            signal,
+        });
+        try {
+            const obj = extractJson(r.content);
+            if (!Value.Check(MapResponse, obj)) {
+                const errs = [...Value.Errors(MapResponse, obj)].slice(0, 3).map((e) => `${e.path}: ${e.message}`);
+                throw new Error(errs.join("; "));
+            }
+            // Lọc key ngoài catalog — model đôi khi "sáng tác".
+            for (const s of obj.sheets) s.columns = s.columns.filter((c) => allowed.has(c.target));
+            return { ...obj, model: r.model };
+        } catch (e) {
+            lastErr = (e as Error).message;
+            logger.warn({ attempt, err: lastErr }, "map-columns invalid output");
+        }
+    }
+    throw new Error(`map-columns failed: ${lastErr}`);
+}
