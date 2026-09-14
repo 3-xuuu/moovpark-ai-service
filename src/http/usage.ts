@@ -58,6 +58,8 @@ export function registerUsageRoutes(app: FastifyInstance) {
                 and(
                     eq(chats.partnerId, rootId),
                     eq(messages.role, "user"),
+                    // Bỏ lời chào/1-2 từ ("hi", "ok") — không phải câu hỏi cần bổ sung FAQ.
+                    dsql`length(${messages.content}) >= 12`,
                     dsql`${messages.createdAt}::date BETWEEN ${from}::date AND ${to}::date`,
                     dsql`EXISTS (SELECT 1 FROM messages a WHERE a.chat_id = ${messages.chatId} AND a.role = 'assistant'
                           AND a.id > ${messages.id} AND (a.meta->>'answered') = 'false'
