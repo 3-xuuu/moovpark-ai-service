@@ -24,6 +24,8 @@ function lastUserText(p: StreamParams): string {
 function pickMockTool(q: string, p: StreamParams): { name: string; args: Record<string, unknown> } | null {
     if (!p.tools?.length || p.toolChoice === "none") return null;
     if (p.messages.some((m) => m.role === "tool")) return null;
+    // "[notool]" → giả lập model lười không gọi tool (test lưới an toàn auto create_lead).
+    if (q.includes("[notool]")) return null;
     const l = q.toLowerCase();
     const ref = /<PHONE_\d+>/i.exec(q)?.[0];
     if (ref) return { name: "create_lead", args: { phone_ref: ref, summary: "Mock lead from chat", intent: "HOT", child_age: 5 } };

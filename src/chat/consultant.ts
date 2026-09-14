@@ -220,11 +220,44 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     }
     if (tail) emit({ type: "chunk", data: { token: tail } });
 
+    // Lưới an toàn (plan §5.2 "có SĐT là bàn giao ngay"): model nhỏ hay hứa "sẽ chuyển nhân viên"
+    // mà KHÔNG gọi create_lead. Khách vừa đưa SĐT (ref mới trong lượt này) hoặc lead_state có
+    // phone_ref mà chat chưa có lead → server tự tạo lead, không phụ thuộc model.
+    if (!leadCaptured && req.mode === "live" && !chat.leadId) {
+        const phoneRef =
+            [...added.keys()].find((k) => k.startsWith("<PHONE_")) ??
+            (typeof meta?.lead_state?.phone_ref === "string" ? (meta.lead_state.phone_ref as string) : null);
+        if (phoneRef && piiMap.has(phoneRef)) {
+            const ls = { ...leadState, ...(meta?.lead_state ?? {}) } as Record<string, unknown>;
+            const recent = [...history.slice(-4).map((h) => `${h.role}: ${h.content}`), `user: ${userMasked}`, `assistant: ${visible}`]
+                .join("\n")
+                .slice(0, 1500);
+            const out = await execTool(
+                "create_lead",
+                JSON.stringify({
+                    phone_ref: phoneRef,
+                    parent_name: ls.parent_name ?? undefined,
+                    child_age: ls.child_age ?? undefined,
+                    interest: ls.interest ?? undefined,
+                    area: ls.area ?? undefined,
+                    preferred_time: ls.preferred_time ?? undefined,
+                    summary: `(auto) ${recent}`,
+                    intent: typeof ls.intent === "string" ? ls.intent : "WARM",
+                }),
+                toolCtx,
+            );
+            toolLog.push({ name: "create_lead(auto)", args: phoneRef, result: out.content.slice(0, 200) });
+            if (out.leadId !== undefined) leadCaptured = { leadId: out.leadId, updated: out.leadUpdated === true };
+            logger.info({ chatId: req.chatId, leadId: out.leadId }, "auto create_lead (model skipped tool)");
+        }
+    }
+
     // Persist TRƯỚC done: FE reload ngay sau done phải thấy history đủ (persist chỉ vài ms).
     await persist(visible, meta, metaRaw);
     if (leadCaptured) emit({ type: "resource", data: { type: "lead_captured", lead_id: leadCaptured.leadId, updated: leadCaptured.updated } });
     if (handoff) emit({ type: "resource", data: { type: "handoff", reason: "requested" } });
-    const suggest = meta?.suggest?.length ? meta.suggest : tenant.suggested.slice(0, 3);
+    // Model gợi ý ≤3 câu follow-up; không có → hiện ĐỦ danh sách center tự đặt (≤5).
+    const suggest = meta?.suggest?.length ? meta.suggest : tenant.suggested;
     emit({ type: "resource", data: { type: "suggested_questions", questions: suggest } });
     emit({ type: "done", data: { final_content: visible } });
 

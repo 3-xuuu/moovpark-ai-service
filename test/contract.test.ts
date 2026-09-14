@@ -162,6 +162,20 @@ describe("Tool loop (Phase 1)", () => {
         c.ws.close();
     });
 
+    it("model KHÔNG gọi tool nhưng khách đưa SĐT → server tự tạo lead", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-t2b", "[notool] SĐT em 0977000111 nhé", { chat_id: "moov-12-autolead" }));
+        const done = await c.next((f) => f.type === "done" && f.id === "req-t2b");
+        const lead = c.frames.find((f) => f.type === "resource" && f.id === "req-t2b" && f.data?.type === "lead_captured");
+        expect(lead).toBeTruthy();
+        expect(c.frames.indexOf(lead!)).toBeLessThan(c.frames.indexOf(done));
+        const sent = be.leads.find((l) => l.chatId === "moov-12-autolead");
+        expect(sent?.parentPhone).toBe("0977000111");
+        expect(String(sent?.summary).startsWith("(auto)")).toBe(true);
+        c.ws.close();
+    });
+
     it("sandbox: create_lead KHÔNG gọi BE, chat không lộ ở list live", async () => {
         const before = be.leads.length;
         const c = await connect();
