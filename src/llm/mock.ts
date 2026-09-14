@@ -38,8 +38,8 @@ function pickMockTool(q: string, p: StreamParams): { name: string; args: Record<
 export async function mockStream(p: StreamParams): Promise<StreamResult> {
     const t0 = Date.now();
     const user = lastUserText(p);
-    // Lấy dòng cuối (message thật) — bỏ tag <state .../> ở đầu.
-    const q = user.split("\n").pop()?.trim() ?? "";
+    // Bỏ tag <state .../> đầu và <reminder>…</reminder> cuối → còn message thật.
+    const q = user.replace(/<state[^>]*\/>/g, "").replace(/<reminder>[\s\S]*?<\/reminder>/g, "").trim();
 
     const tool = p.purpose === "consultant" ? pickMockTool(q, p) : null;
     if (tool) {

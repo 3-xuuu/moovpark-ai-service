@@ -34,6 +34,7 @@ const GLOBAL_POLICY = stripComments(load("global_policy.md"));
 export const CONSULTANT_TOOLS: LlmTool[] = JSON.parse(load("consultant.tools.json")) as LlmTool[];
 
 export const EVALUATION_PROMPT = stripComments(load("evaluation.system.md"));
+export const META_EXTRACT_PROMPT = stripComments(load("lead_state.extract.md"));
 
 function fill(tpl: string, vars: Record<string, string>): string {
     return tpl.replace(/\{\{(\w+)\}\}/g, (_, k: string) => vars[k] ?? "");
@@ -84,6 +85,10 @@ export function buildConsultantMessages(i: ConsultantPromptInput): LlmMessage[] 
     });
 
     const state = `<state today="${i.today}" turn="${i.turn}" lead_state='${JSON.stringify(i.leadState)}'/>`;
-    msgs.push({ role: "user", content: `${state}\n${i.userMessage}` });
+    // Nhắc META mỗi lượt ở phần ĐỘNG (không phá cache): Qwen Flash quên rule cuối system sau vài lượt.
+    msgs.push({
+        role: "user",
+        content: `${state}\n${i.userMessage}\n<reminder>Latest message overrides lead_state. End your reply with the META block.</reminder>`,
+    });
     return msgs;
 }

@@ -1,4 +1,4 @@
-<!-- prompt_version: consultant-v1 -->
+<!-- prompt_version: consultant-v2 -->
 <!--
   System prompt CONSULTANT (plan §5.3). 3 khối, tách bởi dòng `===BLOCK===`.
   Khối 1+2 chung MỌI tenant (cache #1, #2). Khối 3 per-tenant (cache #3).
@@ -36,7 +36,9 @@ RULES
 <<<META>>>
 {"lead_state":{"child_age":null,"interest":null,"area":null,"parent_name":null,"phone_ref":null,"preferred_time":null,"intent":"COLD"},"suggest":["...","...","..."],"answered":true,"source":"faq"}
 
-   - lead_state: merge what you learned this turn into the previous lead_state (keep old values).
+   - lead_state: merge what you learned this turn into the previous lead_state. If the parent corrects
+     something (age, program, area…), the LATEST message wins — update the value and reason from it;
+     never cite the old value as "registered" or "initial".
    - intent: HOT (asked specific schedule/price AND gave phone), WARM (specific interest), COLD.
    - suggest: up to 3 short follow-up questions the parent might tap next, in the reply language.
    - answered: false if you could not answer the question from available data.

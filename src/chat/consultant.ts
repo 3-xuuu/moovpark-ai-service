@@ -4,8 +4,8 @@ import { streamChat, type LlmMessage, type ToolCallOut } from "../llm/gateway.js
 import type { Usage } from "../llm/cost.js";
 import { BeNotFound } from "../context/be-client.js";
 import { buildTenantBlock } from "../context/tenant-block.js";
-import { buildConsultantMessages, CONSULTANT_PROMPT_VERSION, CONSULTANT_TOOLS } from "../prompt/builder.js";
-import { MetaStreamFilter, type MetaBlock } from "./meta.js";
+import { buildConsultantMessages, CONSULTANT_PROMPT_VERSION, CONSULTANT_TOOLS, META_EXTRACT_PROMPT } from "../prompt/builder.js";
+import { MetaStreamFilter, parseMeta, type MetaBlock } from "./meta.js";
 import { demaskPii, maskPii } from "./pii.js";
 import { execTool, type ToolCtx } from "./tools.js";
 import * as repo from "../repo/chats.js";
@@ -213,7 +213,14 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         return;
     }
 
-    const { visible, tail, meta, metaRaw } = filter.finish();
+    const fin = filter.finish();
+    const { visible, tail, metaRaw } = fin;
+    let meta = fin.meta;
+    // Model bỏ META (Qwen Flash hay quên) → 1 call phụ nhỏ trích lead_state/suggest; fail → giữ state cũ.
+    if (!meta && !signal.aborted && visible.trim()) {
+        meta = await extractMetaFallback(history, userMasked, visible, leadState, signal);
+        if (meta) toolLog.push({ name: "meta_extract(fallback)", args: "", result: JSON.stringify(meta).slice(0, 200) });
+    }
     if (signal.aborted) {
         await persist(visible, meta, metaRaw);
         return;
@@ -290,5 +297,39 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         } catch (e) {
             logger.error({ err: e, chatId: req.chatId }, "persist turn failed");
         }
+    }
+}
+
+/**
+ * Trích META bằng 1 call phụ (JSON mode, thinking OFF, ~300 token) khi model chính không trả META.
+ * Chỉ dùng history ngắn + reply vừa rồi + lead_state cũ → rẻ (~1K token, ~$0.00005).
+ */
+async function extractMetaFallback(
+    history: { role: "user" | "assistant"; content: string }[],
+    userMasked: string,
+    reply: string,
+    prevState: Record<string, unknown>,
+    signal: AbortSignal,
+): Promise<MetaBlock | null> {
+    const recent = [...history.slice(-6), { role: "user" as const, content: userMasked }, { role: "assistant" as const, content: reply }]
+        .map((m) => `${m.role}: ${m.content.slice(0, 600)}`)
+        .join("\n");
+    try {
+        const r = await streamChat({
+            purpose: "meta-extract",
+            messages: [
+                { role: "system", content: META_EXTRACT_PROMPT },
+                { role: "user", content: `<data type="previous_lead_state">${JSON.stringify(prevState)}</data>\n<data type="conversation">\n${recent}\n</data>` },
+            ],
+            jsonMode: true,
+            thinking: false,
+            temperature: 0,
+            maxTokens: 400,
+            signal,
+        });
+        return parseMeta(r.content);
+    } catch (e) {
+        logger.warn({ err: (e as Error).message }, "meta extract fallback failed");
+        return null;
     }
 }
