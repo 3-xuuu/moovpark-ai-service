@@ -38,7 +38,7 @@ export const META_EXTRACT_PROMPT = stripComments(load("lead_state.extract.md"));
 /** Migration Center — map cột file nguồn → trường MoovOS (BE gọi /api/migration/map-columns). */
 export const MIGRATION_MAP_PROMPT = stripComments(load("migration.map-columns.system.md"));
 
-function fill(tpl: string, vars: Record<string, string>): string {
+export function fill(tpl: string, vars: Record<string, string>): string {
     return tpl.replace(/\{\{(\w+)\}\}/g, (_, k: string) => vars[k] ?? "");
 }
 

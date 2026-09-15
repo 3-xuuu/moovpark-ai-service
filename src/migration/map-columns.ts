@@ -1,7 +1,7 @@
 import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { streamChat } from "../llm/gateway.js";
-import { MIGRATION_MAP_PROMPT } from "../prompt/builder.js";
+import { MIGRATION_MAP_PROMPT, fill } from "../prompt/builder.js";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
 
@@ -16,6 +16,8 @@ import { logger } from "../logger.js";
 
 export const MapRequest = Type.Object({
     partnerId: Type.Optional(Type.Number()),
+    /** Ngôn ngữ tenant (vi/en/th/…) — warnings viết bằng ngôn ngữ này cho admin đọc. Mặc định en. */
+    lang: Type.Optional(Type.String({ maxLength: 8 })),
     sheets: Type.Array(
         Type.Object({
             name: Type.String(),
@@ -57,6 +59,13 @@ function maskCell(v: string): string {
     return v.length > 40 ? v.slice(0, 40) + "…" : v;
 }
 
+const LANG_NAMES: Record<string, string> = {
+    vi: "Vietnamese", en: "English", zh: "Chinese", th: "Thai", id: "Indonesian", ms: "Malay", fr: "French", es: "Spanish",
+};
+function langName(code: string | undefined): string {
+    return LANG_NAMES[(code ?? "en").toLowerCase().slice(0, 2)] ?? "English";
+}
+
 function extractJson(s: string): unknown {
     const t = s.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
     const a = t.indexOf("{");
@@ -81,7 +90,7 @@ export async function mapColumns(input: MapRequestT, signal?: AbortSignal): Prom
         `<sheets>${JSON.stringify(masked)}</sheets>\n` +
         `Map every column of every sheet. Return ONLY the JSON object.`;
     const messages = [
-        { role: "system" as const, content: MIGRATION_MAP_PROMPT },
+        { role: "system" as const, content: fill(MIGRATION_MAP_PROMPT, { warning_lang: langName(input.lang) }) },
         { role: "user" as const, content: userMsg },
     ];
     let lastErr = "";
