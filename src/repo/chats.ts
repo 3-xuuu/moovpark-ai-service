@@ -8,6 +8,13 @@ import { decryptPii, encryptPii, type PiiMap } from "../chat/pii.js";
 
 export type ChatRow = typeof chats.$inferSelect;
 
+/** chat_id đã thuộc (partner, customer, mode) khác — không đọc, không xoá. */
+export class ChatConflict extends Error {
+    constructor(chatId: string) {
+        super(`chat ${chatId} belongs to another owner`);
+    }
+}
+
 export async function getChat(chatId: string): Promise<ChatRow | null> {
     const r = await db.select().from(chats).where(eq(chats.id, chatId)).limit(1);
     return r[0] ?? null;
@@ -22,9 +29,12 @@ export async function getOrCreateChat(p: {
 }): Promise<ChatRow> {
     const existing = await getChat(p.chatId);
     if (existing) {
-        // chat_id là random client-side nhưng vẫn kiểm: cùng id mà khác partner → coi như mới.
-        if (existing.partnerId === p.partnerId) return existing;
-        await db.delete(chats).where(eq(chats.id, p.chatId));
+        // chat_id do client đặt → phải khớp ĐỦ (partner, customer, mode) mới là chủ chat. Trước đây
+        // khác partner thì DELETE chat cũ, khác customer vẫn trả chat cũ → ai đoán/lấy được chat_id là
+        // xoá hoặc đọc chéo lịch sử + vault (audit 2026-09-15 P0-2). Giờ: không bao giờ xoá; lệch → 409,
+        // WS trả stop{chat_conflict} để widget tự cấp id mới.
+        if (existing.partnerId === p.partnerId && existing.customerId === p.customerId && existing.mode === p.mode) return existing;
+        throw new ChatConflict(p.chatId);
     }
     // 2 lượt generate gần như đồng thời trên chat mới → race insert; onConflictDoNothing + đọc lại.
     const r = await db

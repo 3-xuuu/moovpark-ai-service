@@ -206,7 +206,11 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                 const reason = typeof a.reason === "string" && a.reason.trim() ? a.reason.slice(0, 500) : "visitor asked for a human";
                 if (ctx.mode !== "sandbox") {
                     const r = await bePost("/api/public/ai/handoff", { partnerId: ctx.partnerId, chatId: ctx.chatId, reason });
-                    if (!r.ok) logger.warn({ status: r.status }, "handoff notify failed");
+                    if (!r.ok) {
+                        // Không hứa suông: BE không nhận = chưa ai được báo (audit 2026-09-15 P1-1).
+                        logger.warn({ status: r.status, json: r.json }, "handoff notify failed");
+                        return { content: err("could not reach staff right now — apologize and give the center's phone/email from the data so the parent can contact them directly") };
+                    }
                 }
                 return { content: data("handoff", { status: "requested" }), handoff: true };
             }

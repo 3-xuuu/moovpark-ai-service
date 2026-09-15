@@ -57,6 +57,9 @@ function connect(): Promise<{ ws: WebSocket; frames: Frame[]; next: (pred: (f: F
     });
 }
 
+/** Endpoint partner-wide (list/messages) giờ gate service-key (audit P0-1). */
+const adm = (url: string) => fetch(url, { headers: { "X-AI-Service-Key": process.env.AI_SERVICE_KEY! } });
+
 const gen = (id: string, message: string, extra: Record<string, unknown> = {}) =>
     JSON.stringify({
         id, type: "request", event: "chat.generate",
@@ -125,10 +128,17 @@ describe("WS contract", () => {
         const done = await c.next((f) => f.type === "done" && f.id === "req-6");
         // mock echo lại message → phải là số thật (đã de-mask)
         expect(String(done.data!.final_content)).toContain("0912345678");
-        const r = await fetch(`${base}/api/conversation/partner/12/chats/moov-12-pii/messages`);
+        const r = await adm(`${base}/api/conversation/partner/12/chats/moov-12-pii/messages`);
         const rows = (await r.json()) as { role: string; content: string }[];
         expect(rows.map((x) => x.content).join("\n")).not.toContain("0912345678");
         expect(rows[0]!.content).toContain("<PHONE_1>");
+        // Chính chủ (pid+cid+chatId đúng) F5 → thấy số thật, không thấy placeholder (audit P1-5).
+        const mine = (await (await fetch(`${base}/api/conversation/partner/12/user/123456789/chats/moov-12-pii/messages`)).json()) as { content: string }[];
+        expect(mine[0]!.content).toContain("0912345678");
+        expect(mine.map((x) => x.content).join()).not.toContain("<PHONE_1>");
+        // Không key → list/messages partner-wide bị chặn.
+        expect((await fetch(`${base}/api/conversation/partner/12/chats`)).status).toBe(401);
+        expect((await fetch(`${base}/api/conversation/partner/12/chats/moov-12-pii/messages`)).status).toBe(401);
         c.ws.close();
     });
 });
@@ -156,9 +166,9 @@ describe("Tool loop (Phase 1)", () => {
         expect(sent?.parentPhone).toBe("0987654321");
         expect(sent?.intent).toBe("HOT");
         // LLM (mock) chỉ thấy ref, BE thấy số thật, DB lưu mask.
-        const rows = (await (await fetch(`${base}/api/conversation/partner/12/chats/moov-12-lead/messages`)).json()) as { content: string }[];
+        const rows = (await (await adm(`${base}/api/conversation/partner/12/chats/moov-12-lead/messages`)).json()) as { content: string }[];
         expect(rows.map((r) => r.content).join()).not.toContain("0987654321");
-        const chats = (await (await fetch(`${base}/api/conversation/partner/12/chats`)).json()) as { chat_id: string; lead_id: number | null }[];
+        const chats = (await (await adm(`${base}/api/conversation/partner/12/chats`)).json()) as { chat_id: string; lead_id: number | null }[];
         expect(chats.find((x) => x.chat_id === "moov-12-lead")?.lead_id).toBe(lead!.data!.lead_id);
         c.ws.close();
     });
@@ -206,7 +216,7 @@ describe("Tool loop (Phase 1)", () => {
         c.ws.send(gen("req-t3", "SĐT 0911222333", { chat_id: "sbx-12-x", mode: "sandbox" }));
         await c.next((f) => f.type === "done" && f.id === "req-t3");
         expect(be.leads.length).toBe(before);
-        const live = (await (await fetch(`${base}/api/conversation/partner/12/chats`)).json()) as { chat_id: string }[];
+        const live = (await (await adm(`${base}/api/conversation/partner/12/chats`)).json()) as { chat_id: string }[];
         expect(live.some((x) => x.chat_id === "sbx-12-x")).toBe(false);
         const sbx = await fetch(`${base}/api/conversation/partner/12/chats?sandbox=true`, { headers: { "X-AI-Service-Key": process.env.AI_SERVICE_KEY! } });
         expect(((await sbx.json()) as { chat_id: string }[]).some((x) => x.chat_id === "sbx-12-x")).toBe(true);
@@ -220,6 +230,55 @@ describe("Tool loop (Phase 1)", () => {
         await c.next((f) => f.type === "done" && f.id === "req-t4");
         expect(c.frames.some((f) => f.id === "req-t4" && f.type === "resource" && f.data?.type === "handoff")).toBe(true);
         expect(be.handoffs.some((h) => h.chatId === "moov-12-ho")).toBe(true);
+        c.ws.close();
+    });
+
+    it("handoff: BE lỗi → KHÔNG emit resource handoff (không hứa suông)", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-t5", "Cho tôi gặp nhân viên tư vấn", { chat_id: "moov-12-hofail" }));
+        await c.next((f) => f.type === "done" && f.id === "req-t5");
+        expect(c.frames.some((f) => f.id === "req-t5" && f.type === "resource" && f.data?.type === "handoff")).toBe(false);
+        expect(be.handoffs.some((h) => h.chatId === "moov-12-hofail")).toBe(false);
+        c.ws.close();
+    });
+
+    it("handoffKeywords (settings) khớp → handoff deterministic trước LLM, không cần model gọi tool", async () => {
+        const put = await fetch(`${base}/api/settings/12`, {
+            method: "PUT",
+            headers: { "Content-Type": "application/json", "X-AI-Service-Key": process.env.AI_SERVICE_KEY! },
+            body: JSON.stringify({ handoffKeywords: ["khiếu nại", "gặp người thật"] }),
+        });
+        expect(put.status).toBe(200);
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        // "[notool]" → mock không gọi tool nào; chỉ keyword server-side mới tạo handoff.
+        c.ws.send(gen("req-t6", "[notool] Tôi muốn KHIẾU NẠI về lớp học", { chat_id: "moov-12-kw" }));
+        await c.next((f) => f.type === "done" && f.id === "req-t6");
+        expect(c.frames.some((f) => f.id === "req-t6" && f.type === "resource" && f.data?.type === "handoff")).toBe(true);
+        expect(be.handoffs.some((h) => h.chatId === "moov-12-kw" && String(h.reason).includes("khiếu nại"))).toBe(true);
+        c.ws.close();
+    });
+
+    it("chat_id trùng nhưng khác customer → stop{chat_conflict}, chat cũ còn nguyên (không xoá)", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-t7", "xin chào", { chat_id: "moov-12-owned", customer_id: 111 }));
+        await c.next((f) => f.type === "done" && f.id === "req-t7");
+        // Kẻ khác (customer 222) mượn đúng chat_id → bị từ chối.
+        c.ws.send(gen("req-t8", "đọc trộm", { chat_id: "moov-12-owned", customer_id: 222 }));
+        const stop = await c.next((f) => f.type === "stop" && f.id === "req-t8");
+        expect(stop.data!.stop_reason).toBe("chat_conflict");
+        // Khác partner (999 = không tồn tại ở fake BE → chặn ngay ở gate tenant, trước khi chạm chat) —
+        // điểm chính: chat KHÔNG bị xoá (trước đây getOrCreateChat DELETE khi lệch partner).
+        c.ws.send(gen("req-t9", "xoá đi", { chat_id: "moov-12-owned", customer_id: 111, partner_id: 999 }));
+        await c.next((f) => (f.type === "stop" || f.type === "done") && f.id === "req-t9");
+        const rows = (await (await fetch(`${base}/api/conversation/partner/12/user/111/chats/moov-12-owned/messages`)).json()) as { content: string }[];
+        expect(rows.length).toBe(2);
+        expect(rows[0]!.content).toBe("xin chào");
+        // Kẻ khác đọc qua endpoint chính chủ với customer sai → [].
+        const other = (await (await fetch(`${base}/api/conversation/partner/12/user/222/chats/moov-12-owned/messages`)).json()) as unknown[];
+        expect(other).toEqual([]);
         c.ws.close();
     });
 });
@@ -250,7 +309,7 @@ describe("REST history contract", () => {
         expect(((await bad.json()) as { questions: string[] }).questions).toEqual([]);
     });
     it("list chats theo partner", async () => {
-        const rows = (await (await fetch(`${base}/api/conversation/partner/12/chats`)).json()) as Record<string, unknown>[];
+        const rows = (await (await adm(`${base}/api/conversation/partner/12/chats`)).json()) as Record<string, unknown>[];
         expect(rows.length).toBeGreaterThanOrEqual(1);
         expect(rows[0]).toMatchObject({ partner_id: 12 });
         expect(rows[0]).toHaveProperty("chat_id");
@@ -259,8 +318,8 @@ describe("REST history contract", () => {
         expect(rows.some((r) => r.chat_id === "moov-999-x")).toBe(false);
     });
     it("messages theo partner + chatId; sai partner → 404", async () => {
-        expect((await fetch(`${base}/api/conversation/partner/12/chats/moov-12-abc/messages`)).status).toBe(200);
-        expect((await fetch(`${base}/api/conversation/partner/13/chats/moov-12-abc/messages`)).status).toBe(404);
+        expect((await adm(`${base}/api/conversation/partner/12/chats/moov-12-abc/messages`)).status).toBe(200);
+        expect((await adm(`${base}/api/conversation/partner/13/chats/moov-12-abc/messages`)).status).toBe(404);
     });
     it("DELETE user chats cần service key", async () => {
         const noKey = await fetch(`${base}/api/conversation/partner/12/user/123456789`, { method: "DELETE" });
@@ -292,7 +351,7 @@ describe("Parent mode (family-web, auth_token)", () => {
         expect(final).toContain("Bin");
         expect(final).not.toContain("<CHILD_1>");
         // DB lưu bản mask: tên con + SĐT đều là ref.
-        const rows = (await (await fetch(`${base}/api/conversation/partner/12/chats/moov-12-parent/messages`)).json()) as { role: string; content: string }[];
+        const rows = (await (await adm(`${base}/api/conversation/partner/12/chats/moov-12-parent/messages`)).json()) as { role: string; content: string }[];
         const user = rows.find((r) => r.role === "user")!;
         expect(user.content).toContain("<CHILD_1>");
         expect(user.content).not.toContain("Bin");
@@ -323,7 +382,7 @@ describe("Parent mode (family-web, auth_token)", () => {
         c.ws.send(gen("req-p2", "lịch học hôm nay của Bin?", { chat_id: "moov-12-guest2", auth_token: "bad-token" }));
         const done = await c.next((f) => f.type === "done" && f.id === "req-p2");
         expect(String(done.data!.final_content)).toContain("Bin"); // không có map tên → giữ nguyên
-        const rows = (await (await fetch(`${base}/api/conversation/partner/12/chats/moov-12-guest2/messages`)).json()) as { role: string; content: string }[];
+        const rows = (await (await adm(`${base}/api/conversation/partner/12/chats/moov-12-guest2/messages`)).json()) as { role: string; content: string }[];
         expect(rows.find((r) => r.role === "user")!.content).toContain("Bin");
         c.ws.close();
     });

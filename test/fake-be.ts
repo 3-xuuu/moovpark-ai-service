@@ -30,6 +30,8 @@ export async function startFakeBe(): Promise<FakeBe> {
     });
     app.post<{ Body: Record<string, unknown> }>("/api/public/ai/handoff", async (req, reply) => {
         if (!gate(req)) return reply.code(401).send({ error: "key" });
+        // Giả lập BE lỗi để test "không hứa suông": chatId chứa "-hofail".
+        if (String(req.body.chatId).includes("-hofail")) return reply.code(500).send({ error: "boom" });
         handoffs.push(req.body);
         return { ok: true };
     });

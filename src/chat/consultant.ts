@@ -145,7 +145,18 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     }
 
     // 2. Chat + history + PII.
-    const chat = await repo.getOrCreateChat({ chatId: req.chatId, partnerId: req.partnerId, customerId: req.customerId, lang: tenantLang, mode: req.mode });
+    let chat: repo.ChatRow;
+    try {
+        chat = await repo.getOrCreateChat({ chatId: req.chatId, partnerId: req.partnerId, customerId: req.customerId, lang: tenantLang, mode: req.mode });
+    } catch (e) {
+        if (e instanceof repo.ChatConflict) {
+            // Widget nhận stop{chat_conflict} → bỏ chat_id local, cấp id mới rồi gửi lại (useTenantChat).
+            logger.warn({ chatId: req.chatId, pid: req.partnerId, cid: req.customerId, mode: req.mode }, "chat id conflict");
+            emit({ type: "stop", data: { stopped: true, stop_reason: "chat_conflict" } });
+            return;
+        }
+        throw e;
+    }
     const [history, piiMap, settings] = await Promise.all([
         repo.loadHistory(req.chatId, config.chat.historyWindow),
         repo.loadPiiMap(req.chatId),
@@ -158,7 +169,11 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     let parentPhoneRef: string | null = null;
     if (req.authToken) {
         const pctx = await beClient.parentContext(req.authToken);
-        if (pctx) {
+        // JWT của PH tenant A gửi lên widget tenant B → bỏ ngữ cảnh (chat như khách), không trộn dữ liệu
+        // con của A vào chat/lịch sử của B (audit 2026-09-15 P1-3).
+        if (pctx && pctx.partnerId !== req.partnerId) {
+            logger.warn({ chatId: req.chatId, tokenPartner: pctx.partnerId, reqPartner: req.partnerId }, "parent context partner mismatch — ignored");
+        } else if (pctx) {
             const pb = buildParentBlock(pctx, piiMap);
             parentBlock = pb.text;
             knownNames = pb.names;
@@ -203,6 +218,23 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     let capturedPhoneRef: string | null = null;
     const strOf = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
     let handoff = false;
+
+    // Từ khoá chuyển nhân viên (settings.handoffKeywords, admin đặt): khớp DETERMINISTIC trước LLM — không
+    // trông chờ model gọi request_handoff. Chỉ khi BE báo 2xx mới coi là đã chuyển (audit 2026-09-15 P1-1/2).
+    const kw = matchHandoffKeyword(req.message, settings?.handoffKeywords ?? []);
+    if (kw) {
+        const out = await execTool("request_handoff", JSON.stringify({ reason: `keyword "${kw}" in visitor message` }), toolCtx);
+        toolLog.push({ name: "request_handoff(keyword)", args: kw, result: out.content.slice(0, 200) });
+        if (out.handoff) {
+            handoff = true;
+            // Báo model biết staff đã được gọi để câu trả lời nhất quán (phần động, không phá cache).
+            messages[messages.length - 1] = {
+                ...messages[messages.length - 1]!,
+                content: `${String(messages[messages.length - 1]!.content)}
+<state handoff="staff notified — tell the parent a staff member will take over shortly"/>`,
+            } as LlmMessage;
+        }
+    }
 
     try {
         for (let round = 1; round <= MAX_ROUNDS; round++) {
@@ -266,7 +298,11 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     let meta = fin.meta;
     // Model bỏ META (Qwen Flash hay quên) → 1 call phụ nhỏ trích lead_state/suggest; fail → giữ state cũ.
     if (!meta && !signal.aborted && visible.trim()) {
-        meta = await extractMetaFallback(history, userMasked, visible, leadState, signal);
+        const mx = await extractMetaFallback(history, userMasked, visible, leadState, signal);
+        meta = mx.meta;
+        // Call phụ này ~30–40% chi phí lượt → phải vào usage/cost (audit 2026-09-15 P1-7).
+        usage = addUsage(usage, mx.usage);
+        costUsd += mx.costUsd;
         if (meta) toolLog.push({ name: "meta_extract(fallback)", args: "", result: JSON.stringify(meta).slice(0, 200) });
     }
     if (signal.aborted) {
@@ -379,7 +415,7 @@ async function extractMetaFallback(
     reply: string,
     prevState: Record<string, unknown>,
     signal: AbortSignal,
-): Promise<MetaBlock | null> {
+): Promise<{ meta: MetaBlock | null; usage: Usage; costUsd: number }> {
     const recent = [...history.slice(-6), { role: "user" as const, content: userMasked }, { role: "assistant" as const, content: reply }]
         .map((m) => `${m.role}: ${m.content.slice(0, 600)}`)
         .join("\n");
@@ -396,9 +432,19 @@ async function extractMetaFallback(
             maxTokens: 400,
             signal,
         });
-        return parseMeta(r.content);
+        return { meta: parseMeta(r.content), usage: r.usage, costUsd: r.costUsd };
     } catch (e) {
         logger.warn({ err: (e as Error).message }, "meta extract fallback failed");
-        return null;
+        return { meta: null, usage: ZERO_USAGE, costUsd: 0 };
     }
+}
+
+/** Khớp từ khoá handoff (không phân biệt hoa thường, đứng độc lập hoặc là cụm). Trả từ khớp đầu tiên. */
+export function matchHandoffKeyword(message: string, keywords: string[]): string | null {
+    const m = message.toLowerCase();
+    for (const k of keywords) {
+        const key = k.trim().toLowerCase();
+        if (key.length >= 2 && m.includes(key)) return k.trim();
+    }
+    return null;
 }

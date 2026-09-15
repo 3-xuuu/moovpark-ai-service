@@ -90,8 +90,17 @@ export const config = {
     },
 } as const;
 
+if (!["live", "mock"].includes(config.llmMode)) {
+    throw new Error(`LLM_MODE must be live|mock, got "${config.llmMode}"`);
+}
 if (config.llmMode === "live" && !config.llm.apiKey) {
     throw new Error("LLM_API_KEY (or DASHSCOPE_API_KEY) required when LLM_MODE=live (set LLM_MODE=mock for dev without key)");
+}
+// Production KHÔNG được fail-open: key rỗng = bỏ gate server-to-server (auth.ts) / khoá PII dev cố định
+// (pii.ts). Dev/test vẫn được để trống (audit 2026-09-15 P0-4).
+if (process.env.NODE_ENV === "production") {
+    if (!config.be.serviceKey) throw new Error("AI_SERVICE_KEY is required in production (server-to-server gate)");
+    if (!config.piiKey) throw new Error("AI_PII_KEY is required in production (PII vault)");
 }
 if (!["dashscope", "openai", "anthropic"].includes(config.llm.provider)) {
     throw new Error(`LLM_PROVIDER must be dashscope|openai|anthropic, got ${config.llm.provider}`);
