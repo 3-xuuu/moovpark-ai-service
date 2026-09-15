@@ -5,6 +5,7 @@ import type { Usage } from "../llm/cost.js";
 import { BeNotFound } from "../context/be-client.js";
 import { buildTenantBlock } from "../context/tenant-block.js";
 import { buildParentBlock, maskKnownNames } from "../context/parent-block.js";
+import { detectLang } from "../prompt/lang-detect.js";
 import { beClient } from "../context/be-client.js";
 import { buildConsultantMessages, CONSULTANT_PROMPT_VERSION, CONSULTANT_TOOLS, META_EXTRACT_PROMPT } from "../prompt/builder.js";
 import { MetaStreamFilter, parseMeta, type MetaBlock } from "./meta.js";
@@ -142,12 +143,16 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     // Phụ huynh đăng nhập (family-web): khối con/lịch + ref tên vào vault (parent-block.ts).
     let parentBlock: string | null = null;
     let knownNames = new Map<string, string>();
+    let parentName: string | null = null;
+    let parentPhoneRef: string | null = null;
     if (req.authToken) {
         const pctx = await beClient.parentContext(req.authToken);
         if (pctx) {
             const pb = buildParentBlock(pctx, piiMap);
             parentBlock = pb.text;
             knownNames = pb.names;
+            parentName = pctx.parentName ?? null;
+            parentPhoneRef = pb.phoneRef;
             await repo.savePiiRefs(req.chatId, pb.added);
         }
     }
@@ -159,6 +164,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     const leadState = (chat.leadState ?? {}) as Record<string, unknown>;
     const messages: LlmMessage[] = buildConsultantMessages({
         tenantLang,
+        replyLang: detectLang(req.message, tenantLang),
         tone: settings?.tone,
         // Tắt scarcity (settings) → ép qua extra instruction thay vì đổi khối tĩnh (giữ cache).
         extraInstructions: [settings?.extraInstructions, settings?.scarcityEnabled === false ? "Never mention seat scarcity or urgency." : null]
@@ -175,7 +181,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
 
     // 3. LLM stream + tool loop.
     const filter = new MetaStreamFilter((s) => demaskPii(s, piiMap));
-    const toolCtx: ToolCtx = { partnerId: req.partnerId, rootId, chatId: req.chatId, lang: tenantLang, mode: req.mode, piiMap, today, parentMode: !!parentBlock };
+    const toolCtx: ToolCtx = { partnerId: req.partnerId, rootId, chatId: req.chatId, lang: tenantLang, mode: req.mode, piiMap, today, parentMode: !!parentBlock, parentPhoneRef, parentName };
     const toolLog: { name: string; args: string; result: string }[] = [];
     let usage = ZERO_USAGE;
     let costUsd = 0;
@@ -264,7 +270,11 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     // Trường hợp 2: lead đã có nhưng khách mới xưng TÊN ở lượt này (prompt rule 5 hỏi tên sau SĐT)
     // → gọi lại create_lead cùng phone_ref; BE dedupe → cập nhật tên thay cho "Khách chat AI".
     const nameArrived = !strOf(leadState.parent_name) && !!strOf(meta?.lead_state?.parent_name);
-    if (!leadCaptured && req.mode === "live" && !parentBlock && (!chat.leadId || nameArrived)) {
+    // Parent mode (PH đăng nhập): là khách hàng nên KHÔNG tự tạo lead từ lead_state cũ; chỉ khi PH vừa GÕ
+    // SĐT trong lượt này (đang xin đăng ký/gọi lại) — model gọi create_lead thì đã xử lý ở tool loop.
+    const typedPhone = [...added.keys()].some((k) => k.startsWith("<PHONE_"));
+    const autoAllowed = !parentBlock || typedPhone;
+    if (!leadCaptured && req.mode === "live" && autoAllowed && (!chat.leadId || nameArrived)) {
         const phoneRef =
             [...added.keys()].find((k) => k.startsWith("<PHONE_")) ??
             (typeof meta?.lead_state?.phone_ref === "string" ? (meta.lead_state.phone_ref as string) : null) ??
@@ -278,7 +288,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                 "create_lead",
                 JSON.stringify({
                     phone_ref: phoneRef,
-                    parent_name: ls.parent_name ?? undefined,
+                    parent_name: ls.parent_name ?? parentName ?? undefined,
                     child_age: ls.child_age ?? undefined,
                     interest: ls.interest ?? undefined,
                     area: ls.area ?? undefined,
@@ -304,8 +314,12 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     await persist(visible, meta, metaRaw);
     if (leadCaptured) emit({ type: "resource", data: { type: "lead_captured", lead_id: leadCaptured.leadId, updated: leadCaptured.updated } });
     if (handoff) emit({ type: "resource", data: { type: "handoff", reason: "requested" } });
-    // Model gợi ý ≤3 câu follow-up; không có → hiện ĐỦ danh sách center tự đặt (≤5).
-    const suggest = meta?.suggest?.length ? meta.suggest : tenant.suggested;
+    // Chip gợi ý: ƯU TIÊN danh sách center tự đặt (/admin/ai-assistant) trừ câu khách đã bấm/gõ trong chat;
+    // hết danh sách (hoặc center không đặt) → gợi ý của model. Trước đây model đè mỗi lượt → center thấy
+    // "không đúng câu đã cấu hình" (2026-09-15).
+    const asked = new Set([...history.filter((h) => h.role === "user").map((h) => h.content.trim().toLowerCase()), userMasked.trim().toLowerCase()]);
+    const remaining = tenant.suggested.filter((q) => !asked.has(q.trim().toLowerCase()));
+    const suggest = remaining.length ? remaining : meta?.suggest?.length ? meta.suggest : tenant.suggested;
     emit({ type: "resource", data: { type: "suggested_questions", questions: suggest } });
     emit({ type: "done", data: { final_content: visible } });
 

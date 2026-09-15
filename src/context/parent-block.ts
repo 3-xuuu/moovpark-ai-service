@@ -13,13 +13,14 @@ import type { PiiMap } from "../chat/pii.js";
 
 const clean = (s: unknown) => String(s ?? "").replace(/<\/?data[^>]*>/gi, "").replace(/\s+/g, " ").trim();
 
-function refFor(piiMap: PiiMap, added: PiiMap, prefix: "NAME" | "CHILD", value: string): string {
-    const norm = value.trim().toLowerCase();
+function refFor(piiMap: PiiMap, added: PiiMap, prefix: "NAME" | "CHILD" | "PHONE", value: string): string {
+    // PHONE: so theo chữ số (khách có thể đã gõ số này ở lượt trước → dùng lại ref cũ).
+    const norm = prefix === "PHONE" ? value.replace(/\D/g, "") : value.trim().toLowerCase();
     let max = 0;
     for (const [ref, v] of piiMap) {
         const m = new RegExp(`^<${prefix}_(\\d+)>$`).exec(ref);
         if (!m) continue;
-        if (v.trim().toLowerCase() === norm) return ref;
+        if ((prefix === "PHONE" ? v.replace(/\D/g, "") : v.trim().toLowerCase()) === norm) return ref;
         max = Math.max(max, Number(m[1]));
     }
     const ref = `<${prefix}_${max + 1}>`;
@@ -30,6 +31,8 @@ function refFor(piiMap: PiiMap, added: PiiMap, prefix: "NAME" | "CHILD", value: 
 
 export interface ParentBlock {
     text: string;
+    /** <PHONE_n> của SĐT hồ sơ (null nếu PH không có số). */
+    phoneRef: string | null;
     /** Ref mới cần lưu vault. */
     added: PiiMap;
     /** tên thật → ref, để mask tên trong tin nhắn khách. */
@@ -43,6 +46,9 @@ export function buildParentBlock(ctx: ParentContext, piiMap: PiiMap): ParentBloc
 
     const parentRef = ctx.parentName && clean(ctx.parentName) ? refFor(piiMap, added, "NAME", clean(ctx.parentName)) : null;
     if (parentRef && ctx.parentName) names.set(clean(ctx.parentName), parentRef);
+    // SĐT hồ sơ → <PHONE_n>: model gọi create_lead với ref này khi PH xin đăng ký/học thử, KHÔNG hỏi lại số.
+    const phoneDigits = (ctx.parentPhone ?? "").replace(/\D/g, "");
+    const phoneRef = phoneDigits.length >= 8 ? refFor(piiMap, added, "PHONE", ctx.parentPhone!.trim()) : null;
 
     const kids = (ctx.children ?? []).map((c) => {
         const name = clean(c.name) || `child ${c.studentId}`;
@@ -61,13 +67,13 @@ export function buildParentBlock(ctx: ParentContext, piiMap: PiiMap): ParentBloc
     });
 
     const lines = [
-        `Logged-in parent${parentRef ? `: ${parentRef}` : ""}. today: ${ctx.today}`,
+        `Logged-in parent${parentRef ? `: ${parentRef}` : ""}${phoneRef ? `, phone on file: ${phoneRef}` : ""}. today: ${ctx.today}`,
         `children (${kids.length}):`,
         ...(kids.length ? kids : ["- (no children linked to this account)"]),
         `sessions of their children from ${ctx.today} for the next 7 days (${sessions.length}):`,
         ...(sessions.length ? sessions : ["- (none in this window)"]),
     ];
-    return { text: `<data type="parent">\n${lines.join("\n")}\n</data>`, added, names };
+    return { text: `<data type="parent">\n${lines.join("\n")}\n</data>`, added, names, phoneRef };
 }
 
 /**

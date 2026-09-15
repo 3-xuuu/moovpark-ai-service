@@ -12,6 +12,6 @@ Rules:
 - phone_ref is a placeholder like <PHONE_1> if one appears in the conversation, else null.
 - interest = the program/class the parent currently wants (latest wins).
 - intent: HOT = gave phone and asked for schedule/price/trial; WARM = specific interest; COLD otherwise.
-- suggest: up to 3 short follow-up questions the parent might tap next, in the conversation language.
+- suggest: up to 3 short questions the PARENT might ask next, in the parent's own voice ("What are the fees?"), never questions the assistant asks them. In the conversation language.
 - answered: false if the assistant said it does not know / must check with staff.
 - No prose, no markdown fences.

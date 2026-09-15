@@ -52,6 +52,8 @@ export interface HistoryMsg {
 
 export interface ConsultantPromptInput {
     tenantLang: string;
+    /** Ngôn ngữ TRẢ LỜI lượt này (đã detect từ tin khách, fallback tenantLang) — consultant.ts tính. */
+    replyLang?: string;
     tone?: string | null;
     extraInstructions?: string | null;
     tenantBlock: string;
@@ -97,11 +99,13 @@ export function buildConsultantMessages(i: ConsultantPromptInput): LlmMessage[] 
     // Nhắc META mỗi lượt ở phần ĐỘNG (không phá cache): Qwen Flash quên rule cuối system sau vài lượt.
     const parent = i.parentBlock ? `${i.parentBlock}\n` : "";
     // Ngôn ngữ nhắc ở phần ĐỘNG: Qwen Flash bỏ rule 2 ở system, trả tiếng Việt cho khách gõ tiếng Anh
-    // vì dữ liệu tenant là tiếng Việt (prod 2026-09-15). tenantLang = ngôn ngữ FE gửi (trang) hoặc của tenant.
-    const langName = LANG_NAMES[i.tenantLang] ?? i.tenantLang;
+    // vì dữ liệu tenant là tiếng Việt (prod 2026-09-15). replyLang = detectLang(tin khách) ?? ngôn ngữ FE/tenant —
+    // nêu ĐÍCH DANH ("Reply in English"), câu điều kiện "language of the message" Flash vẫn bỏ qua.
+    const reply = i.replyLang ?? i.tenantLang;
+    const langName = LANG_NAMES[reply] ?? reply;
     msgs.push({
         role: "user",
-        content: `${state}\n${parent}${i.userMessage}\n<reminder>Reply in the language of the message above; if it has no clear language, reply in ${langName}. Latest message overrides lead_state. End your reply with the META block.</reminder>`,
+        content: `${state}\n${parent}${i.userMessage}\n<reminder>Reply in ${langName}. Latest message overrides lead_state. End your reply with the META block.</reminder>`,
     });
     return msgs;
 }

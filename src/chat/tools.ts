@@ -1,7 +1,7 @@
 import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { beClient } from "../context/be-client.js";
-import type { PiiMap } from "./pii.js";
+import { demaskPii, type PiiMap } from "./pii.js";
 import { searchDocs } from "../kb/index.js";
 
 /**
@@ -19,8 +19,10 @@ export interface ToolCtx {
     mode: "live" | "sandbox";
     piiMap: PiiMap;
     today: string;
-    /** PH đã đăng nhập (family-web) — là khách hàng, KHÔNG tạo lead dù model gọi tool. */
+    /** PH đã đăng nhập (family-web): create_lead dùng SĐT/tên hồ sơ khi model không truyền. */
     parentMode?: boolean;
+    parentPhoneRef?: string | null;
+    parentName?: string | null;
 }
 
 export interface ToolOutcome {
@@ -166,22 +168,23 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                 };
             }
             case "create_lead": {
-                if (ctx.parentMode) {
-                    return { content: data("lead", { skipped: true, reason: "logged-in parent is already a customer; no lead needed — just help them" }) };
-                }
-                const ref = typeof a.phone_ref === "string" ? a.phone_ref.trim() : "";
+                // PH đăng nhập: model có thể bỏ phone_ref → lấy SĐT/tên hồ sơ (parent-block đã đưa vào vault).
+                const ref = (typeof a.phone_ref === "string" && a.phone_ref.trim()) || (ctx.parentMode ? ctx.parentPhoneRef ?? "" : "");
                 const phone = ctx.piiMap.get(ref);
+                if (ctx.parentMode && typeof a.parent_name !== "string" && ctx.parentName) a.parent_name = ctx.parentName;
+                const dm = (v: string) => demaskPii(v, ctx.piiMap);
                 if (!phone) return { content: err(`unknown phone_ref ${ref || "(empty)"} — ask the parent for their phone number`) };
                 const body = {
                     partnerId: ctx.partnerId,
                     chatId: ctx.chatId,
-                    parentName: typeof a.parent_name === "string" ? a.parent_name.slice(0, 255) : null,
+                    // Model có thể truyền ref (<NAME_1>/<CHILD_1> ở parent mode) → BE phải nhận tên thật.
+                    parentName: typeof a.parent_name === "string" ? dm(a.parent_name).slice(0, 255) : null,
                     parentPhone: phone,
                     childAge: Number.isFinite(Number(a.child_age)) ? Number(a.child_age) : null,
-                    interests: typeof a.interest === "string" ? a.interest.slice(0, 255) : null,
-                    area: typeof a.area === "string" ? a.area.slice(0, 255) : null,
+                    interests: typeof a.interest === "string" ? dm(a.interest).slice(0, 255) : null,
+                    area: typeof a.area === "string" ? dm(a.area).slice(0, 255) : null,
                     preferredVisitDate: typeof a.preferred_time === "string" ? a.preferred_time.slice(0, 50) : null,
-                    summary: typeof a.summary === "string" && a.summary.trim() ? a.summary.slice(0, 2000) : "AI chat lead",
+                    summary: typeof a.summary === "string" && a.summary.trim() ? dm(a.summary).slice(0, 2000) : "AI chat lead",
                     intent: ["HOT", "WARM", "COLD"].includes(String(a.intent)) ? String(a.intent) : "WARM",
                 };
                 if (ctx.mode === "sandbox") {

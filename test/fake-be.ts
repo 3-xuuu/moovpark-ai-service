@@ -40,6 +40,7 @@ export async function startFakeBe(): Promise<FakeBe> {
         return {
             parentId: 77,
             parentName: "Nguyễn Thị Lan",
+            parentPhone: "0912000999",
             partnerId: 12,
             today: "2026-09-15",
             children: [{ studentId: 501, name: "Nguyễn Văn Bin", age: 5, status: "Currently studying", classes: ["Ball Movers - SOCCER"] }],

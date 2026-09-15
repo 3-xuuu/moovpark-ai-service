@@ -77,7 +77,8 @@ describe("WS contract", () => {
         expect(joined).not.toContain("<<<META>>>");
         const res = c.frames.find((f) => f.type === "resource" && f.id === "req-1");
         expect(res?.data?.type).toBe("suggested_questions");
-        expect((res?.data?.questions as string[]).length).toBeGreaterThan(0);
+        // Ưu tiên câu center tự đặt (fake BE: 2 câu), không phải gợi ý model.
+        expect(res?.data?.questions).toEqual(["Học phí bao nhiêu?", "Lịch học thế nào?"]);
         // resource phải tới TRƯỚC done (hook đọc suggested rồi mới chốt lượt).
         expect(c.frames.indexOf(res!)).toBeLessThan(c.frames.indexOf(done));
         c.ws.close();
@@ -279,7 +280,7 @@ describe("REST history contract", () => {
 });
 
 describe("Parent mode (family-web, auth_token)", () => {
-    it("auth_token hợp lệ → BE /api/app/ai-context/me; tên con mask <CHILD_1> trong DB, client thấy tên thật; không tạo lead", async () => {
+    it("auth_token hợp lệ → BE /api/app/ai-context/me; tên con mask <CHILD_1> trong DB, client thấy tên thật; PH gõ SĐT → lead mang tên hồ sơ", async () => {
         const before = be.leads.length;
         const c = await connect();
         await c.next((f) => f.type === "ack");
@@ -295,8 +296,23 @@ describe("Parent mode (family-web, auth_token)", () => {
         const user = rows.find((r) => r.role === "user")!;
         expect(user.content).toContain("<CHILD_1>");
         expect(user.content).not.toContain("Bin");
-        expect(user.content).toContain("<PHONE_1>");
-        // PH đã đăng nhập = khách hàng, KHÔNG tạo lead dù có SĐT.
+        expect(user.content).toMatch(/<PHONE_\d+>/); // <PHONE_1> = SĐT hồ sơ (parent-block), số gõ = <PHONE_2>
+        // PH đăng nhập GÕ SĐT = xin gọi lại → lead (tên/SĐT hồ sơ đi kèm, không hỏi lại).
+        expect(be.leads.length).toBe(before + 1);
+        const lead = be.leads[be.leads.length - 1]!;
+        expect(lead.parentPhone).toBe("0909111222");
+        expect(lead.parentName).toBe("Nguyễn Thị Lan");
+        expect(String(lead.summary)).not.toContain("<CHILD_1>"); // summary gửi BE đã de-mask
+        c.ws.close();
+    });
+
+    it("parent mode, chỉ hỏi lịch (không SĐT, model không gọi tool) → KHÔNG tạo lead; chip = câu center đặt", async () => {
+        const before = be.leads.length;
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-p3", "ngày mai Bin có học không?", { chat_id: "moov-12-parent3", customer_id: 77, auth_token: "parent-token" }));
+        const done = await c.next((f) => f.type === "done" && f.id === "req-p3");
+        expect(String(done.data!.final_content)).toContain("Bin");
         expect(be.leads.length).toBe(before);
         c.ws.close();
     });

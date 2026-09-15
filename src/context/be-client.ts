@@ -49,7 +49,7 @@ export interface ParentSession {
     className: string; teacherName: string | null; status: string | null; studentIds: number[];
 }
 export interface ParentContext {
-    parentId: number; parentName: string | null; partnerId: number; today: string;
+    parentId: number; parentName: string | null; parentPhone?: string | null; partnerId: number; today: string;
     children: ParentChild[]; sessions: ParentSession[];
 }
 
