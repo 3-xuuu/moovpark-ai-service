@@ -33,6 +33,21 @@ export async function startFakeBe(): Promise<FakeBe> {
         handoffs.push(req.body);
         return { ok: true };
     });
+    // Phụ huynh đăng nhập (family-web) — BE thật xác thực JWT; fake chỉ nhận token "parent-token".
+    app.get("/api/app/ai-context/me", async (req, reply) => {
+        calls.push("app/ai-context/me");
+        if (req.headers.authorization !== "Bearer parent-token") return reply.code(401).send({ error: "unauthorized" });
+        return {
+            parentId: 77,
+            parentName: "Nguyễn Thị Lan",
+            partnerId: 12,
+            today: "2026-09-15",
+            children: [{ studentId: 501, name: "Nguyễn Văn Bin", age: 5, status: "Currently studying", classes: ["Ball Movers - SOCCER"] }],
+            sessions: [
+                { date: "2026-09-15", start: "16:30", end: "17:30", className: "Ball Movers - SOCCER", teacherName: "Minh Anh", status: "SCHEDULED", studentIds: [501] },
+            ],
+        };
+    });
     const slice = (pid: number, data: unknown) => ({ partnerId: pid, lang: "vi", data });
 
     app.get<{ Params: { pid: string; slice: string } }>("/api/public/ai-context/:pid/:slice", async (req, reply) => {

@@ -265,3 +265,38 @@ describe("REST history contract", () => {
         expect(((await r.json()) as { llm: string }).llm).toBe("mock");
     });
 });
+
+describe("Parent mode (family-web, auth_token)", () => {
+    it("auth_token hợp lệ → BE /api/app/ai-context/me; tên con mask <CHILD_1> trong DB, client thấy tên thật; không tạo lead", async () => {
+        const before = be.leads.length;
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-p1", "lịch học hôm nay của Bin? SĐT tôi 0909111222", { chat_id: "moov-12-parent", customer_id: 77, auth_token: "parent-token" }));
+        const done = await c.next((f) => f.type === "done" && f.id === "req-p1");
+        expect(be.calls).toContain("app/ai-context/me");
+        // Mock echo lại câu hỏi → chiều ra đã de-mask: khách thấy "Bin", không thấy <CHILD_1>.
+        const final = String(done.data!.final_content);
+        expect(final).toContain("Bin");
+        expect(final).not.toContain("<CHILD_1>");
+        // DB lưu bản mask: tên con + SĐT đều là ref.
+        const rows = (await (await fetch(`${base}/api/conversation/partner/12/chats/moov-12-parent/messages`)).json()) as { role: string; content: string }[];
+        const user = rows.find((r) => r.role === "user")!;
+        expect(user.content).toContain("<CHILD_1>");
+        expect(user.content).not.toContain("Bin");
+        expect(user.content).toContain("<PHONE_1>");
+        // PH đã đăng nhập = khách hàng, KHÔNG tạo lead dù có SĐT.
+        expect(be.leads.length).toBe(before);
+        c.ws.close();
+    });
+
+    it("auth_token sai → BE 401 → chat như khách (không crash, không khối parent)", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-p2", "lịch học hôm nay của Bin?", { chat_id: "moov-12-guest2", auth_token: "bad-token" }));
+        const done = await c.next((f) => f.type === "done" && f.id === "req-p2");
+        expect(String(done.data!.final_content)).toContain("Bin"); // không có map tên → giữ nguyên
+        const rows = (await (await fetch(`${base}/api/conversation/partner/12/chats/moov-12-guest2/messages`)).json()) as { role: string; content: string }[];
+        expect(rows.find((r) => r.role === "user")!.content).toContain("Bin");
+        c.ws.close();
+    });
+});

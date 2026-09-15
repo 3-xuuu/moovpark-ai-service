@@ -22,6 +22,8 @@ interface Case {
         ends_with_question?: boolean;
         lead_state_after?: Record<string, unknown>;
     };
+    /** "parent-token" → chạy PARENT MODE qua fake BE /api/app/ai-context/me (con Bin 5 tuổi, 1 buổi hôm nay 2026-09-15). */
+    auth_token?: string;
 }
 
 const be = await startFakeBe();
@@ -50,7 +52,7 @@ for (const c of cases) {
     }
     let final = "";
     await runTurn(
-        { partnerId: 12, customerId: 1, chatId, language: c.lang, message: c.message, mode: "sandbox" },
+        { partnerId: 12, customerId: 1, chatId, language: c.lang, message: c.message, mode: "sandbox", authToken: c.auth_token },
         new AbortController().signal,
         (f) => { if (f.type === "done") final = f.data.final_content; },
     );

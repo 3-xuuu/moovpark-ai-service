@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { config } from "../config.js";
 import { logger } from "../logger.js";
+
+const hashToken = (t: string) => createHash("sha256").update(t).digest("hex").slice(0, 32);
 
 /**
  * be-client — gọi Spring BE `/api/public/ai-context/{pid}/{slice}` (gate X-AI-Service-Key)
@@ -38,6 +41,17 @@ export interface Reviews { average: number; count: number; items: Review[]; test
 export interface EventItem { title: string; description: string | null; tag: string | null; startDate: string; endDate: string | null; location: string | null; price: number | string | null; full: boolean }
 export interface ClassInfo { className: string; teacherName: string | null; capacity: number | null; numberOfSessions: number | null; open: boolean; enrolledCount?: number }
 export interface ScheduleItem { date: string; startTime: string; endTime: string; className: string; courseTitle: string | null; teacherName: string | null; status: string | null }
+
+/** Ngữ cảnh phụ huynh ĐÃ ĐĂNG NHẬP (family-web) — BE `/api/app/ai-context/me`, xác thực bằng JWT của PH. */
+export interface ParentChild { studentId: number; name: string; age: number | null; status: string | null; classes: string[] }
+export interface ParentSession {
+    date: string; start: string | null; end: string | null;
+    className: string; teacherName: string | null; status: string | null; studentIds: number[];
+}
+export interface ParentContext {
+    parentId: number; parentName: string | null; partnerId: number; today: string;
+    children: ParentChild[]; sessions: ParentSession[];
+}
 
 interface Slice<T> { partnerId: number; lang: string; data: T }
 
@@ -92,6 +106,34 @@ export const beClient = {
     events: (pid: number, lang?: string) => fetchSlice<EventItem[]>(pid, "events", lang, FIVE_MIN),
     schedule: (pid: number, lang: string | undefined, from?: string, to?: string) =>
         fetchSlice<ScheduleItem[]>(pid, "schedule", lang, TWO_MIN, [from && `from=${from}`, to && `to=${to}`].filter(Boolean).join("&")),
+
+    /**
+     * Ngữ cảnh PH đăng nhập. KHÔNG tin customer_id client gửi — forward nguyên JWT, BE tự
+     * xác thực + chỉ trả con của chính PH đó. Token hết hạn/không phải PH → null (chat như khách).
+     * Cache 2 phút theo hash token (không giữ token thô làm key).
+     */
+    parentContext: async (token: string): Promise<ParentContext | null> => {
+        const k = `parent|${hashToken(token)}`;
+        const hit = cache.get(k);
+        if (hit && Date.now() - hit.at < TWO_MIN) return hit.value as ParentContext | null;
+        try {
+            const res = await fetch(`${config.be.baseUrl}/api/app/ai-context/me`, {
+                headers: { Accept: "application/json", Authorization: `Bearer ${token}` },
+                signal: AbortSignal.timeout(8000),
+            });
+            if (!res.ok) {
+                logger.warn({ status: res.status }, "parent context rejected");
+                cache.set(k, { at: Date.now(), value: null });
+                return null;
+            }
+            const body = (await res.json()) as ParentContext;
+            cache.set(k, { at: Date.now(), value: body });
+            return body;
+        } catch (e) {
+            logger.warn({ err: (e as Error).message }, "parent context failed");
+            return null;
+        }
+    },
 
     /** Bỏ cache 1 partner (BE gọi khi center sửa FAQ/pricing… — B9). */
     invalidate(pid: number) {

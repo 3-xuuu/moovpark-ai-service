@@ -61,6 +61,8 @@ export interface ConsultantPromptInput {
     today: string;
     turn: number;
     userMessage: string;
+    /** <data type="parent"> cho PH đăng nhập — đi trong user message cuối (phần động). */
+    parentBlock?: string | null;
 }
 
 export function buildConsultantMessages(i: ConsultantPromptInput): LlmMessage[] {
@@ -88,9 +90,10 @@ export function buildConsultantMessages(i: ConsultantPromptInput): LlmMessage[] 
 
     const state = `<state today="${i.today}" turn="${i.turn}" lead_state='${JSON.stringify(i.leadState)}'/>`;
     // Nhắc META mỗi lượt ở phần ĐỘNG (không phá cache): Qwen Flash quên rule cuối system sau vài lượt.
+    const parent = i.parentBlock ? `${i.parentBlock}\n` : "";
     msgs.push({
         role: "user",
-        content: `${state}\n${i.userMessage}\n<reminder>Latest message overrides lead_state. End your reply with the META block.</reminder>`,
+        content: `${state}\n${parent}${i.userMessage}\n<reminder>Latest message overrides lead_state. End your reply with the META block.</reminder>`,
     });
     return msgs;
 }

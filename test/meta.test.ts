@@ -26,6 +26,26 @@ describe("MetaStreamFilter", () => {
             expect(out).not.toContain("<PHONE");
         }
     });
+    it.each([1, 4, 30, 1000])("chunk %i: model echo <state …/> / <reminder> → cắt khỏi visible, META sau đó vẫn parse", (size) => {
+        const leaked =
+            `Bé năm nay bao nhiêu tuổi? <state today="2026-09-15" turn="1" lead_state='{"phone_ref":"<PHONE_1>"}'/>\n` +
+            `<reminder>Latest message overrides lead_state.</reminder>\n${META_SENTINEL}\n{"lead_state":{"child_age":5},"answered":true}`;
+        const f = new MetaStreamFilter();
+        const out = stream(f, leaked, size);
+        expect(out).toBe("Bé năm nay bao nhiêu tuổi?");
+        expect(out).not.toContain("<state");
+        expect(f.droppedScaffold).toBe(true);
+        const fin = f.finish();
+        expect(fin.visible).toBe("Bé năm nay bao nhiêu tuổi?");
+        expect(fin.meta?.lead_state?.child_age).toBe(5);
+    });
+    it("không cắt nhầm từ thường có 'state' / '<b>'", () => {
+        const f = new MetaStreamFilter();
+        const txt = `Trạng thái (state) của lớp: <b>mở</b>. The statement is <statement>. Còn 3 chỗ?`;
+        const out = stream(f, txt, 5);
+        expect(out).toBe(txt);
+        expect(f.droppedScaffold).toBe(false);
+    });
     it("parses META", () => {
         const f = new MetaStreamFilter();
         stream(f, FULL, 5);

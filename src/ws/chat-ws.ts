@@ -8,7 +8,7 @@ import { runTurn, type Frame } from "../chat/consultant.js";
  * WS `/api/chat/ws` — contract plan §4.1 (BẤT BIẾN, 2 app FE parse shape này).
  *
  *   server → { type:"ack" } ngay sau connect
- *   client → { id, type:"request", event:"chat.generate", data:{ partner_id, customer_id, chat_id, language, message, mode? } }
+ *   client → { id, type:"request", event:"chat.generate", data:{ partner_id, customer_id, chat_id, language, message, mode?, auth_token? } }
  *   client → { id, type:"request", event:"chat.stop",     data:{ chat_id } }
  *   server → { id, type:"chunk"|"resource"|"done"|"stop", data }
  *
@@ -125,6 +125,8 @@ export function registerChatWs(app: FastifyInstance) {
                     language: typeof d.language === "string" ? d.language : "auto",
                     message,
                     mode: d.mode === "sandbox" ? "sandbox" : "live",
+                    // family-web: JWT phụ huynh → BE /api/app/ai-context/me (BE xác thực, không tin customer_id).
+                    authToken: typeof d.auth_token === "string" && d.auth_token.trim() ? d.auth_token.trim().slice(0, 4096) : undefined,
                 },
                 abort.signal,
                 emit,

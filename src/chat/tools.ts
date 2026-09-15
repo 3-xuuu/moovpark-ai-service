@@ -19,6 +19,8 @@ export interface ToolCtx {
     mode: "live" | "sandbox";
     piiMap: PiiMap;
     today: string;
+    /** PH đã đăng nhập (family-web) — là khách hàng, KHÔNG tạo lead dù model gọi tool. */
+    parentMode?: boolean;
 }
 
 export interface ToolOutcome {
@@ -164,6 +166,9 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                 };
             }
             case "create_lead": {
+                if (ctx.parentMode) {
+                    return { content: data("lead", { skipped: true, reason: "logged-in parent is already a customer; no lead needed — just help them" }) };
+                }
                 const ref = typeof a.phone_ref === "string" ? a.phone_ref.trim() : "";
                 const phone = ctx.piiMap.get(ref);
                 if (!phone) return { content: err(`unknown phone_ref ${ref || "(empty)"} — ask the parent for their phone number`) };

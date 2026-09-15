@@ -40,7 +40,11 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
     const user = lastUserText(p);
     // Bỏ tag <state .../> đầu và <reminder>…</reminder> cuối → còn message thật.
     // lead_state trong <state> có thể chứa "<PHONE_1>" (dấu > bên trong) → không dùng [^>]*.
-    const q = user.replace(/<state\b[\s\S]*?\/>/g, "").replace(/<reminder>[\s\S]*?<\/reminder>/g, "").trim();
+    const q = user
+        .replace(/<state\b[\s\S]*?\/>/g, "")
+        .replace(/<data type="parent">[\s\S]*?<\/data>/g, "")
+        .replace(/<reminder>[\s\S]*?<\/reminder>/g, "")
+        .trim();
 
     const tool = p.purpose === "consultant" ? pickMockTool(q, p) : null;
     if (tool) {

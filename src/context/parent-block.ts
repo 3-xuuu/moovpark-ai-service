@@ -1,0 +1,92 @@
+import type { ParentContext } from "./be-client.js";
+import type { PiiMap } from "../chat/pii.js";
+
+/**
+ * parent-block — khối ĐỘNG cho phụ huynh ĐÃ ĐĂNG NHẬP (family-web), plan §14 câu 8.
+ *
+ * Đi trong user message cuối (không đụng system prompt → cache tĩnh giữ nguyên). Tên PH/con
+ * KHÔNG đưa thẳng cho LLM (plan §5.4): gán ref `<NAME_n>` / `<CHILD_n>` vào piiMap của chat
+ * (lưu vault, tái dùng qua các lượt) → LLM chỉ thấy ref, chiều ra de-mask thành tên thật.
+ * Tên con khách gõ trong tin nhắn cũng được thay bằng ref (maskKnownNames) để model nối được
+ * "Bin" ↔ `<CHILD_1>`.
+ */
+
+const clean = (s: unknown) => String(s ?? "").replace(/<\/?data[^>]*>/gi, "").replace(/\s+/g, " ").trim();
+
+function refFor(piiMap: PiiMap, added: PiiMap, prefix: "NAME" | "CHILD", value: string): string {
+    const norm = value.trim().toLowerCase();
+    let max = 0;
+    for (const [ref, v] of piiMap) {
+        const m = new RegExp(`^<${prefix}_(\\d+)>$`).exec(ref);
+        if (!m) continue;
+        if (v.trim().toLowerCase() === norm) return ref;
+        max = Math.max(max, Number(m[1]));
+    }
+    const ref = `<${prefix}_${max + 1}>`;
+    piiMap.set(ref, value.trim());
+    added.set(ref, value.trim());
+    return ref;
+}
+
+export interface ParentBlock {
+    text: string;
+    /** Ref mới cần lưu vault. */
+    added: PiiMap;
+    /** tên thật → ref, để mask tên trong tin nhắn khách. */
+    names: Map<string, string>;
+}
+
+export function buildParentBlock(ctx: ParentContext, piiMap: PiiMap): ParentBlock {
+    const added: PiiMap = new Map();
+    const names = new Map<string, string>();
+    const childRef = new Map<number, string>();
+
+    const parentRef = ctx.parentName && clean(ctx.parentName) ? refFor(piiMap, added, "NAME", clean(ctx.parentName)) : null;
+    if (parentRef && ctx.parentName) names.set(clean(ctx.parentName), parentRef);
+
+    const kids = (ctx.children ?? []).map((c) => {
+        const name = clean(c.name) || `child ${c.studentId}`;
+        const ref = refFor(piiMap, added, "CHILD", name);
+        childRef.set(c.studentId, ref);
+        names.set(name, ref);
+        const bits = [c.age !== null && c.age !== undefined ? `${c.age} y/o` : null, c.status ? clean(c.status) : null].filter(Boolean);
+        const cls = (c.classes ?? []).map(clean).filter(Boolean);
+        return `- ${ref}${bits.length ? ` (${bits.join(", ")})` : ""}${cls.length ? ` — classes: ${cls.join("; ")}` : " — no active class"}`;
+    });
+
+    const sessions = (ctx.sessions ?? []).map((s) => {
+        const who = (s.studentIds ?? []).map((id) => childRef.get(id)).filter(Boolean).join(", ");
+        const time = [s.start, s.end].filter(Boolean).join("-");
+        return `- ${s.date}${time ? ` ${time}` : ""} ${clean(s.className)}${s.teacherName ? ` (teacher ${clean(s.teacherName)})` : ""}${who ? ` — ${who}` : ""}${s.status ? ` — ${clean(s.status)}` : ""}`;
+    });
+
+    const lines = [
+        `Logged-in parent${parentRef ? `: ${parentRef}` : ""}. today: ${ctx.today}`,
+        `children (${kids.length}):`,
+        ...(kids.length ? kids : ["- (no children linked to this account)"]),
+        `sessions of their children from ${ctx.today} for the next 7 days (${sessions.length}):`,
+        ...(sessions.length ? sessions : ["- (none in this window)"]),
+    ];
+    return { text: `<data type="parent">\n${lines.join("\n")}\n</data>`, added, names };
+}
+
+/**
+ * Thay tên PH/con (đã biết từ BE) trong text khách gõ bằng ref. So khớp cả tên đầy đủ lẫn
+ * từ cuối (tên gọi tiếng Việt), không phân biệt hoa thường, chỉ khi ≥ 2 ký tự và đứng độc lập.
+ */
+export function maskKnownNames(text: string, names: Map<string, string>): string {
+    let out = text;
+    const pairs: [string, string][] = [];
+    for (const [full, ref] of names) {
+        pairs.push([full, ref]);
+        const last = full.split(" ").pop() ?? "";
+        if (last.length >= 2 && last !== full) pairs.push([last, ref]);
+    }
+    // Tên dài trước để "Nguyễn Văn Bin" không bị "Bin" ăn trước.
+    pairs.sort((a, b) => b[0].length - a[0].length);
+    for (const [name, ref] of pairs) {
+        const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        out = out.replace(new RegExp(`(^|[^\\p{L}\\p{N}_])${esc}(?![\\p{L}\\p{N}_])`, "giu"), (_m, pre: string) => `${pre}${ref}`);
+    }
+    return out;
+}

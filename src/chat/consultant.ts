@@ -4,6 +4,8 @@ import { streamChat, type LlmMessage, type ToolCallOut } from "../llm/gateway.js
 import type { Usage } from "../llm/cost.js";
 import { BeNotFound } from "../context/be-client.js";
 import { buildTenantBlock } from "../context/tenant-block.js";
+import { buildParentBlock, maskKnownNames } from "../context/parent-block.js";
+import { beClient } from "../context/be-client.js";
 import { buildConsultantMessages, CONSULTANT_PROMPT_VERSION, CONSULTANT_TOOLS, META_EXTRACT_PROMPT } from "../prompt/builder.js";
 import { MetaStreamFilter, parseMeta, type MetaBlock } from "./meta.js";
 import { demaskPii, maskPii } from "./pii.js";
@@ -27,6 +29,8 @@ export interface TurnRequest {
     language: string;
     message: string;
     mode: "live" | "sandbox";
+    /** JWT của phụ huynh (family-web). Có → nạp ngữ cảnh con/lịch từ BE (BE tự xác thực). */
+    authToken?: string;
 }
 
 export type Frame =
@@ -135,7 +139,20 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         repo.loadPiiMap(req.chatId),
         repo.getTenantSettings(rootId),
     ]);
-    const { masked: userMasked, added } = maskPii(req.message, piiMap);
+    // Phụ huynh đăng nhập (family-web): khối con/lịch + ref tên vào vault (parent-block.ts).
+    let parentBlock: string | null = null;
+    let knownNames = new Map<string, string>();
+    if (req.authToken) {
+        const pctx = await beClient.parentContext(req.authToken);
+        if (pctx) {
+            const pb = buildParentBlock(pctx, piiMap);
+            parentBlock = pb.text;
+            knownNames = pb.names;
+            await repo.savePiiRefs(req.chatId, pb.added);
+        }
+    }
+    const { masked: piiMasked, added } = maskPii(req.message, piiMap);
+    const userMasked = knownNames.size ? maskKnownNames(piiMasked, knownNames) : piiMasked;
     for (const [k, v] of added) piiMap.set(k, v);
     await repo.savePiiRefs(req.chatId, added);
 
@@ -153,11 +170,12 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         today,
         turn: Math.floor(history.length / 2) + 1,
         userMessage: userMasked,
+        parentBlock,
     });
 
     // 3. LLM stream + tool loop.
     const filter = new MetaStreamFilter((s) => demaskPii(s, piiMap));
-    const toolCtx: ToolCtx = { partnerId: req.partnerId, rootId, chatId: req.chatId, lang: tenantLang, mode: req.mode, piiMap, today };
+    const toolCtx: ToolCtx = { partnerId: req.partnerId, rootId, chatId: req.chatId, lang: tenantLang, mode: req.mode, piiMap, today, parentMode: !!parentBlock };
     const toolLog: { name: string; args: string; result: string }[] = [];
     let usage = ZERO_USAGE;
     let costUsd = 0;
@@ -227,6 +245,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
 
     const fin = filter.finish();
     const { visible, tail, metaRaw } = fin;
+    if (filter.droppedScaffold) logger.warn({ chatId: req.chatId }, "model echoed prompt scaffolding — cut from visible");
     let meta = fin.meta;
     // Model bỏ META (Qwen Flash hay quên) → 1 call phụ nhỏ trích lead_state/suggest; fail → giữ state cũ.
     if (!meta && !signal.aborted && visible.trim()) {
@@ -245,7 +264,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     // Trường hợp 2: lead đã có nhưng khách mới xưng TÊN ở lượt này (prompt rule 5 hỏi tên sau SĐT)
     // → gọi lại create_lead cùng phone_ref; BE dedupe → cập nhật tên thay cho "Khách chat AI".
     const nameArrived = !strOf(leadState.parent_name) && !!strOf(meta?.lead_state?.parent_name);
-    if (!leadCaptured && req.mode === "live" && (!chat.leadId || nameArrived)) {
+    if (!leadCaptured && req.mode === "live" && !parentBlock && (!chat.leadId || nameArrived)) {
         const phoneRef =
             [...added.keys()].find((k) => k.startsWith("<PHONE_")) ??
             (typeof meta?.lead_state?.phone_ref === "string" ? (meta.lead_state.phone_ref as string) : null) ??

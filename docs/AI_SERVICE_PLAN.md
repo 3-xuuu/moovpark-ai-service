@@ -110,8 +110,8 @@ Chọn 1 trung tâm có trang tenant đang sống (COMPLEX hoặc CENTER Hyper),
 
 | # | Thao tác | Kỳ vọng | Thực tế |
 |---|---|---|---|
-| 4.1 | Login PH của T → mở chat (AppShell) | Widget cùng service (Network WS → ai.moovpark.com), `customer_id` = parent.id (không phải guest). | |
-| 4.2 | Hỏi "lịch học của con tôi" | Trả theo lớp của con (nếu context có), hoặc hướng dẫn xem mục Lịch — không bịa. | |
+| 4.1 | Login PH của T → mở chat (AppShell) | Widget cùng service (Network WS → ai.moovpark.com), `customer_id` = parent.id (không phải guest). Payload `chat.generate` có thêm `auth_token` (JWT PH) — F12 → WS → Messages. | |
+| 4.2 | Hỏi "lịch học hôm nay của con tôi" / "ngày mai Bin có học không?" | **PARENT MODE** (2026-09-15): AI trả đúng buổi của CON PH ĐÓ (giờ, lớp, GV) từ BE `/api/app/ai-context/me` (cửa sổ hôm nay→+7 ngày); không hỏi tuổi/SĐT/tên; không tạo lead; gọi tên con đúng (DB lưu `<CHILD_1>`). Không có buổi → nói không có, không lấy lịch chung của trung tâm. Cần cả 3 deploy: BE (endpoint), ai-service, family-web. | ❌ 11:40 trước khi vá: AI hỏi "con anh/chị bao nhiêu tuổi" — test lại sau deploy |
 | 4.3 | Chat History admin T | Cuộc chat này hiện với customer = PH (không phải guest). | |
 
 ### 5. Teacher-web — nháp báo cáo AI
@@ -214,6 +214,7 @@ Tuỳ thời gian: tab **Chat thử** (sandbox — không tạo lead rác), hỏ
 - **Lượt đầu chậm > 5s** → chưa warm-up (B5); hoặc DashScope chậm thoáng qua — hỏi lại câu 2, đừng F5.
 - **Mạng sự kiện chặn WebSocket** → đem 4G dự phòng; widget cần `wss://ai.moovpark.com`.
 - Đừng demo trên tenant CENTER gói Pro — không có trang tenant nên không có widget (§6.6).
+- **Family-web (PH đăng nhập)**: parent mode chỉ chạy khi cả BE + ai-service + family-web đã deploy bản 2026-09-15; PH phải có con gắn lớp có buổi trong 7 ngày tới mới có gì để hỏi. Chat lịch sử cũ của PH (trước deploy) không có khối parent → hỏi lại trong chat mới (F5).
 
 ---
 

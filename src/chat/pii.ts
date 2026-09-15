@@ -82,10 +82,10 @@ export function maskPii(text: string, existing: PiiMap = new Map()): MaskResult 
     return { masked: out, added };
 }
 
-/** Thay ref → giá trị thật (chiều ra cho client). */
+/** Thay ref → giá trị thật (chiều ra cho client). NAME/CHILD = tên PH/con đã đăng nhập (parent-block.ts). */
 export function demaskPii(text: string, map: PiiMap): string {
     if (map.size === 0) return text;
-    return text.replace(/<(?:PHONE|EMAIL)_\d+>/g, (ref) => map.get(ref) ?? ref);
+    return text.replace(/<(?:PHONE|EMAIL|NAME|CHILD)_\d+>/g, (ref) => map.get(ref) ?? ref);
 }
 
 // ── Vault AES-256-GCM ────────────────────────────────────────────────────────

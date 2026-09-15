@@ -10,6 +10,13 @@ export const META_SENTINEL = "<<<META>>>";
 /** Đủ dài hơn sentinel và ref PII dài nhất (`<EMAIL_12>`). */
 const KEEP = 12;
 
+/**
+ * Model đôi khi ECHO lại scaffolding của user message (`<state …/>`, `<reminder>`, `<data type="parent">`)
+ * vào câu trả lời (thấy 2026-09-15 với Qwen Flash). Gặp mở tag này = từ đó về sau không phải
+ * text cho khách → cắt visible tại đó, vẫn dò META ở phần sau.
+ */
+const SCAFFOLD_RE = /<(?:state\b|reminder>|data type="parent">)/;
+
 export interface MetaBlock {
     lead_state?: Record<string, unknown>;
     suggest?: string[];
@@ -22,6 +29,10 @@ export class MetaStreamFilter {
     private metaBuf = "";
     private inMeta = false;
     private visibleAcc = "";
+    private dropping = false;
+    private dropBuf = "";
+    /** Đã cắt scaffolding bị echo (log để theo dõi tần suất). */
+    droppedScaffold = false;
 
     constructor(private readonly transform: (s: string) => string = (s) => s) {}
 
@@ -31,7 +42,21 @@ export class MetaStreamFilter {
             this.metaBuf += token;
             return "";
         }
+        if (this.dropping) {
+            this.drop(token);
+            return "";
+        }
         this.buf += token;
+        const sIdx = this.buf.search(SCAFFOLD_RE);
+        if (sIdx >= 0) {
+            this.dropping = true;
+            this.droppedScaffold = true;
+            const before = this.buf.slice(0, sIdx);
+            const rest = this.buf.slice(sIdx);
+            this.buf = "";
+            this.drop(rest); // phần sau tag có thể đã chứa sentinel (chunk lớn)
+            return this.emit(before.replace(/\s+$/, ""));
+        }
         const idx = this.buf.indexOf(META_SENTINEL);
         if (idx >= 0) {
             this.inMeta = true;
@@ -59,7 +84,7 @@ export class MetaStreamFilter {
      */
     finish(): { visible: string; tail: string; meta: MetaBlock | null; metaRaw: string } {
         let tail = "";
-        if (!this.inMeta && this.buf) {
+        if (!this.inMeta && !this.dropping && this.buf) {
             tail = this.emit(this.buf);
             this.buf = "";
         }
@@ -70,6 +95,17 @@ export class MetaStreamFilter {
         const t = this.transform(s);
         this.visibleAcc += t;
         return t;
+    }
+
+    /** Đang bỏ scaffolding bị echo: nuốt text, chỉ còn dò sentinel META. */
+    private drop(token: string): void {
+        this.dropBuf += token;
+        const i = this.dropBuf.indexOf(META_SENTINEL);
+        if (i >= 0) {
+            this.inMeta = true;
+            this.metaBuf = this.dropBuf.slice(i + META_SENTINEL.length);
+            this.dropBuf = "";
+        }
     }
 }
 
