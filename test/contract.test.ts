@@ -232,9 +232,21 @@ describe("REST history contract", () => {
         expect(rows[0]).toMatchObject({ role: "user", content: "Bé 5 tuổi học lớp nào?" });
         expect(rows[1]!.role).toBe("assistant");
     });
-    it("404 khi chat chưa có / sai customer", async () => {
-        expect((await fetch(`${base}/api/conversation/partner/12/user/1/chats/moov-12-abc/messages`)).status).toBe(404);
-        expect((await fetch(`${base}/api/conversation/partner/12/user/123456789/chats/nope/messages`)).status).toBe(404);
+    it("[] (200) khi chat chưa có / sai customer — không 404 để console widget sạch", async () => {
+        const wrongCustomer = await fetch(`${base}/api/conversation/partner/12/user/1/chats/moov-12-abc/messages`);
+        expect(wrongCustomer.status).toBe(200);
+        expect(await wrongCustomer.json()).toEqual([]);
+        const newChat = await fetch(`${base}/api/conversation/partner/12/user/123456789/chats/nope/messages`);
+        expect(newChat.status).toBe(200);
+        expect(await newChat.json()).toEqual([]);
+    });
+    it("suggested: câu gợi ý admin đặt, trả ngay khi mở widget; partner sai → []", async () => {
+        const r = await fetch(`${base}/api/conversation/partner/12/suggested?lang=vi`);
+        expect(r.status).toBe(200);
+        expect(((await r.json()) as { questions: string[] }).questions).toEqual(["Học phí bao nhiêu?", "Lịch học thế nào?"]);
+        const bad = await fetch(`${base}/api/conversation/partner/999/suggested`);
+        expect(bad.status).toBe(200);
+        expect(((await bad.json()) as { questions: string[] }).questions).toEqual([]);
     });
     it("list chats theo partner", async () => {
         const rows = (await (await fetch(`${base}/api/conversation/partner/12/chats`)).json()) as Record<string, unknown>[];
@@ -257,7 +269,7 @@ describe("REST history contract", () => {
             headers: { "X-AI-Service-Key": process.env.AI_SERVICE_KEY! },
         });
         expect(ok.status).toBe(200);
-        expect((await fetch(`${base}/api/conversation/partner/12/user/123456789/chats/moov-12-abc/messages`)).status).toBe(404);
+        expect(await (await fetch(`${base}/api/conversation/partner/12/user/123456789/chats/moov-12-abc/messages`)).json()).toEqual([]);
     });
     it("healthz", async () => {
         const r = await fetch(`${base}/healthz`);
