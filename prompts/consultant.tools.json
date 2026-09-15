@@ -60,7 +60,7 @@
     "type": "function",
     "function": {
       "name": "create_lead",
-      "description": "Hand the parent over to staff. Call as soon as a phone reference (<PHONE_n>) is known. Do not wait for the parent's name.",
+      "description": "Hand the parent over to staff. Call as soon as a phone reference (<PHONE_n>) is known. Do not wait for the parent's name. If the name (or other details) becomes known later, call again with the same phone_ref — the existing lead is updated, never duplicated.",
       "parameters": {
         "type": "object",
         "properties": {

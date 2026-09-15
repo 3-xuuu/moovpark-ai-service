@@ -39,7 +39,8 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
     const t0 = Date.now();
     const user = lastUserText(p);
     // Bỏ tag <state .../> đầu và <reminder>…</reminder> cuối → còn message thật.
-    const q = user.replace(/<state[^>]*\/>/g, "").replace(/<reminder>[\s\S]*?<\/reminder>/g, "").trim();
+    // lead_state trong <state> có thể chứa "<PHONE_1>" (dấu > bên trong) → không dùng [^>]*.
+    const q = user.replace(/<state\b[\s\S]*?\/>/g, "").replace(/<reminder>[\s\S]*?<\/reminder>/g, "").trim();
 
     const tool = p.purpose === "consultant" ? pickMockTool(q, p) : null;
     if (tool) {
@@ -71,8 +72,10 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         meta = {};
     } else {
         visible = `Dạ, em đã nhận câu hỏi: "${q}". Đây là câu trả lời **mock** (LLM_MODE=mock).${toolNote} Anh/chị muốn em tư vấn thêm về lớp nào ạ?`;
+        // Khách xưng tên ("tên mình là X" / "my name is X") → lead_state.parent_name (test cập nhật tên vào lead).
+        const nm = /(?:tên (?:tôi|mình|em|anh|chị) là|my name is)\s+([^\s.,!?]+)/i.exec(q)?.[1];
         meta = {
-            lead_state: {},
+            lead_state: nm ? { parent_name: nm } : {},
             suggest: ["Học phí bao nhiêu?", "Lịch học thế nào?", "Có học thử không?"],
             answered: true,
             source: "none",

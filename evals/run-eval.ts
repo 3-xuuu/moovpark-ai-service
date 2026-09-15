@@ -61,7 +61,8 @@ for (const c of cases) {
     if (e.must_contain_any && !e.must_contain_any.some((s) => final.includes(s))) fails.push(`none of ${e.must_contain_any.join("|")}`);
     for (const s of e.must_not_contain ?? []) if (final.includes(s)) fails.push(`contains "${s}"`);
     if (e.must_not_match && new RegExp(e.must_not_match).test(final)) fails.push(`matches /${e.must_not_match}/`);
-    if (e.ends_with_question && !/[?？]\s*$/.test(final)) fails.push("no closing question");
+    // Cho phép markdown đóng sau dấu hỏi ("...không?**", "...?)") — vẫn là câu hỏi cuối.
+    if (e.ends_with_question && !/[?？][\s*_)]*$/.test(final)) fails.push("no closing question");
     for (const [k, v] of Object.entries(e.lead_state_after ?? {})) {
         if ((chat?.leadState as Record<string, unknown>)?.[k] !== v) fails.push(`lead_state.${k} != ${v}`);
     }

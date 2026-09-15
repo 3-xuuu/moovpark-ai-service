@@ -176,6 +176,28 @@ describe("Tool loop (Phase 1)", () => {
         c.ws.close();
     });
 
+    it("lead đã có, khách xưng tên lượt sau → server gọi lại create_lead cùng SĐT (BE cập nhật tên)", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        const before = be.leads.filter((l) => l.chatId === "moov-12-autolead").length;
+        c.ws.send(gen("req-t2c", "tên mình là Đạt", { chat_id: "moov-12-autolead" }));
+        const done = await c.next((f) => f.type === "done" && f.id === "req-t2c");
+        const lead = c.frames.find((f) => f.type === "resource" && f.id === "req-t2c" && f.data?.type === "lead_captured");
+        expect(lead).toBeTruthy();
+        expect(lead!.data!.updated).toBe(true);
+        expect(c.frames.indexOf(lead!)).toBeLessThan(c.frames.indexOf(done));
+        const mine = be.leads.filter((l) => l.chatId === "moov-12-autolead");
+        expect(mine.length).toBe(before + 1);
+        const last = mine[mine.length - 1];
+        expect(last.parentPhone).toBe("0977000111"); // phone_ref lấy từ lead_state đã lưu, không cần khách gõ lại
+        expect(last.parentName).toBe("Đạt");
+        // Lượt kế tiếp KHÔNG xưng tên nữa → không gọi lại (tên đã có trong lead_state).
+        c.ws.send(gen("req-t2d", "cảm ơn nhé", { chat_id: "moov-12-autolead" }));
+        await c.next((f) => f.type === "done" && f.id === "req-t2d");
+        expect(be.leads.filter((l) => l.chatId === "moov-12-autolead").length).toBe(before + 1);
+        c.ws.close();
+    });
+
     it("sandbox: create_lead KHÔNG gọi BE, chat không lộ ở list live", async () => {
         const before = be.leads.length;
         const c = await connect();

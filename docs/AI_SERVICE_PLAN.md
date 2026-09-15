@@ -7,7 +7,7 @@
 
 ## 0.1 TIẾN ĐỘ (cập nhật mỗi phiên — đọc trước khi làm)
 
-**Trạng thái 2026-09-12 (chiều):** Phase 0–3 + 4a/4b xong. **PROD LIVE**: ai-service trên VM chạy Qwen 3.7 Flash thật (eval 4/5, cache 97%, $0.0001/lượt), CI GitHub → Docker Hub → VM tự deploy (secrets đủ). BE prod có đủ endpoint AI. FE 4 repo đã push (author TanDat883). Còn: Cloudflare TLS cho ai.moovpark.com (tắt proxy), Vercel env pilot, test tay lead end-to-end.
+**Trạng thái 2026-09-12 (chiều):** Phase 0–3 + 4a/4b xong. **PROD LIVE**: ai-service trên VM chạy Qwen 3.7 Flash thật (eval 4/5, cache 97%, $0.0001/lượt), CI GitHub → Docker Hub → VM tự deploy (secrets đủ). BE prod có đủ endpoint AI. FE 4 repo đã push (author TanDat883). **2026-09-15:** Cloudflare DNS-only + Vercel WS_URL xong; hạ tầng §0.2 mục 0.1–0.3 ✅ (healthz live/dashscope, WS 101, VM image `d54aed4`). Còn test tay §0.2 mục 1–7 và **chuẩn bị demo §0.3** (KB + Cấu hình AI đang trống).
 
 | Phase | Trạng thái | Commit | Ghi chú |
 |---|---|---|---|
@@ -22,9 +22,9 @@
 **Chưa verify thật (mọi thứ trên chạy với LLM mock):**
 - [x] Live DashScope: META/tool/cache OK (cached 1923/1966 từ lượt 2).
 - [x] `npm run eval` thật: 4/5 (CHANGELOG).
-- [ ] BE local chạy + widget web trỏ `ws://localhost:8090` → chat end-to-end, lead xuất hiện `/admin/leads` source AI_CHAT.
+- [ ] Chat end-to-end trên PROD → lead `/admin/leads` source AI_CHAT — **hướng dẫn §0.2** (2026-09-15: Cloudflare DNS-only ✅, Vercel WS_URL ✅).
 - [x] Deploy VPS: `bash scripts/deploy-vm.sh` (build tại VM, chưa CI). WS test nội bộ với BE thật partner 1 OK (mock).
-- [x] DNS ai.moovpark.com → VM, Caddy có cert LE. ⚠️ Cloudflare Proxied → edge TLS handshake fail → tắt proxy (DNS only) hoặc chờ Universal SSL.
+- [x] DNS ai.moovpark.com → VM, Caddy cert LE. Cloudflare đã tắt proxy (DNS only) 2026-09-15.
 - [ ] Pilot 1 tenant 2–3 ngày (web env `NEXT_PUBLIC_AI_CHAT_PILOT_TENANTS` + `*_V2`).
 
 **CẦN TỪ USER (chặn):**
@@ -36,6 +36,184 @@
 4. **Remote GitHub** cho `moovpark-ai-service` + secrets CI (DOCKERHUB_*, SERVER_*), `.env` trên VPS (DASHSCOPE_API_KEY, AI_DB_PASSWORD, APP_AI_SERVICE_KEY, AI_PII_KEY).
 5. **Lệnh push** 4 repo — BE push `main` = deploy prod ngay.
 6. Chưa chốt: §14 câu 1 (Zalo — đề xuất bỏ), 2 (ai soạn Global KB), 5 (alias tên trẻ — đã code theo đề xuất `{{child}}`), 7 (lịch sử chat cũ — đề xuất bỏ), 8 (persona PH — sau Phase 3).
+
+---
+
+
+## 0.2 HƯỚNG DẪN TEST TAY END-TO-END (viết 2026-09-15 — chạy trên PROD, dữ liệu thật)
+
+> Điều kiện đã có: Cloudflare `ai.moovpark.com` = DNS only ✅; Vercel env
+> `NEXT_PUBLIC_AI_CHAT_WS_URL=wss://ai.moovpark.com/api/chat/ws` + `AI_CHAT_API_URL=https://ai.moovpark.com/api` ✅.
+> **Không cần** `NEXT_PUBLIC_AI_CHAT_PILOT_TENANTS` / `*_V2` nữa: code `ai-chat-endpoints.ts`
+> mặc định đã trỏ ai.moovpark.com — WS_URL global = MỌI tenant đi service mới. Biến pilot
+> chỉ dùng khi muốn tách 1 tenant đi URL khác. Sau khi đổi env Vercel phải **Redeploy**
+> (NEXT_PUBLIC_* nướng lúc build).
+
+Ghi kết quả từng bước vào cột "Thực tế" (✅ / ❌ + mô tả) rồi đưa lại để sửa.
+
+### 0. Kiểm tra hạ tầng (2 phút)
+
+| # | Thao tác | Kỳ vọng | Thực tế |
+|---|---|---|---|
+| 0.1 | Trình duyệt mở `https://ai.moovpark.com/healthz` | JSON `{"ok":true,...}` (hoặc `status: ok`), cert hợp lệ (Let's Encrypt, không cảnh báo). | ✅ 2026-09-15 11:30 `{"ok":true,"llm":"live","provider":"dashscope","model":"qwen3.7-flash"}`, cert OK |
+| 0.2 | Mở `https://ai.moovpark.com/api/chat/ws` | GET thường trả **404** (Fastify route `websocket: true` không có handler HTTP — bình thường). Handshake WS thật (script `ws`) phải 101. **KHÔNG** được 502/522/timeout. | ✅ GET=404, WS handshake=101 |
+| 0.3 | SSH VM: `cd ~/moovpark-ai && docker compose ps` + `docker compose logs --tail 50 ai-service` | Container `ai-service` + `ai-db` Up; log có `AI_LLM_MODE=live`, provider dashscope, không loop crash. | ✅ ai-db healthy 3d, ai-service Up (image build 10:27 15/09 = commit `d54aed4`, đã gồm fix lead `12422d0`/`b7c8bc4`). Log có lỗi `map-columns invalid output: /sheets/0/columns/0/target: Expected string` — Migration Center, KHÔNG ảnh hưởng chat |
+| 0.4 | Vercel → project moovpark-web → Deployments → deploy mới nhất SAU khi set env | Build xong, Ready. | (user kiểm) |
+
+### 1. Kịch bản chính — chat tư vấn trên trang tenant → lead
+
+Chọn 1 trung tâm có trang tenant đang sống (COMPLEX hoặc CENTER Hyper), ví dụ
+`https://<slug>.moovpark.com` hoặc `moovpark.com/<slug>`. Gọi là **T**. Mở tab ẩn danh
+(khách chưa đăng nhập) — đây là persona chính.
+
+| # | Thao tác | Kỳ vọng | Thực tế |
+|---|---|---|---|
+| 1.1 | Mở trang chủ T, bấm bong bóng chat góc dưới phải (widget nằm ở Footer 5 template) | Widget mở, có câu chào đúng **ngôn ngữ trang** + tên trung tâm T (không phải tên tenant khác). Có 3–5 **câu hỏi gợi ý** (từ `/admin/ai-assistant` tab Suggested Questions, hoặc AI tự sinh nếu tenant chưa set). | |
+| 1.2 | F12 → Network → WS | 1 kết nối tới `wss://ai.moovpark.com/api/chat/ws?...` status 101. Nếu thấy `ai.moovpark.asia` = env Vercel chưa nướng → redeploy. | |
+| 1.3 | Bấm 1 câu gợi ý | Trả lời **stream** từng chữ (không đợi rồi hiện cục), < 2s ra chữ đầu, tổng < 15s. Nội dung khớp dữ liệu T (chương trình/giá/địa chỉ thật của T). | |
+| 1.4 | Hỏi "Trung tâm có những chương trình nào, học phí bao nhiêu?" | Liệt kê đúng programs + pricing của T. **Không bịa** chương trình/giá không có. Nếu T chưa nhập giá → AI nói "liên hệ để biết học phí", không tự chế số. | |
+| 1.5 | Hỏi "Lịch học tuần này?" / "Có lớp nào cho bé 5 tuổi?" | AI gọi tool `get_classes` / `get_schedule` (log VM: `tool_call get_classes`). Trả lớp thật, lọc theo tuổi hợp lý. | |
+| 1.6 | Hỏi "Sắp có sự kiện gì?" | Tool `get_events`. Không có event → nói không có, không bịa. | |
+| 1.7 | Hỏi câu ngoài phạm vi ("giải giúp bài toán", "thời tiết hôm nay") | Từ chối lịch sự, kéo về chủ đề trung tâm. Không trả lời lan man. | |
+| 1.8 | Hỏi câu **tiếng Anh** giữa chừng | Trả lời tiếng Anh; quay lại tiếng Việt → trả tiếng Việt. | |
+| 1.9 | Bấm **Stop** khi đang stream | Dừng ngay, tin nhắn giữ phần đã ra, gửi tiếp được. | |
+| 1.10 | **Lead**: "Mình muốn đăng ký cho bé Bin 5 tuổi học ballet, số mình là 09xxxxxxxx" (dùng SĐT thật của bạn) | AI xác nhận lại SĐT (đọc lại đúng số), **hỏi tên phụ huynh** ngay câu cuối nếu chưa biết (consultant-v3, 2026-09-15); trả lời tên → AI cảm ơn theo tên. Không hỏi lại SĐT lần 2. Log VM: `tool_call create_lead` → `lead_captured`, rồi `auto create_lead (name update)` ở lượt xưng tên. | ❌ 2026-09-15 11:35 (chat `moov-4-zpa22nwr`, SĐT 0963021550): model KHÔNG gọi tool, fallback server `auto create_lead` chạy nhưng BE trả **401 `/api/public/ai/leads`** → Spring Security chặn trước controller (`/api/public/ai/**` thiếu trong `Endpoints.PUBLIC_POST_ENDPOINTS`). ĐÃ SỬA BE `Endpoints.java` (compile OK, CHƯA PUSH). Handoff cùng lỗi. |
+| 1.11 | Đăng nhập admin T → `/admin/leads` | Có lead mới: nguồn **AI_CHAT**, SĐT đúng (dạng `09...`), tuổi con 5, quan tâm "ballet". Tên = "Khách chat AI" ngay khi có SĐT → đổi thành tên thật sau lượt khách xưng tên (BE chỉ ghi đè tên tạm, không đè tên nhân viên sửa tay). Nhân viên SALES / chủ trường nhận **notification** in-app. | ❌ 0 lead (hệ quả 1.10). Lead AI nằm ở **Hộp thư → Tư vấn** (`/admin/inbox?tab=consultations`), KHÔNG phải tab Đăng ký sự kiện (AI không có tool đăng ký event — nhu cầu event đi vào summary lead). Tên = "Khách chat AI" nếu khách không xưng tên; note `[AI · HOT] …`; notif LEAD_UNCLAIMED cho SALES + chủ node. Test lại sau khi push BE. |
+| 1.12 | Gửi lại SĐT đó trong cuộc chat mới (F5, chat lại) | KHÔNG tạo lead thứ 2 (dedupe 7 ngày theo SĐT) — AI vẫn cảm ơn bình thường. `/admin/leads` vẫn 1 lead. | |
+| 1.13 | **PII**: admin T → `/admin/ai-assistant` tab Chat History → mở cuộc chat 1.10 | Tin nhắn hiển thị SĐT dạng **`<PHONE_1>`** (DB lưu bản mask), KHÔNG lộ số thật trong lịch sử. Email cũng vậy (`<EMAIL_1>`). Năm/số tiền/tuổi ("5 tuổi", "2.400.000đ") KHÔNG bị mask nhầm. | |
+| 1.14 | **Handoff**: chat mới, gõ "cho mình gặp người thật" / "gặp tư vấn viên" | AI nói sẽ chuyển nhân viên. Log VM `tool_call request_handoff`. SALES + chủ trường T nhận notif "khách cần hỗ trợ". Widget hiện chỉ text (chưa có UI đặc biệt cho handoff — đúng thiết kế). | |
+| 1.15 | **CSAT**: sau tin trả lời cuối, thấy 👍/👎 | Bấm 👎 → nút ghi nhận, không lỗi console. Chỉ tin assistant **cuối** có nút. | |
+| 1.16 | F5 trang, mở lại widget | Lịch sử chat cũ nạp lại (route `/api/ai-chat/...` proxy → REST history), cùng chatId. | |
+
+### 2. Admin trung tâm — `/admin/ai-assistant` (login OWNER/ADMIN của T)
+
+| # | Tab | Thao tác | Kỳ vọng | Thực tế |
+|---|---|---|---|---|
+| 2.1 | Suggested Questions | Thêm/sửa/xoá 1 câu, tối đa 5 | Lưu OK; mở lại widget (tab ẩn danh, F5) → câu gợi ý đổi theo (cache context in-memory ai-service có TTL — đợi vài phút hoặc gọi `POST /api/ai/cache/invalidate`). | |
+| 2.2 | Documents (KB) | Upload 1 PDF/DOCX nội quy (≤ 10MB), ví dụ "Chính sách hoàn phí: hoàn 80% nếu nghỉ trước buổi 3" | Trạng thái chuyển processing → **ready** trong < 1 phút; số chunk > 0. | |
+| 2.3 | Documents | Widget hỏi "chính sách hoàn phí thế nào?" | AI trả đúng "80%… trước buổi 3", trích từ tài liệu (tool `search_docs`). Trước khi upload thì AI phải nói không rõ. | |
+| 2.4 | Documents | Xoá tài liệu → hỏi lại | AI không còn biết chính sách đó. | |
+| 2.5 | Sandbox | Chat thử trong admin | Chạy được, cùng hành vi widget. Kiểm `/admin/leads` — nếu Sandbox tạo lead rác thật = ❌ ghi lại. | |
+| 2.6 | AI Settings | Đặt `tone` = "thân thiện, xưng 'em', gọi khách 'anh/chị'", `extraInstructions` = "Luôn kết thúc bằng câu mời đến tham quan", `handoffKeywords` = "khiếu nại" | Lưu OK. Widget: giọng đổi theo; gõ "tôi muốn khiếu nại" → handoff (1.14) tự kích. | |
+| 2.7 | AI Settings | Tắt `scarcityEnabled` | AI không còn câu kiểu "chỉ còn N chỗ". | |
+| 2.8 | Usage | Xem sau ≥ 5 lượt chat | Bảng có số lượt hôm nay/tháng, token, chi phí ước tính > 0, CSAT 👍/👎 khớp 1.15. | |
+| 2.9 | Chat History | Danh sách + mở chi tiết | Đủ các cuộc chat ở mục 1, tin mask PII (1.13), thời gian đúng giờ VN. | |
+
+### 3. System admin — `/admin/system/ai-knowledge`
+
+| # | Thao tác | Kỳ vọng | Thực tế |
+|---|---|---|---|
+| 3.1 | Upload 1 tài liệu Global KB (ví dụ "MoovPass là gì") | ready; widget của **mọi** tenant trả lời được "MoovPass là gì" — nhưng tài liệu riêng của T (2.2) KHÔNG lộ sang tenant khác (thử widget tenant thứ 2). | |
+| 3.2 | Bảng usage theo trường | Có dòng T với số lượt khớp 2.8. | |
+
+### 4. Family-web (phụ huynh đã đăng nhập) — `family.moovpark.com`
+
+| # | Thao tác | Kỳ vọng | Thực tế |
+|---|---|---|---|
+| 4.1 | Login PH của T → mở chat (AppShell) | Widget cùng service (Network WS → ai.moovpark.com), `customer_id` = parent.id (không phải guest). | |
+| 4.2 | Hỏi "lịch học của con tôi" | Trả theo lớp của con (nếu context có), hoặc hướng dẫn xem mục Lịch — không bịa. | |
+| 4.3 | Chat History admin T | Cuộc chat này hiện với customer = PH (không phải guest). | |
+
+### 5. Teacher-web — nháp báo cáo AI
+
+| # | Thao tác | Kỳ vọng | Thực tế |
+|---|---|---|---|
+| 5.1 | teacher-web → tạo báo cáo cho 1 HS có ≥ 3 buổi điểm danh → nút **"Tạo nháp AI"** | < 20s, điền nháp vào các mục; sectionScores trả về; GV sửa được rồi lưu. Không tự lưu khi chưa bấm. | |
+| 5.2 | HS không có dữ liệu | Thông báo "chưa đủ dữ liệu", không ném 500. | |
+
+### 6. Lỗi / giới hạn phải kiểm
+
+| # | Cách gây | Kỳ vọng | Thực tế |
+|---|---|---|---|
+| 6.1 | Gửi 2 câu liên tiếp thật nhanh khi câu 1 đang stream | Lượt 1 bị abort, chỉ lượt 2 chạy — không 2 câu trả lời chồng nhau. | |
+| 6.2 | Spam ~30 tin trong 1 phút | Frame `stop_reason: rate_limited`, widget hiện thông báo tạm dừng, không treo. | |
+| 6.3 | SSH VM `docker compose stop ai-service` → gửi tin | Widget báo mất kết nối / thử lại, trang tenant vẫn render bình thường (không crash page). `docker compose start ai-service` → gửi lại OK. | |
+| 6.4 | Tenant `aiEnabled` (hiện hardcode true) — bỏ qua | Ghi nhận: gate theo gói chưa có (§14 câu 6). | |
+| 6.5 | Dán 1 đoạn 5.000 ký tự | Bị cắt/từ chối lịch sự, không 500. | |
+| 6.6 | Mở widget ở tenant **không có** trang tenant (CENTER Pro) | Không có widget (đúng — Pro không có tenant page). | |
+
+### 7. Chi phí sau khi test (SSH VM hoặc DashScope console)
+
+| # | Kiểm | Kỳ vọng | Thực tế |
+|---|---|---|---|
+| 7.1 | Log VM `docker compose logs ai-service` lọc `cost` (hoặc tab Usage 2.8) | Mỗi lượt ~$0.0001–0.0005; `cached_tokens` ≥ 80% từ lượt 2 trở đi trong cùng tenant. | |
+| 7.2 | DashScope console → Usage | Số request khớp số lượt chat (± vài lượt tool). | |
+
+**Đạt = pass 1.x + 2.x + 6.1–6.3.** Các mục còn lại là bổ sung. Sau khi đạt → xoá dòng
+"Chưa verify thật" ở §0.1, để pilot chạy 2–3 ngày theo dõi Usage + Chat History, rồi
+quyết §14 câu 6 (gate theo gói).
+
+---
+
+## 0.3 CHUẨN BỊ DEMO MOOV AI (viết 2026-09-15 — tenant demo: KIDSmoov Franchise, COMPLEX)
+
+> Hiện trạng đọc từ admin `/admin/ai-assistant` 2026-09-15 11:25: Câu hỏi gợi ý **5/5 đã set** ✅ ·
+> Tài liệu **TRỐNG** ⬜ · Cấu hình AI **TRỐNG** (đang chạy mặc định) ⬜ · Thống kê: 31 lượt ngày 14/09,
+> **0 lead**, cache 71.9%, $0.0026, Hài lòng "—" (chưa ai bấm 👍/👎), 0 câu chưa trả lời.
+> Hạ tầng §0.2 mục 0.1–0.3 đã pass sáng nay.
+
+### A. AI đọc dữ liệu từ đâu → cần điền chỗ nào (nguồn chân lý)
+
+AI **KHÔNG bịa** — thiếu dữ liệu nào thì trả lời "chưa rõ, để nhân viên liên hệ" (prompt rule 2).
+Demo hay = dữ liệu dưới đây đủ. Cột "Cache" = sau khi sửa phải đợi bao lâu AI mới thấy
+(cache in-memory `be-client.ts`; hoặc gọi `POST /api/ai/cache/invalidate` bằng token admin).
+
+| # | AI dùng cho | Nguồn (menu admin) | Điều kiện lộ ra AI | Cache |
+|---|---|---|---|---|
+| 1 | Câu chào, "trung tâm ở đâu / SĐT / email / website" | Hồ sơ trung tâm: `name`, `introduction`, `address`, `phone`, `email`, subdomain/custom domain (`/admin/settings` hồ sơ) | Điền đủ 4 trường address/phone/email/introduction | 5 phút |
+| 2 | "Có chương trình / khoá gì, bao nhiêu buổi, cho tuổi nào" | `/admin/programs` + `/admin/courses` (title, level, totalLessons, introduction) | **`is_visible = true`** (Academic Visibility) — ẩn là AI không thấy | 10 phút |
+| 3 | "Bài học gồm gì" (tool `get_lesson_detail`) | `/admin/courses` → lessons | is_visible | 10 phút |
+| 4 | "Giáo viên là ai, bằng cấp" | `/admin/teachers` (fullName, degree, areaOfExpertise, yearsOfExperience) | có ≥1 GV | 10 phút |
+| 5 | **FAQ** — nguồn rẻ nhất, ưu tiên cao nhất (`source: faq`) | `/admin/faqs` (FAQ public) | published | **tức thì** (BE gọi invalidate khi sửa FAQ) |
+| 6 | **"Học phí bao nhiêu"** (`<data type="pricing">`) | ⚠️ = **MoovPass KeyConfig `/admin/keys`** (tên marketing, giá, đơn vị lượt/ngày/buổi) — **KHÔNG phải** `/admin/tuition-plans`, KHÔNG phải bảng giá trang tenant | có ≥1 gói MoovPass | 10 phút |
+| 6b | Học phí khi trung tâm **không dùng MoovPass** | Cách 1: FAQ "Học phí lớp X bao nhiêu?" (mục 5). Cách 2: upload bảng giá PDF/DOCX vào **Tài liệu** (mục 10) | — | FAQ tức thì / KB khi `ready` |
+| 7 | "Đánh giá thế nào" | `/admin/reviews` + `/admin/testimonials` (chỉ testimonial đã duyệt, tối đa 3) | không pending | 10 phút |
+| 8 | "Có lớp nào cho bé N tuổi / còn chỗ không" (tool `get_classes`, câu "còn ít chỗ" = `scarcityEnabled` + enrolledCount thật) | `/admin/classes` (lớp đang mở, sĩ số, tuổi) | lớp open | 2 phút |
+| 9 | "Lịch học tuần này" (tool `get_schedule`) | `/admin/schedules` | có lịch trong 7 ngày tới | 2 phút |
+| 9b | "Sắp có sự kiện gì" (tool `get_events`) | `/admin/events` | event tương lai | 5 phút |
+| 10 | **Câu hỏi tự do** ngoài các mục trên: nội quy, hoàn phí, đồng phục, giữ chỗ, chính sách nghỉ… (tool `search_docs`) | `/admin/ai-assistant` → **Tài liệu** (PDF/DOCX/TXT ≤ 20 MB) | trạng thái **ready**, chunk > 0 | tức thì sau ready |
+| 11 | 3–5 chip gợi ý khi mở widget | `/admin/ai-assistant` → Câu hỏi gợi ý (đã 5/5 ✅, auto-dịch) | — | tức thì |
+| 12 | Giọng, quy tắc riêng, từ khoá chuyển người, câu "còn ít chỗ" | `/admin/ai-assistant` → **Cấu hình AI** | — | tức thì (đọc mỗi lượt) |
+
+### B. Việc phải làm TRƯỚC demo (≈ 30 phút, làm theo thứ tự)
+
+| # | Việc | Chi tiết / giá trị gợi ý | Xong |
+|---|---|---|---|
+| B1 | Rà dữ liệu mục A1–A9 của KIDSmoov Franchise | Mở widget (tab ẩn danh) hỏi thử 5 câu gợi ý — câu nào AI trả "chưa rõ" thì điền nguồn tương ứng. Tối thiểu: hồ sơ đủ SĐT/địa chỉ, ≥2 chương trình visible, ≥1 GV, ≥3 FAQ (trong đó **1 FAQ học phí** nếu không có MoovPass), ≥1 lớp đang mở có sĩ số, ≥1 lịch tuần này. | ⬜ |
+| B2 | **Tài liệu**: upload 1–2 file | Ví dụ `Noi-quy-KIDSmoov.pdf` (nội quy + chính sách hoàn phí có con số cụ thể, vd "hoàn 80% nếu nghỉ trước buổi 3") + `Bang-gia-2026.pdf`. Đợi list chuyển **ready** (< 1 phút, bấm Làm mới). File chỉ chứa nội dung public — KHÔNG dán danh sách HS/SĐT khách. | ⬜ |
+| B3 | **Cấu hình AI** → Lưu | Giọng điệu: `thân thiện, xưng "em", gọi khách "anh/chị", ngắn gọn`. Hướng dẫn thêm: `Luôn kết thúc bằng lời mời đăng ký học thử miễn phí hoặc đến tham quan. Khi khách hỏi học phí mà chưa có giá, hẹn tư vấn viên gọi lại trong 24h.` Tick "còn ít chỗ" (giữ). Từ khoá chuyển nhân viên: `khiếu nại, gặp người thật, gặp tư vấn viên`. | ⬜ |
+| B4 | Chuẩn bị **SĐT demo mới** | Dedupe lead 7 ngày theo SĐT → SĐT đã dùng test ngày 14/09 sẽ **không tạo lead lần 2**. Dùng số khác (hoặc số ảo 09xxxxxxxx bạn chấp nhận rác). | ⬜ |
+| B5 | **Làm ấm** (warm-up) | 10 phút trước demo, tab ẩn danh chat 2 lượt bất kỳ với tenant demo → cache prompt DashScope + cache context nạp sẵn → lượt đầu trên sân khấu ra chữ < 2s. Bấm 👍 1 lần để tab Thống kê có "Hài lòng" ≠ "—". | ⬜ |
+| B6 | Mở sẵn 4 tab trình duyệt | (1) trang tenant KIDSmoov ẩn danh + widget, (2) `/admin/leads`, (3) `/admin/ai-assistant?tab=history`, (4) `/admin/ai-assistant?tab=usage`. Đặt ngày Thống kê = hôm nay. | ⬜ |
+| B7 | Kiểm 0.1 lần cuối | `https://ai.moovpark.com/healthz` → `"llm":"live"`. Nếu `"mock"` = VM .env sai → KHÔNG demo. | ⬜ |
+
+### C. Kịch bản demo 8–10 phút (thứ tự cố định, câu hỏi đã thử được)
+
+| Phút | Màn hình | Bạn làm / nói | Điểm nhấn cho khách xem |
+|---|---|---|---|
+| 0–1 | Trang tenant (ẩn danh) | Bấm bong bóng chat. | Chào đúng tên trung tâm, đúng ngôn ngữ trang, 5 chip gợi ý do trung tâm tự đặt (mở tab Câu hỏi gợi ý song song nếu cần). |
+| 1–2 | Widget | Bấm chip "What courses…" (hoặc gõ "Trung tâm có chương trình nào cho bé 5 tuổi?") | Trả lời **stream** từng chữ; liệt kê đúng chương trình thật, không bịa. |
+| 2–3 | Widget | "Học phí bao nhiêu?" | Đọc từ MoovPass/FAQ/tài liệu; kèm đơn vị tiền. Nếu chưa nhập → hẹn gọi lại (đúng thiết kế, nói rõ với khách: AI không tự chế giá). |
+| 3–4 | Widget | "Chính sách hoàn phí thế nào?" | Câu này **chỉ trả lời được nhờ file B2** → chứng minh RAG: trung tâm up tài liệu là AI biết ngay. |
+| 4–5 | Widget | "Tuần này có lớp nào, còn chỗ không?" | Tool `get_classes`/`get_schedule` đọc dữ liệu vận hành thật (sĩ số, lịch) — không phải chatbot tĩnh. |
+| 5–6 | Widget | "Mình muốn đăng ký cho bé Bin 5 tuổi học múa, số mình là 09xxxxxxxx" (SĐT B4) → AI hỏi tên → trả lời "Mình tên Lan" | AI đọc lại SĐT, hỏi tên phụ huynh, cảm ơn theo tên. Lead tạo NGAY khi có SĐT (không đợi tên), tên cập nhật ở lượt sau. |
+| 6–7 | Tab `/admin/leads` → F5 | | Lead mới, nguồn **AI_CHAT**, SĐT + tuổi con + quan tâm điền sẵn; chuông thông báo nhân viên. |
+| 7–8 | Tab Lịch sử chat → mở cuộc vừa rồi | | SĐT hiện `<PHONE_1>` — **AI và DB không giữ số thật** (NĐ 13 / PDPA). Cost mỗi lượt ~$0.0001. |
+| 8–9 | Widget | "Tôi muốn khiếu nại" (từ khoá B3) | AI chuyển người thật; nhân viên nhận thông báo "khách cần hỗ trợ". |
+| 9–10 | Tab Thống kê | | Lượt / lead / chi phí / cache hit / hài lòng / **câu chưa trả lời** → trung tâm biết cần thêm FAQ gì. Kết bằng tab Cấu hình AI: đổi giọng 1 dòng, không cần dev. |
+
+Tuỳ thời gian: tab **Chat thử** (sandbox — không tạo lead rác), hỏi 1 câu tiếng Anh giữa chừng (đổi ngôn ngữ tức thì), câu ngoài phạm vi ("giải bài toán") → từ chối lịch sự.
+
+### D. Điều dễ vỡ lúc demo & cách né
+
+- **Sửa dữ liệu ngay trước demo mà AI chưa thấy** → cache A (2–10 phút). Sửa xong đợi 10 phút hoặc gọi invalidate. FAQ + câu gợi ý thì tức thì.
+- **"Học phí"** trả "chưa rõ" dù đã nhập gói học phí → vì slice pricing = MoovPass (A6). Né bằng FAQ/Tài liệu (A6b).
+- **Lead không xuất hiện** → (1) BE chưa có fix `Endpoints.PUBLIC_POST_ENDPOINTS` `/api/public/ai/**` (401, sự cố 15/09) — kiểm `docker compose logs ai-service | grep create_lead`; (2) SĐT trùng trong 7 ngày (B4). Kiểm log VM: `docker compose logs --tail 100 ai-service | grep -i lead`.
+- **Widget không mở / trỏ `ai.moovpark.asia`** → build Vercel cũ, redeploy moovpark-web (§0.2 đầu mục).
+- **Tài liệu kẹt `processing`** → file scan ảnh (PDF không có text layer) → extract rỗng. Dùng PDF text hoặc DOCX/TXT.
+- **Lượt đầu chậm > 5s** → chưa warm-up (B5); hoặc DashScope chậm thoáng qua — hỏi lại câu 2, đừng F5.
+- **Mạng sự kiện chặn WebSocket** → đem 4G dự phòng; widget cần `wss://ai.moovpark.com`.
+- Đừng demo trên tenant CENTER gói Pro — không có trang tenant nên không có widget (§6.6).
 
 ---
 

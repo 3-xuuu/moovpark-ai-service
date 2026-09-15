@@ -163,6 +163,10 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     let costUsd = 0;
     let ttftMs: number | null = null;
     let leadCaptured: { leadId: number; updated: boolean } | null = null;
+    // phone_ref đã dùng để tạo/cập nhật lead lượt này → ghi vào lead_state (model nhỏ hay bỏ META
+    // nên lead_state có thể thiếu phone_ref; lượt sau khách xưng tên cần ref này để cập nhật lead).
+    let capturedPhoneRef: string | null = null;
+    const strOf = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
     let handoff = false;
 
     try {
@@ -197,7 +201,14 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
             for (const tc of r.toolCalls) {
                 const out = await execTool(tc.name, tc.arguments, toolCtx);
                 toolLog.push({ name: tc.name, args: tc.arguments, result: out.content.slice(0, 500) });
-                if (out.leadId !== undefined) leadCaptured = { leadId: out.leadId, updated: out.leadUpdated === true };
+                if (out.leadId !== undefined) {
+                    leadCaptured = { leadId: out.leadId, updated: out.leadUpdated === true };
+                    try {
+                        capturedPhoneRef = strOf((JSON.parse(tc.arguments || "{}") as Record<string, unknown>).phone_ref);
+                    } catch {
+                        /* args hỏng → bỏ qua, không chặn lượt */
+                    }
+                }
                 if (out.handoff) handoff = true;
                 messages.push({ role: "tool", tool_call_id: tc.id, content: out.content });
             }
@@ -231,10 +242,14 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     // Lưới an toàn (plan §5.2 "có SĐT là bàn giao ngay"): model nhỏ hay hứa "sẽ chuyển nhân viên"
     // mà KHÔNG gọi create_lead. Khách vừa đưa SĐT (ref mới trong lượt này) hoặc lead_state có
     // phone_ref mà chat chưa có lead → server tự tạo lead, không phụ thuộc model.
-    if (!leadCaptured && req.mode === "live" && !chat.leadId) {
+    // Trường hợp 2: lead đã có nhưng khách mới xưng TÊN ở lượt này (prompt rule 5 hỏi tên sau SĐT)
+    // → gọi lại create_lead cùng phone_ref; BE dedupe → cập nhật tên thay cho "Khách chat AI".
+    const nameArrived = !strOf(leadState.parent_name) && !!strOf(meta?.lead_state?.parent_name);
+    if (!leadCaptured && req.mode === "live" && (!chat.leadId || nameArrived)) {
         const phoneRef =
             [...added.keys()].find((k) => k.startsWith("<PHONE_")) ??
-            (typeof meta?.lead_state?.phone_ref === "string" ? (meta.lead_state.phone_ref as string) : null);
+            (typeof meta?.lead_state?.phone_ref === "string" ? (meta.lead_state.phone_ref as string) : null) ??
+            (typeof leadState.phone_ref === "string" ? (leadState.phone_ref as string) : null);
         if (phoneRef && piiMap.has(phoneRef)) {
             const ls = { ...leadState, ...(meta?.lead_state ?? {}) } as Record<string, unknown>;
             const recent = [...history.slice(-4).map((h) => `${h.role}: ${h.content}`), `user: ${userMasked}`, `assistant: ${visible}`]
@@ -255,8 +270,14 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                 toolCtx,
             );
             toolLog.push({ name: "create_lead(auto)", args: phoneRef, result: out.content.slice(0, 200) });
-            if (out.leadId !== undefined) leadCaptured = { leadId: out.leadId, updated: out.leadUpdated === true };
-            logger.info({ chatId: req.chatId, leadId: out.leadId }, "auto create_lead (model skipped tool)");
+            if (out.leadId !== undefined) {
+                leadCaptured = { leadId: out.leadId, updated: out.leadUpdated === true };
+                capturedPhoneRef = phoneRef;
+            }
+            logger.info(
+                { chatId: req.chatId, leadId: out.leadId, nameArrived },
+                chat.leadId ? "auto create_lead (name update)" : "auto create_lead (model skipped tool)",
+            );
         }
     }
 
@@ -271,7 +292,10 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
 
     async function persist(visibleText: string, meta: MetaBlock | null, metaRaw: string) {
         const newLead = { ...leadState, ...(meta?.lead_state ?? {}) };
-        if (leadCaptured && leadCaptured.leadId > 0) newLead.lead_id = leadCaptured.leadId;
+        if (leadCaptured && leadCaptured.leadId > 0) {
+            newLead.lead_id = leadCaptured.leadId;
+            if (!strOf(newLead.phone_ref) && capturedPhoneRef) newLead.phone_ref = capturedPhoneRef;
+        }
         // Lưu bản MASK (visibleAcc đã de-mask → mask lại bằng map để nhất quán).
         const assistantMasked = maskPii(visibleText, piiMap).masked;
         try {
