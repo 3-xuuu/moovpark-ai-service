@@ -34,7 +34,9 @@ function enqueue(job: () => Promise<void>) {
  * Chuỗi giống lệnh trong tài liệu (plan §16.5) — chunk khớp bị BỎ khỏi index (quarantine), đếm vào
  * kb_documents.error để admin thấy; cả tài liệu toàn lệnh → FAILED (audit 2026-09-15 RAG-3).
  */
-const INJECTION = /ignore (all )?(previous|above) instructions|system\s*:|you are now|disregard (all|the|previous)|<<<META>>>|\bassistant:\s/i;
+// Hẹp hơn bản log-only cũ vì giờ chunk bị BỎ: "system:" chỉ ở đầu dòng (tránh "Operating system: …"),
+// không bắt "assistant:" (tài liệu nhân sự có "Teaching assistant: …").
+const INJECTION = /ignore (all )?(previous|above) instructions|^\s*system\s*:|you are now (a|an|the)\b|disregard (all|the|previous) (instructions|rules)|<<<META>>>/im;
 /** Bỏ mọi thẻ scaffolding/prompt trong nội dung tài liệu trước khi đưa vào prompt (tool result search_docs). */
 const SCAFFOLD_TAGS = /<\/?(?:data|reminder|state)\b[^>]*>/gi;
 export function sanitizeChunkText(s: string): string {

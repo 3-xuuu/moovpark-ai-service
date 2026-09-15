@@ -70,8 +70,10 @@ export function validateDraft(d: DraftResponseT, lang: string): string | null {
     }
     const all = [d.comment, ...d.strengths, ...d.improvements, ...d.next_steps].join("\n");
     if (SCORE_LIKE.test(all)) issues.push("do not quote scores, percentages or x/10 numbers");
-    if (lang === "vi" && !VI_DIACRITICS.test(all)) issues.push("must be written in Vietnamese");
-    if (lang === "en" && VI_DIACRITICS.test(all)) issues.push("must be written in English");
+    // Đếm ký tự có dấu thay vì test 1 lần: báo cáo tiếng Anh nhắc tên lớp "Lớp Mầm" không bị đánh sai.
+    const viChars = (all.match(new RegExp(VI_DIACRITICS.source, "gi")) ?? []).length;
+    if (lang === "vi" && viChars < 5) issues.push("must be written in Vietnamese");
+    if (lang === "en" && viChars > 10) issues.push("must be written in English");
     return issues.length ? issues.join("; ") : null;
 }
 

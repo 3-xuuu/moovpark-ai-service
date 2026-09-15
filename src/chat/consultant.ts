@@ -266,7 +266,11 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                 })),
             });
             for (const tc of r.toolCalls) {
-                const out = await execTool(tc.name, tc.arguments, toolCtx);
+                // Keyword đã gọi handoff trước LLM → model gọi lại thì không bắn BE lần 2 (notif trùng).
+                const out =
+                    tc.name === "request_handoff" && handoff
+                        ? { content: `<data type="handoff">{"status":"already requested this turn"}</data>`, handoff: true }
+                        : await execTool(tc.name, tc.arguments, toolCtx);
                 toolLog.push({ name: tc.name, args: tc.arguments, result: out.content.slice(0, 500) });
                 if (out.leadId !== undefined) {
                     leadCaptured = { leadId: out.leadId, updated: out.leadUpdated === true };
