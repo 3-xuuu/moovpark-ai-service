@@ -78,7 +78,9 @@ export async function startFakeBe(): Promise<FakeBe> {
             case "schedule":
                 return slice(pid, [{ date: "2026-09-13", startTime: "09:00:00", endTime: "10:30:00", className: "Kids A", courseTitle: "Level 1", teacherName: "Cô Lan", status: "SCHEDULED" }]);
             case "events":
-                return slice(pid, []);
+                return slice(pid, [
+                    { title: "Mid-Autumn Moon Festival 2026", description: "Lantern parade, lion dance, mooncake baking.", tag: "Festival", startDate: "2026-09-25T17:00:00", endDate: "2026-09-25T21:00:00", location: "Main Plaza", price: 0, full: false },
+                ]);
             default:
                 return slice(pid, []);
         }

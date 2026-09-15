@@ -36,13 +36,16 @@ export async function buildTenantBlock(pid: number, lang: string | undefined): P
             return null;
         }
     };
-    const [faqs, pricing, teachers, programs, reviews, suggested] = await Promise.all([
+    const [faqs, pricing, teachers, programs, reviews, suggested, events] = await Promise.all([
         safe(beClient.faqs(pid, lang), "faqs"),
         safe(beClient.pricing(pid, lang), "pricing"),
         safe(beClient.teachers(pid, lang), "teachers"),
         safe(beClient.programs(pid, lang), "programs"),
         safe(beClient.reviews(pid, lang), "reviews"),
         safe(beClient.suggested(pid, lang), "suggested"),
+        // Nhồi sẵn thay vì chỉ tool: Qwen Flash hay bỏ get_events rồi bịa "chưa có sự kiện"
+        // (prod 2026-09-15). BE đã lọc active + chưa hết hạn → không cần "hôm nay" ở khối tĩnh.
+        safe(beClient.events(pid, lang), "events"),
     ]);
 
     const parts: string[] = [];
@@ -114,6 +117,18 @@ export async function buildTenantBlock(pid: number, lang: string | undefined): P
                 [`average: ${reviews.average.toFixed(1)}/5 from ${reviews.count} reviews`, ...tms].join("\n"),
             ),
         );
+    }
+    if (events?.length) {
+        const fmt = (iso: string | null | undefined) => (iso ? clean(iso).replace("T", " ").slice(0, 16) : "");
+        const lines = [...events]
+            .sort((a, b) => String(a.startDate).localeCompare(String(b.startDate)))
+            .slice(0, 5)
+            .map((e) => {
+                const when = [fmt(e.startDate), e.endDate ? fmt(e.endDate) : ""].filter(Boolean).join(" → ");
+                const price = e.price === null || e.price === undefined ? "" : Number(e.price) === 0 ? "free" : `price ${e.price}`;
+                return `- ${clean(e.title)}${e.tag ? ` [${clean(e.tag)}]` : ""}: ${when}${e.location ? ` @ ${clean(e.location)}` : ""}${price ? ` — ${price}` : ""}${e.full ? " — FULL" : ""}${e.description ? `. ${clean(e.description).slice(0, 160)}` : ""}`;
+            });
+        parts.push(data("events", ["upcoming events (already filtered: active, not ended):", ...lines].join("\n")));
     }
     const sug = (suggested ?? []).filter((s) => typeof s === "string" && s.trim()).slice(0, 5);
     if (sug.length) parts.push(data("suggested_questions", sug.map((s) => `- ${clean(s)}`).join("\n")));

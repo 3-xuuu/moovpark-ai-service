@@ -65,6 +65,11 @@ export interface ConsultantPromptInput {
     parentBlock?: string | null;
 }
 
+const LANG_NAMES: Record<string, string> = {
+    vi: "Vietnamese", en: "English", th: "Thai", id: "Indonesian", ms: "Malay", zh: "Chinese",
+    fr: "French", es: "Spanish", ja: "Japanese", ko: "Korean",
+};
+
 export function buildConsultantMessages(i: ConsultantPromptInput): LlmMessage[] {
     const block1 = fill(BLOCK1, { tenant_lang: i.tenantLang });
     const block2 = fill(BLOCK2_TPL, { global_policy_snippets: GLOBAL_POLICY });
@@ -91,9 +96,12 @@ export function buildConsultantMessages(i: ConsultantPromptInput): LlmMessage[] 
     const state = `<state today="${i.today}" turn="${i.turn}" lead_state='${JSON.stringify(i.leadState)}'/>`;
     // Nhắc META mỗi lượt ở phần ĐỘNG (không phá cache): Qwen Flash quên rule cuối system sau vài lượt.
     const parent = i.parentBlock ? `${i.parentBlock}\n` : "";
+    // Ngôn ngữ nhắc ở phần ĐỘNG: Qwen Flash bỏ rule 2 ở system, trả tiếng Việt cho khách gõ tiếng Anh
+    // vì dữ liệu tenant là tiếng Việt (prod 2026-09-15). tenantLang = ngôn ngữ FE gửi (trang) hoặc của tenant.
+    const langName = LANG_NAMES[i.tenantLang] ?? i.tenantLang;
     msgs.push({
         role: "user",
-        content: `${state}\n${parent}${i.userMessage}\n<reminder>Latest message overrides lead_state. End your reply with the META block.</reminder>`,
+        content: `${state}\n${parent}${i.userMessage}\n<reminder>Reply in the language of the message above; if it has no clear language, reply in ${langName}. Latest message overrides lead_state. End your reply with the META block.</reminder>`,
     });
     return msgs;
 }
