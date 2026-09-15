@@ -100,7 +100,18 @@ function addUsage(a: Usage, b: Usage): Usage {
 
 export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit): Promise<void> {
     const t0 = Date.now();
-    const lang = pickLang(req.language, undefined);
+    // Ngôn ngữ lượt này = ngôn ngữ khách GÕ (lang-detect), fallback locale trang FE gửi, rồi ngôn ngữ tenant.
+    // Dùng cho CẢ tenant block + câu gợi ý + reminder: trang VI mà khách gõ "hello" → trả lời EN thì chip
+    // gợi ý cũng phải EN (prod 2026-09-15: reply EN, chip VI). BE dịch sẵn 6 ngôn ngữ theo ?lang=.
+    let pageLang = pickLang(req.language, undefined);
+    if (!req.language || req.language.toLowerCase().startsWith("au")) {
+        try {
+            pageLang = pickLang("auto", (await beClient.profile(req.partnerId)).lang);
+        } catch {
+            /* partner sai / BE lỗi → buildTenantBlock bên dưới xử lý */
+        }
+    }
+    const lang = detectLang(req.message, pageLang);
 
     // 1. Tenant block (gate partner tồn tại). BeNotFound → reply cố định.
     let tenant;
@@ -115,7 +126,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         emitFixed(emit, FALLBACK[lang] ?? FALLBACK.en!, { type: "resource", data: { type: "handoff", reason: "be_unavailable" } });
         return;
     }
-    const tenantLang = pickLang(req.language, tenant.profile.lang);
+    const tenantLang = lang; // đã detect ở trên; giữ tên biến cho phần dưới (tool ctx, chat.lang, fallback text)
     if (tenant.profile.aiEnabled === false) {
         emitFixed(emit, NOT_CONFIGURED[tenantLang] ?? NOT_CONFIGURED.en!);
         return;
@@ -164,7 +175,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     const leadState = (chat.leadState ?? {}) as Record<string, unknown>;
     const messages: LlmMessage[] = buildConsultantMessages({
         tenantLang,
-        replyLang: detectLang(req.message, tenantLang),
+        replyLang: tenantLang,
         tone: settings?.tone,
         // Tắt scarcity (settings) → ép qua extra instruction thay vì đổi khối tĩnh (giữ cache).
         extraInstructions: [settings?.extraInstructions, settings?.scarcityEnabled === false ? "Never mention seat scarcity or urgency." : null]
