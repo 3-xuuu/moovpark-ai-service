@@ -86,6 +86,9 @@ export const config = {
         pingIntervalMs: 30_000,
         /** Rate limit plan §12. */
         msgPerMinutePerChat: 20,
+        /** Theo IP/tenant (audit P0-3). Env để test nới (cùng IP loopback bắn hàng chục tin/phút). */
+        msgPerMinutePerIp: num("WS_MSG_PER_MIN_PER_IP", 30),
+        msgPerHourPerTenant: num("WS_MSG_PER_HOUR_PER_TENANT", 1500),
         maxConnPerIp: 3,
     },
 } as const;

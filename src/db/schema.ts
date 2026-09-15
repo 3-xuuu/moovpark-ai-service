@@ -22,6 +22,8 @@ import {
 export const chats = pgTable("chats", {
     id: text("id").primaryKey(),
     partnerId: integer("partner_id").notNull(),
+    /** Root tenant của partner_id (0004) — admin/usage/CSAT gộp theo root; partner_id = node widget. */
+    rootId: integer("root_id").notNull(),
     customerId: bigint("customer_id", { mode: "number" }).notNull(),
     lang: text("lang"),
     mode: text("mode").notNull().default("live"),

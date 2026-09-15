@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, sql as dsql } from "drizzle-orm";
+import { and, asc, desc, eq, or, sql as dsql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { chats, messages, piiVault, tenantSettings, usageDaily } from "../db/schema.js";
 import type { Usage } from "../llm/cost.js";
@@ -23,6 +23,7 @@ export async function getChat(chatId: string): Promise<ChatRow | null> {
 export async function getOrCreateChat(p: {
     chatId: string;
     partnerId: number;
+    rootId: number;
     customerId: number;
     lang: string | null;
     mode: "live" | "sandbox";
@@ -39,7 +40,7 @@ export async function getOrCreateChat(p: {
     // 2 lượt generate gần như đồng thời trên chat mới → race insert; onConflictDoNothing + đọc lại.
     const r = await db
         .insert(chats)
-        .values({ id: p.chatId, partnerId: p.partnerId, customerId: p.customerId, lang: p.lang, mode: p.mode, leadState: {} })
+        .values({ id: p.chatId, partnerId: p.partnerId, rootId: p.rootId, customerId: p.customerId, lang: p.lang, mode: p.mode, leadState: {} })
         .onConflictDoNothing()
         .returning();
     return r[0] ?? (await getChat(p.chatId))!;
@@ -135,9 +136,10 @@ export async function messagesForCustomerChat(partnerId: number, customerId: num
     return publicMessages(chatId);
 }
 
+/** Admin: partnerId truyền vào là ROOT (BE ép) hoặc chính node — cả hai đều được xem. */
 export async function messagesForPartnerChat(partnerId: number, chatId: string) {
     const c = await getChat(chatId);
-    if (!c || c.partnerId !== partnerId) return null;
+    if (!c || (c.partnerId !== partnerId && c.rootId !== partnerId)) return null;
     return publicMessages(chatId);
 }
 
@@ -150,6 +152,7 @@ async function publicMessages(chatId: string) {
     return rows;
 }
 
+/** Admin list theo ROOT (gồm chat của mọi zone) — hoặc đúng node nếu caller là zone. */
 export async function listChats(partnerId: number, mode: "live" | "sandbox", limit = 200) {
     return db
         .select({
@@ -161,7 +164,7 @@ export async function listChats(partnerId: number, mode: "live" | "sandbox", lim
             lead_id: chats.leadId,
         })
         .from(chats)
-        .where(and(eq(chats.partnerId, partnerId), eq(chats.mode, mode)))
+        .where(and(or(eq(chats.rootId, partnerId), eq(chats.partnerId, partnerId)), eq(chats.mode, mode)))
         .orderBy(desc(chats.updatedAt))
         .limit(limit);
 }
@@ -170,7 +173,7 @@ export async function listChats(partnerId: number, mode: "live" | "sandbox", lim
 export async function deleteCustomerChats(partnerId: number, customerId: number): Promise<number> {
     const r = await db
         .delete(chats)
-        .where(and(eq(chats.partnerId, partnerId), eq(chats.customerId, customerId)))
+        .where(and(or(eq(chats.partnerId, partnerId), eq(chats.rootId, partnerId)), eq(chats.customerId, customerId)))
         .returning({ id: chats.id });
     return r.length;
 }

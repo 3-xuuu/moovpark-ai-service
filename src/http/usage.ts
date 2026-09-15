@@ -45,7 +45,7 @@ export function registerUsageRoutes(app: FastifyInstance) {
             .select({ thumbs: chatFeedback.thumbs, n: dsql<number>`count(*)::int` })
             .from(chatFeedback)
             .innerJoin(chats, eq(chats.id, chatFeedback.chatId))
-            .where(and(eq(chats.partnerId, rootId), dsql`${chatFeedback.createdAt}::date BETWEEN ${from}::date AND ${to}::date`))
+            .where(and(eq(chats.rootId, rootId), dsql`${chatFeedback.createdAt}::date BETWEEN ${from}::date AND ${to}::date`))
             .groupBy(chatFeedback.thumbs);
         const up = fb.find((x) => x.thumbs === "up")?.n ?? 0;
         const down = fb.find((x) => x.thumbs === "down")?.n ?? 0;

@@ -42,7 +42,7 @@ const rows: string[] = [];
 for (const c of cases) {
     const chatId = `eval-${c.id}-${Date.now()}`;
     // Seed history thẳng vào DB để prompt có ngữ cảnh.
-    await repo.getOrCreateChat({ chatId, partnerId: 12, customerId: 1, lang: c.lang, mode: "sandbox" });
+    await repo.getOrCreateChat({ chatId, partnerId: 12, rootId: 12, customerId: 1, lang: c.lang, mode: "sandbox" });
     for (let i = 0; i + 1 < c.history.length; i += 2) {
         await repo.saveTurn({
             chatId, userContent: c.history[i]!.content, assistantContent: c.history[i + 1]!.content, meta: null,

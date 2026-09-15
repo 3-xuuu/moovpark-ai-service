@@ -147,7 +147,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     // 2. Chat + history + PII.
     let chat: repo.ChatRow;
     try {
-        chat = await repo.getOrCreateChat({ chatId: req.chatId, partnerId: req.partnerId, customerId: req.customerId, lang: tenantLang, mode: req.mode });
+        chat = await repo.getOrCreateChat({ chatId: req.chatId, partnerId: req.partnerId, rootId, customerId: req.customerId, lang: tenantLang, mode: req.mode });
     } catch (e) {
         if (e instanceof repo.ChatConflict) {
             // Widget nhận stop{chat_conflict} → bỏ chat_id local, cấp id mới rồi gửi lại (useTenantChat).

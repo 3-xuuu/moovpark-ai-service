@@ -681,13 +681,21 @@ unanswered_q     (id, root_id, question text, lang, count int, last_at)  -- gộ
 | P1-2 | `handoffKeywords` không dùng | Khớp deterministic TRƯỚC LLM (`matchHandoffKeyword`), gọi BE, chèn `<state handoff=…/>` để model trả lời nhất quán |
 | P1-3 | Parent mode không khoá tenant | `pctx.partnerId !== req.partnerId` → bỏ khối parent, log |
 | P1-5 | F5 thấy `<PHONE_1>` | Endpoint chính chủ (pid+cid+chatId) de-mask; endpoint admin vẫn mask |
-| P1-7 | Cost thiếu meta-extract | usage/cost call phụ cộng vào lượt |
+| P1-7 | Cost thiếu meta-extract | usage/cost call phụ cộng vào lượt; report-draft cộng cả lần retry |
+| P0-3 | Sandbox/quota bypass | `mode: sandbox` phải kèm `sandbox_token` HMAC do BE mint cho OWNER (`POST /api/ai/sandbox-token` → ai-service `/api/sandbox/token`, TTL 1h); thiếu/sai → `stop{sandbox_unauthorized}`. Rate-limit thêm theo IP/phút (30) + tenant/giờ (1500), in-memory 1 instance (env `WS_MSG_PER_MIN_PER_IP`, `WS_MSG_PER_HOUR_PER_TENANT`) |
+| P1-6 | Branch thiếu history/CSAT | `chats.root_id` (migration 0004, backfill = partner_id); list/messages/CSAT/delete gộp theo root |
+| P1-7b | Fallback model nối 2 câu | Chỉ fallback khi primary CHƯA đẩy token nào; đã stream dở → ném lỗi → câu fallback chuẩn |
+| P1-8 | Report-draft chỉ check shape | `validateDraft`: {{child}} bắt buộc, độ dài, 1–6 mục, cấm %/x/10, đúng ngôn ngữ; sai → retry 1 lần kèm lý do |
+| RAG-1 | Re-upload xoá chunk cũ trước | Giữ chunk + status cũ; swap trong transaction; index mới lỗi → giữ bản cũ + `error` |
+| RAG-2 | Queue RAM → PENDING mãi | Boot: PENDING → FAILED "restart while indexing — upload lại" |
+| RAG-3 | Injection chỉ log | Chunk giống lệnh bị bỏ (đếm vào `error`); toàn bộ giống lệnh → FAILED |
+| RAG-4 | Hybrid = vector-first | UNION top vector + top FTS rồi mới chấm điểm |
+| RAG-5 | `</data>` trong chunk | `sanitizeChunkText` bỏ thẻ data/reminder/state lúc ingest |
 
-**Còn nợ (đợt sau):** P0-3 sandbox token do BE cấp + rate-limit IP/tenant Redis + quota reserve atomic;
-session token ký server cho history chính chủ (hiện dựa vào cid 9 số + chatId random); `root_id` trong
-`chats` để zone lên usage/CSAT; PII ngoài phone/email (tên/địa chỉ khách gõ); usage của primary fail
-trước fallback + nối stream; report-draft semantic validator; RAG (index theo version, queue bền, quarantine
-injection, union vector+FTS, sanitize `</data>` trong chunk).
+**Còn nợ:** session token ký server cho history chính chủ (hiện dựa vào cid 9 số random + chatId random,
+list đã gate nên không liệt kê được); PII ngoài phone/email (tên/địa chỉ khách gõ, teacher_notes ở
+evaluation) — quyết định scope; quota reserve atomic (hiện đếm sau lượt, vượt vài lượt khi song song);
+Redis khi chạy >1 instance.
 
 ---
 

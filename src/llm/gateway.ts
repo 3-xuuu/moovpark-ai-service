@@ -81,13 +81,26 @@ function defaultModel(p: StreamParams): string {
 export async function streamChat(p: StreamParams): Promise<StreamResult> {
     if (config.llmMode === "mock") return mockStream(p);
     const model = defaultModel(p);
+    // Fallback chỉ khi primary CHƯA đẩy token nào ra client: đã stream dở mà chạy lại model khác
+    // → 2 câu trả lời nối vào nhau (audit 2026-09-15 P1-7). Đã có token → ném lỗi, consultant dùng câu fallback.
+    let emitted = false;
+    const onToken = p.onToken;
+    const tracked: StreamParams = onToken
+        ? {
+              ...p,
+              onToken: (tk) => {
+                  emitted = true;
+                  onToken(tk);
+              },
+          }
+        : p;
     try {
-        return await streamWithModel(model, p);
+        return await streamWithModel(model, tracked);
     } catch (e) {
         const fb = config.llm.fallbackModel;
-        if (!fb || fb === model || p.signal?.aborted) throw e;
+        if (!fb || fb === model || p.signal?.aborted || emitted) throw e;
         logger.warn({ err: e, purpose: p.purpose }, "primary model failed → fallback");
-        return streamWithModel(fb, p);
+        return streamWithModel(fb, tracked);
     }
 }
 

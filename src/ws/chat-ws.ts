@@ -1,6 +1,7 @@
 import type { FastifyInstance } from "fastify";
 import type { WebSocket } from "ws";
 import { config } from "../config.js";
+import { verifySandboxToken } from "../http/sandbox-token.js";
 import { logger } from "../logger.js";
 import { runTurn, type Frame } from "../chat/consultant.js";
 
@@ -8,7 +9,8 @@ import { runTurn, type Frame } from "../chat/consultant.js";
  * WS `/api/chat/ws` — contract plan §4.1 (BẤT BIẾN, 2 app FE parse shape này).
  *
  *   server → { type:"ack" } ngay sau connect
- *   client → { id, type:"request", event:"chat.generate", data:{ partner_id, customer_id, chat_id, language, message, mode?, auth_token? } }
+ *   client → { id, type:"request", event:"chat.generate", data:{ partner_id, customer_id, chat_id, language, message, mode?, sandbox_token?, auth_token? } }
+ *   mode "sandbox" bắt buộc kèm sandbox_token (BE cấp cho owner qua /api/ai/sandbox-token) — thiếu/sai → stop{sandbox_unauthorized}.
  *   client → { id, type:"request", event:"chat.stop",     data:{ chat_id } }
  *   server → { id, type:"chunk"|"resource"|"done"|"stop", data }
  *
@@ -28,15 +30,32 @@ const connPerIp = new Map<string, number>();
 // Sliding window đơn giản: chat_id → timestamps trong 60s.
 const chatWindow = new Map<string, number[]>();
 function overChatLimit(chatId: string): boolean {
+    return overLimit(chatWindow, chatId, 60_000, config.ws.msgPerMinutePerChat);
+}
+/**
+ * Rate limit thêm theo IP (phút) và tenant (giờ) — audit 2026-09-15 P0-3: giới hạn theo chat_id
+ * do client đặt nên đổi id là dùng tiếp. In-memory đủ vì 1 instance (plan §2); đổi Redis khi scale.
+ */
+const ipWindow = new Map<string, number[]>();
+const tenantWindow = new Map<string, number[]>();
+function overIpLimit(ip: string): boolean {
+    return overLimit(ipWindow, ip, 60_000, config.ws.msgPerMinutePerIp);
+}
+function overTenantLimit(partnerId: number): boolean {
+    return overLimit(tenantWindow, String(partnerId), 3_600_000, config.ws.msgPerHourPerTenant);
+}
+function overLimit(win: Map<string, number[]>, key: string, spanMs: number, max: number): boolean {
     const now = Date.now();
-    const arr = (chatWindow.get(chatId) ?? []).filter((t) => now - t < 60_000);
+    const arr = (win.get(key) ?? []).filter((t) => now - t < spanMs);
     arr.push(now);
-    chatWindow.set(chatId, arr);
-    return arr.length > config.ws.msgPerMinutePerChat;
+    win.set(key, arr);
+    return arr.length > max;
 }
 setInterval(() => {
     const now = Date.now();
     for (const [k, arr] of chatWindow) if (!arr.some((t) => now - t < 60_000)) chatWindow.delete(k);
+    for (const [k, arr] of ipWindow) if (!arr.some((t) => now - t < 60_000)) ipWindow.delete(k);
+    for (const [k, arr] of tenantWindow) if (!arr.some((t) => now - t < 3_600_000)) tenantWindow.delete(k);
 }, 120_000).unref();
 
 export function registerChatWs(app: FastifyInstance) {
@@ -97,8 +116,15 @@ export function registerChatWs(app: FastifyInstance) {
                 send({ id: f.id, type: "done", data: { final_content: "" } });
                 return;
             }
-            if (message.length > config.chat.maxMessageChars || overChatLimit(chatId)) {
+            if (message.length > config.chat.maxMessageChars || overChatLimit(chatId) || overIpLimit(ip) || overTenantLimit(partnerId)) {
                 send({ id: f.id, type: "stop", data: { stopped: true, stop_reason: "rate_limited" } });
+                return;
+            }
+            // Sandbox (không quota/usage/lead) chỉ khi có token BE cấp cho owner (sandbox-token.ts).
+            const wantSandbox = d.mode === "sandbox";
+            if (wantSandbox && !verifySandboxToken(typeof d.sandbox_token === "string" ? d.sandbox_token : undefined, partnerId)) {
+                logger.warn({ chatId, partnerId, ip }, "sandbox without valid token");
+                send({ id: f.id, type: "stop", data: { stopped: true, stop_reason: "sandbox_unauthorized" } });
                 return;
             }
 
@@ -124,7 +150,7 @@ export function registerChatWs(app: FastifyInstance) {
                     chatId,
                     language: typeof d.language === "string" ? d.language : "auto",
                     message,
-                    mode: d.mode === "sandbox" ? "sandbox" : "live",
+                    mode: wantSandbox ? "sandbox" : "live",
                     // family-web: JWT phụ huynh → BE /api/app/ai-context/me (BE xác thực, không tin customer_id).
                     authToken: typeof d.auth_token === "string" && d.auth_token.trim() ? d.auth_token.trim().slice(0, 4096) : undefined,
                 },

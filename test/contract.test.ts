@@ -209,11 +209,24 @@ describe("Tool loop (Phase 1)", () => {
         c.ws.close();
     });
 
-    it("sandbox: create_lead KHÔNG gọi BE, chat không lộ ở list live", async () => {
+    it("sandbox: cần sandbox_token BE cấp; có token → create_lead KHÔNG gọi BE, chat không lộ ở list live", async () => {
         const before = be.leads.length;
         const c = await connect();
         await c.next((f) => f.type === "ack");
-        c.ws.send(gen("req-t3", "SĐT 0911222333", { chat_id: "sbx-12-x", mode: "sandbox" }));
+        // Không token / token của partner khác → stop{sandbox_unauthorized} (audit P0-3).
+        c.ws.send(gen("req-t3a", "hi", { chat_id: "sbx-12-x", mode: "sandbox" }));
+        expect((await c.next((f) => f.type === "stop" && f.id === "req-t3a")).data!.stop_reason).toBe("sandbox_unauthorized");
+        const otherTok = ((await (await fetch(`${base}/api/sandbox/token`, {
+            method: "POST", headers: { "Content-Type": "application/json", "X-AI-Service-Key": process.env.AI_SERVICE_KEY! }, body: JSON.stringify({ partnerId: 13 }),
+        })).json()) as { token: string }).token;
+        c.ws.send(gen("req-t3b", "hi", { chat_id: "sbx-12-x", mode: "sandbox", sandbox_token: otherTok }));
+        expect((await c.next((f) => f.type === "stop" && f.id === "req-t3b")).data!.stop_reason).toBe("sandbox_unauthorized");
+        // Mint token cần service-key.
+        expect((await fetch(`${base}/api/sandbox/token`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ partnerId: 12 }) })).status).toBe(401);
+        const tok = ((await (await fetch(`${base}/api/sandbox/token`, {
+            method: "POST", headers: { "Content-Type": "application/json", "X-AI-Service-Key": process.env.AI_SERVICE_KEY! }, body: JSON.stringify({ partnerId: 12 }),
+        })).json()) as { token: string }).token;
+        c.ws.send(gen("req-t3", "SĐT 0911222333", { chat_id: "sbx-12-x", mode: "sandbox", sandbox_token: tok }));
         await c.next((f) => f.type === "done" && f.id === "req-t3");
         expect(be.leads.length).toBe(before);
         const live = (await (await adm(`${base}/api/conversation/partner/12/chats`)).json()) as { chat_id: string }[];

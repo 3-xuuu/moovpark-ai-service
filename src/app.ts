@@ -7,10 +7,12 @@ import { sql } from "./db/client.js";
 import { registerChatWs } from "./ws/chat-ws.js";
 import { registerConversationRoutes } from "./http/conversation.js";
 import { registerKbRoutes } from "./http/kb.js";
+import { recoverPendingOnBoot } from "./kb/index.js";
 import { registerSettingsRoutes } from "./http/settings.js";
 import { registerEvaluationRoutes } from "./http/evaluation.js";
 import { registerMigrationRoutes } from "./http/migration.js";
 import { registerUsageRoutes } from "./http/usage.js";
+import { registerSandboxTokenRoutes } from "./http/sandbox-token.js";
 
 /** buildApp tách khỏi listen → contract test khởi động server thật trên port ngẫu nhiên. */
 export async function buildApp(): Promise<FastifyInstance> {
@@ -33,7 +35,16 @@ export async function buildApp(): Promise<FastifyInstance> {
 
     registerChatWs(app);
     registerConversationRoutes(app);
+    registerSandboxTokenRoutes(app);
     registerKbRoutes(app);
+    // Doc PENDING từ trước restart (queue RAM) → FAILED + nhắc upload lại (kb/index.ts).
+    app.addHook("onReady", async () => {
+        try {
+            await recoverPendingOnBoot();
+        } catch (e) {
+            app.log.warn({ err: e }, "kb recover on boot failed");
+        }
+    });
     registerSettingsRoutes(app);
     registerEvaluationRoutes(app);
     registerMigrationRoutes(app);

@@ -68,7 +68,13 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
     let meta: Record<string, unknown>;
     if (p.purpose === "evaluation") {
         visible = JSON.stringify({
-            comment: "{{child}} tiến bộ rõ rệt trong kỳ này. (mock)",
+            // Đủ dài (≥ 80 từ) + có {{child}} + tiếng Việt để qua validateDraft (report-draft.ts).
+            comment:
+                "Trong kỳ học này, {{child}} đã có những tiến bộ rõ rệt cả về kỹ năng lẫn thái độ học tập. " +
+                "Chúng tôi nhận thấy con tập trung tốt hơn trong các hoạt động nhóm, chủ động đặt câu hỏi và sẵn sàng thử " +
+                "những thử thách mới mà trước đây còn e ngại. Con hoàn thành các bài thực hành đúng hạn và biết tự kiểm tra lại kết quả. " +
+                "Ở phần vận động, con phối hợp tay mắt ổn định hơn và tuân thủ luật chơi tốt. " +
+                "Chúng tôi mong gia đình tiếp tục đồng hành để con phát huy sự tự tin và tinh thần hợp tác trong kỳ tới. (mock)",
             strengths: ["Tập trung tốt"],
             improvements: ["Làm việc nhóm"],
             next_steps: ["Đăng ký khoá tiếp theo"],

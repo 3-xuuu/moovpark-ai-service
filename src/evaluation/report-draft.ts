@@ -49,6 +49,32 @@ export const DraftResponse = Type.Object({
 });
 export type DraftResponseT = Static<typeof DraftResponse>;
 
+const VI_DIACRITICS = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/i;
+const SCORE_LIKE = /\d+(?:[.,]\d+)?\s?%|\b\d+(?:[.,]\d+)?\s*\/\s*(?:5|10|100)\b|\b(?:score|điểm|points?)\s*[:=]?\s*\d/i;
+const words = (s: string) => s.trim().split(/\s+/).filter(Boolean).length;
+
+/**
+ * Semantic validator (audit 2026-09-15 P1-8): TypeBox chỉ kiểm shape. Trả lý do (đưa lại model ở lần
+ * retry) hoặc null nếu đạt. Ngưỡng nới hơn prompt (120–180 từ) để không đốt retry vì lệch nhỏ.
+ */
+export function validateDraft(d: DraftResponseT, lang: string): string | null {
+    const issues: string[] = [];
+    if (!d.comment.includes("{{child}}")) issues.push("comment must use the literal placeholder {{child}} for the child's name");
+    const cjk = ["zh", "ja", "th"].includes(lang);
+    const len = cjk ? d.comment.length : words(d.comment);
+    const [lo, hi] = cjk ? [100, 700] : [80, 260];
+    if (len < lo || len > hi) issues.push(`comment length ${len} ${cjk ? "chars" : "words"} outside ${lo}–${hi}`);
+    for (const [k, arr] of [["strengths", d.strengths], ["improvements", d.improvements], ["next_steps", d.next_steps]] as const) {
+        if (arr.length < 1 || arr.length > 6) issues.push(`${k} must have 1–6 items`);
+        if (arr.some((x) => !x.trim() || words(x) > 40)) issues.push(`${k} items must be non-empty and ≤ 40 words`);
+    }
+    const all = [d.comment, ...d.strengths, ...d.improvements, ...d.next_steps].join("\n");
+    if (SCORE_LIKE.test(all)) issues.push("do not quote scores, percentages or x/10 numbers");
+    if (lang === "vi" && !VI_DIACRITICS.test(all)) issues.push("must be written in Vietnamese");
+    if (lang === "en" && VI_DIACRITICS.test(all)) issues.push("must be written in English");
+    return issues.length ? issues.join("; ") : null;
+}
+
 function extractJson(s: string): unknown {
     const t = s.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
     const a = t.indexOf("{");
@@ -64,6 +90,7 @@ export async function generateReportDraft(input: DraftRequestT, signal?: AbortSi
         { role: "user" as const, content: userMsg },
     ];
     let lastErr = "";
+    const usage = { promptTokens: 0, completionTokens: 0 };
     for (let attempt = 1; attempt <= 2; attempt++) {
         const r = await streamChat({
             purpose: "evaluation",
@@ -75,13 +102,18 @@ export async function generateReportDraft(input: DraftRequestT, signal?: AbortSi
             jsonMode: true,
             signal,
         });
+        usage.promptTokens += r.usage.promptTokens;
+        usage.completionTokens += r.usage.completionTokens;
         try {
             const obj = extractJson(r.content);
             if (!Value.Check(DraftResponse, obj)) {
                 lastErr = [...Value.Errors(DraftResponse, obj)].slice(0, 3).map((e) => `${e.path} ${e.message}`).join("; ");
                 throw new Error(lastErr);
             }
-            return { ...obj, usage: { promptTokens: r.usage.promptTokens, completionTokens: r.usage.completionTokens }, model: r.model };
+            const semantic = validateDraft(obj, input.lang);
+            if (semantic) throw new Error(semantic);
+            // usage = tổng cả lần retry (trước chỉ tính lần cuối — audit P1-7).
+            return { ...obj, usage, model: r.model };
         } catch (e) {
             lastErr = (e as Error).message;
             logger.warn({ attempt, err: lastErr }, "report draft invalid");

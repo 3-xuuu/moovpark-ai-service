@@ -30,8 +30,16 @@ function enqueue(job: () => Promise<void>) {
     queue = queue.then(job).catch((e) => logger.error({ err: e }, "ingest job crashed"));
 }
 
-/** Regex chặn chuỗi giống lệnh trong tài liệu (plan §16.5) — log, không xoá. */
-const INJECTION = /ignore (all )?(previous|above) instructions|system\s*:|you are now|disregard/i;
+/**
+ * Chuỗi giống lệnh trong tài liệu (plan §16.5) — chunk khớp bị BỎ khỏi index (quarantine), đếm vào
+ * kb_documents.error để admin thấy; cả tài liệu toàn lệnh → FAILED (audit 2026-09-15 RAG-3).
+ */
+const INJECTION = /ignore (all )?(previous|above) instructions|system\s*:|you are now|disregard (all|the|previous)|<<<META>>>|\bassistant:\s/i;
+/** Bỏ mọi thẻ scaffolding/prompt trong nội dung tài liệu trước khi đưa vào prompt (tool result search_docs). */
+const SCAFFOLD_TAGS = /<\/?(?:data|reminder|state)\b[^>]*>/gi;
+export function sanitizeChunkText(s: string): string {
+    return s.replace(SCAFFOLD_TAGS, " ").replace(/[ \t]{2,}/g, " ").trim();
+}
 
 export async function createDocument(p: {
     partnerId: number;
@@ -47,14 +55,16 @@ export async function createDocument(p: {
     if (!kind) throw new Error("unsupported file type (pdf, docx, txt, md)");
     let doc: KbDoc;
     if (p.docId) {
+        // Re-upload: KHÔNG xoá chunk cũ / không hạ status ở đây — bản cũ tiếp tục phục vụ search tới khi
+        // index bản mới xong (swap trong transaction ở indexDocument). Bản mới lỗi → giữ bản cũ + error
+        // (audit 2026-09-15 RAG-1).
         const r = await db
             .update(kbDocuments)
-            .set({ title: p.title, fileName: p.fileName, mime: p.mime, size: p.bytes.length, status: "PENDING", error: null, chunkCount: 0, updatedAt: new Date() })
+            .set({ title: p.title, fileName: p.fileName, mime: p.mime, size: p.bytes.length, error: null, updatedAt: new Date() })
             .where(and(eq(kbDocuments.id, p.docId), eq(kbDocuments.partnerId, p.partnerId)))
             .returning();
         if (!r[0]) throw new Error("document not found");
         doc = r[0];
-        await db.delete(kbChunks).where(eq(kbChunks.docId, doc.id));
     } else {
         const r = await db
             .insert(kbDocuments)
@@ -72,11 +82,12 @@ async function indexDocument(docId: string, partnerId: number, title: string, by
     try {
         const text = await extractText(bytes, kind);
         if (text.length < 20) throw new Error("no extractable text (scanned PDF? OCR not supported yet)");
-        const chunks = chunkText(text);
-        if (chunks.length === 0) throw new Error("no chunks");
-        for (const c of chunks) {
-            if (INJECTION.test(c.content)) logger.warn({ docId, seq: c.seq }, "possible prompt injection in document");
-        }
+        const all = chunkText(text).map((c) => ({ ...c, content: sanitizeChunkText(c.content) })).filter((c) => c.content.length > 0);
+        if (all.length === 0) throw new Error("no chunks");
+        const chunks = all.filter((c) => !INJECTION.test(c.content));
+        const dropped = all.length - chunks.length;
+        if (dropped > 0) logger.warn({ docId, dropped, total: all.length }, "prompt-injection-like chunks quarantined");
+        if (chunks.length === 0) throw new Error(`document rejected: all ${all.length} chunks look like prompt injection`);
         const vectors = await embedCached(chunks.map((c) => embedText(title, c)));
         await db.transaction(async (tx) => {
             await tx.delete(kbChunks).where(eq(kbChunks.docId, docId));
@@ -95,15 +106,41 @@ async function indexDocument(docId: string, partnerId: number, title: string, by
             }
             await tx
                 .update(kbDocuments)
-                .set({ status: "INDEXED", error: null, chunkCount: chunks.length, updatedAt: new Date() })
+                .set({
+                    status: "INDEXED",
+                    error: dropped > 0 ? `${dropped} chunk(s) skipped: instruction-like text (possible prompt injection)` : null,
+                    chunkCount: chunks.length,
+                    updatedAt: new Date(),
+                })
                 .where(eq(kbDocuments.id, docId));
         });
-        logger.info({ docId, partnerId, chunks: chunks.length, ms: Date.now() - t0 }, "kb indexed");
+        logger.info({ docId, partnerId, chunks: chunks.length, dropped, ms: Date.now() - t0 }, "kb indexed");
     } catch (e) {
         const msg = (e as Error).message.slice(0, 500);
         logger.warn({ docId, err: msg }, "kb index failed");
-        await db.update(kbDocuments).set({ status: "FAILED", error: msg, updatedAt: new Date() }).where(eq(kbDocuments.id, docId));
+        // Re-index lỗi mà bản cũ còn chunk → giữ INDEXED (bản cũ vẫn phục vụ), chỉ ghi error.
+        const old = await db.select({ n: kbDocuments.chunkCount, st: kbDocuments.status }).from(kbDocuments).where(eq(kbDocuments.id, docId)).limit(1);
+        const keepOld = old[0]?.st === "INDEXED" && (old[0]?.n ?? 0) > 0;
+        await db
+            .update(kbDocuments)
+            .set({ status: keepOld ? "INDEXED" : "FAILED", error: keepOld ? `re-index failed, previous version kept: ${msg}` : msg, updatedAt: new Date() })
+            .where(eq(kbDocuments.id, docId));
     }
+}
+
+/**
+ * Queue ingest nằm trong RAM (bytes không lưu) → restart giữa chừng = doc PENDING mãi (audit RAG-2).
+ * Boot: đánh dấu FAILED kèm hướng dẫn upload lại, thay vì treo "processing" vô hạn trên UI.
+ */
+export async function recoverPendingOnBoot(): Promise<number> {
+    if (!(await kbAvailable())) return 0;
+    const r = await db
+        .update(kbDocuments)
+        .set({ status: "FAILED", error: "service restarted while indexing — please upload the file again", updatedAt: new Date() })
+        .where(eq(kbDocuments.status, "PENDING"))
+        .returning({ id: kbDocuments.id });
+    if (r.length) logger.warn({ n: r.length }, "kb: PENDING documents from before restart marked FAILED");
+    return r.length;
 }
 
 /** Embed với cache sha256 (plan §16.4). Batch 25. */
@@ -155,6 +192,8 @@ export interface SearchHit {
 /**
  * Hybrid search (plan §6.3): cosine × 0.8 + ts_rank('simple') × 0.2, top 6,
  * scope partner_id IN (0, root), chỉ doc INDEXED. Ngưỡng score < 0.35 → loại.
+ * Ứng viên = UNION(top vector, top full-text) rồi mới chấm điểm chung — trước đây chỉ lấy top vector
+ * nên câu khớp chữ chính xác ("hoàn 80%") mà vector xếp thấp bị bỏ (audit 2026-09-15 RAG-4).
  */
 export async function searchDocs(rootId: number, query: string, topK = 6, minScore = 0.35): Promise<SearchHit[]> {
     if (!(await kbAvailable())) return [];
@@ -162,15 +201,24 @@ export async function searchDocs(rootId: number, query: string, topK = 6, minSco
     if (!q) return [];
     const [qv] = await embedCached([q]);
     const vec = `[${qv!.join(",")}]`;
+    const n = topK * 3;
     const rows = await sql<{ doc_title: string; heading: string | null; content: string; score: number }[]>`
+        WITH cand AS (
+            (SELECT c.id FROM kb_chunks c JOIN kb_documents d ON d.id = c.doc_id
+             WHERE c.partner_id IN (0, ${rootId}) AND d.status = 'INDEXED'
+             ORDER BY c.embedding <=> ${vec}::vector LIMIT ${n})
+            UNION
+            (SELECT c.id FROM kb_chunks c JOIN kb_documents d ON d.id = c.doc_id
+             WHERE c.partner_id IN (0, ${rootId}) AND d.status = 'INDEXED'
+               AND c.tsv @@ plainto_tsquery('simple', ${q})
+             ORDER BY ts_rank(c.tsv, plainto_tsquery('simple', ${q})) DESC LIMIT ${n})
+        )
         SELECT d.title AS doc_title, c.heading, c.content,
                (0.8 * (1 - (c.embedding <=> ${vec}::vector))
                 + 0.2 * LEAST(1, ts_rank(c.tsv, plainto_tsquery('simple', ${q})))) AS score
-        FROM kb_chunks c
-        JOIN kb_documents d ON d.id = c.doc_id
-        WHERE c.partner_id IN (0, ${rootId}) AND d.status = 'INDEXED'
-        ORDER BY c.embedding <=> ${vec}::vector
-        LIMIT ${topK * 3}`;
+        FROM cand
+        JOIN kb_chunks c ON c.id = cand.id
+        JOIN kb_documents d ON d.id = c.doc_id`;
     return rows
         .map((r) => ({ doc_title: r.doc_title, heading: r.heading, text: r.content, score: Number(r.score) }))
         .filter((r) => r.score >= minScore)
