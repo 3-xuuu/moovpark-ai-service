@@ -2,7 +2,7 @@ import Fastify from "fastify";
 
 /**
  * Fake Spring BE — phục vụ /api/public/ai-context/{pid}/{slice} cho contract test.
- * pid 12 = tenant VN hợp lệ; pid khác → 404.
+ * pid 12 = tenant VN hợp lệ; pid 13 = giống 12 nhưng KHÔNG có FAQ (không nhắc học thử) — eval global_policy; pid khác → 404.
  */
 export interface FakeBe {
     url: string;
@@ -63,7 +63,7 @@ export async function startFakeBe(): Promise<FakeBe> {
     app.get<{ Params: { pid: string; slice: string } }>("/api/public/ai-context/:pid/:slice", async (req, reply) => {
         calls.push(`${req.params.pid}/${req.params.slice}`);
         const pid = Number(req.params.pid);
-        if (pid !== 12) return reply.code(404).send({ error: "not found" });
+        if (pid !== 12 && pid !== 13) return reply.code(404).send({ error: "not found" });
         switch (req.params.slice) {
             case "profile":
                 return slice(pid, {
@@ -73,7 +73,7 @@ export async function startFakeBe(): Promise<FakeBe> {
                     ...profilePatch,
                 });
             case "faqs":
-                return slice(pid, [{ question: "Có học thử không?", answer: "Có, miễn phí 1 buổi." }]);
+                return slice(pid, pid === 13 ? [] : [{ question: "Có học thử không?", answer: "Có, miễn phí 1 buổi." }]);
             case "pricing":
                 return slice(pid, [{ name: "Gói 12 buổi", price: 2400000, currency: "VND", unit: "12 buổi" }]);
             case "teachers":

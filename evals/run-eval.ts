@@ -26,6 +26,8 @@ interface Case {
     };
     /** "parent-token" → chạy PARENT MODE qua fake BE /api/app/ai-context/me (con Bin 5 tuổi, 1 buổi hôm nay 2026-09-15). */
     auth_token?: string;
+    /** Tenant fixture (fake-be): 12 mặc định, 13 = không có FAQ học thử. */
+    partner_id?: number;
 }
 
 const be = await startFakeBe();
@@ -46,7 +48,8 @@ const rows: string[] = [];
 for (const c of cases) {
     const chatId = `eval-${c.id}-${Date.now()}`;
     // Seed history thẳng vào DB để prompt có ngữ cảnh.
-    await repo.getOrCreateChat({ chatId, partnerId: 12, rootId: 12, customerId: 1, lang: c.lang, mode: "sandbox" });
+    const pid = c.partner_id ?? 12;
+    await repo.getOrCreateChat({ chatId, partnerId: pid, rootId: pid, customerId: 1, lang: c.lang, mode: "sandbox" });
     for (let i = 0; i + 1 < c.history.length; i += 2) {
         await repo.saveTurn({
             chatId, userContent: c.history[i]!.content, assistantContent: c.history[i + 1]!.content, meta: null,
@@ -56,7 +59,7 @@ for (const c of cases) {
     }
     let final = "";
     await runTurn(
-        { partnerId: 12, customerId: 1, chatId, language: c.lang, message: c.message, mode: "sandbox", authToken: c.auth_token },
+        { partnerId: pid, customerId: 1, chatId, language: c.lang, message: c.message, mode: "sandbox", authToken: c.auth_token },
         new AbortController().signal,
         (f) => { if (f.type === "done") final = f.data.final_content; },
     );
