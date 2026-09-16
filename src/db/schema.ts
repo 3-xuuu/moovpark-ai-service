@@ -87,6 +87,8 @@ export const usageDaily = pgTable(
         costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
         unanswered: integer("unanswered").notNull().default(0),
         leads: integer("leads").notNull().default(0),
+        /** Lượt có số liệu không nguồn (0007, grounding.ts). */
+        ungrounded: integer("ungrounded").notNull().default(0),
     },
     (t) => [primaryKey({ columns: [t.rootId, t.day] })],
 );

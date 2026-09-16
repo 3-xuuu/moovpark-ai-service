@@ -22,6 +22,8 @@ export interface MetaBlock {
     suggest?: string[];
     answered?: boolean;
     source?: string;
+    /** Server gắn thêm (grounding.ts): số liệu trong reply không có nguồn. Không phải model trả. */
+    ungrounded_numbers?: string[];
 }
 
 export class MetaStreamFilter {

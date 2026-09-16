@@ -25,6 +25,23 @@ function data(type: string, body: string): string {
     return `<data type="${type}">\n${body}\n</data>`;
 }
 
+/** Locale format số theo currency: VND/IDR "2.400.000", THB/SGD/USD "1,200". */
+const MONEY_LOCALE: Record<string, string> = { VND: "vi-VN", IDR: "id-ID", THB: "th-TH", MYR: "ms-MY" };
+
+/**
+ * Giá đã format sẵn ("2.400.000 VND") thay vì số thô "2400000 VND": model nhỏ tự format hay lệch
+ * số 0 / quy đổi "2.4 triệu" sai → bỏ hẳn bước số học khỏi model (review 2026-09-16). Không parse
+ * được → giữ nguyên chuỗi BE trả.
+ */
+export function fmtMoney(price: number | string | null | undefined, currency: string | null | undefined): string {
+    if (price === null || price === undefined || price === "") return "";
+    const n = typeof price === "number" ? price : /\d/.test(String(price)) ? Number(String(price).replace(/[^\d.-]/g, "")) : NaN;
+    const cur = (currency ?? "").trim().toUpperCase();
+    if (!Number.isFinite(n)) return `${price}${cur ? ` ${cur}` : ""}`;
+    const s = new Intl.NumberFormat(MONEY_LOCALE[cur] ?? "en-US", { maximumFractionDigits: 2 }).format(n);
+    return cur ? `${s} ${cur}` : s;
+}
+
 export async function buildTenantBlock(pid: number, lang: string | undefined): Promise<TenantBlock> {
     const profile = await beClient.profile(pid, lang); // throw BeNotFound nếu partner sai
     // Các slice phụ fail → bỏ qua slice đó (không chặn chat).
@@ -36,7 +53,7 @@ export async function buildTenantBlock(pid: number, lang: string | undefined): P
             return null;
         }
     };
-    const [faqs, pricing, teachers, programs, reviews, suggested, events] = await Promise.all([
+    const [faqs, pricing, teachers, programs, reviews, suggested, events, classes] = await Promise.all([
         safe(beClient.faqs(pid, lang), "faqs"),
         safe(beClient.pricing(pid, lang), "pricing"),
         safe(beClient.teachers(pid, lang), "teachers"),
@@ -46,6 +63,10 @@ export async function buildTenantBlock(pid: number, lang: string | undefined): P
         // Nhồi sẵn thay vì chỉ tool: Qwen Flash hay bỏ get_events rồi bịa "chưa có sự kiện"
         // (prod 2026-09-15). BE đã lọc active + chưa hết hạn → không cần "hôm nay" ở khối tĩnh.
         safe(beClient.events(pid, lang), "events"),
+        // Tương tự với lớp: eval 2026-09-16 hỏi "lớp Kids A do ai dạy" → không gọi get_classes, trả
+        // "không có thông tin lớp Kids A". Chỉ nhồi phần ỔN ĐỊNH (tên lớp, giáo viên, số buổi) để
+        // không phá cache; sĩ số/chỗ trống đổi liên tục → vẫn phải gọi get_classes.
+        safe(beClient.classes(pid, lang), "classes"),
     ]);
 
     const parts: string[] = [];
@@ -73,7 +94,7 @@ export async function buildTenantBlock(pid: number, lang: string | undefined): P
         parts.push(
             data(
                 "pricing",
-                pricing.map((p) => `- ${clean(p.name)}: ${p.price} ${p.currency}${p.unit ? ` / ${clean(p.unit)}` : ""}`).join("\n"),
+                pricing.map((p) => `- ${clean(p.name)}: ${fmtMoney(p.price, p.currency)}${p.unit ? ` / ${clean(p.unit)}` : ""}`).join("\n"),
             ),
         );
     }
@@ -125,12 +146,20 @@ export async function buildTenantBlock(pid: number, lang: string | undefined): P
             .slice(0, 5)
             .map((e) => {
                 const when = [fmt(e.startDate), e.endDate ? fmt(e.endDate) : ""].filter(Boolean).join(" → ");
-                const price = e.price === null || e.price === undefined ? "" : Number(e.price) === 0 ? "free" : `price ${e.price}`;
+                const price = e.price === null || e.price === undefined ? "" : Number(e.price) === 0 ? "free" : `price ${fmtMoney(e.price, pricing?.[0]?.currency)}`;
                 return `- ${clean(e.title)}${e.tag ? ` [${clean(e.tag)}]` : ""}: ${when}${e.location ? ` @ ${clean(e.location)}` : ""}${price ? ` — ${price}` : ""}${e.full ? " — FULL" : ""}${e.description ? `. ${clean(e.description).slice(0, 160)}` : ""}`;
             });
         parts.push(data("events", ["upcoming events (already filtered: active, not ended):", ...lines].join("\n")));
     }
-    const sug = (suggested ?? []).filter((s) => typeof s === "string" && s.trim()).slice(0, 5);
+    if (classes?.length) {
+        // KHÔNG đưa capacity/enrolled (đổi liên tục → phá cache; và rule 6 chỉ cho nói số chỗ từ tool).
+        const lines = [...classes]
+            .sort((a, b) => clean(a.className).localeCompare(clean(b.className)))
+            .slice(0, 20)
+            .map((c) => `- ${clean(c.className)}${c.teacherName ? ` — teacher ${clean(c.teacherName)}` : ""}${c.numberOfSessions ? `, ${c.numberOfSessions} sessions` : ""}`);
+        parts.push(data("classes", ["classes open for enrollment (for seats left call get_classes):", ...lines].join("\n")));
+    }
+    const sug =(suggested ?? []).filter((s) => typeof s === "string" && s.trim()).slice(0, 5);
     if (sug.length) parts.push(data("suggested_questions", sug.map((s) => `- ${clean(s)}`).join("\n")));
 
     return { profile, text: parts.join("\n\n"), suggested: sug };

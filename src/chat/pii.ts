@@ -24,17 +24,27 @@ const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const PHONE_RE =
     /(?<![\w@.])(?:\+\d{1,3}[\s.-]?\d(?:[\s.-]?\d){7,13}|(?:84|0)[\s.-]?[3-9](?:[\s.-]?\d){8}|0[689](?:[\s.-]?\d){8}|08(?:[\s.-]?\d){8,11}|[689](?:[\s.-]?\d){7})(?![\w@])/g;
 
-/** Số tiền / năm / tuổi — KHÔNG mask dù regex phone bắt trúng. */
+/**
+ * Số tiền / năm / tuổi — KHÔNG mask dù regex phone bắt trúng.
+ * Ranh giới từ dùng `(?![\p{L}\p{N}])` + flag `u` thay cho `\b`: `\b` chỉ biết ASCII nên "đ" trước "ồng"
+ * (đồng) không phải ranh giới → "80000000 đồng" từng bị mask thành <PHONE_1> rồi server tự tạo lead
+ * với SĐT "80000000" (review 2026-09-16).
+ */
+const MONEY_AFTER = /^\s*(k|tr|triệu|trieu|đồng|dong|đ|d|vnd|vnđ|ngàn|ngan|nghìn|nghin|\$|usd|sgd|baht|฿|rp|rupiah|rm|ringgit)(?![\p{L}\p{N}])/iu;
+const AGE_AFTER = /^\s*(tuổi|tuoi|yo|years?)(?![\p{L}\p{N}])/iu;
 function looksLikeNonPhone(match: string, text: string, idx: number): boolean {
     const digits = match.replace(/\D/g, "");
-    const after = text.slice(idx + match.length, idx + match.length + 12).toLowerCase();
+    const after = text.slice(idx + match.length, idx + match.length + 12);
     const before = text.slice(Math.max(0, idx - 4), idx).toLowerCase();
-    if (/^\s*(k|tr|triệu|trieu|đ|d|vnd|\$|usd|sgd|baht|฿|rp)\b/.test(after)) return true;
-    if (/^\s*(tuổi|tuoi|yo|years?)\b/.test(after)) return true;
+    if (MONEY_AFTER.test(after)) return true;
+    if (AGE_AFTER.test(after)) return true;
     if (/(\$|₫|rp|฿)\s*$/.test(before)) return true;
     // Chuỗi toàn 20xx lặp (năm) hoặc số có dấu phân cách nghìn đều đặn kiểu 1.000.000
     if (/^(19|20)\d{2}$/.test(digits)) return true;
     if (/^\d{1,3}([.,]\d{3})+$/.test(match)) return true;
+    // Số tròn kết thúc ≥5 số 0 (80000000 = 80 triệu) là tiền, không phải SĐT — pattern SG 8 số
+    // `[689]\d{7}` bắt trúng số tiền VN viết liền không đơn vị.
+    if (/0{5}$/.test(digits)) return true;
     return false;
 }
 
@@ -82,10 +92,17 @@ export function maskPii(text: string, existing: PiiMap = new Map()): MaskResult 
     return { masked: out, added };
 }
 
-/** Thay ref → giá trị thật (chiều ra cho client). NAME/CHILD = tên PH/con đã đăng nhập (parent-block.ts). */
+/**
+ * Thay ref → giá trị thật (chiều ra cho client). NAME/CHILD = tên PH/con đã đăng nhập (parent-block.ts).
+ * Ref KHÔNG có trong vault = model tự bịa (eval 2026-09-16: tự "mask" số trung tâm thành <PHONE_1> rồi
+ * viết "gọi <PHONE_1>") → xoá, không để khách thấy `<PHONE_1>` thô.
+ */
 export function demaskPii(text: string, map: PiiMap): string {
-    if (map.size === 0) return text;
-    return text.replace(/<(?:PHONE|EMAIL|NAME|CHILD)_\d+>/g, (ref) => map.get(ref) ?? ref);
+    return text.replace(/ ?<(?:PHONE|EMAIL|NAME|CHILD)_\d+>/g, (m) => {
+        const ref = m.trimStart();
+        const v = map.get(ref);
+        return v !== undefined ? m.replace(ref, v) : "";
+    });
 }
 
 // ── Vault AES-256-GCM ────────────────────────────────────────────────────────

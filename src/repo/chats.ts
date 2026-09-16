@@ -94,7 +94,7 @@ export async function saveTurn(p: {
     });
 }
 
-export async function bumpUsage(p: { rootId: number; day: string; usage: Usage; costUsd: number; unanswered: boolean }): Promise<void> {
+export async function bumpUsage(p: { rootId: number; day: string; usage: Usage; costUsd: number; unanswered: boolean; ungrounded?: boolean }): Promise<void> {
     await db
         .insert(usageDaily)
         .values({
@@ -106,6 +106,7 @@ export async function bumpUsage(p: { rootId: number; day: string; usage: Usage; 
             tokensOut: p.usage.completionTokens,
             costUsd: String(p.costUsd),
             unanswered: p.unanswered ? 1 : 0,
+            ungrounded: p.ungrounded ? 1 : 0,
         })
         .onConflictDoUpdate({
             target: [usageDaily.rootId, usageDaily.day],
@@ -116,6 +117,7 @@ export async function bumpUsage(p: { rootId: number; day: string; usage: Usage; 
                 tokensOut: dsql`${usageDaily.tokensOut} + ${p.usage.completionTokens}`,
                 costUsd: dsql`${usageDaily.costUsd} + ${String(p.costUsd)}`,
                 unanswered: dsql`${usageDaily.unanswered} + ${p.unanswered ? 1 : 0}`,
+                ungrounded: dsql`${usageDaily.ungrounded} + ${p.ungrounded ? 1 : 0}`,
             },
         });
 }

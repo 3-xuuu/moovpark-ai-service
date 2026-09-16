@@ -32,6 +32,9 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
 - **Phase 4a/4b DONE (code) 2026-09-12**: provider abstraction (`LLM_PROVIDER`), `/api/usage[/:rootId]`, CSAT thumbs
   ở widget web+family (POST feedback qua proxy Next), tab Thống kê + bảng usage system admin.
 - Còn: Messenger adapter, RN widget, semantic cache (§16.3), radar recharts, nháp cả lớp — làm sau khi có model chạy thật.
+- **Review logic AI 2026-09-16** (CHANGELOG consultant-v4): grounding check số liệu `src/chat/grounding.ts` → `messages.meta.ungrounded_numbers`,
+  `usage_daily.ungrounded` (0007), eval in `hallucination-suspect`. Đang ĐO, chưa chặn — có số liệu prod rồi mới quyết regenerate.
+  lead_state merge bỏ null (`mergeLeadState`); de-mask xoá ref lạ; visible rỗng → fallback; classes preload vào tenant block.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`

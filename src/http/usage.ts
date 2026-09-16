@@ -92,8 +92,9 @@ export function registerUsageRoutes(app: FastifyInstance) {
                 costUsd: a.costUsd + Number(d.costUsd),
                 unanswered: a.unanswered + d.unanswered,
                 leads: a.leads + d.leads,
+                ungrounded: a.ungrounded + d.ungrounded,
             }),
-            { turns: 0, tokensIn: 0, cachedTokens: 0, tokensOut: 0, costUsd: 0, unanswered: 0, leads: 0 },
+            { turns: 0, tokensIn: 0, cachedTokens: 0, tokensOut: 0, costUsd: 0, unanswered: 0, leads: 0, ungrounded: 0 },
         );
         // CSAT: thumbs trong khoảng ngày, join chat theo partner (root hoặc zone — chats.partner_id là node widget).
         const fb = await db
@@ -147,6 +148,7 @@ export function registerUsageRoutes(app: FastifyInstance) {
                 costUsd: dsql<number>`round(sum(${usageDaily.costUsd})::numeric, 4)::float`,
                 unanswered: dsql<number>`sum(${usageDaily.unanswered})::int`,
                 leads: dsql<number>`sum(${usageDaily.leads})::int`,
+                ungrounded: dsql<number>`sum(${usageDaily.ungrounded})::int`,
             })
             .from(usageDaily)
             .where(and(gte(usageDaily.day, from), lte(usageDaily.day, to)))

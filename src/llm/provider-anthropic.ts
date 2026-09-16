@@ -93,11 +93,27 @@ export function convertTools(tools: LlmTool[] | undefined): Anthropic.Tool[] | u
 }
 
 /** Haiku 4.5 (và cũ hơn) dùng budget_tokens; 4.6+/5 dùng adaptive. */
+const LEGACY_THINKING = /haiku-4-5|sonnet-4-5|opus-4-5|opus-4-1|sonnet-4(?!-6)|opus-4(?!-[678])/;
+/**
+ * Model còn nhận sampling params (temperature/top_p): Haiku 4.5, họ 4.5 và 4.6. Opus 4.7+/Opus 5/Sonnet 5/
+ * Fable 5 TRẢ 400 nếu gửi temperature (kể cả khi thinking tắt) — CLAUDE.md nói "đổi model bằng env", nên
+ * phải gate ở đây, không để CHAT_MODEL=claude-sonnet-5 vỡ ngay lượt đầu (review 2026-09-16).
+ */
+const ACCEPTS_TEMPERATURE = /haiku-4-5|sonnet-4-5|opus-4-5|opus-4-1|sonnet-4-6|opus-4-6|sonnet-4(?!-[6-9])|opus-4(?!-[6-9])|claude-3/;
+
 function thinkingParam(model: string, p: StreamParams): Anthropic.MessageCreateParams["thinking"] | undefined {
     if (!p.thinking) return undefined;
-    const legacy = /haiku-4-5|sonnet-4-5|opus-4-5|opus-4-1|sonnet-4(?!-6)|opus-4(?!-[678])/.test(model);
-    if (legacy) return { type: "enabled", budget_tokens: Math.max(1024, p.thinkingBudget ?? 2000) };
+    if (LEGACY_THINKING.test(model)) return { type: "enabled", budget_tokens: Math.max(1024, p.thinkingBudget ?? 2000) };
     return { type: "adaptive" };
+}
+
+/** Phần thinking/temperature của request theo model — tách ra để test không cần gọi API. */
+export function generationParams(model: string, p: StreamParams): Pick<Anthropic.MessageCreateParams, "thinking" | "temperature"> {
+    const thinking = thinkingParam(model, p);
+    // temperature không dùng cùng thinking (API từ chối) và chỉ model cũ (≤4.6) còn nhận → set khi
+    // thinking tắt VÀ model chấp nhận. Lưu ý Opus 5 bỏ trống `thinking` = adaptive BẬT mặc định.
+    if (thinking) return { thinking };
+    return ACCEPTS_TEMPERATURE.test(model) ? { temperature: p.temperature ?? config.chat.temperature } : {};
 }
 
 export async function anthropicStream(model: string, p: StreamParams): Promise<StreamResult> {
@@ -116,8 +132,7 @@ export async function anthropicStream(model: string, p: StreamParams): Promise<S
             ...(system.length ? { system } : {}),
             messages,
             ...(tools ? { tools, tool_choice: p.toolChoice === "none" ? { type: "none" } : { type: "auto" } } : {}),
-            // temperature không dùng cùng thinking (API từ chối) → chỉ set khi thinking tắt.
-            ...(thinking ? { thinking } : { temperature: p.temperature ?? config.chat.temperature }),
+            ...generationParams(model, p),
         },
         { signal: p.signal },
     );

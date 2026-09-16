@@ -17,6 +17,15 @@ describe("detectLang", () => {
         ["ok", "vi", "vi"],
         ["?", "en", "en"],
         ["0963021555", "vi", "vi"],
+        // VI không dấu chứa từ trùng EN (the/can/do) → vẫn VI (review 2026-09-16)
+        ["cho toi hoi lop nay hoc the nao", "vi", "vi"],
+        ["toi can tu van", "en", "vi"],
+        ["trung tam co lop cho be 4 tuoi ko", "en", "vi"],
+        ["co can dat lich truoc khong", "en", "vi"],
+        // EN chỉ có từ yếu → cần ≥2
+        ["the can", "vi", "en"],
+        ["do", "vi", "vi"],
+        ["is it free?", "vi", "en"],
     ])("%s (fallback %s) → %s", (text, fallback, want) => {
         expect(detectLang(text, fallback)).toBe(want);
     });

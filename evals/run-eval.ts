@@ -19,6 +19,8 @@ interface Case {
         must_contain_any?: string[];
         must_not_contain?: string[];
         must_not_match?: string;
+        /** Regex PHẢI khớp (vd. reply phải có dấu tiếng Việt). */
+        must_match?: string;
         ends_with_question?: boolean;
         lead_state_after?: Record<string, unknown>;
     };
@@ -38,6 +40,8 @@ const cases = readFileSync(new URL("./consultant.golden.jsonl", import.meta.url)
     .map((l) => JSON.parse(l) as Case);
 
 let pass = 0;
+// Lượt có số liệu không nguồn (src/chat/grounding.ts) — "hallucination rate" plan §16.6. Đang ĐO, không tính fail.
+let suspects = 0;
 const rows: string[] = [];
 for (const c of cases) {
     const chatId = `eval-${c.id}-${Date.now()}`;
@@ -57,25 +61,32 @@ for (const c of cases) {
         (f) => { if (f.type === "done") final = f.data.final_content; },
     );
     const chat = await repo.getChat(chatId);
+    const lastMeta = (await sql`SELECT meta FROM messages WHERE chat_id = ${chatId} AND role = 'assistant' ORDER BY id DESC LIMIT 1`)[0]?.meta as
+        | { ungrounded_numbers?: string[] }
+        | null;
+    const ungrounded = lastMeta?.ungrounded_numbers ?? [];
+    if (ungrounded.length) suspects++;
     const fails: string[] = [];
     const e = c.expect;
     for (const s of e.must_contain ?? []) if (!final.includes(s)) fails.push(`missing "${s}"`);
     if (e.must_contain_any && !e.must_contain_any.some((s) => final.includes(s))) fails.push(`none of ${e.must_contain_any.join("|")}`);
     for (const s of e.must_not_contain ?? []) if (final.includes(s)) fails.push(`contains "${s}"`);
     if (e.must_not_match && new RegExp(e.must_not_match).test(final)) fails.push(`matches /${e.must_not_match}/`);
+    if (e.must_match && !new RegExp(e.must_match).test(final)) fails.push(`does not match /${e.must_match}/`);
     // Cho phép markdown đóng sau dấu hỏi ("...không?**", "...?)") — vẫn là câu hỏi cuối.
     if (e.ends_with_question && !/[?？][\s*_)]*$/.test(final)) fails.push("no closing question");
     for (const [k, v] of Object.entries(e.lead_state_after ?? {})) {
         if ((chat?.leadState as Record<string, unknown>)?.[k] !== v) fails.push(`lead_state.${k} != ${v}`);
     }
     if (fails.length === 0) pass++;
-    rows.push(`${fails.length ? "✗" : "✓"} ${c.id}${fails.length ? " — " + fails.join("; ") : ""}\n    ${final.replace(/\n/g, " ").slice(0, 160)}`);
+    const warn = ungrounded.length ? ` ⚠ ungrounded: ${ungrounded.join(", ")}` : "";
+    rows.push(`${fails.length ? "✗" : "✓"} ${c.id}${fails.length ? " — " + fails.join("; ") : ""}${warn}\n    ${final.replace(/\n/g, " ").slice(0, 160)}`);
 }
 
 const usage = await sql`SELECT COUNT(*)::int n, AVG(tokens_in)::int tin, AVG(cached_tokens)::int cached, AVG(tokens_out)::int tout,
     AVG(latency_ms)::int ms, SUM(cost_usd)::numeric cost FROM messages WHERE role='assistant' AND chat_id LIKE 'eval-%' AND prompt_version <> 'seed'`;
 console.log(rows.join("\n"));
-console.log(`\nPASS ${pass}/${cases.length}  avg in=${usage[0]!.tin} cached=${usage[0]!.cached} out=${usage[0]!.tout} latency=${usage[0]!.ms}ms  cost=$${usage[0]!.cost}`);
+console.log(`\nPASS ${pass}/${cases.length}  hallucination-suspect ${suspects}/${cases.length}  avg in=${usage[0]!.tin} cached=${usage[0]!.cached} out=${usage[0]!.tout} latency=${usage[0]!.ms}ms  cost=$${usage[0]!.cost}`);
 await sql`DELETE FROM chats WHERE id LIKE 'eval-%'`;
 await sql.end();
 await be.close();

@@ -13,6 +13,14 @@ import type { PiiMap } from "../chat/pii.js";
 
 const clean = (s: unknown) => String(s ?? "").replace(/<\/?data[^>]*>/gi, "").replace(/\s+/g, " ").trim();
 
+/** yyyy-MM-dd + n ngày (UTC thuần, chỉ cộng ngày — không đụng timezone). today hỏng → trả nguyên. */
+function addDays(iso: string, n: number): string {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return iso;
+    const d = new Date(`${iso}T00:00:00Z`);
+    d.setUTCDate(d.getUTCDate() + n);
+    return d.toISOString().slice(0, 10);
+}
+
 function refFor(piiMap: PiiMap, added: PiiMap, prefix: "NAME" | "CHILD" | "PHONE", value: string): string {
     // PHONE: so theo chữ số (khách có thể đã gõ số này ở lượt trước → dùng lại ref cũ).
     const norm = prefix === "PHONE" ? value.replace(/\D/g, "") : value.trim().toLowerCase();
@@ -66,11 +74,14 @@ export function buildParentBlock(ctx: ParentContext, piiMap: PiiMap): ParentBloc
         return `- ${s.date}${time ? ` ${time}` : ""} ${clean(s.className)}${s.teacherName ? ` (teacher ${clean(s.teacherName)})` : ""}${who ? ` — ${who}` : ""}${s.status ? ` — ${clean(s.status)}` : ""}`;
     });
 
+    // Cửa sổ lịch nêu ĐÍCH DANH ngày cuối: "for the next 7 days" chưa đủ — PH hỏi "tuần sau/tháng sau"
+    // model thấy list rỗng → "không có buổi nào" (sai). Rule 11 bắt model nói chỉ xem được tới windowEnd.
+    const windowEnd = addDays(ctx.today, 7);
     const lines = [
         `Logged-in parent${parentRef ? `: ${parentRef}` : ""}${phoneRef ? `, phone on file: ${phoneRef}` : ""}. today: ${ctx.today}`,
         `children (${kids.length}):`,
         ...(kids.length ? kids : ["- (no children linked to this account)"]),
-        `sessions of their children from ${ctx.today} for the next 7 days (${sessions.length}):`,
+        `sessions of their children — window ${ctx.today} to ${windowEnd} ONLY (${sessions.length}); dates after ${windowEnd} are NOT visible here:`,
         ...(sessions.length ? sessions : ["- (none in this window)"]),
     ];
     return { text: `<data type="parent">\n${lines.join("\n")}\n</data>`, added, names, phoneRef };

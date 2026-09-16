@@ -11,6 +11,7 @@ import { detectLang } from "../prompt/lang-detect.js";
 import { beClient } from "../context/be-client.js";
 import { buildConsultantMessages, CONSULTANT_PROMPT_VERSION, CONSULTANT_TOOLS, META_EXTRACT_PROMPT } from "../prompt/builder.js";
 import { MetaStreamFilter, parseMeta, type MetaBlock } from "./meta.js";
+import { findUngroundedNumbers } from "./grounding.js";
 import { demaskPii, maskPii } from "./pii.js";
 import { execTool, type ToolCtx } from "./tools.js";
 import * as repo from "../repo/chats.js";
@@ -83,6 +84,21 @@ function todayIn(tz: string | undefined): string {
     } catch {
         return new Date().toISOString().slice(0, 10);
     }
+}
+
+/**
+ * Gộp lead_state từ META vào state cũ: CHỈ giá trị non-null đè. Template META liệt kê đủ key với
+ * null, model nhỏ hay "quên" 1 field ở lượt sau → null đè mất phone_ref/parent_name đã có → AI hỏi
+ * lại tên/tuổi (vi phạm rule 4) và `nameArrived` kích hoạt create_lead thừa (review 2026-09-16).
+ * Sửa thông tin ("thực ra bé 5 tuổi") luôn là giá trị mới non-null nên latest-wins vẫn giữ.
+ */
+export function mergeLeadState(prev: Record<string, unknown>, next: Record<string, unknown> | undefined): Record<string, unknown> {
+    const out = { ...prev };
+    for (const [k, v] of Object.entries(next ?? {})) {
+        if (v === null || v === undefined || (typeof v === "string" && !v.trim())) continue;
+        out[k] = v;
+    }
+    return out;
 }
 
 function emitFixed(emit: Emit, text: string, extra?: Frame) {
@@ -222,6 +238,10 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     const filter = new MetaStreamFilter((s) => demaskPii(s, piiMap));
     const toolCtx: ToolCtx = { partnerId: req.partnerId, rootId, chatId: req.chatId, lang: tenantLang, mode: req.mode, piiMap, today, parentMode: !!parentBlock, parentPhoneRef, parentName };
     const toolLog: { name: string; args: string; result: string }[] = [];
+    // Nguồn số liệu hợp lệ cho grounding check (grounding.ts): tool result NGUYÊN VẸN (toolLog cắt 500 ký tự).
+    const groundingSources: string[] = [];
+    // Khai báo sớm: persist() ở nhánh abort chạy TRƯỚC khi check → tránh TDZ.
+    let ungrounded: string[] = [];
     let usage = ZERO_USAGE;
     let costUsd = 0;
     // Hình dạng lượt → số credit (AI_ADDON_PRICING_PLAN §2). Đếm tại chỗ chạy thật,
@@ -291,6 +311,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                         ? { content: `<data type="handoff">{"status":"already requested this turn"}</data>`, handoff: true }
                         : await execTool(tc.name, tc.arguments, toolCtx);
                 toolLog.push({ name: tc.name, args: tc.arguments, result: out.content.slice(0, 500) });
+                groundingSources.push(out.content);
                 // RAG chỉ tính khi search_docs TRẢ VỀ nội dung — gọi mà rỗng thì không
                 // có chunk nào nhồi vào prompt, tính thêm credit là tính tiền oan.
                 if (tc.name === "search_docs" && out.content.length > 0 && !/"chunks"\s*:\s*\[\s*\]/.test(out.content)) {
@@ -324,8 +345,16 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     }
 
     const fin = filter.finish();
-    const { visible, tail, metaRaw } = fin;
+    let { visible, tail } = fin;
+    const { metaRaw } = fin;
     if (filter.droppedScaffold) logger.warn({ chatId: req.chatId }, "model echoed prompt scaffolding — cut from visible");
+    // Visible rỗng (model chỉ echo scaffolding / chỉ trả META — eval 2026-09-16 gặp 1 lần ở parent mode)
+    // → khách nhận bong bóng trống. Dùng câu fallback; chưa stream gì nên gửi cả câu qua `tail`.
+    if (!signal.aborted && !visible.trim()) {
+        logger.warn({ chatId: req.chatId, droppedScaffold: filter.droppedScaffold, metaRaw: metaRaw.slice(0, 120) }, "empty visible reply — fallback text");
+        visible = FALLBACK[tenantLang] ?? FALLBACK.en!;
+        tail = visible;
+    }
     let meta = fin.meta;
     // Model bỏ META (Qwen Flash hay quên) → 1 call phụ nhỏ trích lead_state/suggest; fail → giữ state cũ.
     if (!meta && !signal.aborted && visible.trim()) {
@@ -341,6 +370,23 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         return;
     }
     if (tail) emit({ type: "chunk", data: { token: tail } });
+
+    // Grounding check (plan §16.5): số liệu trong reply không có ở nguồn → nghi bịa. Chỉ ĐO (log + meta +
+    // usage_daily.ungrounded), chưa chặn — cần số liệu tần suất thật trước khi quyết định regenerate.
+    ungrounded = findUngroundedNumbers(visible, [
+        tenant.text,
+        ...groundingSources,
+        parentBlock ?? "",
+        userMasked,
+        ...history.map((h) => h.content),
+        `today ${today}`,
+        JSON.stringify(leadState),
+        settings?.extraInstructions ?? "",
+        ...piiMap.values(),
+    ]);
+    if (ungrounded.length) {
+        logger.warn({ chatId: req.chatId, ungrounded, tools: toolLog.map((t) => t.name) }, "reply has numbers not found in any source");
+    }
 
     // Lưới an toàn (plan §5.2 "có SĐT là bàn giao ngay"): model nhỏ hay hứa "sẽ chuyển nhân viên"
     // mà KHÔNG gọi create_lead. Khách vừa đưa SĐT (ref mới trong lượt này) hoặc lead_state có
@@ -358,7 +404,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
             (typeof meta?.lead_state?.phone_ref === "string" ? (meta.lead_state.phone_ref as string) : null) ??
             (typeof leadState.phone_ref === "string" ? (leadState.phone_ref as string) : null);
         if (phoneRef && piiMap.has(phoneRef)) {
-            const ls = { ...leadState, ...(meta?.lead_state ?? {}) } as Record<string, unknown>;
+            const ls = mergeLeadState(leadState, meta?.lead_state);
             const recent = [...history.slice(-4).map((h) => `${h.role}: ${h.content}`), `user: ${userMasked}`, `assistant: ${visible}`]
                 .join("\n")
                 .slice(0, 1500);
@@ -402,7 +448,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     emit({ type: "done", data: { final_content: visible } });
 
     async function persist(visibleText: string, meta: MetaBlock | null, metaRaw: string) {
-        const newLead = { ...leadState, ...(meta?.lead_state ?? {}) };
+        const newLead = mergeLeadState(leadState, meta?.lead_state);
         if (leadCaptured && leadCaptured.leadId > 0) {
             newLead.lead_id = leadCaptured.leadId;
             if (!strOf(newLead.phone_ref) && capturedPhoneRef) newLead.phone_ref = capturedPhoneRef;
@@ -414,7 +460,8 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                 chatId: req.chatId,
                 userContent: userMasked,
                 assistantContent: assistantMasked,
-                meta: meta ?? { raw: metaRaw },
+                // Gắn kết quả grounding vào meta lưu DB (không phải model trả) → usage/eval đọc lại được.
+                meta: { ...(meta ?? { raw: metaRaw }), ...(ungrounded.length ? { ungrounded_numbers: ungrounded } : {}) },
                 toolCalls: toolLog.length ? toolLog : null,
                 promptVersion: CONSULTANT_PROMPT_VERSION,
                 usage,
@@ -427,7 +474,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
             if (leadCaptured && leadCaptured.leadId > 0) await repo.markLead(req.chatId, leadCaptured.leadId);
             if (handoff) await repo.markHandoff(req.chatId);
             if (req.mode === "live") {
-                await repo.bumpUsage({ rootId, day: today, usage, costUsd, unanswered: meta?.answered === false });
+                await repo.bumpUsage({ rootId, day: today, usage, costUsd, unanswered: meta?.answered === false, ungrounded: ungrounded.length > 0 });
                 // Sổ credit (AI_ADDON_PRICING_PLAN §3.2). Sandbox = 0 credit nên nằm
                 // trong nhánh live này; `day` dùng chung biến với bumpUsage để tổng
                 // tháng của 2 bảng không bao giờ lệch nhau.
