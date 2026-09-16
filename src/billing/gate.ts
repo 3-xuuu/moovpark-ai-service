@@ -94,6 +94,15 @@ export interface ReserveOutcome {
 }
 
 /**
+ * Chat được phép vượt tối đa 10% hạn mức, nhưng không quá 500 credit, để bot không
+ * tắt đột ngột ngay khi ví vừa chạm đáy. Hạn mức trả về UI vẫn là limit gốc.
+ */
+export function limitWithChatGrace(limit: number, purpose: "chat" | "report_draft"): number {
+    if (limit <= 0 || purpose !== "chat") return limit;
+    return limit + Math.min(500, Math.ceil(limit * 0.1));
+}
+
+/**
  * Giữ trước theo TRẦN của hành động, trước khi gọi LLM.
  *
  * WHY giữ theo trần rồi hoàn, chứ không tính đúng rồi trừ?
@@ -131,7 +140,7 @@ export async function reserveSpend(p: {
         credits: p.ceiling ?? chatReserveCeiling(),
         day: p.today,
         monthStart: creditPeriodStartOf(p.today, prof),
-        limit,
+        limit: limitWithChatGrace(limit, p.purpose),
         // TTL 5 phút: dài hơn mọi lượt thật (LLM timeout 20s + retry), ngắn hơn mức
         // để một lượt chết làm nghẽn ví tới hết tháng.
         ttlMs: p.ttlMs ?? 5 * 60_000,
