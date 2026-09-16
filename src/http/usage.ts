@@ -39,8 +39,8 @@ export function registerUsageRoutes(app: FastifyInstance) {
         // BE owns the tenant timezone. Do not derive the billing month from this
         // service's UTC clock near a local month boundary.
         const monthStart = req.query.monthStart;
-        if (!monthStart || !/^\d{4}-\d{2}-01$/.test(monthStart)) {
-            return reply.code(400).send({ error: "monthStart must be yyyy-MM-01" });
+        if (!monthStart || !/^\d{4}-\d{2}-\d{2}$/.test(monthStart)) {
+            return reply.code(400).send({ error: "monthStart must be yyyy-MM-dd" });
         }
         const [spent, held, kbChunksUsed] = await Promise.all([
             repo.monthlyCredits(rootId, monthStart),

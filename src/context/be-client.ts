@@ -38,6 +38,8 @@ export interface Profile {
      * Moov AI của toàn bộ tenant ngay khi ai-service deploy trước BE.
      */
     aiMonthlyCredits?: number;
+    /** ISO date. Trial points to trial start (one-time bucket); paid plans to month start. */
+    aiCreditPeriodStart?: string;
 }
 export interface Lesson { lessonId: number; title: string; activities: string | null }
 export interface Course {

@@ -30,6 +30,12 @@ export function monthStartOf(today: string): string {
     return `${today.slice(0, 7)}-01`;
 }
 
+/** BE owns billing semantics; fallback preserves compatibility during rolling deploys. */
+export function creditPeriodStartOf(today: string, profile?: Pick<Profile, "aiCreditPeriodStart">): string {
+    const start = profile?.aiCreditPeriodStart;
+    return start && /^\d{4}-\d{2}-\d{2}$/.test(start) ? start : monthStartOf(today);
+}
+
 /**
  * @param profile Truyền vào nếu caller đã có (chat đã fetch tenant block rồi) để khỏi
  *   gọi BE lần hai. Không có thì tự lấy — `beClient.profile` có cache nên vẫn rẻ.
@@ -37,13 +43,13 @@ export function monthStartOf(today: string): string {
 export async function checkAiCredits(
     rootId: number,
     today: string,
-    profile?: Pick<Profile, "aiMonthlyCredits" | "aiMonthlyTurns">,
+    profile?: Pick<Profile, "aiMonthlyCredits" | "aiMonthlyTurns" | "aiCreditPeriodStart">,
 ): Promise<GateResult> {
     const p = profile ?? (await beClient.profile(rootId));
     const { unit, limit } = resolveAiLimit(p);
     if (limit < 0) return { allowed: true, limit, used: 0, unit };
 
-    const monthStart = monthStartOf(today);
+    const monthStart = creditPeriodStartOf(today, p);
     const used = unit === "credits"
         ? await repo.monthlyCredits(rootId, monthStart)
         : await repo.monthlyTurns(rootId, monthStart);
@@ -104,7 +110,7 @@ export async function reserveSpend(p: {
     partnerId: number;
     purpose: "chat" | "report_draft";
     today: string;
-    profile?: Pick<Profile, "aiMonthlyCredits" | "aiMonthlyTurns">;
+    profile?: Pick<Profile, "aiMonthlyCredits" | "aiMonthlyTurns" | "aiCreditPeriodStart">;
     /** Trần cần giữ. Mặc định = trần 1 lượt chat. */
     ceiling?: number;
     ttlMs?: number;
@@ -124,7 +130,7 @@ export async function reserveSpend(p: {
         purpose: p.purpose,
         credits: p.ceiling ?? chatReserveCeiling(),
         day: p.today,
-        monthStart: monthStartOf(p.today),
+        monthStart: creditPeriodStartOf(p.today, prof),
         limit,
         // TTL 5 phút: dài hơn mọi lượt thật (LLM timeout 20s + retry), ngắn hơn mức
         // để một lượt chết làm nghẽn ví tới hết tháng.
