@@ -8,6 +8,7 @@ import { embed } from "../llm/gateway.js";
 import { chunkText, embedText } from "./chunk.js";
 import { creditsForKbIndex, embeddingCostUsd } from "../llm/credits.js";
 import { recordSpend } from "../billing/gate.js";
+import { monthlyKbChunks } from "../repo/chats.js";
 
 /**
  * Ước lượng token embedding của các chunk — CHỈ để ghi giá vốn vào sổ, không dùng
@@ -101,6 +102,25 @@ async function indexDocument(docId: string, partnerId: number, title: string, by
         const dropped = all.length - chunks.length;
         if (dropped > 0) logger.warn({ docId, dropped, total: all.length }, "prompt-injection-like chunks quarantined");
         if (chunks.length === 0) throw new Error(`document rejected: all ${all.length} chunks look like prompt injection`);
+        // Trần chunk/tháng theo root (§2.1) — kiểm NGAY TRƯỚC embed, vì đó là chỗ
+        // phát sinh chi phí thật. Kiểm ở tầng HTTP là không đủ: lúc đó chưa extract
+        // nên chưa biết tài liệu này nặng bao nhiêu chunk.
+        //
+        // Global KB (partnerId 0) miễn trần: nội dung của chính ta, không phải tenant.
+        const cap = config.credits.kbMaxChunksPerMonth;
+        if (cap > 0 && partnerId > 0) {
+            const monthStart = `${new Date().toISOString().slice(0, 7)}-01`;
+            const usedChunks = await monthlyKbChunks(partnerId, monthStart);
+            if (usedChunks + chunks.length > cap) {
+                // Ném ra để rơi vào catch sẵn có → doc thành FAILED kèm lý do đọc
+                // được ở màn KB, thay vì im lặng không index.
+                throw new Error(
+                    `vượt trần index KB tháng này (${usedChunks}/${cap} chunk, tài liệu này cần thêm ${chunks.length}). ` +
+                    `Xoá bớt tài liệu cũ hoặc đợi sang tháng.`,
+                );
+            }
+        }
+
         const vectors = await embedCached(chunks.map((c) => embedText(title, c)));
         const embedded = lastEmbeddedCount;
         await db.transaction(async (tx) => {

@@ -263,6 +263,33 @@ export async function releaseReservation(reservationId: number): Promise<void> {
     await db.delete(aiCreditReservations).where(eq(aiCreditReservations.id, reservationId));
 }
 
+/**
+ * Số chunk KB đã THỰC SỰ embed trong tháng của 1 root — nguồn cho trần §2.1.
+ *
+ * WHY đọc từ `shape->>'embedded'` chứ không từ `credits`: credits đã làm tròn lên
+ * theo bậc 50 nên suy ngược ra chunk sẽ sai tới 49 đơn vị mỗi dòng.
+ *
+ * WHY đếm chunk ĐÃ EMBED chứ không phải tổng chunk: phần cache hit không tạo ra
+ * công việc embedding nào, nên tính nó vào trần là phạt khách vì re-upload tài liệu
+ * gần như không đổi — đúng hành vi ta muốn khuyến khích.
+ *
+ * RÀNG BUỘC: `shape.embedded` ở đây là dữ liệu NGHIỆP VỤ, không phải chẩn đoán.
+ * Đổi tên/bỏ field đó trong kb/index.ts là làm trần ngừng hoạt động một cách im lặng.
+ */
+export async function monthlyKbChunks(rootId: number, monthStart: string): Promise<number> {
+    const r = await db
+        .select({ n: dsql<number>`COALESCE(SUM((${aiCreditEvents.shape} ->> 'embedded')::int), 0)::int` })
+        .from(aiCreditEvents)
+        .where(
+            and(
+                eq(aiCreditEvents.rootId, rootId),
+                eq(aiCreditEvents.purpose, "kb_index"),
+                dsql`${aiCreditEvents.day} >= ${monthStart}::date`,
+            ),
+        );
+    return r[0]?.n ?? 0;
+}
+
 /** Credit đang GIỮ của 1 root trong tháng (chỉ reservation còn hạn). */
 export async function heldCredits(rootId: number, monthStart: string): Promise<number> {
     const r = await db

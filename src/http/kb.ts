@@ -1,6 +1,8 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { requireServiceKey } from "./auth.js";
 import * as kb from "../kb/index.js";
+import { config } from "../config.js";
+import { monthlyKbChunks } from "../repo/chats.js";
 
 /**
  * KB admin (BE gọi, gate service-key — plan §8 B6/B8). partnerId do BE ép (root; 0 = GLOBAL).
@@ -67,6 +69,24 @@ export function registerKbRoutes(app: FastifyInstance) {
         }
         const partnerId = pid(up.fields.partnerId);
         if (partnerId === null || !up.file) return reply.code(400).send({ error: "partnerId and file required" });
+
+        // Chặn sớm khi ví CHUNK đã cạn (§2.1). Không thay thế được kiểm ở indexDocument
+        // — ở đây chưa extract nên chưa biết tài liệu này nặng bao nhiêu chunk, chỉ
+        // biết được là "đã hết sạch rồi". Có nó thì khách nhận 402 ngay lúc bấm upload
+        // thay vì chờ index xong mới thấy dòng FAILED trong danh sách.
+        const cap = config.credits.kbMaxChunksPerMonth;
+        if (cap > 0 && partnerId > 0) {
+            const monthStart = `${new Date().toISOString().slice(0, 7)}-01`;
+            const usedChunks = await monthlyKbChunks(partnerId, monthStart);
+            if (usedChunks >= cap) {
+                return reply.code(402).send({
+                    error: "kb_chunk_cap_reached",
+                    used: usedChunks,
+                    cap,
+                });
+            }
+        }
+
         try {
             const doc = await kb.createDocument({
                 partnerId,

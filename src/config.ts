@@ -83,6 +83,19 @@ export const config = {
         reportDraft: num("CREDITS_REPORT_DRAFT", 4),
         /** 1 credit cho mỗi N chunk (≈17 credit/MB với CHUNK_SIZE=1500, OVERLAP=200). */
         kbChunksPerCredit: num("CREDITS_KB_CHUNKS_PER", 50),
+        /**
+         * Trần chunk KB được index MỖI THÁNG theo root (AI_ADDON_PRICING_PLAN §2.1).
+         *
+         * WHY cần trần riêng dù đã tính tiền: index KB cố ý bán DƯỚI giá vốn (~2,5×)
+         * để khuyến khích upload tài liệu. Rẻ + không trần = ai đó đổ 200MB corpus
+         * vào và ta gánh toàn bộ chi phí embedding. Trần là thứ giữ cho quyết định
+         * bán-dưới-giá-vốn không thành lỗ hổng.
+         *
+         * 20.000 chunk ≈ 25MB text — lớn hơn nhiều lần KB thật của một trung tâm
+         * (brochure + FAQ + chính sách thường dưới 5MB), nên khách thật không chạm tới.
+         * 0 = tắt trần (chỉ dùng nội bộ).
+         */
+        kbMaxChunksPerMonth: num("KB_MAX_CHUNKS_PER_MONTH", 20000),
     },
 
     databaseUrl: str("DATABASE_URL"),
