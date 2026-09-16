@@ -6,6 +6,17 @@ import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { embed } from "../llm/gateway.js";
 import { chunkText, embedText } from "./chunk.js";
+import { creditsForKbIndex, embeddingCostUsd } from "../llm/credits.js";
+import { recordSpend } from "../billing/gate.js";
+
+/**
+ * Ước lượng token embedding của các chunk — CHỈ để ghi giá vốn vào sổ, không dùng
+ * tính tiền khách. ~3,5 ký tự/token cho hỗn hợp Việt-Anh; chưa xác minh với bảng giá
+ * text-embedding-v4 (AI_ADDON_PRICING_PLAN §8.3.2 còn treo).
+ */
+function estimateEmbTokens(chunks: { content: string }[]): number {
+    return Math.round(chunks.reduce((n, c) => n + c.content.length, 0) / 3.5);
+}
 import { detectKind, extractText } from "./extract.js";
 
 /**
@@ -91,6 +102,7 @@ async function indexDocument(docId: string, partnerId: number, title: string, by
         if (dropped > 0) logger.warn({ docId, dropped, total: all.length }, "prompt-injection-like chunks quarantined");
         if (chunks.length === 0) throw new Error(`document rejected: all ${all.length} chunks look like prompt injection`);
         const vectors = await embedCached(chunks.map((c) => embedText(title, c)));
+        const embedded = lastEmbeddedCount;
         await db.transaction(async (tx) => {
             await tx.delete(kbChunks).where(eq(kbChunks.docId, docId));
             // Batch 50 row/insert.
@@ -116,7 +128,23 @@ async function indexDocument(docId: string, partnerId: number, title: string, by
                 })
                 .where(eq(kbDocuments.id, docId));
         });
-        logger.info({ docId, partnerId, chunks: chunks.length, dropped, ms: Date.now() - t0 }, "kb indexed");
+        // Tính tiền theo chunk THẬT SỰ phải embed, không theo tổng chunk (xem
+        // lastEmbeddedCount). KB tenant đã scope theo ROOT (BE ép partnerId = root),
+        // nên partnerId ở đây vừa là ví vừa là node.
+        const billable = embedded;
+        const credits = creditsForKbIndex(billable);
+        if (credits > 0 && partnerId > 0) {
+            await recordSpend({
+                rootId: partnerId,
+                partnerId,
+                purpose: "kb_index",
+                credits,
+                costUsd: embeddingCostUsd(estimateEmbTokens(chunks.slice(0, billable))),
+                day: new Date().toISOString().slice(0, 10),
+                shape: { docId, chunks: chunks.length, embedded: billable, dropped },
+            });
+        }
+        logger.info({ docId, partnerId, chunks: chunks.length, embedded: billable, credits, dropped, ms: Date.now() - t0 }, "kb indexed");
     } catch (e) {
         const msg = (e as Error).message.slice(0, 500);
         logger.warn({ docId, err: msg }, "kb index failed");
@@ -146,6 +174,19 @@ export async function recoverPendingOnBoot(): Promise<number> {
 }
 
 /** Embed với cache sha256 (plan §16.4). Batch 25. */
+/**
+ * Số chunk của lần `embedCached` gần nhất phải gọi API embedding thật (cache miss).
+ *
+ * WHY cần con số này: tính tiền index KB theo TỔNG chunk sẽ thu tiền cho cả phần
+ * cache hit — mà cache hit tốn $0. Trung tâm sửa 1 dòng trong file chính sách rồi
+ * upload lại thì gần như toàn bộ chunk trùng cũ; thu đủ giá là thu tiền cho việc
+ * ta không hề làm.
+ *
+ * Trả qua biến module thay vì đổi kiểu trả về để không phải sửa mọi caller —
+ * `embedCached` chỉ được gọi tuần tự trong hàng đợi index (enqueue), không song song.
+ */
+export let lastEmbeddedCount = 0;
+
 export async function embedCached(texts: string[]): Promise<number[][]> {
     const model = config.emb.model;
     const keys = texts.map((t) => createHash("sha256").update(`${model}\n${t}`).digest("hex"));
@@ -158,6 +199,7 @@ export async function embedCached(texts: string[]): Promise<number[][]> {
         if (v) out[i] = v;
         else missing.push(i);
     });
+    lastEmbeddedCount = missing.length;
     for (let i = 0; i < missing.length; i += 25) {
         const idx = missing.slice(i, i + 25);
         const vecs = await embed(idx.map((j) => texts[j]!));
