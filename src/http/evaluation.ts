@@ -2,12 +2,19 @@ import type { FastifyInstance } from "fastify";
 import { Value } from "@sinclair/typebox/value";
 import { requireServiceKey } from "./auth.js";
 import { DraftRequest, generateReportDraft, type DraftRequestT } from "../evaluation/report-draft.js";
+import { checkAiCredits, recordSpend } from "../billing/gate.js";
+import { creditsForReportDraft } from "../llm/credits.js";
+import { costUsd } from "../llm/cost.js";
+import { beClient } from "../context/be-client.js";
 import { logger } from "../logger.js";
 
 /**
  * POST /api/evaluation/report-draft (BE gọi, gate service-key — plan §7.1).
  * Body = DraftRequest; trả {comment, strengths, improvements, next_steps}.
  * Timeout phía BE 30s; ở đây LLM timeout theo config (20s) + retry 1.
+ *
+ * Tính credit (AI_ADDON_PRICING_PLAN §2): đây là hành động ĐẮT NHẤT trong rate card,
+ * nên trước đó nó chạy hoàn toàn miễn phí là lỗ hổng doanh thu lớn nhất còn lại.
  */
 export function registerEvaluationRoutes(app: FastifyInstance) {
     app.post<{ Body: unknown }>("/api/evaluation/report-draft", async (req, reply) => {
@@ -17,8 +24,57 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
             const errs = [...Value.Errors(DraftRequest, body)].slice(0, 3).map((e) => `${e.path}: ${e.message}`);
             return reply.code(400).send({ error: "invalid body", details: errs });
         }
+        const input = body as DraftRequestT;
+        const rootId = input.root_id;
+        const partnerId = input.partner_id ?? rootId;
+
+        // BE cũ chưa gửi danh tính → vẫn chạy (không chặn giáo viên vì lệch deploy),
+        // nhưng KHÔNG tính tiền được. Log warn để cửa sổ đó không âm thầm kéo dài.
+        if (rootId === undefined) {
+            logger.warn("report draft không có root_id — chạy nhưng KHÔNG tính credit (BE chưa gửi danh tính)");
+        }
+
+        // Ngày theo timezone tenant, khớp `day` của sổ. Lỗi lấy profile không được
+        // chặn bản nháp: mất tiền 1 lượt còn hơn chặn việc giáo viên đang làm.
+        let today = new Date().toISOString().slice(0, 10);
+        if (rootId !== undefined) {
+            try {
+                const p = await beClient.profile(rootId);
+                if (p.timezone) {
+                    today = new Intl.DateTimeFormat("en-CA", { timeZone: p.timezone }).format(new Date());
+                }
+                const gate = await checkAiCredits(rootId, today, p);
+                if (!gate.allowed) {
+                    // 402 chứ không phải 502: BE phân biệt được "hết credit" với "AI hỏng"
+                    // để hiện đúng thông báo cho giáo viên thay vì báo lỗi hệ thống.
+                    return reply.code(402).send({
+                        error: "insufficient_credits",
+                        limit: gate.limit,
+                        used: gate.used,
+                        unit: gate.unit,
+                    });
+                }
+            } catch (e) {
+                logger.warn({ err: (e as Error).message, rootId }, "không kiểm được credit — vẫn cho chạy nháp");
+            }
+        }
+
         try {
-            const r = await generateReportDraft(body as DraftRequestT);
+            const r = await generateReportDraft(input);
+            if (rootId !== undefined) {
+                const credits = creditsForReportDraft();
+                await recordSpend({
+                    rootId,
+                    partnerId: partnerId ?? rootId,
+                    purpose: "report_draft",
+                    credits,
+                    // generateReportDraft không trả cachedTokens (không cache prompt
+                    // evaluation) → 0, và đó là giá vốn ĐÚNG chứ không phải thiếu số.
+                    costUsd: costUsd({ promptTokens: r.usage.promptTokens, cachedTokens: 0, completionTokens: r.usage.completionTokens }),
+                    day: today,
+                    shape: { model: r.model, promptTokens: r.usage.promptTokens, completionTokens: r.usage.completionTokens },
+                });
+            }
             return { comment: r.comment, strengths: r.strengths, improvements: r.improvements, next_steps: r.next_steps, model: r.model, usage: r.usage };
         } catch (e) {
             logger.error({ err: (e as Error).message }, "report draft failed");

@@ -2,7 +2,8 @@ import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { streamChat, type LlmMessage, type ToolCallOut } from "../llm/gateway.js";
 import type { Usage } from "../llm/cost.js";
-import { creditsForChat, resolveAiLimit, shapeOf } from "../llm/credits.js";
+import { creditsForChat, shapeOf } from "../llm/credits.js";
+import { checkAiCredits, recordSpend } from "../billing/gate.js";
 import { BeNotFound } from "../context/be-client.js";
 import { buildTenantBlock } from "../context/tenant-block.js";
 import { buildParentBlock, maskKnownNames } from "../context/parent-block.js";
@@ -143,13 +144,9 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     //   song song có thể vượt trần vài credit. Không phải regression (hành vi y hệt
     //   trước), nhưng PHẢI đổi sang reserve→commit atomic trước khi bán thật —
     //   nợ này đã ghi ở AI_SERVICE_PLAN "Còn nợ" và plan add-on §3.3.
-    const { unit, limit } = resolveAiLimit(tenant.profile);
-    if (req.mode === "live" && limit >= 0) {
-        const monthStart = `${today.slice(0, 7)}-01`;
-        const used = unit === "credits"
-            ? await repo.monthlyCredits(rootId, monthStart)
-            : await repo.monthlyTurns(rootId, monthStart);
-        if (used >= limit) {
+    if (req.mode === "live") {
+        const gate = await checkAiCredits(rootId, today, tenant.profile);
+        if (!gate.allowed) {
             emitFixed(emit, QUOTA[tenantLang] ?? QUOTA.en!, { type: "resource", data: { type: "handoff", reason: "quota" } });
             return;
         }
@@ -427,7 +424,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                 // trong nhánh live này; `day` dùng chung biến với bumpUsage để tổng
                 // tháng của 2 bảng không bao giờ lệch nhau.
                 const shape = shapeOf(usage, toolRounds, ragUsed);
-                await repo.recordCreditEvent({
+                await recordSpend({
                     rootId,
                     partnerId: req.partnerId,
                     chatId: req.chatId,

@@ -11,6 +11,14 @@ import { logger } from "../logger.js";
  */
 
 export const DraftRequest = Type.Object({
+    /**
+     * Ví credit (root tenant). OPTIONAL vì BE cũ chưa gửi — bắt buộc sẽ làm mọi
+     * nháp báo cáo 400 ngay khi ai-service deploy trước BE. Thiếu → chạy nhưng
+     * KHÔNG tính tiền được, và ghi warn để thấy cửa sổ đó đang mở.
+     */
+    root_id: Type.Optional(Type.Number()),
+    /** Node thật sự phát sinh (chi nhánh). Mặc định = root_id. */
+    partner_id: Type.Optional(Type.Number()),
     lang: Type.String({ minLength: 2, maxLength: 5 }),
     student: Type.Object({
         placeholder: Type.Optional(Type.String()),
