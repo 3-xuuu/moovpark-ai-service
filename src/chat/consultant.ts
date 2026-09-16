@@ -3,7 +3,7 @@ import { logger } from "../logger.js";
 import { streamChat, type LlmMessage, type ToolCallOut } from "../llm/gateway.js";
 import type { Usage } from "../llm/cost.js";
 import { creditsForChat, shapeOf } from "../llm/credits.js";
-import { checkAiCredits, recordSpend } from "../billing/gate.js";
+import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
 import { BeNotFound } from "../context/be-client.js";
 import { buildTenantBlock } from "../context/tenant-block.js";
 import { buildParentBlock, maskKnownNames } from "../context/parent-block.js";
@@ -144,12 +144,16 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     //   song song có thể vượt trần vài credit. Không phải regression (hành vi y hệt
     //   trước), nhưng PHẢI đổi sang reserve→commit atomic trước khi bán thật —
     //   nợ này đã ghi ở AI_SERVICE_PLAN "Còn nợ" và plan add-on §3.3.
+    // Giữ trước theo TRẦN 1 lượt (§3.3), nhả phần thừa lúc chốt. Atomic theo root
+    // nên hai lượt song song không cùng đọc thấy "còn đủ" rồi cùng chạy.
+    let spend: SpendHandle = null;
     if (req.mode === "live") {
-        const gate = await checkAiCredits(rootId, today, tenant.profile);
+        const gate = await reserveSpend({ rootId, partnerId: req.partnerId, purpose: "chat", today, profile: tenant.profile });
         if (!gate.allowed) {
             emitFixed(emit, QUOTA[tenantLang] ?? QUOTA.en!, { type: "resource", data: { type: "handoff", reason: "quota" } });
             return;
         }
+        spend = gate.handle;
     }
 
     // 2. Chat + history + PII.
@@ -311,6 +315,9 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
             return;
         }
         logger.error({ err: e, chatId: req.chatId }, "llm failed");
+        // LLM hỏng → không persist, nên phải NHẢ CHỖ ở đây. Không nhả thì mỗi lượt
+        // lỗi giữ 4 credit suốt TTL; LLM chết một lúc là ví tenant bị khoá oan.
+        await abandonSpend(spend);
         emitFixed(emit, FALLBACK[tenantLang] ?? FALLBACK.en!, { type: "resource", data: { type: "handoff", reason: "llm_error" } });
         return;
     }
@@ -424,7 +431,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                 // trong nhánh live này; `day` dùng chung biến với bumpUsage để tổng
                 // tháng của 2 bảng không bao giờ lệch nhau.
                 const shape = shapeOf(usage, toolRounds, ragUsed);
-                await recordSpend({
+                await settleSpend(spend, {
                     rootId,
                     partnerId: req.partnerId,
                     chatId: req.chatId,
@@ -434,10 +441,15 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                     day: today,
                     shape: { ...shape },
                 });
+                spend = null;
                 if (leadCaptured && !leadCaptured.updated && leadCaptured.leadId > 0) await repo.bumpLeads(rootId, today);
             }
         } catch (e) {
             logger.error({ err: e, chatId: req.chatId }, "persist turn failed");
+            // saveTurn hỏng → settleSpend phía dưới không chạy. Nhả chỗ ngay thay vì
+            // chờ hết TTL; khách không bị tính tiền cho lượt không lưu được.
+            await abandonSpend(spend);
+            spend = null;
         }
     }
 }

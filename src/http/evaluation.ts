@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { Value } from "@sinclair/typebox/value";
 import { requireServiceKey } from "./auth.js";
 import { DraftRequest, generateReportDraft, type DraftRequestT } from "../evaluation/report-draft.js";
-import { checkAiCredits, recordSpend } from "../billing/gate.js";
+import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
 import { creditsForReportDraft } from "../llm/credits.js";
 import { costUsd } from "../llm/cost.js";
 import { beClient } from "../context/be-client.js";
@@ -37,13 +37,24 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
         // Ngày theo timezone tenant, khớp `day` của sổ. Lỗi lấy profile không được
         // chặn bản nháp: mất tiền 1 lượt còn hơn chặn việc giáo viên đang làm.
         let today = new Date().toISOString().slice(0, 10);
+        let spend: SpendHandle = null;
         if (rootId !== undefined) {
             try {
                 const p = await beClient.profile(rootId);
                 if (p.timezone) {
                     today = new Intl.DateTimeFormat("en-CA", { timeZone: p.timezone }).format(new Date());
                 }
-                const gate = await checkAiCredits(rootId, today, p);
+                // Giữ ĐÚNG giá nháp báo cáo (cố định, không phụ thuộc cache/RAG như
+                // chat) → commit luôn bằng phần đã giữ, không có phần thừa để hoàn.
+                const gate = await reserveSpend({
+                    rootId,
+                    partnerId: partnerId ?? rootId,
+                    purpose: "report_draft",
+                    today,
+                    profile: p,
+                    ceiling: creditsForReportDraft(),
+                });
+                spend = gate.handle;
                 if (!gate.allowed) {
                     // 402 chứ không phải 502: BE phân biệt được "hết credit" với "AI hỏng"
                     // để hiện đúng thông báo cho giáo viên thay vì báo lỗi hệ thống.
@@ -63,7 +74,7 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
             const r = await generateReportDraft(input);
             if (rootId !== undefined) {
                 const credits = creditsForReportDraft();
-                await recordSpend({
+                await settleSpend(spend, {
                     rootId,
                     partnerId: partnerId ?? rootId,
                     purpose: "report_draft",
@@ -77,6 +88,8 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
             }
             return { comment: r.comment, strengths: r.strengths, improvements: r.improvements, next_steps: r.next_steps, model: r.model, usage: r.usage };
         } catch (e) {
+            // Nháp hỏng → nhả chỗ: khách không bị tính tiền cho thứ không chạy được.
+            await abandonSpend(spend);
             logger.error({ err: (e as Error).message }, "report draft failed");
             return reply.code(502).send({ error: (e as Error).message });
         }

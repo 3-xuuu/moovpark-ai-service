@@ -1,5 +1,5 @@
 import { beClient, type Profile } from "../context/be-client.js";
-import { resolveAiLimit } from "../llm/credits.js";
+import { chatReserveCeiling, resolveAiLimit } from "../llm/credits.js";
 import { logger } from "../logger.js";
 import * as repo from "../repo/chats.js";
 
@@ -12,10 +12,9 @@ import * as repo from "../repo/chats.js";
  *     ở một chỗ, quên chỗ kia, và cái quên sẽ chạy MIỄN PHÍ mà không ai thấy — vì
  *     triệu chứng duy nhất là hoá đơn thiếu tiền.
  *
- * GIỚI HẠN ĐÃ BIẾT — đếm SAU lượt: hàm này đọc số đã tiêu rồi mới cho chạy, nên vài
- *   hành động song song có thể cùng vượt qua và tổng vượt trần vài credit. Giữ nguyên
- *   hành vi của trần lượt cũ (không phải regression), nhưng PHẢI đổi sang
- *   reserve → commit atomic trước khi thu tiền thật (AI_ADDON_PRICING_PLAN §3.3).
+ * `reserveSpend` → `settleSpend` là đường CHÍNH (§3.3): giữ trước theo trần, chạy,
+ * rồi chốt số thật. `checkAiCredits` chỉ còn dùng cho các đường chưa biết giá trước
+ * khi chạy (index KB — số chunk chỉ biết sau khi extract).
  */
 
 export interface GateResult {
@@ -73,5 +72,102 @@ export async function recordSpend(p: {
         await repo.recordCreditEvent(p);
     } catch (e) {
         logger.error({ err: e, rootId: p.rootId, purpose: p.purpose }, "credit event not recorded");
+    }
+}
+
+
+/** Handle của một lần giữ chỗ. `null` = không giữ gì (unlimited/không tính tiền). */
+export type SpendHandle = { reservationId: number } | null;
+
+export interface ReserveOutcome {
+    allowed: boolean;
+    handle: SpendHandle;
+    limit: number;
+    used: number;
+    unit: "credits" | "turns";
+}
+
+/**
+ * Giữ trước theo TRẦN của hành động, trước khi gọi LLM.
+ *
+ * WHY giữ theo trần rồi hoàn, chứ không tính đúng rồi trừ?
+ *   Giá một lượt chat phụ thuộc vào việc nó có cache hit / có RAG / mấy vòng tool —
+ *   toàn thứ chỉ biết sau khi chạy xong. Giữ theo trần là cách duy nhất để KHÔNG
+ *   BAO GIỜ phục vụ quá phần khách đã mua; phần thừa hoàn lại ngay lúc chốt.
+ *
+ * Đơn vị `turns` (BE cũ chưa trả credit) KHÔNG giữ chỗ: sổ reservation tính bằng
+ * credit, trộn hai đơn vị vào một phép cộng sẽ ra số vô nghĩa. Đường đó giữ nguyên
+ * đếm-sau như trước — an toàn vì nó chỉ tồn tại trong cửa sổ deploy lệch.
+ */
+export async function reserveSpend(p: {
+    rootId: number;
+    partnerId: number;
+    purpose: "chat" | "report_draft";
+    today: string;
+    profile?: Pick<Profile, "aiMonthlyCredits" | "aiMonthlyTurns">;
+    /** Trần cần giữ. Mặc định = trần 1 lượt chat. */
+    ceiling?: number;
+    ttlMs?: number;
+}): Promise<ReserveOutcome> {
+    const prof = p.profile ?? (await beClient.profile(p.rootId));
+    const { unit, limit } = resolveAiLimit(prof);
+
+    if (unit === "turns") {
+        const g = await checkAiCredits(p.rootId, p.today, prof);
+        return { allowed: g.allowed, handle: null, limit, used: g.used, unit };
+    }
+    if (limit < 0) return { allowed: true, handle: null, limit, used: 0, unit };
+
+    const r = await repo.reserveCredits({
+        rootId: p.rootId,
+        partnerId: p.partnerId,
+        purpose: p.purpose,
+        credits: p.ceiling ?? chatReserveCeiling(),
+        day: p.today,
+        monthStart: monthStartOf(p.today),
+        limit,
+        // TTL 5 phút: dài hơn mọi lượt thật (LLM timeout 20s + retry), ngắn hơn mức
+        // để một lượt chết làm nghẽn ví tới hết tháng.
+        ttlMs: p.ttlMs ?? 5 * 60_000,
+    });
+    if (!r.ok) return { allowed: false, handle: null, limit, used: r.used, unit };
+    return { allowed: true, handle: { reservationId: r.reservationId }, limit, used: 0, unit };
+}
+
+/**
+ * Chốt số thật: nhả phần giữ + ghi sổ, trong cùng 1 transaction.
+ *
+ * `handle` null (unlimited / BE cũ) → chỉ ghi sổ. Vẫn ghi để usage/telemetry đầy đủ
+ * ngay cả khi tenant không bị trần.
+ */
+export async function settleSpend(
+    handle: SpendHandle,
+    event: {
+        rootId: number;
+        partnerId: number;
+        chatId?: string | null;
+        purpose: "chat" | "report_draft" | "kb_index";
+        credits: number;
+        costUsd: number;
+        day: string;
+        shape?: Record<string, unknown> | null;
+    },
+): Promise<void> {
+    try {
+        if (handle) await repo.commitReservation(handle.reservationId, event);
+        else await repo.recordCreditEvent(event);
+    } catch (e) {
+        logger.error({ err: e, rootId: event.rootId, purpose: event.purpose }, "credit settle failed");
+        // Reservation còn treo sẽ tự hết hạn (expires_at) — ví không kẹt vĩnh viễn.
+    }
+}
+
+/** Hành động hỏng → nhả chỗ, khách không bị tính tiền cho thứ không chạy được. */
+export async function abandonSpend(handle: SpendHandle): Promise<void> {
+    if (!handle) return;
+    try {
+        await repo.releaseReservation(handle.reservationId);
+    } catch (e) {
+        logger.warn({ err: e }, "release reservation failed — sẽ tự hết hạn");
     }
 }

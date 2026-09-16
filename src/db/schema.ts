@@ -116,6 +116,28 @@ export const aiCreditEvents = pgTable(
     },
 );
 
+/**
+ * Credit đang GIỮ cho các hành động đang chạy dở (migration 0006).
+ *
+ * Số dư thật = SUM(ai_credit_events) + SUM(reservation còn hạn). Không có bảng này
+ * thì hai lượt song song cùng đọc thấy "còn đủ" rồi cùng chạy — phục vụ vượt phần
+ * khách đã mua.
+ *
+ * `expiresAt` để lượt chết giữa chừng tự nhả chỗ: mọi phép cộng đều lọc
+ * `expiresAt > now()`, nên hết hạn là ngừng chiếm chỗ NGAY, không chờ job dọn.
+ */
+export const aiCreditReservations = pgTable("ai_credit_reservations", {
+    id: bigserial("id", { mode: "number" }).primaryKey(),
+    rootId: integer("root_id").notNull(),
+    partnerId: integer("partner_id").notNull(),
+    purpose: text("purpose").notNull(),
+    /** Giữ theo TRẦN của hành động; phần thừa hoàn lại lúc commit. */
+    credits: integer("credits").notNull(),
+    day: date("day").notNull(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 // ── Phase 2: KB (pgvector) + feedback ────────────────────────────────────────
 // kb_* chỉ tồn tại khi server có pgvector (migration 0003 gated) — kiểm `kbAvailable()` trước khi query.
 
