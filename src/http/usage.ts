@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { and, desc, eq, gte, lte, sql as dsql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { chatFeedback, chats, messages, usageDaily } from "../db/schema.js";
+import { aiCreditEvents, chatFeedback, chats, messages, usageDaily } from "../db/schema.js";
+import * as repo from "../repo/chats.js";
 import { requireServiceKey } from "./auth.js";
 
 /**
@@ -19,6 +20,60 @@ function range(q: { from?: string; to?: string }) {
 }
 
 export function registerUsageRoutes(app: FastifyInstance) {
+    /**
+     * GET /api/credits/:rootId → phần TIÊU THỤ của ví credit tháng này.
+     *
+     * Cố ý KHÔNG trả `granted`/`remaining`: hạn mức được cấp nằm ở BE
+     * (plan_limits + ai_addon_subscriptions), ai-service không biết và KHÔNG NÊN
+     * biết. Trả một con số "remaining" tính từ dữ liệu mình không sở hữu là tạo ra
+     * nguồn sự thật thứ hai — đúng thứ sẽ lệch với hoá đơn.
+     *
+     * `held` = phần đang giữ cho lượt đang chạy dở (reservation còn hạn). Phải cộng
+     * vào khi hiển thị, nếu không khách thấy số dư cao hơn thực tế rồi bấm và bị chặn.
+     */
+    app.get<{ Params: { rootId: string }; Querystring: { monthStart?: string } }>("/api/credits/:rootId", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        const rootId = Number(req.params.rootId);
+        if (!Number.isFinite(rootId)) return reply.code(400).send({ error: "rootId invalid" });
+
+        // BE owns the tenant timezone. Do not derive the billing month from this
+        // service's UTC clock near a local month boundary.
+        const monthStart = req.query.monthStart;
+        if (!monthStart || !/^\d{4}-\d{2}-01$/.test(monthStart)) {
+            return reply.code(400).send({ error: "monthStart must be yyyy-MM-01" });
+        }
+        const [spent, held, kbChunksUsed] = await Promise.all([
+            repo.monthlyCredits(rootId, monthStart),
+            repo.heldCredits(rootId, monthStart),
+            repo.monthlyKbChunks(rootId, monthStart),
+        ]);
+
+        // Phân rã theo mục đích — để admin trả lời được "cái gì đang ăn hết credit".
+        const byPurpose = await db
+            .select({
+                purpose: aiCreditEvents.purpose,
+                credits: dsql<number>`COALESCE(SUM(${aiCreditEvents.credits}), 0)::int`,
+                costUsd: dsql<number>`COALESCE(SUM(${aiCreditEvents.costUsd}), 0)::float8`,
+            })
+            .from(aiCreditEvents)
+            .where(and(eq(aiCreditEvents.rootId, rootId), dsql`${aiCreditEvents.day} >= ${monthStart}::date`))
+            .groupBy(aiCreditEvents.purpose);
+
+        // Chi nhánh tiêu nhiều nhất — câu hỏi đầu tiên của mọi chuỗi nhiều cơ sở.
+        const byPartner = await db
+            .select({
+                partnerId: aiCreditEvents.partnerId,
+                credits: dsql<number>`COALESCE(SUM(${aiCreditEvents.credits}), 0)::int`,
+            })
+            .from(aiCreditEvents)
+            .where(and(eq(aiCreditEvents.rootId, rootId), dsql`${aiCreditEvents.day} >= ${monthStart}::date`))
+            .groupBy(aiCreditEvents.partnerId)
+            .orderBy(dsql`2 DESC`)
+            .limit(10);
+
+        return { rootId, monthStart, spent, held, used: spent + held, kbChunksUsed, byPurpose, byPartner };
+    });
+
     app.get<{ Params: { rootId: string }; Querystring: { from?: string; to?: string } }>("/api/usage/:rootId", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         const rootId = Number(req.params.rootId);

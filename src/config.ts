@@ -126,6 +126,9 @@ export const config = {
         /** Theo IP/tenant (audit P0-3). Env để test nới (cùng IP loopback bắn hàng chục tin/phút). */
         msgPerMinutePerIp: num("WS_MSG_PER_MIN_PER_IP", 30),
         msgPerHourPerTenant: num("WS_MSG_PER_HOUR_PER_TENANT", 1500),
+        /** Public visitor budget per rolling session. Key = customer + IP. */
+        msgPerVisitorSession: num("WS_MSG_PER_VISITOR_SESSION", 30),
+        visitorSessionMs: num("WS_VISITOR_SESSION_MS", 24 * 60 * 60_000),
         maxConnPerIp: 3,
     },
 } as const;

@@ -38,11 +38,16 @@ function overChatLimit(chatId: string): boolean {
  */
 const ipWindow = new Map<string, number[]>();
 const tenantWindow = new Map<string, number[]>();
+const visitorWindow = new Map<string, number[]>();
 function overIpLimit(ip: string): boolean {
     return overLimit(ipWindow, ip, 60_000, config.ws.msgPerMinutePerIp);
 }
 function overTenantLimit(partnerId: number): boolean {
     return overLimit(tenantWindow, String(partnerId), 3_600_000, config.ws.msgPerHourPerTenant);
+}
+/** Public visitor cap: combining customer + IP avoids punishing a whole NAT. */
+export function overVisitorLimit(ip: string, customerId: number): boolean {
+    return overLimit(visitorWindow, `${customerId}:${ip}`, config.ws.visitorSessionMs, config.ws.msgPerVisitorSession);
 }
 function overLimit(win: Map<string, number[]>, key: string, spanMs: number, max: number): boolean {
     const now = Date.now();
@@ -56,6 +61,7 @@ setInterval(() => {
     for (const [k, arr] of chatWindow) if (!arr.some((t) => now - t < 60_000)) chatWindow.delete(k);
     for (const [k, arr] of ipWindow) if (!arr.some((t) => now - t < 60_000)) ipWindow.delete(k);
     for (const [k, arr] of tenantWindow) if (!arr.some((t) => now - t < 3_600_000)) tenantWindow.delete(k);
+    for (const [k, arr] of visitorWindow) if (!arr.some((t) => now - t < config.ws.visitorSessionMs)) visitorWindow.delete(k);
 }, 120_000).unref();
 
 export function registerChatWs(app: FastifyInstance) {
@@ -125,6 +131,12 @@ export function registerChatWs(app: FastifyInstance) {
             if (wantSandbox && !verifySandboxToken(typeof d.sandbox_token === "string" ? d.sandbox_token : undefined, partnerId)) {
                 logger.warn({ chatId, partnerId, ip }, "sandbox without valid token");
                 send({ id: f.id, type: "stop", data: { stopped: true, stop_reason: "sandbox_unauthorized" } });
+                return;
+            }
+            // Public traffic is throttled before runTurn can reserve credits.
+            // Authenticated owner sandbox is intentionally exempt.
+            if (!wantSandbox && overVisitorLimit(ip, customerId)) {
+                send({ id: f.id, type: "stop", data: { stopped: true, stop_reason: "rate_limited" } });
                 return;
             }
 
