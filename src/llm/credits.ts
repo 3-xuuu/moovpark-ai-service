@@ -112,3 +112,25 @@ export function embeddingCostUsd(tokens: number): number {
 export function shapeOf(usage: Usage, toolRounds: number, rag: boolean): ChatShape {
     return { cacheHit: usage.cachedTokens > 0, rag, toolRounds: Math.max(1, toolRounds) };
 }
+
+/**
+ * Trần AI của 1 root + đơn vị đo, suy từ profile BE trả về.
+ *
+ * WHY phải có 2 nhánh thay vì đọc thẳng `aiMonthlyCredits`?
+ *   → ai-service và BE deploy độc lập, và ai-service thường lên trước. Trong cửa sổ
+ *     đó BE cũ chưa có field credit. Nếu mặc định 0 thì Moov AI TẮT với toàn bộ
+ *     tenant ngay lúc deploy; nếu mặc định -1 thì cửa sổ đó thành lỗ hổng miễn phí.
+ *     Fallback về trần LƯỢT giữ đúng hành vi cũ cho tới khi BE bắt kịp — không tắt
+ *     dịch vụ, cũng không mở toang.
+ *
+ * Quy ước cả 2 đơn vị: -1 = không giới hạn · 0 = tắt · >0 = trần cụ thể.
+ */
+export function resolveAiLimit(profile: {
+    aiMonthlyCredits?: number;
+    aiMonthlyTurns?: number;
+}): { unit: "credits" | "turns"; limit: number } {
+    if (typeof profile.aiMonthlyCredits === "number") {
+        return { unit: "credits", limit: profile.aiMonthlyCredits };
+    }
+    return { unit: "turns", limit: profile.aiMonthlyTurns ?? -1 };
+}

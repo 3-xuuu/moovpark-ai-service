@@ -2,7 +2,7 @@ import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { streamChat, type LlmMessage, type ToolCallOut } from "../llm/gateway.js";
 import type { Usage } from "../llm/cost.js";
-import { creditsForChat, shapeOf } from "../llm/credits.js";
+import { creditsForChat, resolveAiLimit, shapeOf } from "../llm/credits.js";
 import { BeNotFound } from "../context/be-client.js";
 import { buildTenantBlock } from "../context/tenant-block.js";
 import { buildParentBlock, maskKnownNames } from "../context/parent-block.js";
@@ -135,10 +135,20 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     const rootId = tenant.profile.rootTenantId ?? req.partnerId;
     const today = todayIn(tenant.profile.timezone);
 
-    // Quota tháng theo root (plan §12). -1/undefined = không giới hạn. Sandbox không tính.
-    const limit = tenant.profile.aiMonthlyTurns ?? -1;
+    // Trần AI tháng theo ROOT (AI_ADDON_PRICING_PLAN §4.1). Sandbox không tính.
+    //   -1 = không giới hạn · 0 = tắt · >0 = trần. Đơn vị là CREDIT khi BE đã trả
+    //   `aiMonthlyCredits`, fallback LƯỢT với BE cũ (xem resolveAiLimit).
+    //
+    // GIỚI HẠN ĐÃ BIẾT: vẫn là đếm-SAU-lượt như bản trần lượt cũ, nên vài lượt chạy
+    //   song song có thể vượt trần vài credit. Không phải regression (hành vi y hệt
+    //   trước), nhưng PHẢI đổi sang reserve→commit atomic trước khi bán thật —
+    //   nợ này đã ghi ở AI_SERVICE_PLAN "Còn nợ" và plan add-on §3.3.
+    const { unit, limit } = resolveAiLimit(tenant.profile);
     if (req.mode === "live" && limit >= 0) {
-        const used = await repo.monthlyTurns(rootId, `${today.slice(0, 7)}-01`);
+        const monthStart = `${today.slice(0, 7)}-01`;
+        const used = unit === "credits"
+            ? await repo.monthlyCredits(rootId, monthStart)
+            : await repo.monthlyTurns(rootId, monthStart);
         if (used >= limit) {
             emitFixed(emit, QUOTA[tenantLang] ?? QUOTA.en!, { type: "resource", data: { type: "handoff", reason: "quota" } });
             return;

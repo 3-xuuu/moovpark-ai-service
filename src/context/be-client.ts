@@ -24,7 +24,20 @@ export interface Profile {
     rootTenantId?: number;
     timezone?: string;
     aiEnabled?: boolean;
+    /**
+     * @deprecated Trần theo LƯỢT — BE đã chuyển sang credit và luôn trả -1.
+     * Giữ để không vỡ khi BE cũ deploy sau ai-service. Xoá khi BE bỏ field.
+     */
     aiMonthlyTurns?: number;
+    /**
+     * Trần CREDIT/tháng cho ví root (AI_ADDON_PRICING_PLAN §4.1).
+     * -1 = không giới hạn · 0 = tắt AI · >0 = trần cụ thể.
+     *
+     * undefined = BE chưa deploy bản có field này → fallback về `aiMonthlyTurns`
+     * (xem `resolveAiLimit`). KHÔNG mặc định 0 ở đây: BE cũ + mặc định 0 sẽ tắt
+     * Moov AI của toàn bộ tenant ngay khi ai-service deploy trước BE.
+     */
+    aiMonthlyCredits?: number;
 }
 export interface Lesson { lessonId: number; title: string; activities: string | null }
 export interface Course {

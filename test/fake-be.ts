@@ -11,6 +11,12 @@ export interface FakeBe {
     /** Body các POST intake nhận được (leads / handoff). */
     leads: Record<string, unknown>[];
     handoffs: Record<string, unknown>[];
+    /**
+     * Field ghi đè vào slice `profile` — MUTABLE, test set trước khi gửi request.
+     * Dùng để dựng các trạng thái entitlement (aiMonthlyCredits / aiMonthlyTurns)
+     * mà không phải dựng thêm một fake BE thứ hai.
+     */
+    profilePatch: Record<string, unknown>;
 }
 
 export async function startFakeBe(): Promise<FakeBe> {
@@ -18,6 +24,7 @@ export async function startFakeBe(): Promise<FakeBe> {
     const calls: string[] = [];
     const leads: Record<string, unknown>[] = [];
     const handoffs: Record<string, unknown>[] = [];
+    const profilePatch: Record<string, unknown> = {};
 
     // B2/B3 — intake từ ai-service (gate service-key giống BE thật).
     const gate = (req: { headers: Record<string, unknown> }) =>
@@ -63,6 +70,7 @@ export async function startFakeBe(): Promise<FakeBe> {
                     partnerId: 12, name: "KIDSmoov Test", introduction: "Trung tâm STEM cho trẻ 4-12 tuổi",
                     phone: "0281234567", email: "hi@kidsmoov.test", address: "Q1, HCM", lang: "vi",
                     slug: "kidsmoov", subdomain: "kidsmoov.moovpark.com", customDomain: null,
+                    ...profilePatch,
                 });
             case "faqs":
                 return slice(pid, [{ question: "Có học thử không?", answer: "Có, miễn phí 1 buổi." }]);
@@ -91,5 +99,5 @@ export async function startFakeBe(): Promise<FakeBe> {
     await app.listen({ port: 0, host: "127.0.0.1" });
     const addr = app.server.address();
     const port = typeof addr === "object" && addr ? addr.port : 0;
-    return { url: `http://127.0.0.1:${port}`, close: () => app.close(), calls, leads, handoffs };
+    return { url: `http://127.0.0.1:${port}`, close: () => app.close(), calls, leads, handoffs, profilePatch };
 }

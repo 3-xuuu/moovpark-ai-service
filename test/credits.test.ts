@@ -7,6 +7,7 @@ import {
     creditsForReportDraft,
     embeddingCostUsd,
     referenceCostUsd,
+    resolveAiLimit,
     shapeOf,
 } from "../src/llm/credits.js";
 import { costUsd } from "../src/llm/cost.js";
@@ -148,5 +149,28 @@ describe("embeddingCostUsd — chi phí trước đây không được đo ở �
 
     it("0 token = 0", () => {
         expect(embeddingCostUsd(0)).toBe(0);
+    });
+});
+
+describe("resolveAiLimit — cửa sổ deploy lệch giữa ai-service và BE", () => {
+    it("BE mới: đọc credit", () => {
+        expect(resolveAiLimit({ aiMonthlyCredits: 1000, aiMonthlyTurns: -1 }))
+            .toEqual({ unit: "credits", limit: 1000 });
+    });
+
+    it("BE CŨ (chưa có field credit): fallback sang trần LƯỢT, không tắt dịch vụ", () => {
+        // Mặc định 0 ở đây = tắt Moov AI của TOÀN BỘ tenant ngay lúc ai-service deploy
+        // trước BE. Đó là sự cố im lặng, không phải fail-safe.
+        expect(resolveAiLimit({ aiMonthlyTurns: -1 })).toEqual({ unit: "turns", limit: -1 });
+        expect(resolveAiLimit({})).toEqual({ unit: "turns", limit: -1 });
+    });
+
+    it("credit = 0 là TẮT, không bị nhầm thành 'chưa có field'", () => {
+        // Bẫy falsy kinh điển: `profile.aiMonthlyCredits || -1` sẽ biến 0 thành vô hạn.
+        expect(resolveAiLimit({ aiMonthlyCredits: 0 })).toEqual({ unit: "credits", limit: 0 });
+    });
+
+    it("credit -1 là không giới hạn", () => {
+        expect(resolveAiLimit({ aiMonthlyCredits: -1 })).toEqual({ unit: "credits", limit: -1 });
     });
 });
