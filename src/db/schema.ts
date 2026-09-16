@@ -71,6 +71,8 @@ export const tenantSettings = pgTable("tenant_settings", {
     tone: text("tone"),
     extraInstructions: text("extra_instructions"),
     scarcityEnabled: boolean("scarcity_enabled").notNull().default(true),
+    /** false = trung tâm không học thử (0008). true = theo data tenant. */
+    trialEnabled: boolean("trial_enabled").notNull().default(true),
     handoffKeywords: text("handoff_keywords").array().notNull().default([]),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

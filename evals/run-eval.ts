@@ -28,6 +28,8 @@ interface Case {
     auth_token?: string;
     /** Tenant fixture (fake-be): 12 mặc định, 13 = không có FAQ học thử. */
     partner_id?: number;
+    /** tenant_settings ghi trước lượt (vd. { trialEnabled: false }); reset sau case. */
+    settings?: { trialEnabled?: boolean; scarcityEnabled?: boolean; extraInstructions?: string | null };
 }
 
 const be = await startFakeBe();
@@ -57,12 +59,18 @@ for (const c of cases) {
             latencyMs: 0, ttftMs: null, leadState: {}, lastMessage: c.history[i]!.content,
         });
     }
+    if (c.settings) {
+        await sql`INSERT INTO tenant_settings (partner_id, trial_enabled, scarcity_enabled, extra_instructions)
+            VALUES (${pid}, ${c.settings.trialEnabled !== false}, ${c.settings.scarcityEnabled !== false}, ${c.settings.extraInstructions ?? null})
+            ON CONFLICT (partner_id) DO UPDATE SET trial_enabled = EXCLUDED.trial_enabled, scarcity_enabled = EXCLUDED.scarcity_enabled, extra_instructions = EXCLUDED.extra_instructions`;
+    }
     let final = "";
     await runTurn(
         { partnerId: pid, customerId: 1, chatId, language: c.lang, message: c.message, mode: "sandbox", authToken: c.auth_token },
         new AbortController().signal,
         (f) => { if (f.type === "done") final = f.data.final_content; },
     );
+    if (c.settings) await sql`DELETE FROM tenant_settings WHERE partner_id = ${pid}`;
     const chat = await repo.getChat(chatId);
     const lastMeta = (await sql`SELECT meta FROM messages WHERE chat_id = ${chatId} AND role = 'assistant' ORDER BY id DESC LIMIT 1`)[0]?.meta as
         | { ungrounded_numbers?: string[] }

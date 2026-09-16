@@ -8,11 +8,11 @@ import { getChat } from "../repo/chats.js";
 /**
  * Tenant settings + CSAT (BE gọi, gate service-key — plan §8 B6, §4.2).
  *   GET  /api/settings/:pid
- *   PUT  /api/settings/:pid   { tone?, extraInstructions?, scarcityEnabled?, handoffKeywords? }
+ *   PUT  /api/settings/:pid   { tone?, extraInstructions?, scarcityEnabled?, trialEnabled?, handoffKeywords? }
  *   POST /api/conversation/partner/:pid/chats/:chatId/feedback { thumbs: up|down, messageId?, comment? }
  */
 
-const DEFAULTS = { tone: null, extraInstructions: null, scarcityEnabled: true, handoffKeywords: [] as string[] };
+const DEFAULTS = { tone: null, extraInstructions: null, scarcityEnabled: true, trialEnabled: true, handoffKeywords: [] as string[] };
 
 export function registerSettingsRoutes(app: FastifyInstance) {
     app.get<{ Params: { pid: string } }>("/api/settings/:pid", async (req, reply) => {
@@ -32,6 +32,7 @@ export function registerSettingsRoutes(app: FastifyInstance) {
             tone: str(b.tone, 200),
             extraInstructions: str(b.extraInstructions, 2000),
             scarcityEnabled: b.scarcityEnabled !== false,
+            trialEnabled: b.trialEnabled !== false,
             handoffKeywords: Array.isArray(b.handoffKeywords)
                 ? b.handoffKeywords.filter((x): x is string => typeof x === "string").map((x) => x.trim()).filter(Boolean).slice(0, 20)
                 : [],

@@ -42,7 +42,15 @@ export function fmtMoney(price: number | string | null | undefined, currency: st
     return cur ? `${s} ${cur}` : s;
 }
 
-export async function buildTenantBlock(pid: number, lang: string | undefined): Promise<TenantBlock> {
+/** Từ khoá "học thử" đa ngữ — lọc FAQ/pricing khi tenant tắt học thử (settings.trialEnabled=false). */
+export const TRIAL_RE = /học thử|hoc thu|trial|ทดลอง|coba|percubaan|试听|体验|体験|お試し/i;
+
+export interface TenantBlockOpts {
+    /** Bỏ FAQ/pricing nhắc học thử khỏi data — deterministic, không trông vào model tuân thủ instruction. */
+    hideTrial?: boolean;
+}
+
+export async function buildTenantBlock(pid: number, lang: string | undefined, opts: TenantBlockOpts = {}): Promise<TenantBlock> {
     const profile = await beClient.profile(pid, lang); // throw BeNotFound nếu partner sai
     // Các slice phụ fail → bỏ qua slice đó (không chặn chat).
     const safe = async <T,>(p: Promise<T>, name: string): Promise<T | null> => {
@@ -87,14 +95,16 @@ export async function buildTenantBlock(pid: number, lang: string | undefined): P
         ),
     );
 
-    if (faqs?.length) {
-        parts.push(data("faqs", faqs.map((f) => `Q: ${clean(f.question)}\nA: ${clean(f.answer)}`).join("\n\n")));
+    const faqList = (faqs ?? []).filter((f) => !opts.hideTrial || !(TRIAL_RE.test(f.question) || TRIAL_RE.test(f.answer)));
+    const priceList = (pricing ?? []).filter((p) => !opts.hideTrial || !TRIAL_RE.test(String(p.name)));
+    if (faqList.length) {
+        parts.push(data("faqs", faqList.map((f) => `Q: ${clean(f.question)}\nA: ${clean(f.answer)}`).join("\n\n")));
     }
-    if (pricing?.length) {
+    if (priceList.length) {
         parts.push(
             data(
                 "pricing",
-                pricing.map((p) => `- ${clean(p.name)}: ${fmtMoney(p.price, p.currency)}${p.unit ? ` / ${clean(p.unit)}` : ""}`).join("\n"),
+                priceList.map((p) => `- ${clean(p.name)}: ${fmtMoney(p.price, p.currency)}${p.unit ? ` / ${clean(p.unit)}` : ""}`).join("\n"),
             ),
         );
     }
@@ -159,7 +169,9 @@ export async function buildTenantBlock(pid: number, lang: string | undefined): P
             .map((c) => `- ${clean(c.className)}${c.teacherName ? ` — teacher ${clean(c.teacherName)}` : ""}${c.numberOfSessions ? `, ${c.numberOfSessions} sessions` : ""}`);
         parts.push(data("classes", ["classes open for enrollment (for seats left call get_classes):", ...lines].join("\n")));
     }
-    const sug =(suggested ?? []).filter((s) => typeof s === "string" && s.trim()).slice(0, 5);
+    const sug = (suggested ?? [])
+        .filter((s) => typeof s === "string" && s.trim() && (!opts.hideTrial || !TRIAL_RE.test(s)))
+        .slice(0, 5);
     if (sug.length) parts.push(data("suggested_questions", sug.map((s) => `- ${clean(s)}`).join("\n")));
 
     return { profile, text: parts.join("\n\n"), suggested: sug };

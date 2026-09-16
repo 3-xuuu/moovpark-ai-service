@@ -89,17 +89,19 @@ describe("KB routes", () => {
 
 describe("settings + feedback", () => {
     it("GET mặc định → PUT → GET", async () => {
-        const d = (await (await fetch(`${base}/api/settings/12`, { headers: KEY() })).json()) as { scarcityEnabled: boolean };
+        const d = (await (await fetch(`${base}/api/settings/12`, { headers: KEY() })).json()) as { scarcityEnabled: boolean; trialEnabled: boolean };
         expect(d.scarcityEnabled).toBe(true);
+        expect(d.trialEnabled).toBe(true);
         const put = await fetch(`${base}/api/settings/12`, {
             method: "PUT",
             headers: { ...KEY(), "Content-Type": "application/json" },
-            body: JSON.stringify({ tone: "thân thiện", extraInstructions: "Luôn mời học thử", scarcityEnabled: false, handoffKeywords: ["gặp người", ""] }),
+            body: JSON.stringify({ tone: "thân thiện", extraInstructions: "Luôn mời học thử", scarcityEnabled: false, trialEnabled: false, handoffKeywords: ["gặp người", ""] }),
         });
         expect(put.status).toBe(200);
         const g = (await (await fetch(`${base}/api/settings/12`, { headers: KEY() })).json()) as Record<string, unknown>;
         expect(g.tone).toBe("thân thiện");
         expect(g.scarcityEnabled).toBe(false);
+        expect(g.trialEnabled).toBe(false);
         expect(g.handoffKeywords).toEqual(["gặp người"]);
         expect((await fetch(`${base}/api/settings/12`)).status).toBe(401);
     });

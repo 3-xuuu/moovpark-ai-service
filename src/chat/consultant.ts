@@ -133,8 +133,13 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
 
     // 1. Tenant block (gate partner tồn tại). BeNotFound → reply cố định.
     let tenant;
+    let settings: Awaited<ReturnType<typeof repo.getTenantSettings>> = null;
     try {
-        tenant = await buildTenantBlock(req.partnerId, lang);
+        // Settings cần TRƯỚC tenant block: trialEnabled=false phải LỌC FAQ/pricing nhắc học thử khỏi data
+        // (eval 2026-09-16: FAQ "miễn phí 1 buổi" thắng center instruction "no trial"). profile() có cache.
+        const prof = await beClient.profile(req.partnerId, lang);
+        settings = await repo.getTenantSettings(prof.rootTenantId ?? req.partnerId);
+        tenant = await buildTenantBlock(req.partnerId, lang, { hideTrial: settings?.trialEnabled === false });
     } catch (e) {
         if (e instanceof BeNotFound) {
             emitFixed(emit, NOT_CONFIGURED[lang] ?? NOT_CONFIGURED.en!);
@@ -186,11 +191,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         }
         throw e;
     }
-    const [history, piiMap, settings] = await Promise.all([
-        repo.loadHistory(req.chatId, config.chat.historyWindow),
-        repo.loadPiiMap(req.chatId),
-        repo.getTenantSettings(rootId),
-    ]);
+    const [history, piiMap] = await Promise.all([repo.loadHistory(req.chatId, config.chat.historyWindow), repo.loadPiiMap(req.chatId)]);
     // Phụ huynh đăng nhập (family-web): khối con/lịch + ref tên vào vault (parent-block.ts).
     let parentBlock: string | null = null;
     let knownNames = new Map<string, string>();
@@ -222,7 +223,15 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         replyLang: tenantLang,
         tone: settings?.tone,
         // Tắt scarcity (settings) → ép qua extra instruction thay vì đổi khối tĩnh (giữ cache).
-        extraInstructions: [settings?.extraInstructions, settings?.scarcityEnabled === false ? "Never mention seat scarcity or urgency." : null]
+        extraInstructions: [
+            settings?.extraInstructions,
+            settings?.scarcityEnabled === false ? "Never mention seat scarcity or urgency." : null,
+            // Tắt học thử (settings.trialEnabled): global_policy đã là "chỉ nói khi data có" nên đây chỉ THÊM data,
+            // không mâu thuẫn với khối tĩnh (model nhỏ gặp 2 lệnh ngược nhau sẽ chọn ngẫu nhiên).
+            settings?.trialEnabled === false
+                ? "This center does NOT offer trial classes. Never offer, promise or suggest a trial class, even if FAQs or other data mention one. If asked, say the center does not offer trial classes and suggest a visit or a call back instead."
+                : null,
+        ]
             .filter(Boolean)
             .join("\n"),
         tenantBlock: tenant.text,
