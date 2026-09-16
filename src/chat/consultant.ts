@@ -140,17 +140,17 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     //   -1 = không giới hạn · 0 = tắt · >0 = trần. Đơn vị là CREDIT khi BE đã trả
     //   `aiMonthlyCredits`, fallback LƯỢT với BE cũ (xem resolveAiLimit).
     //
-    // GIỚI HẠN ĐÃ BIẾT: vẫn là đếm-SAU-lượt như bản trần lượt cũ, nên vài lượt chạy
-    //   song song có thể vượt trần vài credit. Không phải regression (hành vi y hệt
-    //   trước), nhưng PHẢI đổi sang reserve→commit atomic trước khi bán thật —
-    //   nợ này đã ghi ở AI_SERVICE_PLAN "Còn nợ" và plan add-on §3.3.
     // Giữ trước theo TRẦN 1 lượt (§3.3), nhả phần thừa lúc chốt. Atomic theo root
     // nên hai lượt song song không cùng đọc thấy "còn đủ" rồi cùng chạy.
     let spend: SpendHandle = null;
     if (req.mode === "live") {
         const gate = await reserveSpend({ rootId, partnerId: req.partnerId, purpose: "chat", today, profile: tenant.profile });
         if (!gate.allowed) {
-            emitFixed(emit, QUOTA[tenantLang] ?? QUOTA.en!, { type: "resource", data: { type: "handoff", reason: "quota" } });
+            // Đây là trạng thái nghiệp vụ, không phải một câu trả lời thành công. Widget dùng
+            // stop_reason để khóa input và hiện CTA liên hệ thay vì cho khách gửi vô hạn.
+            emit({ type: "chunk", data: { token: QUOTA[tenantLang] ?? QUOTA.en! } });
+            emit({ type: "resource", data: { type: "handoff", reason: "insufficient_credits" } });
+            emit({ type: "stop", data: { stopped: true, stop_reason: "insufficient_credits" } });
             return;
         }
         spend = gate.handle;
@@ -162,6 +162,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         chat = await repo.getOrCreateChat({ chatId: req.chatId, partnerId: req.partnerId, rootId, customerId: req.customerId, lang: tenantLang, mode: req.mode });
     } catch (e) {
         if (e instanceof repo.ChatConflict) {
+            await abandonSpend(spend);
             // Widget nhận stop{chat_conflict} → bỏ chat_id local, cấp id mới rồi gửi lại (useTenantChat).
             logger.warn({ chatId: req.chatId, pid: req.partnerId, cid: req.customerId, mode: req.mode }, "chat id conflict");
             emit({ type: "stop", data: { stopped: true, stop_reason: "chat_conflict" } });
