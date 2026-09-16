@@ -2,6 +2,7 @@ import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { streamChat, type LlmMessage, type ToolCallOut } from "../llm/gateway.js";
 import type { Usage } from "../llm/cost.js";
+import { creditsForChat, shapeOf } from "../llm/credits.js";
 import { BeNotFound } from "../context/be-client.js";
 import { buildTenantBlock } from "../context/tenant-block.js";
 import { buildParentBlock, maskKnownNames } from "../context/parent-block.js";
@@ -211,6 +212,11 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     const toolLog: { name: string; args: string; result: string }[] = [];
     let usage = ZERO_USAGE;
     let costUsd = 0;
+    // Hình dạng lượt → số credit (AI_ADDON_PRICING_PLAN §2). Đếm tại chỗ chạy thật,
+    // không suy ngược từ toolLog: toolLog còn chứa cả tool gọi NGOÀI vòng lặp
+    // (keyword handoff, create_lead(auto), meta_extract) nên đếm nó sẽ ra sai số vòng.
+    let toolRounds = 1;
+    let ragUsed = false;
     let ttftMs: number | null = null;
     let leadCaptured: { leadId: number; updated: boolean } | null = null;
     // phone_ref đã dùng để tạo/cập nhật lead lượt này → ghi vào lead_state (model nhỏ hay bỏ META
@@ -239,6 +245,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     try {
         for (let round = 1; round <= MAX_ROUNDS; round++) {
             const last = round === MAX_ROUNDS;
+            toolRounds = round;
             const r = await streamChat({
                 purpose: "consultant",
                 messages,
@@ -272,6 +279,11 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                         ? { content: `<data type="handoff">{"status":"already requested this turn"}</data>`, handoff: true }
                         : await execTool(tc.name, tc.arguments, toolCtx);
                 toolLog.push({ name: tc.name, args: tc.arguments, result: out.content.slice(0, 500) });
+                // RAG chỉ tính khi search_docs TRẢ VỀ nội dung — gọi mà rỗng thì không
+                // có chunk nào nhồi vào prompt, tính thêm credit là tính tiền oan.
+                if (tc.name === "search_docs" && out.content.length > 0 && !/"chunks"\s*:\s*\[\s*\]/.test(out.content)) {
+                    ragUsed = true;
+                }
                 if (out.leadId !== undefined) {
                     leadCaptured = { leadId: out.leadId, updated: out.leadUpdated === true };
                     try {
@@ -401,6 +413,20 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
             if (handoff) await repo.markHandoff(req.chatId);
             if (req.mode === "live") {
                 await repo.bumpUsage({ rootId, day: today, usage, costUsd, unanswered: meta?.answered === false });
+                // Sổ credit (AI_ADDON_PRICING_PLAN §3.2). Sandbox = 0 credit nên nằm
+                // trong nhánh live này; `day` dùng chung biến với bumpUsage để tổng
+                // tháng của 2 bảng không bao giờ lệch nhau.
+                const shape = shapeOf(usage, toolRounds, ragUsed);
+                await repo.recordCreditEvent({
+                    rootId,
+                    partnerId: req.partnerId,
+                    chatId: req.chatId,
+                    purpose: "chat",
+                    credits: creditsForChat(shape),
+                    costUsd,
+                    day: today,
+                    shape: { ...shape },
+                });
                 if (leadCaptured && !leadCaptured.updated && leadCaptured.leadId > 0) await repo.bumpLeads(rootId, today);
             }
         } catch (e) {

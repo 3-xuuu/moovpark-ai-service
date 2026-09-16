@@ -1,6 +1,7 @@
 import { and, asc, desc, eq, or, sql as dsql } from "drizzle-orm";
 import { db } from "../db/client.js";
-import { chats, messages, piiVault, tenantSettings, usageDaily } from "../db/schema.js";
+import { aiCreditEvents, chats, messages, piiVault, tenantSettings, usageDaily } from "../db/schema.js";
+import type { CreditPurpose } from "../llm/credits.js";
 import type { Usage } from "../llm/cost.js";
 import { decryptPii, encryptPii, type PiiMap } from "../chat/pii.js";
 
@@ -117,6 +118,45 @@ export async function bumpUsage(p: { rootId: number; day: string; usage: Usage; 
                 unanswered: dsql`${usageDaily.unanswered} + ${p.unanswered ? 1 : 0}`,
             },
         });
+}
+
+/**
+ * Ghi 1 dòng sổ credit (AI_ADDON_PRICING_PLAN §3.2). Append-only — KHÔNG update,
+ * KHÔNG xoá: refund phải là dòng credit âm để giữ được dấu vết tranh chấp.
+ *
+ * Cố ý KHÔNG throw ra ngoài: giai đoạn này chỉ ghi nhận, chưa chặn ai. Sổ hỏng thì
+ * mất số liệu — chấp nhận được; còn để nó làm đổ lượt chat của phụ huynh thì không.
+ * Khi bật enforcement (reserve/commit) thì đường ghi đó PHẢI throw, không dùng hàm này.
+ */
+export async function recordCreditEvent(p: {
+    rootId: number;
+    partnerId: number;
+    chatId?: string | null;
+    purpose: CreditPurpose;
+    credits: number;
+    costUsd: number;
+    day: string;
+    shape?: Record<string, unknown> | null;
+}): Promise<void> {
+    await db.insert(aiCreditEvents).values({
+        rootId: p.rootId,
+        partnerId: p.partnerId,
+        chatId: p.chatId ?? null,
+        purpose: p.purpose,
+        credits: p.credits,
+        costUsd: String(p.costUsd),
+        day: p.day,
+        shape: p.shape ?? null,
+    });
+}
+
+/** Tổng credit đã tiêu trong tháng theo root — nguồn cho balance + gate. */
+export async function monthlyCredits(rootId: number, monthStart: string): Promise<number> {
+    const r = await db
+        .select({ n: dsql<number>`COALESCE(SUM(${aiCreditEvents.credits}), 0)::int` })
+        .from(aiCreditEvents)
+        .where(and(eq(aiCreditEvents.rootId, rootId), dsql`${aiCreditEvents.day} >= ${monthStart}::date`));
+    return r[0]?.n ?? 0;
 }
 
 /** Tổng lượt tháng hiện tại theo root (quota, plan §12). */

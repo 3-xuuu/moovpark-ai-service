@@ -1,0 +1,114 @@
+import { config } from "../config.js";
+import type { Usage } from "./cost.js";
+
+/**
+ * credits — quy đổi 1 hành động ra số credit (AI_ADDON_PRICING_PLAN §2).
+ *
+ * WHY có file này tách khỏi cost.ts?
+ *   → `costUsd()` là GIÁ VỐN (đổi theo provider/bảng giá env). `credits` là GIÁ BÁN
+ *     (cam kết với khách, phải đứng yên khi đổi provider). Trộn 2 thứ vào 1 hàm là
+ *     mỗi lần đổi model lại phải đàm phán lại hợp đồng.
+ *
+ * WHY categorical (bảng tra) chứ không suy thẳng từ costUsd?
+ *   → Phải BÁO TRƯỚC giá cho khách: nút "AI gợi ý" ở teacher-web hiện "4 credit" TRƯỚC
+ *     khi bấm, và reserve phải chốt trần TRƯỚC khi gọi LLM (§3.3). Suy từ cost thì chỉ
+ *     biết sau khi đã tiêu. Cost thật vẫn được ghi song song vào `ai_credit_events` để
+ *     đối chiếu bảng tra với thực tế (xem `creditDrift`).
+ *
+ * Neo: 1 credit = 1 lượt chat tiêu chuẩn (cache hit, không RAG, 1 vòng tool).
+ */
+
+/** Loại hành động tiêu credit. Khớp cột `purpose` của `ai_credit_events`. */
+export type CreditPurpose = "chat" | "report_draft" | "kb_index";
+
+export interface ChatShape {
+    /** Prompt có hit cache không (usage.cachedTokens > 0). Miss = prompt lạnh, đắt ~1,9×. */
+    cacheHit: boolean;
+    /** Có gọi `search_docs` và nhận về chunk không — thêm ~2K token vào prompt. */
+    rag: boolean;
+    /** Số vòng tool đã chạy (1 = không dùng tool). Mỗi vòng thêm là 1 call LLM nữa. */
+    toolRounds: number;
+}
+
+/**
+ * Cộng dồn có trần, KHÔNG phải lấy max.
+ *
+ * WHY cộng dồn: một lượt vừa lạnh vừa có RAG tốn ~2,6× lượt nền, lấy max chỉ ra 2×.
+ * WHY có trần: lượt xấu nhất (lạnh + RAG + 3 vòng tool) ra 5, nhưng reserve đã chốt
+ *   trần `chatReserveMax` trước khi chạy — tính quá trần thì commit sẽ không khớp
+ *   reserve và sinh số âm.
+ *
+ * Bảng công bố ở §2 là các trường hợp riêng của công thức này:
+ *   cache hit, không RAG, 1 vòng → 1 · lạnh → 2 · RAG → 2 · ≥3 vòng tool → 3
+ */
+export function creditsForChat(s: ChatShape): number {
+    const c = config.credits;
+    let n = c.chatBase;
+    if (!s.cacheHit) n += 1;
+    if (s.rag) n += 1;
+    if (s.toolRounds >= c.toolLoopThreshold) n += 2;
+    else if (s.toolRounds >= 2) n += 1;
+    return Math.min(n, c.chatReserveMax);
+}
+
+/** Nháp báo cáo đánh giá — 1 call LLM dài (thinking ON + JSON mode). */
+export function creditsForReportDraft(): number {
+    return config.credits.reportDraft;
+}
+
+/**
+ * Index KB — tính theo CHUNK, không theo MB.
+ *
+ * WHY chunk: chunk mới là thứ sinh chi phí embedding. Tính theo MB thì 1 PDF 5MB toàn
+ * ảnh và 1 file text 5MB đặc chữ bị tính như nhau dù chênh hàng chục lần chunk.
+ *
+ * Cố ý bán DƯỚI giá vốn (~2,5×): KB tốt làm tăng cache hit, giảm `unanswered`, giảm
+ * handoff — tính đắt việc upload tài liệu là đánh thuế đúng hành vi mình muốn khuyến
+ * khích. Khoản bù lỗ tuyệt đối ~$0,004/MB.
+ */
+export function creditsForKbIndex(chunkCount: number): number {
+    if (chunkCount <= 0) return 0;
+    return Math.max(1, Math.ceil(chunkCount / config.credits.kbChunksPerCredit));
+}
+
+/** Trần reserve cho 1 lượt chat — chốt TRƯỚC khi gọi LLM, hoàn phần thừa lúc commit. */
+export function chatReserveCeiling(): number {
+    return config.credits.chatReserveMax;
+}
+
+/**
+ * Giá vốn (USD) của 1 credit ở bảng giá env hiện hành = giá 1 lượt chat tiêu chuẩn.
+ * Chỉ dùng cho telemetry/đối chiếu, KHÔNG dùng để tính tiền khách.
+ */
+export function referenceCostUsd(): number {
+    // Lượt chuẩn: 4K prompt, 70% cached, 300 output (AI_SERVICE_PLAN §16.8).
+    const prompt = 4000;
+    const cached = 2800;
+    const out = 300;
+    const usd =
+        ((prompt - cached) * config.price.inPerM + cached * config.price.cachedPerM + out * config.price.outPerM) /
+        1_000_000;
+    return usd;
+}
+
+/**
+ * Độ lệch giữa credit đã tính và giá vốn thật của lượt đó (số lần).
+ * >1 = đang thu nhiều hơn chi phí tương đối; <1 = đang bù lỗ.
+ * Dùng để phát hiện bảng tra lệch thực tế sau khi đổi model — không chặn gì.
+ */
+export function creditDrift(credits: number, actualCostUsd: number): number {
+    const ref = referenceCostUsd();
+    if (ref <= 0 || credits <= 0) return 0;
+    return actualCostUsd / (credits * ref);
+}
+
+/** Chi phí embedding (USD) — KB index. Tách khỏi costUsd() vì không có prompt/completion. */
+export function embeddingCostUsd(tokens: number): number {
+    const usd = (tokens * config.price.embPerM) / 1_000_000;
+    return Math.round(usd * 1e6) / 1e6;
+}
+
+/** Suy `ChatShape` từ usage + log tool của 1 lượt. Giữ ở đây để consultant.ts không phải biết luật. */
+export function shapeOf(usage: Usage, toolRounds: number, rag: boolean): ChatShape {
+    return { cacheHit: usage.cachedTokens > 0, rag, toolRounds: Math.max(1, toolRounds) };
+}

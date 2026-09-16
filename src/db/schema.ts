@@ -91,6 +91,31 @@ export const usageDaily = pgTable(
     (t) => [primaryKey({ columns: [t.rootId, t.day] })],
 );
 
+/**
+ * Sổ tiêu credit theo từng hành động (migration 0005, AI_ADDON_PRICING_PLAN §3.2).
+ * usage_daily vẫn giữ nguyên cho dashboard; bảng này phục vụ tính tiền + điều tra.
+ * `partnerId` ghi node widget thật dù ví credit gộp ở `rootId` — cấp/chặn ở root,
+ * nhưng đo phải chi tiết, nếu không không ai trả lời được "chi nhánh nào tiêu hết".
+ */
+export const aiCreditEvents = pgTable(
+    "ai_credit_events",
+    {
+        id: bigserial("id", { mode: "number" }).primaryKey(),
+        rootId: integer("root_id").notNull(),
+        partnerId: integer("partner_id").notNull(),
+        chatId: text("chat_id").references(() => chats.id, { onDelete: "set null" }),
+        /** Khớp `CreditPurpose` ở src/llm/credits.ts. */
+        purpose: text("purpose").notNull(),
+        credits: integer("credits").notNull(),
+        /** Giá vốn thật — đối chiếu bảng tra credit với thực tế (`creditDrift`). */
+        costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
+        /** Ngày theo TIMEZONE TENANT, khớp `usage_daily.day`. Lệch là tổng tháng lệch. */
+        day: date("day").notNull(),
+        shape: jsonb("shape").$type<Record<string, unknown>>(),
+        createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    },
+);
+
 // ── Phase 2: KB (pgvector) + feedback ────────────────────────────────────────
 // kb_* chỉ tồn tại khi server có pgvector (migration 0003 gated) — kiểm `kbAvailable()` trước khi query.
 

@@ -59,6 +59,30 @@ export const config = {
         inPerM: num("PRICE_IN_PER_M", 0.03),
         cachedPerM: num("PRICE_CACHED_PER_M", 0.003),
         outPerM: num("PRICE_OUT_PER_M", 0.13),
+        /**
+         * Giá embedding — KB index. Trước đây KHÔNG được đo ở đâu cả (costUsd chỉ nhận
+         * prompt/cached/completion), nên chi phí ingest KB là điểm mù duy nhất của hệ
+         * thống. Mặc định 0.02 là ƯỚC LƯỢNG, chưa xác minh với bảng giá text-embedding-v4
+         * → đo lại rồi chỉnh env, và chỉnh `CREDITS_KB_CHUNKS_PER` nếu lệch xa.
+         */
+        embPerM: num("PRICE_EMB_PER_M", 0.02),
+    },
+
+    /**
+     * Rate card credit (AI_ADDON_PRICING_PLAN §2). Để env override được vì bảng giá bán
+     * phải sửa được mà không deploy lại — nhưng KHÔNG đổi tuỳ tiện: đây là cam kết với
+     * khách đang dùng, không phải tham số tuning.
+     */
+    credits: {
+        chatBase: num("CREDITS_CHAT_BASE", 1),
+        /** Từ vòng tool thứ mấy thì cộng thêm 2 (thay vì 1). */
+        toolLoopThreshold: num("CREDITS_TOOL_LOOP_THRESHOLD", 3),
+        /** Trần 1 lượt chat = trần reserve. Lượt xấu nhất (lạnh+RAG+3 vòng) bị kẹp ở đây. */
+        chatReserveMax: num("CREDITS_CHAT_RESERVE_MAX", 4),
+        /** Nháp báo cáo. Nếu sau này tách EVAL_MODEL sang Sonnet 5 thì phải nâng lên 14. */
+        reportDraft: num("CREDITS_REPORT_DRAFT", 4),
+        /** 1 credit cho mỗi N chunk (≈17 credit/MB với CHUNK_SIZE=1500, OVERLAP=200). */
+        kbChunksPerCredit: num("CREDITS_KB_CHUNKS_PER", 50),
     },
 
     databaseUrl: str("DATABASE_URL"),
