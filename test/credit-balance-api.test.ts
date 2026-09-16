@@ -146,3 +146,26 @@ describe("GET /api/credits/:rootId", () => {
         expect(r.status).toBe(400);
     });
 });
+
+describe("GET /api/credits/:rootId/ledger", () => {
+    it("paginates newest-first and does not expose internal cost or shape", async () => {
+        const root = ROOT + 700;
+        await spend(root, root, "chat", 1, { secretDiagnostic: true });
+        await spend(root, root + 1, "report_draft", 4);
+        await spend(root, root + 2, "kb_index", -2);
+
+        const first = await fetch(`${base}/api/credits/${root}/ledger?limit=2`, { headers: KEY() });
+        expect(first.status).toBe(200);
+        const page1 = await first.json() as { items: Record<string, unknown>[]; nextCursor: string | null };
+        expect(page1.items).toHaveLength(2);
+        expect(page1.nextCursor).not.toBeNull();
+        expect(page1.items[0]!.id as number).toBeGreaterThan(page1.items[1]!.id as number);
+        expect(page1.items[0]).not.toHaveProperty("costUsd");
+        expect(page1.items[0]).not.toHaveProperty("shape");
+
+        const second = await fetch(`${base}/api/credits/${root}/ledger?limit=2&cursor=${page1.nextCursor}`, { headers: KEY() });
+        const page2 = await second.json() as { items: Record<string, unknown>[]; nextCursor: string | null };
+        expect(page2.items).toHaveLength(1);
+        expect(page2.nextCursor).toBeNull();
+    });
+});
