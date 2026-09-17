@@ -111,6 +111,7 @@ export const aiCreditEvents = pgTable(
         /** Khớp `CreditPurpose` ở src/llm/credits.ts. */
         purpose: text("purpose").notNull(),
         credits: integer("credits").notNull(),
+        topupCredits: integer("topup_credits").notNull().default(0),
         /** Giá vốn thật — đối chiếu bảng tra credit với thực tế (`creditDrift`). */
         costUsd: numeric("cost_usd", { precision: 12, scale: 6 }).notNull().default("0"),
         /** Ngày theo TIMEZONE TENANT, khớp `usage_daily.day`. Lệch là tổng tháng lệch. */
@@ -137,6 +138,7 @@ export const aiCreditReservations = pgTable("ai_credit_reservations", {
     purpose: text("purpose").notNull(),
     /** Giữ theo TRẦN của hành động; phần thừa hoàn lại lúc commit. */
     credits: integer("credits").notNull(),
+    topupCredits: integer("topup_credits").notNull().default(0),
     day: date("day").notNull(),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),

@@ -187,17 +187,18 @@ export async function reserveCredits(p: {
     monthStart: string;
     limit: number;
     ttlMs: number;
+    topupCredits?: number;
 }): Promise<ReserveResult> {
     return db.transaction(async (tx) => {
         await tx.execute(dsql`SELECT pg_advisory_xact_lock(${CREDIT_LOCK_NS}, ${p.rootId})`);
 
         // Đã tiêu + đang giữ. Reservation hết hạn bị loại NGAY ở đây, không chờ job dọn.
         const spent = await tx
-            .select({ n: dsql<number>`COALESCE(SUM(${aiCreditEvents.credits}), 0)::int` })
+            .select({ n: dsql<number>`COALESCE(SUM(${aiCreditEvents.credits} - ${aiCreditEvents.topupCredits}), 0)::int` })
             .from(aiCreditEvents)
             .where(and(eq(aiCreditEvents.rootId, p.rootId), dsql`${aiCreditEvents.day} >= ${p.monthStart}::date`));
         const held = await tx
-            .select({ n: dsql<number>`COALESCE(SUM(${aiCreditReservations.credits}), 0)::int` })
+            .select({ n: dsql<number>`COALESCE(SUM(${aiCreditReservations.credits} - ${aiCreditReservations.topupCredits}), 0)::int` })
             .from(aiCreditReservations)
             .where(
                 and(
@@ -207,7 +208,8 @@ export async function reserveCredits(p: {
                 ),
             );
         const used = (spent[0]?.n ?? 0) + (held[0]?.n ?? 0);
-        if (p.limit >= 0 && used + p.credits > p.limit) return { ok: false, used };
+        const subscriptionCredits = p.credits - (p.topupCredits ?? 0);
+        if (p.limit >= 0 && used + subscriptionCredits > p.limit) return { ok: false, used };
 
         const r = await tx
             .insert(aiCreditReservations)
@@ -216,6 +218,7 @@ export async function reserveCredits(p: {
                 partnerId: p.partnerId,
                 purpose: p.purpose,
                 credits: p.credits,
+                topupCredits: p.topupCredits ?? 0,
                 day: p.day,
                 expiresAt: new Date(Date.now() + p.ttlMs),
             })
@@ -243,6 +246,7 @@ export async function commitReservation(
         shape?: Record<string, unknown> | null;
         /** Giữ charge + refund thành 2 dòng audit, nhưng tổng credit ròng bằng 0. */
         refundReason?: "answered_false";
+        topupCredits?: number;
     },
 ): Promise<void> {
     await db.transaction(async (tx) => {
@@ -254,6 +258,7 @@ export async function commitReservation(
                 chatId: event.chatId ?? null,
                 purpose: event.purpose,
                 credits: event.credits,
+                topupCredits: event.topupCredits ?? 0,
                 costUsd: String(event.costUsd),
                 day: event.day,
                 shape: event.shape ?? null,
@@ -265,6 +270,7 @@ export async function commitReservation(
                     chatId: event.chatId ?? null,
                     purpose: event.purpose,
                     credits: -event.credits,
+                    topupCredits: -(event.topupCredits ?? 0),
                     costUsd: "0",
                     day: event.day,
                     shape: { refundReason: event.refundReason },
@@ -309,7 +315,7 @@ export async function monthlyKbChunks(rootId: number, monthStart: string): Promi
 /** Credit đang GIỮ của 1 root trong tháng (chỉ reservation còn hạn). */
 export async function heldCredits(rootId: number, monthStart: string): Promise<number> {
     const r = await db
-        .select({ n: dsql<number>`COALESCE(SUM(${aiCreditReservations.credits}), 0)::int` })
+        .select({ n: dsql<number>`COALESCE(SUM(${aiCreditReservations.credits} - ${aiCreditReservations.topupCredits}), 0)::int` })
         .from(aiCreditReservations)
         .where(
             and(
@@ -330,7 +336,7 @@ export async function purgeExpiredReservations(): Promise<number> {
 /** Tổng credit đã tiêu trong tháng theo root — nguồn cho balance + gate. */
 export async function monthlyCredits(rootId: number, monthStart: string): Promise<number> {
     const r = await db
-        .select({ n: dsql<number>`COALESCE(SUM(${aiCreditEvents.credits}), 0)::int` })
+        .select({ n: dsql<number>`COALESCE(SUM(${aiCreditEvents.credits} - ${aiCreditEvents.topupCredits}), 0)::int` })
         .from(aiCreditEvents)
         .where(and(eq(aiCreditEvents.rootId, rootId), dsql`${aiCreditEvents.day} >= ${monthStart}::date`));
     return r[0]?.n ?? 0;

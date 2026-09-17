@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { beClient, type Profile } from "../context/be-client.js";
 import { chatReserveCeiling, resolveAiLimit } from "../llm/credits.js";
 import { logger } from "../logger.js";
@@ -83,7 +84,12 @@ export async function recordSpend(p: {
 
 
 /** Handle của một lần giữ chỗ. `null` = không giữ gì (unlimited/không tính tiền). */
-export type SpendHandle = { reservationId: number } | null;
+export type SpendHandle = {
+    reservationId: number;
+    topupReference?: string;
+    topupReserved?: number;
+    subscriptionReserved?: number;
+} | null;
 
 export interface ReserveOutcome {
     allowed: boolean;
@@ -133,20 +139,41 @@ export async function reserveSpend(p: {
     }
     if (limit < 0) return { allowed: true, handle: null, limit, used: 0, unit };
 
-    const r = await repo.reserveCredits({
+    const ceiling = p.ceiling ?? chatReserveCeiling();
+    const effectiveLimit = limitWithChatGrace(limit, p.purpose);
+    const base = {
         rootId: p.rootId,
         partnerId: p.partnerId,
         purpose: p.purpose,
-        credits: p.ceiling ?? chatReserveCeiling(),
+        credits: ceiling,
         day: p.today,
         monthStart: creditPeriodStartOf(p.today, prof),
-        limit: limitWithChatGrace(limit, p.purpose),
+        limit: effectiveLimit,
         // TTL 5 phút: dài hơn mọi lượt thật (LLM timeout 20s + retry), ngắn hơn mức
         // để một lượt chết làm nghẽn ví tới hết tháng.
         ttlMs: p.ttlMs ?? 5 * 60_000,
-    });
-    if (!r.ok) return { allowed: false, handle: null, limit, used: r.used, unit };
-    return { allowed: true, handle: { reservationId: r.reservationId }, limit, used: 0, unit };
+    };
+    const r = await repo.reserveCredits(base);
+    if (r.ok) return { allowed: true, handle: { reservationId: r.reservationId }, limit, used: 0, unit };
+
+    const deficit = Math.max(0, r.used + ceiling - effectiveLimit);
+    if (deficit === 0) return { allowed: false, handle: null, limit, used: r.used, unit };
+    const reference = `ai-${p.rootId}-${randomUUID()}`;
+    try {
+        const topup = await beClient.reserveTopUp(p.rootId, reference, deficit, Math.ceil(base.ttlMs / 1000));
+        if (!topup.allowed) return { allowed: false, handle: null, limit, used: r.used, unit };
+        const retried = await repo.reserveCredits({ ...base, topupCredits: deficit });
+        if (!retried.ok) {
+            await beClient.releaseTopUp(reference);
+            return { allowed: false, handle: null, limit, used: retried.used, unit };
+        }
+        return { allowed: true, handle: { reservationId: retried.reservationId,
+            topupReference: reference, topupReserved: deficit,
+            subscriptionReserved: ceiling - deficit }, limit, used: 0, unit };
+    } catch (e) {
+        logger.warn({ err: e, rootId: p.rootId }, "top-up credit reserve failed");
+        return { allowed: false, handle: null, limit, used: r.used, unit };
+    }
 }
 
 /**
@@ -167,10 +194,19 @@ export async function settleSpend(
         day: string;
         shape?: Record<string, unknown> | null;
         refundReason?: "answered_false";
+        topupCredits?: number;
     },
 ): Promise<void> {
     try {
-        if (handle) await repo.commitReservation(handle.reservationId, event);
+        if (handle) {
+            let topupUsed = 0;
+            if (handle.topupReference) {
+                topupUsed = event.refundReason ? 0 : Math.min(handle.topupReserved ?? 0,
+                    Math.max(0, event.credits - (handle.subscriptionReserved ?? event.credits)));
+                await beClient.settleTopUp(handle.topupReference, topupUsed);
+            }
+            await repo.commitReservation(handle.reservationId, { ...event, topupCredits: topupUsed });
+        }
         else await repo.recordCreditEvent(event);
     } catch (e) {
         logger.error({ err: e, rootId: event.rootId, purpose: event.purpose }, "credit settle failed");
@@ -182,6 +218,7 @@ export async function settleSpend(
 export async function abandonSpend(handle: SpendHandle): Promise<void> {
     if (!handle) return;
     try {
+        if (handle.topupReference) await beClient.releaseTopUp(handle.topupReference);
         await repo.releaseReservation(handle.reservationId);
     } catch (e) {
         logger.warn({ err: e }, "release reservation failed — sẽ tự hết hạn");

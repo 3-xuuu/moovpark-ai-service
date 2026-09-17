@@ -52,7 +52,7 @@ export function registerUsageRoutes(app: FastifyInstance) {
         const byPurpose = await db
             .select({
                 purpose: aiCreditEvents.purpose,
-                credits: dsql<number>`COALESCE(SUM(${aiCreditEvents.credits}), 0)::int`,
+                credits: dsql<number>`COALESCE(SUM(${aiCreditEvents.credits} - ${aiCreditEvents.topupCredits}), 0)::int`,
                 costUsd: dsql<number>`COALESCE(SUM(${aiCreditEvents.costUsd}), 0)::float8`,
             })
             .from(aiCreditEvents)
@@ -63,7 +63,7 @@ export function registerUsageRoutes(app: FastifyInstance) {
         const byPartner = await db
             .select({
                 partnerId: aiCreditEvents.partnerId,
-                credits: dsql<number>`COALESCE(SUM(${aiCreditEvents.credits}), 0)::int`,
+                credits: dsql<number>`COALESCE(SUM(${aiCreditEvents.credits} - ${aiCreditEvents.topupCredits}), 0)::int`,
             })
             .from(aiCreditEvents)
             .where(and(eq(aiCreditEvents.rootId, rootId), dsql`${aiCreditEvents.day} >= ${monthStart}::date`))
