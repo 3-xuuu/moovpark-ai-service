@@ -22,7 +22,7 @@ describe("top-up credit gate", () => {
 
     it("reserves only the deficit after subscription credits", async () => {
         reserveCredits
-            .mockResolvedValueOnce({ ok: false, used: 1098 })
+            .mockResolvedValueOnce({ ok: false, used: 998 })
             .mockResolvedValueOnce({ ok: true, reservationId: 44 });
         reserveTopUp.mockResolvedValue({ allowed: true, reserved: 2, available: 998, status: "ACTIVE" });
 
@@ -34,6 +34,22 @@ describe("top-up credit gate", () => {
         expect(out.allowed).toBe(true);
         expect(reserveTopUp).toHaveBeenCalledWith(7, expect.any(String), 2, 300);
         expect(reserveCredits).toHaveBeenLastCalledWith(expect.objectContaining({ topupCredits: 2 }));
+    });
+
+    it("uses chat grace only after top-up cannot cover the deficit", async () => {
+        reserveCredits
+            .mockResolvedValueOnce({ ok: false, used: 1_000 })
+            .mockResolvedValueOnce({ ok: true, reservationId: 45 });
+        reserveTopUp.mockResolvedValue({ allowed: false, reserved: 0, available: 0, status: "INSUFFICIENT" });
+
+        const out = await reserveSpend({
+            rootId: 7, partnerId: 8, purpose: "chat", today: "2026-09-17", ceiling: 4,
+            profile: { aiMonthlyCredits: 1_000, aiCreditPeriodStart: "2026-09-01" },
+        });
+
+        expect(out.allowed).toBe(true);
+        expect(reserveTopUp).toHaveBeenCalledWith(7, expect.any(String), 4, 300);
+        expect(reserveCredits).toHaveBeenLastCalledWith(expect.objectContaining({ limit: 1_100 }));
     });
 
     it("settles only actual top-up usage and releases on abandon", async () => {

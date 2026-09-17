@@ -140,7 +140,6 @@ export async function reserveSpend(p: {
     if (limit < 0) return { allowed: true, handle: null, limit, used: 0, unit };
 
     const ceiling = p.ceiling ?? chatReserveCeiling();
-    const effectiveLimit = limitWithChatGrace(limit, p.purpose);
     const base = {
         rootId: p.rootId,
         partnerId: p.partnerId,
@@ -148,7 +147,10 @@ export async function reserveSpend(p: {
         credits: ceiling,
         day: p.today,
         monthStart: creditPeriodStartOf(p.today, prof),
-        limit: effectiveLimit,
+        // Paid top-up must be consumed before the free chat grace allowance.
+        // Start with the contractual monthly limit, then fall back to grace only
+        // when no top-up can cover the deficit.
+        limit,
         // TTL 5 phút: dài hơn mọi lượt thật (LLM timeout 20s + retry), ngắn hơn mức
         // để một lượt chết làm nghẽn ví tới hết tháng.
         ttlMs: p.ttlMs ?? 5 * 60_000,
@@ -156,23 +158,33 @@ export async function reserveSpend(p: {
     const r = await repo.reserveCredits(base);
     if (r.ok) return { allowed: true, handle: { reservationId: r.reservationId }, limit, used: 0, unit };
 
-    const deficit = Math.max(0, r.used + ceiling - effectiveLimit);
+    const deficit = Math.max(0, r.used + ceiling - limit);
     if (deficit === 0) return { allowed: false, handle: null, limit, used: r.used, unit };
+
+    const reserveAgainstGrace = async (): Promise<ReserveOutcome> => {
+        const graceLimit = limitWithChatGrace(limit, p.purpose);
+        if (graceLimit === limit) return { allowed: false, handle: null, limit, used: r.used, unit };
+        const grace = await repo.reserveCredits({ ...base, limit: graceLimit });
+        return grace.ok
+            ? { allowed: true, handle: { reservationId: grace.reservationId }, limit, used: 0, unit }
+            : { allowed: false, handle: null, limit, used: grace.used, unit };
+    };
+
     const reference = `ai-${p.rootId}-${randomUUID()}`;
     try {
         const topup = await beClient.reserveTopUp(p.rootId, reference, deficit, Math.ceil(base.ttlMs / 1000));
-        if (!topup.allowed) return { allowed: false, handle: null, limit, used: r.used, unit };
+        if (!topup.allowed) return reserveAgainstGrace();
         const retried = await repo.reserveCredits({ ...base, topupCredits: deficit });
         if (!retried.ok) {
             await beClient.releaseTopUp(reference);
-            return { allowed: false, handle: null, limit, used: retried.used, unit };
+            return reserveAgainstGrace();
         }
         return { allowed: true, handle: { reservationId: retried.reservationId,
             topupReference: reference, topupReserved: deficit,
             subscriptionReserved: ceiling - deficit }, limit, used: 0, unit };
     } catch (e) {
         logger.warn({ err: e, rootId: p.rootId }, "top-up credit reserve failed");
-        return { allowed: false, handle: null, limit, used: r.used, unit };
+        return reserveAgainstGrace();
     }
 }
 
