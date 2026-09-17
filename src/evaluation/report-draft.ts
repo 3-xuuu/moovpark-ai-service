@@ -40,10 +40,64 @@ export const DraftRequest = Type.Object({
         }),
     ),
     section_scores: Type.Array(Type.Object({ section: Type.String(), score: Type.Number() })),
+    /**
+     * Điểm section CỦA REPORT TRƯỚC ĐÓ (BE tính, cùng công thức section_scores) — cho phép so
+     * sánh tiến bộ ĐÚNG SỐ (rồi viết lại bằng lời, không nêu số — rule 3) thay vì chỉ dựa vào
+     * previous_report_summary (văn tự do, không có con số để đối chiếu). Ghép theo tên section
+     * TRÙNG với section_scores; section không khớp = không có dữ liệu so sánh, bỏ qua.
+     */
+    section_scores_previous: Type.Optional(Type.Array(Type.Object({ section: Type.String(), score: Type.Number() }))),
     attendance: Type.Optional(
-        Type.Union([Type.Object({ present: Type.Number(), absent: Type.Number(), late: Type.Number(), total: Type.Number() }), Type.Null()]),
+        Type.Union(
+            [
+                Type.Object({
+                    present: Type.Number(),
+                    /** Vắng KHÔNG PHÉP (không tính nghỉ có phép — xem `excused`). */
+                    absent: Type.Number(),
+                    late: Type.Number(),
+                    total: Type.Number(),
+                    /** Nghỉ CÓ PHÉP (LEAVE_APPROVED/LEAVE_REQUESTED) — không được coi là dấu hiệu tiêu cực. Optional: BE cũ chưa gửi. */
+                    excused: Type.Optional(Type.Number()),
+                }),
+                Type.Null(),
+            ],
+        ),
     ),
     moovpass: Type.Optional(Type.Union([Type.Object({ scans: Type.Number(), period_days: Type.Number() }), Type.Null()])),
+    /**
+     * Bài tập về nhà trong kỳ này (BE gom từ Assignment + AssignmentSubmission) — dấu hiệu THÁI ĐỘ
+     * học tập thật, không phải suy diễn. Rỗng/undefined = lớp không giao bài tập hoặc BE cũ chưa gửi.
+     */
+    homework: Type.Optional(
+        Type.Union(
+            [
+                Type.Object({
+                    assigned: Type.Number(),
+                    submitted: Type.Number(),
+                    late: Type.Number(),
+                    /** Tối đa vài bài gần nhất kèm điểm/feedback GV — không phải toàn bộ lịch sử. */
+                    items: Type.Array(
+                        Type.Object({
+                            title: Type.String(),
+                            submitted: Type.Boolean(),
+                            late: Type.Boolean(),
+                            grade: Type.Union([Type.String(), Type.Null()]),
+                            feedback: Type.Union([Type.String(), Type.Null()]),
+                        }),
+                    ),
+                }),
+                Type.Null(),
+            ],
+        ),
+    ),
+    /** Tên bài học/chủ đề lớp đã học trong kỳ này — để next_steps gợi ý cụ thể thay vì chung chung. */
+    lessons_covered: Type.Optional(Type.Array(Type.String())),
+    /**
+     * Ghi chú 1 dòng của GV mỗi buổi điểm danh trong kỳ (tối đa 20 dòng gần nhất, theo thứ tự
+     * thời gian) — nguồn quan sát THẬT duy nhất giữa 2 kỳ báo cáo, khác `teacher_notes` (1 câu
+     * GV gõ 1 lần lúc tạo report). Dùng để bám sát thay đổi/thói quen thật, không suy diễn.
+     */
+    session_notes: Type.Optional(Type.Array(Type.String())),
     teacher_notes: Type.Optional(Type.Union([Type.String(), Type.Null()])),
     previous_report_summary: Type.Optional(Type.Union([Type.String(), Type.Null()])),
 });

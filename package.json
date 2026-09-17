@@ -16,6 +16,7 @@
     "test": "vitest run",
     "test:contract": "vitest run test/contract.test.ts",
     "eval": "tsx evals/run-eval.ts",
+    "eval:report": "tsx evals/run-eval-report.ts",
     "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {

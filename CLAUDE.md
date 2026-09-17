@@ -28,10 +28,39 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
 - **Phase 3 DONE (code) 2026-09-12**: `POST /api/evaluation/report-draft` (`src/evaluation/report-draft.ts`, TypeBox in/out,
   thinking ON + JSON mode, retry 1); BE `ReportServiceImpl.generateAiDraft` + `ReportAiDraftSupport` (section score, Levenshtein)
   + `/api/reports/ai-draft` + cột `reports.ai_draft_used/ai_draft_edit_ratio` (V20260912_02); teacher-web nút "AI gợi ý".
-  CHƯA: radar recharts, nháp cả lớp, eval prompt evaluation với Qwen thật.
+  CHƯA: nháp cả lớp.
 - **Phase 4a/4b DONE (code) 2026-09-12**: provider abstraction (`LLM_PROVIDER`), `/api/usage[/:rootId]`, CSAT thumbs
   ở widget web+family (POST feedback qua proxy Next), tab Thống kê + bảng usage system admin.
-- Còn: Messenger adapter, RN widget, semantic cache (§16.3), radar recharts, nháp cả lớp — làm sau khi có model chạy thật.
+- **Radar chart + eval report-draft 2026-09-17**: radar mạng nhện (recharts) ở cả 4 web (family/teacher/moovpark-web xem +
+  teacher-web preview live lúc chấm) từ `ReportDetail.sectionScores` (BE tính, không phụ thuộc AI) — xem
+  `docs/T08_AI_REPORT_STATUS.md`. Overlay "kỳ trước" (`sectionScoresPrevious`) chỉ hiện khi khớp đủ 100% section (thiếu 1
+  section → tự ẩn, tránh vẽ nhầm dip về 0%). AI draft giờ ưu tiên `Parent.preferredLang` (family-web tự ghi khi PH đổi
+  ngôn ngữ) thay vì locale của GV/admin bấm nút — sửa bug GV Việt viết cho PH nước ngoài vẫn ra tiếng Việt.
+- **evaluation-v3 — làm giàu input AI 2026-09-17**: input trước đó quá mỏng (chỉ criteria + văn bản
+  kỳ trước) → model chỉ viết chung chung khi GV không ghi chú. Thêm 4 field (đều Optional, BE cũ
+  không gửi vẫn chạy): `section_scores_previous` (điểm số kỳ trước, không chỉ văn bản — nói tiến bộ
+  CÓ CĂN CỨ mà vẫn không nêu số ra ngoài), `attendance` đổi từ CẢ LỊCH SỬ HS sang ĐÚNG LỚP+KỲ (mốc từ
+  report trước → ngày ghi danh → fallback 120 ngày) + tách `absent` (không phép) khỏi `excused`
+  (nghỉ có phép — rule 5 cấm coi là tiêu cực), `homework` (Assignment+AssignmentSubmission đúng
+  lớp/kỳ), `lessons_covered` (tên bài học đã dạy — next_steps phải bám ít nhất 1 chủ đề thật).
+  `evals/run-eval-report.ts` + `evals/report-draft.golden.jsonl` — `npm run eval:report`:
+  8/8 (v2) → 11/12 (v3, +4 case mới); case fail flaky do temperature, verify lại riêng thì đúng rule 5.
+- **evaluation-v4 — micro-note theo buổi 2026-09-17**: teacher-web `attendance.tsx` thêm ô ghi chú
+  1 dòng/HS lúc điểm danh (chip nhanh: tập trung tốt/hay nói chuyện/giúp bạn/cần nhắc nhiều/làm
+  xong sớm + tự gõ), lưu qua field `note` sẵn có của `Attendance` (không phải cột `teacherComment`
+  chết chưa từng đọc/ghi). BE gom lại thành `session_notes` (tối đa 20 dòng/kỳ+lớp) đưa vào input
+  AI — nguồn quan sát THẬT duy nhất giữa 2 kỳ báo cáo. Rule 7 mới: ưu tiên chi tiết LẶP LẠI qua
+  nhiều note, không trích nguyên văn ghi chú tốc ký. Eval (13 case): 11/12 (v3) → 11/13 — 2 fail
+  đều là giới hạn regex kiểm tra / flaky đã biết, không phải lỗi prompt (xem CHANGELOG).
+  **CHƯA kiểm bằng DB thật**: viết `ReportServiceImplAiDraftDataTest` (@SpringBootTest, seed đủ
+  Partner/Student/ClassSchedule/Attendance/Assignment/Lesson/Report qua H2) để test 4 query JPQL
+  mới bằng DB thật thay vì chỉ compile — nhưng phát hiện lỗi hạ tầng CÓ SẴN không liên quan review
+  này: Hibernate 6 tự map `@Enumerated(ORDINAL)` 2 giá trị (`Student.gender`) sang TINYINT, H2
+  2.3.232 không nhận kiểu này → bảng `students` không tạo được → mọi test insert HS thật đều fail.
+  Test đã `@Disabled` kèm lý do đầy đủ, KHÔNG chặn `./gradlew test` của repo. Cần chủ sở hữu quyết
+  định hướng gỡ (sửa mapping Student dùng chung, hay trỏ test sang Postgres thật — `.env` local
+  hiện trỏ `moovpark-db` mang secret PRODUCTION thật nên không tự ý đụng).
+- Còn: Messenger adapter, RN widget, semantic cache (§16.3), nháp cả lớp — làm sau khi có model chạy thật.
 - **Review logic AI 2026-09-16** (CHANGELOG consultant-v4): grounding check số liệu `src/chat/grounding.ts` → `messages.meta.ungrounded_numbers`,
   `usage_daily.ungrounded` (0007), eval in `hallucination-suspect`. Đang ĐO, chưa chặn — có số liệu prod rồi mới quyết regenerate.
   lead_state merge bỏ null (`mergeLeadState`); de-mask xoá ref lạ; visible rỗng → fallback; classes preload vào tenant block.
