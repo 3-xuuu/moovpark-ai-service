@@ -42,6 +42,11 @@ function enqueue(job: () => Promise<void>) {
     queue = queue.then(job).catch((e) => logger.error({ err: e }, "ingest job crashed"));
 }
 
+/** Test synchronization for the in-process queue; production callers should not block uploads. */
+export async function waitForIngestIdle(): Promise<void> {
+    await queue;
+}
+
 /**
  * Chuỗi giống lệnh trong tài liệu (plan §16.5) — chunk khớp bị BỎ khỏi index (quarantine), đếm vào
  * kb_documents.error để admin thấy; cả tài liệu toàn lệnh → FAILED (audit 2026-09-15 RAG-3).

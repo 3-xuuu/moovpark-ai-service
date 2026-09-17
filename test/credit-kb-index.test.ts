@@ -36,16 +36,26 @@ afterAll(async () => {
     await sql.end();
 });
 
-/** Chờ hàng đợi index chạy xong (enqueue là fire-and-forget). */
-async function settle(ms = 3000) {
-    const t0 = Date.now();
+/** Chờ ĐÚNG document index xong; tổng credit có thể đã >0 từ test trước. */
+async function settle(docId: string, ms = 5000) {
     const kb = await import("../src/kb/index.js");
-    const repo = await import("../src/repo/chats.js");
-    void kb;
-    while (Date.now() - t0 < ms) {
-        await new Promise((r) => setTimeout(r, 120));
-        if (await repo.monthlyCredits(PARTNER, monthStart())) return;
+    const { db } = await import("../src/db/client.js");
+    const { kbDocuments } = await import("../src/db/schema.js");
+    const { eq } = await import("drizzle-orm");
+    let timeout: ReturnType<typeof setTimeout> | undefined;
+    try {
+        await Promise.race([
+            kb.waitForIngestIdle(),
+            new Promise<never>((_, reject) => {
+                timeout = setTimeout(() => reject(new Error(`Timed out waiting for KB indexing: ${docId}`)), ms);
+            }),
+        ]);
+    } finally {
+        if (timeout) clearTimeout(timeout);
     }
+    const rows = await db.select({ status: kbDocuments.status }).from(kbDocuments)
+        .where(eq(kbDocuments.id, docId)).limit(1);
+    if (rows[0]?.status !== "INDEXED") throw new Error(`KB indexing failed for ${docId}`);
 }
 
 const docText = (marker: string) =>
@@ -67,8 +77,8 @@ describe("index KB — ghi sổ credit", () => {
         const repo = await import("../src/repo/chats.js");
         const before = await repo.monthlyCredits(PARTNER, monthStart());
 
-        await kb.createDocument({ partnerId: PARTNER, title: "Chính sách", fileName: "cs.txt", bytes: docText("A") });
-        await settle();
+        const doc = await kb.createDocument({ partnerId: PARTNER, title: "Chính sách", fileName: "cs.txt", bytes: docText("A") });
+        await settle(doc.id);
 
         const after = await repo.monthlyCredits(PARTNER, monthStart());
         expect(after).toBeGreaterThan(before);
@@ -90,13 +100,13 @@ describe("index KB — ghi sổ credit", () => {
         const kb = await import("../src/kb/index.js");
         const repo = await import("../src/repo/chats.js");
 
-        await kb.createDocument({ partnerId: PARTNER, title: "Trùng", fileName: "t1.txt", bytes: docText("B") });
-        await settle();
+        const doc = await kb.createDocument({ partnerId: PARTNER, title: "Trùng", fileName: "t1.txt", bytes: docText("B") });
+        await settle(doc.id);
         const afterFirst = await repo.monthlyCredits(PARTNER, monthStart());
 
-        // Cùng nội dung → mọi chunk đã nằm trong emb_cache.
-        await kb.createDocument({ partnerId: PARTNER, title: "Trùng lần 2", fileName: "t2.txt", bytes: docText("B") });
-        await new Promise((r) => setTimeout(r, 1500));
+        // Re-upload đúng document, giữ title + nội dung → mọi chunk cache hit.
+        await kb.createDocument({ partnerId: PARTNER, docId: doc.id, title: "Trùng", fileName: "t2.txt", bytes: docText("B") });
+        await settle(doc.id);
 
         expect(await repo.monthlyCredits(PARTNER, monthStart())).toBe(afterFirst);
     });
