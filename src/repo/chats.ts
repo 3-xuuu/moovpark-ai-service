@@ -241,6 +241,8 @@ export async function commitReservation(
         costUsd: number;
         day: string;
         shape?: Record<string, unknown> | null;
+        /** Giữ charge + refund thành 2 dòng audit, nhưng tổng credit ròng bằng 0. */
+        refundReason?: "answered_false";
     },
 ): Promise<void> {
     await db.transaction(async (tx) => {
@@ -256,6 +258,18 @@ export async function commitReservation(
                 day: event.day,
                 shape: event.shape ?? null,
             });
+            if (event.refundReason) {
+                await tx.insert(aiCreditEvents).values({
+                    rootId: event.rootId,
+                    partnerId: event.partnerId,
+                    chatId: event.chatId ?? null,
+                    purpose: event.purpose,
+                    credits: -event.credits,
+                    costUsd: "0",
+                    day: event.day,
+                    shape: { refundReason: event.refundReason },
+                });
+            }
         }
     });
 }

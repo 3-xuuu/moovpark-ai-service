@@ -166,6 +166,7 @@ export async function settleSpend(
         costUsd: number;
         day: string;
         shape?: Record<string, unknown> | null;
+        refundReason?: "answered_false";
     },
 ): Promise<void> {
     try {

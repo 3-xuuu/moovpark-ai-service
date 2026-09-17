@@ -497,6 +497,9 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                     costUsd,
                     day: today,
                     shape: { ...shape },
+                    // META là kết luận sau filter, không tin text hiển thị. Vẫn ghi charge rồi
+                    // refund âm trong cùng transaction để ledger giữ đủ dấu vết đối soát.
+                    refundReason: meta?.answered === false ? "answered_false" : undefined,
                 });
                 spend = null;
                 if (leadCaptured && !leadCaptured.updated && leadCaptured.leadId > 0) await repo.bumpLeads(rootId, today);

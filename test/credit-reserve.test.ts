@@ -144,6 +144,22 @@ describe("commit / release", () => {
         });
         expect(await repo.monthlyCredits(root, monthStart())).toBe(0);
     });
+
+    it("answered:false ghi charge và refund nguyên tử, tổng credit ròng bằng 0", async () => {
+        const repo = await import("../src/repo/chats.js");
+        const root = ROOT + 11;
+        const r = await reserve(root, 4, 100);
+        if (!r.ok) return;
+
+        await repo.commitReservation(r.reservationId, {
+            rootId: root, partnerId: root, purpose: "chat",
+            credits: 3, costUsd: 0.0003, day: today(),
+            refundReason: "answered_false",
+        });
+
+        expect(await repo.heldCredits(root, monthStart())).toBe(0);
+        expect(await repo.monthlyCredits(root, monthStart())).toBe(0);
+    });
 });
 
 describe("khoá advisory — chứng minh reserve THỰC SỰ xếp hàng theo root", () => {
