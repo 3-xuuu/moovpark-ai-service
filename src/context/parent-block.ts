@@ -78,7 +78,7 @@ export function buildParentBlock(ctx: ParentContext, piiMap: PiiMap): ParentBloc
     // model thấy list rỗng → "không có buổi nào" (sai). Rule 11 bắt model nói chỉ xem được tới windowEnd.
     const windowEnd = addDays(ctx.today, 7);
     const lines = [
-        `Logged-in parent${parentRef ? `: ${parentRef}` : ""}${phoneRef ? `, phone on file: ${phoneRef}` : ""}. today: ${ctx.today}`,
+        `Logged-in parent${parentRef ? `: ${parentRef}` : ""}${phoneRef ? `, phone on file: ${phoneRef} — NEVER ask for their phone number, you already have it` : ""}. today: ${ctx.today}`,
         `children (${kids.length}):`,
         ...(kids.length ? kids : ["- (no children linked to this account)"]),
         `sessions of their children — window ${ctx.today} to ${windowEnd} ONLY (${sessions.length}); dates after ${windowEnd} are NOT visible here:`,

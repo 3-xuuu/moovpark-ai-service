@@ -266,9 +266,12 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     const strOf = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
     let handoff = false;
 
-    // Từ khoá chuyển nhân viên (settings.handoffKeywords, admin đặt): khớp DETERMINISTIC trước LLM — không
-    // trông chờ model gọi request_handoff. Chỉ khi BE báo 2xx mới coi là đã chuyển (audit 2026-09-15 P1-1/2).
-    const kw = matchHandoffKeyword(req.message, settings?.handoffKeywords ?? []);
+    // Từ khoá chuyển nhân viên: DEFAULT_HANDOFF_KEYWORDS (luôn bật, không phụ thuộc center có cấu hình
+    // hay không) + settings.handoffKeywords (center tự thêm). Trước 2026-09-17: danh sách rỗng mặc định
+    // → "Tôi muốn nói chuyện với nhân viên thật" chỉ trông vào model tự gọi request_handoff — model hứa
+    // suông "em sẽ chuyển anh/chị" mà KHÔNG gọi tool, không ai được báo (probe 2026-09-17). Khớp
+    // DETERMINISTIC trước LLM. Chỉ khi BE báo 2xx mới coi là đã chuyển (audit 2026-09-15 P1-1/2).
+    const kw = matchHandoffKeyword(req.message, [...DEFAULT_HANDOFF_KEYWORDS, ...(settings?.handoffKeywords ?? [])]);
     if (kw) {
         const out = await execTool("request_handoff", JSON.stringify({ reason: `keyword "${kw}" in visitor message` }), toolCtx);
         toolLog.push({ name: "request_handoff(keyword)", args: kw, result: out.content.slice(0, 200) });
@@ -547,6 +550,18 @@ async function extractMetaFallback(
         return { meta: null, usage: ZERO_USAGE, costUsd: 0 };
     }
 }
+
+/**
+ * Cụm từ khách xin gặp NGƯỜI THẬT — luôn bật, mọi tenant (P2 audit 2026-09-17). Cố tình chọn cụm dài
+ * ≥2 từ (matchHandoffKeyword so substring, không word-boundary) để tránh false-positive trên từ đơn
+ * hay gặp trong câu bình thường ("nhân viên sẽ liên hệ lại" — CTA thường, không phải khách đòi người thật).
+ */
+const DEFAULT_HANDOFF_KEYWORDS = [
+    "nhân viên thật", "người thật", "gặp nhân viên", "nói chuyện với nhân viên", "nói chuyện với người",
+    "chuyển cho nhân viên", "gặp tư vấn viên", "tư vấn viên trực tiếp", "gọi cho tôi ngay",
+    "real person", "human agent", "talk to a human", "speak to a human", "talk to someone",
+    "speak with a staff member", "speak to a staff member", "connect me with a person",
+];
 
 /** Khớp từ khoá handoff (không phân biệt hoa thường, đứng độc lập hoặc là cụm). Trả từ khớp đầu tiên. */
 export function matchHandoffKeyword(message: string, keywords: string[]): string | null {

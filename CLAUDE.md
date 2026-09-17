@@ -35,6 +35,17 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
 - **Review logic AI 2026-09-16** (CHANGELOG consultant-v4): grounding check số liệu `src/chat/grounding.ts` → `messages.meta.ungrounded_numbers`,
   `usage_daily.ungrounded` (0007), eval in `hallucination-suspect`. Đang ĐO, chưa chặn — có số liệu prod rồi mới quyết regenerate.
   lead_state merge bỏ null (`mergeLeadState`); de-mask xoá ref lạ; visible rỗng → fallback; classes preload vào tenant block.
+- **Review logic AI 2026-09-17 (P1 học phí + P2 handoff)** (CHANGELOG consultant-v6): AI trước đó KHÔNG biết
+  `tuition_plans` tồn tại (chỉ có slice `pricing` = MoovPass `center_key_configs`) → gán nhầm session pass
+  làm học phí lớp. BE thêm `GET /api/public/ai-context/{pid}/tuition-plans` + `ClassInfo.tuition[]`
+  (`AiContextServiceImpl.classTuition`, giá đã resolve override + số buổi lớp thật); tenant-block tách khối
+  `<data type="tuition">` (nguồn DUY NHẤT cho học phí) khỏi `<data type="passes">` (MoovPass); lớp đầy gắn
+  nhãn FULL ngay trong khối classes. `request_handoff`: thêm `DEFAULT_HANDOFF_KEYWORDS` (luôn bật, merge
+  settings.handoffKeywords) — trước đó "nói chuyện với nhân viên thật" chỉ trông vào model tự gọi tool, model
+  hay hứa suông không gọi. Eval 22-24/28 qua 3 run (fail chủ yếu closing-question flaky có từ trước);
+  hallucination-suspect 1-2/28 — RESIDUAL: tenant KHÔNG có tuition data ở bất kỳ lớp nào thỉnh thoảng vẫn bịa
+  số dù data đã nói rõ "chưa cấu hình" — theo dõi tiếp qua `usage_daily.ungrounded` prod.
+  CHƯA: chạy thật trên tenant có TuitionPlan thật (chỉ test qua fixture); BE chưa deploy.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`

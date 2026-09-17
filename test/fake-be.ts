@@ -74,8 +74,13 @@ export async function startFakeBe(): Promise<FakeBe> {
                 });
             case "faqs":
                 return slice(pid, pid === 13 ? [] : [{ question: "Có học thử không?", answer: "Có, miễn phí 1 buổi." }]);
+            // MoovPass (entry/day/session pass) — KHÔNG phải học phí lớp. Giá học phí thật ở
+            // "tuition-plans" + classes[].tuition (2026-09-17: trước đó AI chỉ có slice này nên tự
+            // gán "Gói 12 buổi" (một session pass) làm học phí cho MỌI lớp, kể cả lớp 8 buổi khác).
             case "pricing":
-                return slice(pid, [{ name: "Gói 12 buổi", price: 2400000, currency: "VND", unit: "12 buổi" }]);
+                return slice(pid, [{ name: "Vé 10 lượt", price: 500000, currency: "VND", unit: "10 lượt", unitType: "ENTRY", unitCount: 10 }]);
+            case "tuition-plans":
+                return slice(pid, pid === 13 ? [] : [{ name: "Gói 12 buổi", chargeType: "ONE_TIME", sessions: 12, amount: 2400000, pricePerSession: null, currency: "VND" }]);
             case "teachers":
                 return slice(pid, [{ fullName: "Cô Lan", degree: "ThS", areaOfExpertise: "Robotics", yearsOfExperience: "5" }]);
             case "programs":
@@ -85,7 +90,15 @@ export async function startFakeBe(): Promise<FakeBe> {
             case "suggested-questions":
                 return slice(pid, ["Học phí bao nhiêu?", "Lịch học thế nào?"]);
             case "classes":
-                return slice(pid, [{ className: "Kids A", teacherName: "Cô Lan", capacity: 12, numberOfSessions: 12, open: true, enrolledCount: 10 }]);
+                return slice(pid, [
+                    {
+                        className: "Kids A", teacherName: "Cô Lan", capacity: 12, numberOfSessions: 12, open: true, enrolledCount: 10,
+                        tuition: pid === 13 ? [] : [{ planName: "Gói 12 buổi", chargeType: "ONE_TIME", sessions: 12, amount: 2400000, currency: "VND" }],
+                    },
+                    // Lớp đầy + chưa gắn gói học phí — dùng để test AI không mời đăng ký lớp full và
+                    // không gán giá "Gói 12 buổi" (12 buổi) cho lớp 8 buổi khác (review 2026-09-17).
+                    { className: "Kids B", teacherName: "Thầy Nam", capacity: 15, numberOfSessions: 8, open: false, enrolledCount: 15, tuition: [] },
+                ]);
             case "schedule":
                 return slice(pid, [{ date: "2026-09-13", startTime: "09:00:00", endTime: "10:30:00", className: "Kids A", courseTitle: "Level 1", teacherName: "Cô Lan", status: "SCHEDULED" }]);
             case "events":

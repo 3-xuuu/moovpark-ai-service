@@ -42,6 +42,22 @@ export function fmtMoney(price: number | string | null | undefined, currency: st
     return cur ? `${s} ${cur}` : s;
 }
 
+/**
+ * Đơn vị pass theo ngôn ngữ trả lời. BE cũ chỉ trả `unit` chuỗi VI ("12 buổi") → prompt EN nhận tiếng Việt;
+ * BE mới trả unitType/unitCount → format ở đây. Ngôn ngữ khác VI dùng tiếng Anh (model dịch tiếp).
+ */
+const UNIT_WORDS: Record<string, Record<string, [string, string]>> = {
+    vi: { ENTRY: ["lượt", "lượt"], DAY: ["ngày", "ngày"], SESSION: ["buổi", "buổi"] },
+    en: { ENTRY: ["entry", "entries"], DAY: ["day", "days"], SESSION: ["session", "sessions"] },
+};
+export function fmtUnit(unitType: string | null | undefined, count: number | null | undefined, lang: string, fallback: string | null): string {
+    if (!unitType || count === null || count === undefined) return fallback ? clean(fallback) : "";
+    const w = (UNIT_WORDS[lang] ?? UNIT_WORDS.en!)[unitType];
+    if (!w) return fallback ? clean(fallback) : "";
+    return `${count} ${count === 1 ? w[0] : w[1]}`;
+}
+const SESSIONS = (n: number | null | undefined, lang: string) => (n ? fmtUnit("SESSION", n, lang, null) : "");
+
 /** Từ khoá "học thử" đa ngữ — lọc FAQ/pricing khi tenant tắt học thử (settings.trialEnabled=false). */
 export const TRIAL_RE = /học thử|hoc thu|trial|ทดลอง|coba|percubaan|试听|体验|体験|お試し/i;
 
@@ -61,7 +77,7 @@ export async function buildTenantBlock(pid: number, lang: string | undefined, op
             return null;
         }
     };
-    const [faqs, pricing, teachers, programs, reviews, suggested, events, classes] = await Promise.all([
+    const [faqs, pricing, teachers, programs, reviews, suggested, events, classes, tuitionPlans] = await Promise.all([
         safe(beClient.faqs(pid, lang), "faqs"),
         safe(beClient.pricing(pid, lang), "pricing"),
         safe(beClient.teachers(pid, lang), "teachers"),
@@ -75,7 +91,11 @@ export async function buildTenantBlock(pid: number, lang: string | undefined, op
         // "không có thông tin lớp Kids A". Chỉ nhồi phần ỔN ĐỊNH (tên lớp, giáo viên, số buổi) để
         // không phá cache; sĩ số/chỗ trống đổi liên tục → vẫn phải gọi get_classes.
         safe(beClient.classes(pid, lang), "classes"),
+        // Học phí lớp thật (tuition_plans) — trước 2026-09-17 AI chỉ thấy MoovPass rồi gán "Gói 12 buổi" cho mọi
+        // lớp kể cả lớp bóng đá 8 buổi. BE cũ chưa có slice → 404 → safe() → null → khối tuition ghi "chưa cấu hình".
+        safe(beClient.tuitionPlans(pid, lang), "tuition-plans"),
     ]);
+    const L = (lang ?? "en").slice(0, 2).toLowerCase();
 
     const parts: string[] = [];
     const site = profile.customDomain || profile.subdomain;
@@ -100,11 +120,47 @@ export async function buildTenantBlock(pid: number, lang: string | undefined, op
     if (faqList.length) {
         parts.push(data("faqs", faqList.map((f) => `Q: ${clean(f.question)}\nA: ${clean(f.answer)}`).join("\n\n")));
     }
+
+    // ── Học phí lớp (nguồn DUY NHẤT cho "học phí") — tách hẳn khỏi MoovPass bên dưới. ──
+    // Luôn phát khối này kể cả rỗng: model không thấy "tuition" sẽ vơ pass làm học phí (probe 2026-09-17).
+    const openClasses = (classes ?? []).filter((c) => !opts.hideTrial || !TRIAL_RE.test(clean(c.className)));
+    const withFee = openClasses.filter((c) => (c.tuition ?? []).length > 0);
+    const noFee = openClasses.filter((c) => !(c.tuition ?? []).length);
+    const planList = (tuitionPlans ?? []).filter((p) => !opts.hideTrial || !TRIAL_RE.test(String(p.name)));
+    const feeLine = (t: { planName: string; amount: number | string | null; currency: string; sessions: number | null; chargeType: string }) =>
+        `${clean(t.planName)}: ${t.amount === null || t.amount === undefined ? "price on request" : fmtMoney(t.amount, t.currency)}${
+            t.sessions ? ` / ${SESSIONS(t.sessions, L)}` : ""
+        }`;
+    const tuitionLines: string[] = ["class tuition (what parents pay to enrol — the ONLY source for fees; quote as written, never compute):"];
+    for (const c of withFee) tuitionLines.push(`- ${clean(c.className)}: ${(c.tuition ?? []).map(feeLine).join(" | ")}`);
+    if (noFee.length) {
+        tuitionLines.push(`- no tuition configured for: ${noFee.map((c) => clean(c.className)).join(", ")} — say staff will confirm the fee; do NOT quote a pass or another class's price.`);
+    }
+    if (!withFee.length && !noFee.length) tuitionLines.push("- no class tuition configured — say staff will confirm the fee; do NOT quote a pass price as tuition.");
+    // Gói chưa gắn lớp nào (center mới tạo bảng giá, chưa attach) — vẫn có ích khi khách hỏi "có gói nào".
+    const attached = new Set(withFee.flatMap((c) => (c.tuition ?? []).map((t) => clean(t.planName))));
+    const loose = planList.filter((p) => !attached.has(clean(p.name)));
+    if (loose.length) {
+        tuitionLines.push("tuition plans not tied to a specific class (ask staff which class they apply to):");
+        for (const p of loose) {
+            const amt = p.amount !== null && p.amount !== undefined ? fmtMoney(p.amount, p.currency) : p.pricePerSession ? `${fmtMoney(p.pricePerSession, p.currency)} per session` : "price on request";
+            tuitionLines.push(`- ${clean(p.name)}: ${amt}${p.sessions ? ` / ${SESSIONS(p.sessions, L)}` : ""}`);
+        }
+    }
+    parts.push(data("tuition", tuitionLines.join("\n")));
+
+    // ── MoovPass (vé vào cửa / vé ngày / gói buổi) — KHÔNG phải học phí lớp. ──
     if (priceList.length) {
         parts.push(
             data(
-                "pricing",
-                priceList.map((p) => `- ${clean(p.name)}: ${fmtMoney(p.price, p.currency)}${p.unit ? ` / ${clean(p.unit)}` : ""}`).join("\n"),
+                "passes",
+                [
+                    "MoovPass passes (entry / day / visit passes — NOT class tuition; mention only when asked about passes, entry tickets or visiting):",
+                    ...priceList.map((p) => {
+                        const unit = fmtUnit(p.unitType, p.unitCount, L, p.unit);
+                        return `- ${clean(p.name)}: ${fmtMoney(p.price, p.currency)}${unit ? ` / ${unit}` : ""}`;
+                    }),
+                ].join("\n"),
             ),
         );
     }
@@ -163,11 +219,13 @@ export async function buildTenantBlock(pid: number, lang: string | undefined, op
     }
     if (classes?.length) {
         // KHÔNG đưa capacity/enrolled (đổi liên tục → phá cache; và rule 6 chỉ cho nói số chỗ từ tool).
+        // Lớp đã đầy (open=false) vẫn liệt kê nhưng gắn FULL — trước đây nằm chung "open for enrollment" nên
+        // "so sánh Kids A và Kids B" không nhắc Kids B hết chỗ. Đổi hiếm (lớp đầy) → cache prefix ít vỡ.
         const lines = [...classes]
             .sort((a, b) => clean(a.className).localeCompare(clean(b.className)))
             .slice(0, 20)
-            .map((c) => `- ${clean(c.className)}${c.teacherName ? ` — teacher ${clean(c.teacherName)}` : ""}${c.numberOfSessions ? `, ${c.numberOfSessions} sessions` : ""}`);
-        parts.push(data("classes", ["classes open for enrollment (for seats left call get_classes):", ...lines].join("\n")));
+            .map((c) => `- ${clean(c.className)}${c.teacherName ? ` — teacher ${clean(c.teacherName)}` : ""}${c.numberOfSessions ? `, ${c.numberOfSessions} sessions` : ""}${c.open === false ? " — FULL (do not invite to enrol)" : ""}`);
+        parts.push(data("classes", ["classes (for exact seats left call get_classes; fees are in <data type=\"tuition\">):", ...lines].join("\n")));
     }
     const sug = (suggested ?? [])
         .filter((s) => typeof s === "string" && s.trim() && (!opts.hideTrial || !TRIAL_RE.test(s)))
