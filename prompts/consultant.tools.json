@@ -60,11 +60,12 @@
     "type": "function",
     "function": {
       "name": "create_lead",
-      "description": "Hand the parent over to staff. Call as soon as a phone reference (<PHONE_n>) is known. Do not wait for the parent's name. If the name (or other details) becomes known later, call again with the same phone_ref — the existing lead is updated, never duplicated.",
+      "description": "Hand the parent over to staff. Call as soon as a phone (<PHONE_n>) OR email (<EMAIL_n>) reference is known. Do not wait for the parent's name. Call again when details change; the existing lead is updated, never duplicated.",
       "parameters": {
         "type": "object",
         "properties": {
           "phone_ref": { "type": "string", "description": "e.g. <PHONE_1>" },
+          "email_ref": { "type": "string", "description": "e.g. <EMAIL_1>" },
           "parent_name": { "type": "string" },
           "child_age": { "type": "integer" },
           "interest": { "type": "string" },
@@ -73,7 +74,7 @@
           "summary": { "type": "string", "description": "3-5 line summary of the conversation for staff" },
           "intent": { "type": "string", "enum": ["HOT", "WARM", "COLD"] }
         },
-        "required": ["phone_ref", "summary", "intent"],
+        "required": ["summary", "intent"],
         "additionalProperties": false
       }
     }

@@ -32,7 +32,9 @@ export async function startFakeBe(): Promise<FakeBe> {
     app.post<{ Body: Record<string, unknown> }>("/api/public/ai/leads", async (req, reply) => {
         if (!gate(req)) return reply.code(401).send({ error: "key" });
         leads.push(req.body);
-        const dup = leads.filter((l) => l.parentPhone === req.body.parentPhone).length > 1;
+        const dup = leads.filter((l) =>
+            (req.body.parentPhone && l.parentPhone === req.body.parentPhone)
+            || (req.body.parentEmail && l.parentEmail === req.body.parentEmail)).length > 1;
         return { leadId: dup ? 501 : 500 + leads.length, updated: dup };
     });
     app.post<{ Body: Record<string, unknown> }>("/api/public/ai/handoff", async (req, reply) => {

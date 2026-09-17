@@ -46,6 +46,12 @@ describe("MetaStreamFilter", () => {
         expect(out).toBe(txt);
         expect(f.droppedScaffold).toBe(false);
     });
+    it("model echo <server_hint> → cắt khỏi visible", () => {
+        const f = new MetaStreamFilter();
+        const out = stream(f, `Câu trả lời.<server_hint>internal only</server_hint>`, 3);
+        expect(out).toBe("Câu trả lời.");
+        expect(f.droppedScaffold).toBe(true);
+    });
     it("parses META", () => {
         const f = new MetaStreamFilter();
         stream(f, FULL, 5);

@@ -15,10 +15,12 @@ const KEEP = 12;
  * vào câu trả lời (thấy 2026-09-15 với Qwen Flash). Gặp mở tag này = từ đó về sau không phải
  * text cho khách → cắt visible tại đó, vẫn dò META ở phần sau.
  */
-const SCAFFOLD_RE = /<(?:state\b|reminder>|data type="parent">)/;
+const SCAFFOLD_RE = /<(?:state\b|server_hint\b|reminder>|data type="parent">)/;
 
 export interface MetaBlock {
     lead_state?: Record<string, unknown>;
+    /** Three concise lines for staff; generated with META so auto lead never stores a raw transcript. */
+    lead_summary?: string;
     suggest?: string[];
     answered?: boolean;
     source?: string;
@@ -122,6 +124,8 @@ export function parseMeta(raw: string): MetaBlock | null {
     if (start < 0 || end <= start) return null;
     try {
         const obj = JSON.parse(inner.slice(start, end + 1)) as MetaBlock;
+        if (typeof obj.lead_summary !== "string") delete obj.lead_summary;
+        else obj.lead_summary = obj.lead_summary.trim().slice(0, 1200);
         if (obj.suggest && !Array.isArray(obj.suggest)) delete obj.suggest;
         if (obj.suggest) obj.suggest = obj.suggest.filter((x) => typeof x === "string").slice(0, 3);
         return obj;

@@ -183,7 +183,21 @@ describe("Tool loop (Phase 1)", () => {
         expect(c.frames.indexOf(lead!)).toBeLessThan(c.frames.indexOf(done));
         const sent = be.leads.find((l) => l.chatId === "moov-12-autolead");
         expect(sent?.parentPhone).toBe("0977000111");
-        expect(String(sent?.summary).startsWith("(auto)")).toBe(true);
+        expect(String(sent?.summary).split("\n")).toHaveLength(3);
+        expect(String(sent?.summary)).not.toContain("assistant:");
+        c.ws.close();
+    });
+
+    it("email không có SĐT → create_lead email-only", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-email", "Gửi bảng giá qua email: test@gmail.com", { chat_id: "moov-12-email-lead" }));
+        await c.next((f) => f.type === "done" && f.id === "req-email");
+        const sent = be.leads.find((l) => l.chatId === "moov-12-email-lead");
+        expect(sent?.parentEmail).toBe("test@gmail.com");
+        expect(sent?.parentPhone).toBeNull();
+        const rows = (await (await adm(`${base}/api/conversation/partner/12/chats/moov-12-email-lead/messages`)).json()) as { content: string }[];
+        expect(rows.map((r) => r.content).join()).not.toContain("test@gmail.com");
         c.ws.close();
     });
 
@@ -352,6 +366,19 @@ describe("REST history contract", () => {
 });
 
 describe("Parent mode (family-web, auth_token)", () => {
+    it("tên bé không thuộc hồ sơ → reply deterministic, không lộ lịch của bé khác", async () => {
+        const c = await connect();
+        await c.next((f) => f.type === "ack");
+        c.ws.send(gen("req-p0", "Lịch học của bé Na hôm nay?", { chat_id: "moov-12-parent-unknown", customer_id: 77, auth_token: "parent-token" }));
+        const done = await c.next((f) => f.type === "done" && f.id === "req-p0");
+        const final = String(done.data!.final_content);
+        expect(final).toContain("không tìm thấy bé Na");
+        expect(final).not.toContain("16:30");
+        expect(final).not.toContain("Ball Movers");
+        expect(final).not.toContain("Bin");
+        c.ws.close();
+    });
+
     it("auth_token hợp lệ → BE /api/app/ai-context/me; tên con mask <CHILD_1> trong DB, client thấy tên thật; PH gõ SĐT → lead mang tên hồ sơ", async () => {
         const before = be.leads.length;
         const c = await connect();

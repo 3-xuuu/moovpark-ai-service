@@ -100,6 +100,9 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                 };
             }
             case "get_schedule": {
+                // Logged-in parents must use their scoped parent block. Center-wide schedule can
+                // expose another child's class/time when the requested child is unknown.
+                if (ctx.parentMode) return { content: err("parent mode: use only the scoped parent data; center-wide schedule is unavailable") };
                 const from = typeof a.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.from) ? a.from : ctx.today;
                 const to = typeof a.to === "string" && /^\d{4}-\d{2}-\d{2}$/.test(a.to) ? a.to : addDays(from, 14);
                 const rows = await beClient.schedule(ctx.partnerId, ctx.lang, from, to);
@@ -171,17 +174,20 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
             }
             case "create_lead": {
                 // PH đăng nhập: model có thể bỏ phone_ref → lấy SĐT/tên hồ sơ (parent-block đã đưa vào vault).
-                const ref = (typeof a.phone_ref === "string" && a.phone_ref.trim()) || (ctx.parentMode ? ctx.parentPhoneRef ?? "" : "");
-                const phone = ctx.piiMap.get(ref);
+                const phoneRef = (typeof a.phone_ref === "string" && a.phone_ref.trim()) || (ctx.parentMode ? ctx.parentPhoneRef ?? "" : "");
+                const emailRef = typeof a.email_ref === "string" ? a.email_ref.trim() : "";
+                const phone = ctx.piiMap.get(phoneRef);
+                const email = ctx.piiMap.get(emailRef);
                 if (ctx.parentMode && typeof a.parent_name !== "string" && ctx.parentName) a.parent_name = ctx.parentName;
                 const dm = (v: string) => demaskPii(v, ctx.piiMap);
-                if (!phone) return { content: err(`unknown phone_ref ${ref || "(empty)"} — ask the parent for their phone number`) };
+                if (!phone && !email) return { content: err("a known phone_ref or email_ref is required — ask the parent for a phone number or email") };
                 const body = {
                     partnerId: ctx.partnerId,
                     chatId: ctx.chatId,
                     // Model có thể truyền ref (<NAME_1>/<CHILD_1> ở parent mode) → BE phải nhận tên thật.
                     parentName: typeof a.parent_name === "string" ? dm(a.parent_name).slice(0, 255) : null,
-                    parentPhone: phone,
+                    parentPhone: phone ?? null,
+                    parentEmail: email ?? null,
                     childAge: Number.isFinite(Number(a.child_age)) ? Number(a.child_age) : null,
                     interests: typeof a.interest === "string" ? dm(a.interest).slice(0, 255) : null,
                     area: typeof a.area === "string" ? dm(a.area).slice(0, 255) : null,

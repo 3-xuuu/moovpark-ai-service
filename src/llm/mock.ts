@@ -29,6 +29,8 @@ function pickMockTool(q: string, p: StreamParams): { name: string; args: Record<
     const l = q.toLowerCase();
     const ref = /<PHONE_\d+>/i.exec(q)?.[0];
     if (ref) return { name: "create_lead", args: { phone_ref: ref, summary: "Mock lead from chat", intent: "HOT", child_age: 5 } };
+    const emailRef = /<EMAIL_\d+>/i.exec(q)?.[0];
+    if (emailRef) return { name: "create_lead", args: { email_ref: emailRef, summary: "Mock lead from chat", intent: "WARM", child_age: 5 } };
     if (/gặp nhân viên|talk to (a )?human|nhân viên tư vấn/.test(l)) return { name: "request_handoff", args: { reason: "visitor asked for a human" } };
     if (/lịch|schedule|timetable/.test(l)) return { name: "get_schedule", args: {} };
     if (/còn chỗ|seats|lớp nào/.test(l)) return { name: "get_classes", args: {} };
@@ -43,6 +45,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
     const q = user
         .replace(/<state\b[\s\S]*?\/>/g, "")
         .replace(/<data type="parent">[\s\S]*?<\/data>/g, "")
+        .replace(/<server_hint\b[\s\S]*?<\/server_hint>/g, "")
         .replace(/<reminder>[\s\S]*?<\/reminder>/g, "")
         .trim();
 

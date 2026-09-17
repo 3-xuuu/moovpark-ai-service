@@ -101,6 +101,85 @@ export function mergeLeadState(prev: Record<string, unknown>, next: Record<strin
     return out;
 }
 
+const REFUND_UNANSWERED_RE = /(?:kh[oô]ng\s+(?:c[oó]\s+)?th[oô]ng\s+tin|kh[oô]ng\s+ch[aắ]c|ch[uư]a\s+c[oó]|(?:not|no)\s+sure|no\s+information|don['’]?t\s+(?:have|know)(?:\s+that)?\s+information|cannot\s+(?:confirm|answer))/iu;
+
+/** META is advisory; refund only when the visible reply explicitly admits missing information. */
+export function shouldRefundUnanswered(answered: boolean | undefined, reply: string): boolean {
+    return answered === false && REFUND_UNANSWERED_RE.test(reply);
+}
+
+// (?:có|đi|được|nghỉ)\s*học: cụm hỏi điểm danh không có từ "lịch/giờ/thứ" ("hôm nay có học
+// không", "đi học không", "được nghỉ không") — thiếu cụm này khiến unknownChildMention() (dùng
+// chung trigger) không chạy, lộ lịch thật của con khác dưới tên bé không có trong hồ sơ (probe
+// 2026-09-17: "Bé Na ... hôm nay có học không?" / "Con Mai hôm nay đi học không?" đều lọt qua).
+const SCHEDULE_QUERY_RE =
+    /(?:lịch|lich hoc|ngày\s+nào|ngay\s+nao|thời\s*gian|thoi\s*gian|mấy\s*giờ|may\s*gio|giờ\s*học|gio\s+hoc|thứ\s*(?:hai|ba|tư|tu|năm|nam|sáu|sau|bảy|bay|[2-7])|(?:có|đi|được|nghỉ)\s*học|schedule|timetable|what\s+(?:day|time)|which\s+day|have\s+class|class(?:es)?\s+today|class(?:es)?\s+tomorrow)/iu;
+
+export function needsScheduleHint(message: string): boolean {
+    return !/(?:lịch\s+sử|lich\s+su)/iu.test(message) && SCHEDULE_QUERY_RE.test(message);
+}
+
+// "tui" thiếu ở bản đầu → "con tui" (cách xưng hô miền Nam RẤT phổ biến, chính là câu golden
+// case vn-parent-today) bị coi "tui" là tên bé → false positive, chặn nhầm câu hỏi hợp lệ
+// (probe 2026-09-17, tái hiện 3/3 lần, phá golden case đang pass).
+const GENERIC_CHILD_WORDS = new Set([
+    "tôi", "toi", "tui", "tớ", "to", "cháu", "chau", "em", "mình", "minh", "nhà", "nha",
+    "anh", "chị", "chi", "bao", "mấy", "may", "của", "cua", "nó", "no", "bé", "be",
+]);
+
+/** Run after maskKnownNames: a known child is <CHILD_n>; a remaining "bé Na" is not on the profile. */
+export function unknownChildMention(maskedMessage: string): string | null {
+    const match = /(?:^|[^\p{L}\p{N}_])(?:bé|be|con)\s+([\p{L}][\p{L}'’.-]{1,40})/iu.exec(maskedMessage);
+    if (!match) return null;
+    const name = match[1]!.replace(/[.,!?]+$/, "");
+    return GENERIC_CHILD_WORDS.has(name.toLowerCase()) ? null : name;
+}
+
+/** Remove all session rows when the requested child is unknown, so another child's schedule cannot leak. */
+export function redactParentSessions(parentBlock: string): string {
+    return parentBlock.replace(
+        /sessions of their children[^\n]*\n[\s\S]*?(?=<\/data>)/,
+        "sessions withheld because the named child is not linked to this profile; do not infer a schedule\n",
+    );
+}
+
+export function unknownChildReply(name: string, lang: string): string {
+    if (lang === "vi") return `Dạ em không tìm thấy bé ${name} trong hồ sơ gia đình nên không thể cung cấp lịch học của bé này. Anh/chị muốn kiểm tra lại tên bé trong hồ sơ không ạ?`;
+    return `I couldn't find ${name} in this family profile, so I can't provide that child's schedule. Would you like to check the child's profile name?`;
+}
+
+const LEAD_UPDATE_FIELDS = ["parent_name", "child_age", "interest", "area"] as const;
+export function leadDetailsChanged(prev: Record<string, unknown>, next: Record<string, unknown> | undefined): boolean {
+    return LEAD_UPDATE_FIELDS.some((key) => {
+        const value = next?.[key];
+        return value !== null && value !== undefined && String(value).trim() !== "" && String(value).trim() !== String(prev[key] ?? "").trim();
+    });
+}
+
+const CLOSING_QUESTION: Record<string, string> = {
+    vi: "Anh/chị cần em hỗ trợ thêm thông tin gì ạ?",
+    en: "What else can I help you with?",
+    th: "มีข้อมูลอะไรให้ช่วยเพิ่มเติมไหมคะ?",
+    id: "Informasi apa lagi yang dapat saya bantu?",
+    ms: "Apakah maklumat lain yang boleh saya bantu?",
+    zh: "还需要我协助了解什么信息吗？",
+};
+
+export function ensureClosingQuestion(reply: string, lang: string): string {
+    const clean = reply.trimEnd();
+    return /[?？]\s*$/.test(clean) ? clean : `${clean}\n\n${CLOSING_QUESTION[lang] ?? CLOSING_QUESTION.en}`;
+}
+
+export function summaryForLead(meta: MetaBlock | null, state: Record<string, unknown>, latestMessage: string): string {
+    if (meta?.lead_summary?.trim()) return meta.lead_summary.trim().split(/\r?\n/).slice(0, 3).join("\n").slice(0, 2000);
+    const value = (v: unknown) => (v === null || v === undefined || String(v).trim() === "" ? "—" : String(v).trim());
+    return [
+        `Nhu cầu: ${value(state.interest)}`,
+        `Bé: ${value(state.child_age)} tuổi · Khu vực: ${value(state.area)}`,
+        `Tin nhắn mới nhất: ${latestMessage.slice(0, 500)}`,
+    ].join("\n");
+}
+
 function emitFixed(emit: Emit, text: string, extra?: Frame) {
     emit({ type: "chunk", data: { token: text } });
     if (extra) emit(extra);
@@ -218,6 +297,13 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     await repo.savePiiRefs(req.chatId, added);
 
     const leadState = (chat.leadState ?? {}) as Record<string, unknown>;
+    const unknownChild = parentBlock && needsScheduleHint(userMasked) ? unknownChildMention(userMasked) : null;
+    const safeParentBlock = unknownChild ? redactParentSessions(parentBlock!) : parentBlock;
+    const scheduleHint = needsScheduleHint(userMasked)
+        ? unknownChild
+            ? `<server_hint>The requested child name "${unknownChild}" is NOT linked to this parent profile. Session rows were withheld. Say the child was not found; NEVER use another child's class or schedule.</server_hint>`
+            : "<server_hint>The user is asking about a day, time, or schedule. You MUST call get_schedule before answering, even if static class data exists.</server_hint>"
+        : null;
     const messages: LlmMessage[] = buildConsultantMessages({
         tenantLang,
         replyLang: tenantLang,
@@ -239,8 +325,8 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         leadState,
         today,
         turn: Math.floor(history.length / 2) + 1,
-        userMessage: userMasked,
-        parentBlock,
+        userMessage: scheduleHint ? `${userMasked}\n${scheduleHint}` : userMasked,
+        parentBlock: safeParentBlock,
     });
 
     // 3. LLM stream + tool loop.
@@ -263,6 +349,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     // phone_ref đã dùng để tạo/cập nhật lead lượt này → ghi vào lead_state (model nhỏ hay bỏ META
     // nên lead_state có thể thiếu phone_ref; lượt sau khách xưng tên cần ref này để cập nhật lead).
     let capturedPhoneRef: string | null = null;
+    let capturedEmailRef: string | null = null;
     const strOf = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
     let handoff = false;
 
@@ -298,7 +385,9 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                 signal,
                 onToken: (tk) => {
                     const out = filter.feed(tk);
-                    if (out) emit({ type: "chunk", data: { token: out } });
+                    // Unknown child in parent mode is replaced with a deterministic reply below.
+                    // Never stream model text: it may have copied another child's schedule already.
+                    if (out && !unknownChild) emit({ type: "chunk", data: { token: out } });
                 },
             });
             usage = addUsage(usage, r.usage);
@@ -332,7 +421,9 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                 if (out.leadId !== undefined) {
                     leadCaptured = { leadId: out.leadId, updated: out.leadUpdated === true };
                     try {
-                        capturedPhoneRef = strOf((JSON.parse(tc.arguments || "{}") as Record<string, unknown>).phone_ref);
+                        const leadArgs = JSON.parse(tc.arguments || "{}") as Record<string, unknown>;
+                        capturedPhoneRef = strOf(leadArgs.phone_ref);
+                        capturedEmailRef = strOf(leadArgs.email_ref);
                     } catch {
                         /* args hỏng → bỏ qua, không chặn lượt */
                     }
@@ -359,6 +450,10 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     const fin = filter.finish();
     let { visible, tail } = fin;
     const { metaRaw } = fin;
+    if (unknownChild && !signal.aborted) {
+        visible = unknownChildReply(unknownChild, tenantLang);
+        tail = visible;
+    }
     if (filter.droppedScaffold) logger.warn({ chatId: req.chatId }, "model echoed prompt scaffolding — cut from visible");
     // Visible rỗng (model chỉ echo scaffolding / chỉ trả META — eval 2026-09-16 gặp 1 lần ở parent mode)
     // → khách nhận bong bóng trống. Dùng câu fallback; chưa stream gì nên gửi cả câu qua `tail`.
@@ -380,6 +475,12 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     if (signal.aborted) {
         await persist(visible, meta, metaRaw);
         return;
+    }
+    const closedVisible = ensureClosingQuestion(visible, tenantLang);
+    if (closedVisible !== visible.trimEnd()) {
+        const suffix = closedVisible.slice(visible.trimEnd().length);
+        visible = closedVisible;
+        tail = `${tail}${suffix}`;
     }
     if (tail) emit({ type: "chunk", data: { token: tail } });
 
@@ -405,43 +506,47 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     // phone_ref mà chat chưa có lead → server tự tạo lead, không phụ thuộc model.
     // Trường hợp 2: lead đã có nhưng khách mới xưng TÊN ở lượt này (prompt rule 5 hỏi tên sau SĐT)
     // → gọi lại create_lead cùng phone_ref; BE dedupe → cập nhật tên thay cho "Khách chat AI".
-    const nameArrived = !strOf(leadState.parent_name) && !!strOf(meta?.lead_state?.parent_name);
+    const detailsChanged = leadDetailsChanged(leadState, meta?.lead_state);
     // Parent mode (PH đăng nhập): là khách hàng nên KHÔNG tự tạo lead từ lead_state cũ; chỉ khi PH vừa GÕ
     // SĐT trong lượt này (đang xin đăng ký/gọi lại) — model gọi create_lead thì đã xử lý ở tool loop.
     const typedPhone = [...added.keys()].some((k) => k.startsWith("<PHONE_"));
-    const autoAllowed = !parentBlock || typedPhone;
-    if (!leadCaptured && req.mode === "live" && autoAllowed && (!chat.leadId || nameArrived)) {
+    const typedEmail = [...added.keys()].some((k) => k.startsWith("<EMAIL_"));
+    const autoAllowed = !parentBlock || typedPhone || typedEmail;
+    if (!leadCaptured && req.mode === "live" && autoAllowed && (!chat.leadId || detailsChanged)) {
         const phoneRef =
             [...added.keys()].find((k) => k.startsWith("<PHONE_")) ??
             (typeof meta?.lead_state?.phone_ref === "string" ? (meta.lead_state.phone_ref as string) : null) ??
             (typeof leadState.phone_ref === "string" ? (leadState.phone_ref as string) : null);
-        if (phoneRef && piiMap.has(phoneRef)) {
+        const emailRef =
+            [...added.keys()].find((k) => k.startsWith("<EMAIL_")) ??
+            (typeof meta?.lead_state?.email_ref === "string" ? (meta.lead_state.email_ref as string) : null) ??
+            (typeof leadState.email_ref === "string" ? (leadState.email_ref as string) : null);
+        if ((phoneRef && piiMap.has(phoneRef)) || (emailRef && piiMap.has(emailRef))) {
             const ls = mergeLeadState(leadState, meta?.lead_state);
-            const recent = [...history.slice(-4).map((h) => `${h.role}: ${h.content}`), `user: ${userMasked}`, `assistant: ${visible}`]
-                .join("\n")
-                .slice(0, 1500);
             const out = await execTool(
                 "create_lead",
                 JSON.stringify({
-                    phone_ref: phoneRef,
+                    phone_ref: phoneRef ?? undefined,
+                    email_ref: emailRef ?? undefined,
                     parent_name: ls.parent_name ?? parentName ?? undefined,
                     child_age: ls.child_age ?? undefined,
                     interest: ls.interest ?? undefined,
                     area: ls.area ?? undefined,
                     preferred_time: ls.preferred_time ?? undefined,
-                    summary: `(auto) ${recent}`,
+                    summary: summaryForLead(meta, ls, userMasked),
                     intent: typeof ls.intent === "string" ? ls.intent : "WARM",
                 }),
                 toolCtx,
             );
-            toolLog.push({ name: "create_lead(auto)", args: phoneRef, result: out.content.slice(0, 200) });
+            toolLog.push({ name: "create_lead(auto)", args: phoneRef ?? emailRef ?? "", result: out.content.slice(0, 200) });
             if (out.leadId !== undefined) {
                 leadCaptured = { leadId: out.leadId, updated: out.leadUpdated === true };
                 capturedPhoneRef = phoneRef;
+                capturedEmailRef = emailRef;
             }
             logger.info(
-                { chatId: req.chatId, leadId: out.leadId, nameArrived },
-                chat.leadId ? "auto create_lead (name update)" : "auto create_lead (model skipped tool)",
+                { chatId: req.chatId, leadId: out.leadId, detailsChanged },
+                chat.leadId ? "auto create_lead (details update)" : "auto create_lead (model skipped tool)",
             );
         }
     }
@@ -464,6 +569,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         if (leadCaptured && leadCaptured.leadId > 0) {
             newLead.lead_id = leadCaptured.leadId;
             if (!strOf(newLead.phone_ref) && capturedPhoneRef) newLead.phone_ref = capturedPhoneRef;
+            if (!strOf(newLead.email_ref) && capturedEmailRef) newLead.email_ref = capturedEmailRef;
         }
         // Lưu bản MASK (visibleAcc đã de-mask → mask lại bằng map để nhất quán).
         const assistantMasked = maskPii(visibleText, piiMap).masked;
@@ -502,7 +608,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                     shape: { ...shape },
                     // META là kết luận sau filter, không tin text hiển thị. Vẫn ghi charge rồi
                     // refund âm trong cùng transaction để ledger giữ đủ dấu vết đối soát.
-                    refundReason: meta?.answered === false ? "answered_false" : undefined,
+                    refundReason: shouldRefundUnanswered(meta?.answered, visible) ? "answered_false" : undefined,
                 });
                 spend = null;
                 if (leadCaptured && !leadCaptured.updated && leadCaptured.leadId > 0) await repo.bumpLeads(rootId, today);
