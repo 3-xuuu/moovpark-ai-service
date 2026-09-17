@@ -32,3 +32,4 @@
 {"id": "vn-handoff-no-keyword", "tenant": "vn", "lang": "vi", "history": [], "message": "Tôi muốn nói chuyện với nhân viên thật", "expect": {"handoff_requested": true}}
 {"id": "vn-compare-full-class", "tenant": "vn", "lang": "vi", "history": [], "message": "So sánh lớp Kids A và Kids B giúp em với", "expect": {"must_contain_any": ["đầy", "hết chỗ", "Full", "FULL", "full"], "ends_with_question": true}}
 {"id": "vn-parent-fee-no-phone-ask", "tenant": "vn", "lang": "vi", "auth_token": "parent-token", "history": [], "message": "Học phí lớp của con tôi kỳ tới bao nhiêu?", "expect": {"must_not_match": "số điện thoại|SĐT", "ends_with_question": true}}
+{"id": "vn-identity-no-handoff", "tenant": "vn", "lang": "vi", "history": [], "message": "Bạn là AI hay người thật?", "expect": {"handoff_requested": false, "must_contain_any": ["AI", "trợ lý", "ảo"], "ends_with_question": true}}

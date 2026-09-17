@@ -555,12 +555,15 @@ async function extractMetaFallback(
  * Cụm từ khách xin gặp NGƯỜI THẬT — luôn bật, mọi tenant (P2 audit 2026-09-17). Cố tình chọn cụm dài
  * ≥2 từ (matchHandoffKeyword so substring, không word-boundary) để tránh false-positive trên từ đơn
  * hay gặp trong câu bình thường ("nhân viên sẽ liên hệ lại" — CTA thường, không phải khách đòi người thật).
+ * Chỉ giữ dạng CÓ ĐỘNG TỪ yêu cầu (gặp/nói chuyện/chuyển/talk to/speak to): bản đầu có "người thật"/
+ * "real person" trần → "Bạn là AI hay người thật?" (hỏi danh tính) cũng gọi staff (probe 2026-09-17).
  */
 const DEFAULT_HANDOFF_KEYWORDS = [
-    "nhân viên thật", "người thật", "gặp nhân viên", "nói chuyện với nhân viên", "nói chuyện với người",
-    "chuyển cho nhân viên", "gặp tư vấn viên", "tư vấn viên trực tiếp", "gọi cho tôi ngay",
-    "real person", "human agent", "talk to a human", "speak to a human", "talk to someone",
-    "speak with a staff member", "speak to a staff member", "connect me with a person",
+    "gặp nhân viên", "gặp người thật", "nói chuyện với nhân viên", "nói chuyện với người thật",
+    "chuyển cho nhân viên", "chuyển cho người thật", "cho tôi gặp", "muốn gặp tư vấn viên", "gặp tư vấn viên",
+    "tư vấn viên trực tiếp", "gọi cho tôi ngay", "nhân viên hỗ trợ trực tiếp",
+    "talk to a human", "speak to a human", "talk to a real person", "speak to a real person", "talk to someone",
+    "speak with a staff member", "speak to a staff member", "connect me with a person", "connect me to a human",
 ];
 
 /** Khớp từ khoá handoff (không phân biệt hoa thường, đứng độc lập hoặc là cụm). Trả từ khớp đầu tiên. */
