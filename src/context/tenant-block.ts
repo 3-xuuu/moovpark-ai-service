@@ -177,7 +177,10 @@ export async function buildTenantBlock(pid: number, lang: string | undefined, op
                 .join("\n");
             return `* ${clean(pg.name)}${pg.description ? ` — ${clean(pg.description).slice(0, 400)}` : ""}\n${courses}`;
         });
-        parts.push(data("programs", lines.join("\n")));
+        // Nhắc thẳng "no pricing here" ngay trong data: probe 2026-09-17 bắt được model bịa giá GÁN VÀO
+        // TÊN CHƯƠNG TRÌNH (ví dụ "STEM Junior: 12.000.000 VND") khi không lớp nào có tuition — chỉ dựa
+        // vào rule 1b ở system prompt không đủ, thêm câu nhắc deterministic ngay cạnh dữ liệu hay bị lợi dụng.
+        parts.push(data("programs", ["(no pricing here — fees are only in the tuition/passes data blocks)", lines.join("\n")].join("\n")));
     }
     if (teachers?.length) {
         parts.push(

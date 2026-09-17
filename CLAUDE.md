@@ -46,6 +46,13 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   hallucination-suspect 1-2/28 — RESIDUAL: tenant KHÔNG có tuition data ở bất kỳ lớp nào thỉnh thoảng vẫn bịa
   số dù data đã nói rõ "chưa cấu hình" — theo dõi tiếp qua `usage_daily.ungrounded` prod.
   CHƯA: chạy thật trên tenant có TuitionPlan thật (chỉ test qua fixture); BE chưa deploy.
+- **Review logic AI 2026-09-17 (siết rule 1b lần 2)**: đo lại residual ở trên → hoá ra model không chỉ bịa
+  số cho lớp mà còn GÁN GIÁ BỊA cho tên CHƯƠNG TRÌNH (`<data type="programs">`, ví dụ "STEM Junior:
+  12.000.000 VND") khi tenant zero-tuition — rule 1b cũ chỉ cấm cho lớp. Viết lại rule 1b (mọi số tiền
+  phải copy-paste từ `tuition`/`passes`, program/course không bao giờ có giá) + thêm dòng deterministic
+  ngay trong data block `programs` ("no pricing here"). Kết quả: case zero-tuition-data 0/11 run riêng lẻ
+  (trước ~2/12); full suite hallucination-suspect 0-1/34 (case còn lại không liên quan, đã biết từ trước).
+  Cũng sửa 3 golden case bị false-positive do assertion quá rộng (chặn nhầm cả câu trả lời đúng, có nguồn).
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
