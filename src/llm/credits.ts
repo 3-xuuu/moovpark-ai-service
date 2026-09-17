@@ -22,7 +22,7 @@ import type { Usage } from "./cost.js";
 export type CreditPurpose = "chat" | "report_draft" | "kb_index";
 
 export interface ChatShape {
-    /** Prompt có hit cache không (usage.cachedTokens > 0). Miss = prompt lạnh, đắt ~1,9×. */
+    /** Prompt có hit cache không. Live 2026-09-17: miss ước tính đắt ~3,8× lượt chuẩn cache 95,3%. */
     cacheHit: boolean;
     /** Có gọi `search_docs` và nhận về chunk không — thêm ~2K token vào prompt. */
     rag: boolean;
@@ -33,18 +33,18 @@ export interface ChatShape {
 /**
  * Cộng dồn có trần, KHÔNG phải lấy max.
  *
- * WHY cộng dồn: một lượt vừa lạnh vừa có RAG tốn ~2,6× lượt nền, lấy max chỉ ra 2×.
- * WHY có trần: lượt xấu nhất (lạnh + RAG + 3 vòng tool) ra 5, nhưng reserve đã chốt
+ * WHY cộng dồn: cold miss riêng đã gần 4× lượt nền theo eval live; RAG/tool cộng thêm nhưng
+ * WHY có trần: lượt xấu nhất vượt 4, nhưng reserve đã chốt
  *   trần `chatReserveMax` trước khi chạy — tính quá trần thì commit sẽ không khớp
  *   reserve và sinh số âm.
  *
  * Bảng công bố ở §2 là các trường hợp riêng của công thức này:
- *   cache hit, không RAG, 1 vòng → 1 · lạnh → 2 · RAG → 2 · ≥3 vòng tool → 3
+ *   cache hit, không RAG, 1 vòng → 1 · lạnh → 4 · RAG → 2 · ≥3 vòng tool → 3
  */
 export function creditsForChat(s: ChatShape): number {
     const c = config.credits;
     let n = c.chatBase;
-    if (!s.cacheHit) n += 1;
+    if (!s.cacheHit) n += 3;
     if (s.rag) n += 1;
     if (s.toolRounds >= c.toolLoopThreshold) n += 2;
     else if (s.toolRounds >= 2) n += 1;
@@ -81,10 +81,11 @@ export function chatReserveCeiling(): number {
  * Chỉ dùng cho telemetry/đối chiếu, KHÔNG dùng để tính tiền khách.
  */
 export function referenceCostUsd(): number {
-    // Lượt chuẩn: 4K prompt, 70% cached, 300 output (AI_SERVICE_PLAN §16.8).
-    const prompt = 4000;
-    const cached = 2800;
-    const out = 300;
+    // Live Qwen golden 2026-09-17 (28 lượt): avg 3.843 prompt, 3.663 cached
+    // (95,3%), 143 output, $0.000035/lượt. Đây là neo telemetry, KHÔNG tự đổi giá bán.
+    const prompt = 3843;
+    const cached = 3663;
+    const out = 143;
     const usd =
         ((prompt - cached) * config.price.inPerM + cached * config.price.cachedPerM + out * config.price.outPerM) /
         1_000_000;

@@ -24,8 +24,8 @@ describe("creditsForChat — khoá từng dòng bảng §2", () => {
         expect(creditsForChat(shape(true, false, 1))).toBe(1);
     });
 
-    it("prompt lạnh (cache miss) = 2 credit", () => {
-        expect(creditsForChat(shape(false, false, 1))).toBe(2);
+    it("prompt lạnh (cache miss) = 4 credit theo tỷ lệ cost live", () => {
+        expect(creditsForChat(shape(false, false, 1))).toBe(4);
     });
 
     it("có RAG = 2 credit", () => {
@@ -42,13 +42,12 @@ describe("creditsForChat — khoá từng dòng bảng §2", () => {
 });
 
 describe("creditsForChat — cộng dồn, không lấy max", () => {
-    it("lạnh + RAG = 3, không phải 2", () => {
-        // Lấy max sẽ ra 2 và tính thiếu: lượt vừa lạnh vừa có RAG tốn ~2,6x lượt nền.
-        expect(creditsForChat({ cacheHit: false, rag: true, toolRounds: 1 })).toBe(3);
+    it("lạnh + RAG chạm trần reserve 4", () => {
+        expect(creditsForChat({ cacheHit: false, rag: true, toolRounds: 1 })).toBe(4);
     });
 
     it("lượt xấu nhất bị kẹp ở trần reserve, không vượt", () => {
-        // 1 + lạnh(1) + rag(1) + toolloop(2) = 5 → kẹp về 4.
+        // 1 + lạnh(3) + rag(1) + toolloop(2) = 7 → kẹp về 4.
         const worst = creditsForChat({ cacheHit: false, rag: true, toolRounds: 4 });
         expect(worst).toBe(chatReserveCeiling());
         expect(worst).toBe(4);
@@ -108,22 +107,22 @@ describe("creditsForReportDraft", () => {
 });
 
 describe("đối chiếu giá vốn thật — bảng tra không được lệch xa thực tế", () => {
-    it("lượt chuẩn (4K prompt, 70% cache, 300 out) đúng bằng 1 credit tham chiếu", () => {
-        const u = { promptTokens: 4000, cachedTokens: 2800, completionTokens: 300 };
+    it("lượt chuẩn live (3.843 prompt, 95,3% cache, 143 out) bằng 1 credit tham chiếu", () => {
+        const u = { promptTokens: 3843, cachedTokens: 3663, completionTokens: 143 };
         // Cùng công thức, cùng bảng giá env → phải khớp tới sai số làm tròn của costUsd.
         expect(Math.abs(costUsd(u) - referenceCostUsd())).toBeLessThan(1e-6);
     });
 
-    it("prompt lạnh đắt ~1,9x lượt nền — khớp với việc tính 2 credit", () => {
-        const warm = costUsd({ promptTokens: 4000, cachedTokens: 2800, completionTokens: 300 });
-        const cold = costUsd({ promptTokens: 4000, cachedTokens: 0, completionTokens: 300 });
+    it("prompt lạnh đắt ~3,8x lượt nền — khớp với việc tính 4 credit", () => {
+        const warm = costUsd({ promptTokens: 3843, cachedTokens: 3663, completionTokens: 143 });
+        const cold = costUsd({ promptTokens: 3843, cachedTokens: 0, completionTokens: 143 });
         const ratio = cold / warm;
-        expect(ratio).toBeGreaterThan(1.5);
-        expect(ratio).toBeLessThan(2.5);
+        expect(ratio).toBeGreaterThan(3.5);
+        expect(ratio).toBeLessThan(4.2);
     });
 
     it("drift ~1 khi lượt đúng như dự kiến", () => {
-        const u = { promptTokens: 4000, cachedTokens: 2800, completionTokens: 300 };
+        const u = { promptTokens: 3843, cachedTokens: 3663, completionTokens: 143 };
         const d = creditDrift(1, costUsd(u));
         expect(d).toBeGreaterThan(0.9);
         expect(d).toBeLessThan(1.1);

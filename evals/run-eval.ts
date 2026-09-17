@@ -42,13 +42,14 @@ const cases = readFileSync(new URL("./consultant.golden.jsonl", import.meta.url)
     .split("\n")
     .filter(Boolean)
     .map((l) => JSON.parse(l) as Case);
+const runPrefix = `eval-${Date.now()}`;
 
 let pass = 0;
 // Lượt có số liệu không nguồn (src/chat/grounding.ts) — "hallucination rate" plan §16.6. Đang ĐO, không tính fail.
 let suspects = 0;
 const rows: string[] = [];
 for (const c of cases) {
-    const chatId = `eval-${c.id}-${Date.now()}`;
+    const chatId = `${runPrefix}-${c.id}`;
     // Seed history thẳng vào DB để prompt có ngữ cảnh.
     const pid = c.partner_id ?? 12;
     await repo.getOrCreateChat({ chatId, partnerId: pid, rootId: pid, customerId: 1, lang: c.lang, mode: "sandbox" });
@@ -95,10 +96,12 @@ for (const c of cases) {
 }
 
 const usage = await sql`SELECT COUNT(*)::int n, AVG(tokens_in)::int tin, AVG(cached_tokens)::int cached, AVG(tokens_out)::int tout,
-    AVG(latency_ms)::int ms, SUM(cost_usd)::numeric cost FROM messages WHERE role='assistant' AND chat_id LIKE 'eval-%' AND prompt_version <> 'seed'`;
+    AVG(latency_ms)::int ms, SUM(cost_usd)::numeric cost FROM messages WHERE role='assistant' AND chat_id LIKE ${runPrefix + '-%'} AND prompt_version <> 'seed'`;
 console.log(rows.join("\n"));
-console.log(`\nPASS ${pass}/${cases.length}  hallucination-suspect ${suspects}/${cases.length}  avg in=${usage[0]!.tin} cached=${usage[0]!.cached} out=${usage[0]!.tout} latency=${usage[0]!.ms}ms  cost=$${usage[0]!.cost}`);
-await sql`DELETE FROM chats WHERE id LIKE 'eval-%'`;
+const avgCost = Number(usage[0]!.cost ?? 0) / Math.max(1, Number(usage[0]!.n ?? cases.length));
+const cachePct = Number(usage[0]!.tin) > 0 ? Math.round(Number(usage[0]!.cached) * 1000 / Number(usage[0]!.tin)) / 10 : 0;
+console.log(`\nPASS ${pass}/${cases.length}  hallucination-suspect ${suspects}/${cases.length}  avg in=${usage[0]!.tin} cached=${usage[0]!.cached} (${cachePct}%) out=${usage[0]!.tout} latency=${usage[0]!.ms}ms  cost=$${usage[0]!.cost} avgCost=$${avgCost.toFixed(6)}`);
+await sql`DELETE FROM chats WHERE id LIKE ${runPrefix + '-%'}`;
 await sql.end();
 await be.close();
 process.exit(pass === cases.length ? 0 : 1);
