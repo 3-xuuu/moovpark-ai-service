@@ -23,6 +23,8 @@ interface Case {
         must_match?: string;
         ends_with_question?: boolean;
         lead_state_after?: Record<string, unknown>;
+        /** true → server phải đã gọi request_handoff lượt này (chat.handoffAt set), bất kể model có gọi tool hay không (P2 2026-09-17: DEFAULT_HANDOFF_KEYWORDS). */
+        handoff_requested?: boolean;
     };
     /** "parent-token" → chạy PARENT MODE qua fake BE /api/app/ai-context/me (con Bin 5 tuổi, 1 buổi hôm nay 2026-09-15). */
     auth_token?: string;
@@ -89,6 +91,9 @@ for (const c of cases) {
     if (e.ends_with_question && !/[?？][\s*_)]*$/.test(final)) fails.push("no closing question");
     for (const [k, v] of Object.entries(e.lead_state_after ?? {})) {
         if ((chat?.leadState as Record<string, unknown>)?.[k] !== v) fails.push(`lead_state.${k} != ${v}`);
+    }
+    if (e.handoff_requested !== undefined && !!chat?.handoffAt !== e.handoff_requested) {
+        fails.push(`handoff_requested expected ${e.handoff_requested}, got ${!!chat?.handoffAt}`);
     }
     if (fails.length === 0) pass++;
     const warn = ungrounded.length ? ` ⚠ ungrounded: ${ungrounded.join(", ")}` : "";
