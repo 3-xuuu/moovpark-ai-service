@@ -67,7 +67,13 @@
           "phone_ref": { "type": "string", "description": "e.g. <PHONE_1>" },
           "email_ref": { "type": "string", "description": "e.g. <EMAIL_1>" },
           "parent_name": { "type": "string" },
+          "lead_id": { "type": "integer", "description": "Existing lead id from lead_state when updating" },
           "child_age": { "type": "integer" },
+          "children": {
+            "type": "array",
+            "description": "All children mentioned for this enquiry; preserve earlier children when another child is added.",
+            "items": { "type": "object", "properties": { "age": { "type": "integer" }, "interest": { "type": "string" } }, "required": ["age"], "additionalProperties": false }
+          },
           "interest": { "type": "string" },
           "area": { "type": "string" },
           "preferred_time": { "type": "string" },

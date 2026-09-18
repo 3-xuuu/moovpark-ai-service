@@ -176,11 +176,12 @@ export function unknownChildReply(name: string, lang: string): string {
     return replies[lang] ?? replies.en;
 }
 
-const LEAD_UPDATE_FIELDS = ["parent_name", "child_age", "interest", "area"] as const;
+const LEAD_UPDATE_FIELDS = ["parent_name", "child_age", "children", "interest", "area"] as const;
 export function leadDetailsChanged(prev: Record<string, unknown>, next: Record<string, unknown> | undefined): boolean {
     return LEAD_UPDATE_FIELDS.some((key) => {
         const value = next?.[key];
-        return value !== null && value !== undefined && String(value).trim() !== "" && String(value).trim() !== String(prev[key] ?? "").trim();
+        const normalized = (input: unknown) => typeof input === "object" ? JSON.stringify(input) : String(input ?? "").trim();
+        return value !== null && value !== undefined && normalized(value) !== "" && normalized(value) !== normalized(prev[key]);
     });
 }
 
@@ -203,9 +204,15 @@ export function ensureClosingQuestion(reply: string, lang: string): string {
 export function summaryForLead(meta: MetaBlock | null, state: Record<string, unknown>, latestMessage: string): string {
     if (meta?.lead_summary?.trim()) return meta.lead_summary.trim().split(/\r?\n/).slice(0, 3).join("\n").slice(0, 2000);
     const value = (v: unknown) => (v === null || v === undefined || String(v).trim() === "" ? "—" : String(v).trim());
+    const children = Array.isArray(state.children)
+        ? state.children.map((child) => {
+            const c = child as Record<string, unknown>;
+            return `${value(c.age)} tuổi${c.interest ? ` (${value(c.interest)})` : ""}`;
+        }).join(", ")
+        : `${value(state.child_age)} tuổi`;
     return [
         `Nhu cầu: ${value(state.interest)}`,
-        `Bé: ${value(state.child_age)} tuổi · Khu vực: ${value(state.area)}`,
+        `Các bé: ${children} · Khu vực: ${value(state.area)}`,
         `Tin nhắn mới nhất: ${latestMessage.slice(0, 500)}`,
     ].join("\n");
 }
@@ -364,7 +371,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
 
     // 3. LLM stream + tool loop.
     const filter = new MetaStreamFilter((s) => demaskPii(s, piiMap));
-    const toolCtx: ToolCtx = { partnerId: req.partnerId, rootId, chatId: req.chatId, lang: tenantLang, mode: req.mode, piiMap, today, parentMode: !!parentBlock, parentPhoneRef, parentName };
+    const toolCtx: ToolCtx = { partnerId: req.partnerId, rootId, chatId: req.chatId, lang: tenantLang, mode: req.mode, piiMap, today, parentMode: !!parentBlock, parentPhoneRef, parentName, existingLeadId: chat.leadId };
     const toolLog: { name: string; args: string; result: string }[] = [];
     // Nguồn số liệu hợp lệ cho grounding check (grounding.ts): tool result NGUYÊN VẸN (toolLog cắt 500 ký tự).
     const groundingSources: string[] = [];
@@ -563,6 +570,8 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                     email_ref: emailRef ?? undefined,
                     parent_name: ls.parent_name ?? parentName ?? undefined,
                     child_age: ls.child_age ?? undefined,
+                    children: ls.children ?? undefined,
+                    lead_id: chat.leadId ?? undefined,
                     interest: ls.interest ?? undefined,
                     area: ls.area ?? undefined,
                     preferred_time: ls.preferred_time ?? undefined,

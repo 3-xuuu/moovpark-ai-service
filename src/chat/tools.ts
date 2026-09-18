@@ -24,6 +24,8 @@ export interface ToolCtx {
     parentMode?: boolean;
     parentPhoneRef?: string | null;
     parentName?: string | null;
+    /** Lead already linked to this chat; every subsequent create_lead call must update it. */
+    existingLeadId?: number | null;
 }
 
 export interface ToolOutcome {
@@ -184,11 +186,13 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                 const body = {
                     partnerId: ctx.partnerId,
                     chatId: ctx.chatId,
+                    leadId: ctx.existingLeadId ?? (Number.isFinite(Number(a.lead_id)) ? Number(a.lead_id) : null),
                     // Model có thể truyền ref (<NAME_1>/<CHILD_1> ở parent mode) → BE phải nhận tên thật.
                     parentName: typeof a.parent_name === "string" ? dm(a.parent_name).slice(0, 255) : null,
                     parentPhone: phone ?? null,
                     parentEmail: email ?? null,
                     childAge: Number.isFinite(Number(a.child_age)) ? Number(a.child_age) : null,
+                    children: Array.isArray(a.children) ? a.children.slice(0, 10) : [],
                     interests: typeof a.interest === "string" ? dm(a.interest).slice(0, 255) : null,
                     area: typeof a.area === "string" ? dm(a.area).slice(0, 255) : null,
                     preferredVisitDate: typeof a.preferred_time === "string" ? a.preferred_time.slice(0, 50) : null,
