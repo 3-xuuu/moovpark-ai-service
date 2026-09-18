@@ -26,6 +26,20 @@ describe("detectLang", () => {
         ["the can", "vi", "en"],
         ["do", "vi", "vi"],
         ["is it free?", "vi", "en"],
+        ["Bonjour, quels cours proposez-vous pour mon enfant ?", "vi", "fr"],
+        ["Combien coûte l'inscription ?", "vi", "fr"],
+        ["Je voudrais connaître les horaires", "en", "fr"],
+        ["Hola, ¿qué clases ofrecen para mi niño?", "vi", "es"],
+        ["¿Cuánto cuesta la inscripción?", "vi", "es"],
+        ["Quisiera conocer los horarios", "en", "es"],
+        ["Qué precio tiene?", "vi", "es"],
+        ["Quel tarif préférez-vous ?", "vi", "fr"],
+        // Các ngôn ngữ ngoài locale chính thức được chuyển cho model tự nhận diện.
+        ["Wie hoch ist die Kursgebühr?", "vi", "auto"],
+        ["Quanto custa o curso?", "vi", "auto"],
+        ["Сколько стоит курс?", "vi", "auto"],
+        ["كم تبلغ رسوم الدورة؟", "vi", "auto"],
+        ["कोर्स की फीस कितनी है?", "vi", "auto"],
     ])("%s (fallback %s) → %s", (text, fallback, want) => {
         expect(detectLang(text, fallback)).toBe(want);
     });

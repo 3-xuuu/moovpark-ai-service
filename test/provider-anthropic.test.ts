@@ -3,6 +3,16 @@ import { convertMessages, convertTools, generationParams } from "../src/llm/prov
 import { buildConsultantMessages, CONSULTANT_TOOLS } from "../src/prompt/builder.js";
 
 describe("anthropic provider mapping", () => {
+    it("auto language nhắc model tự nhận diện tin nhắn thay vì dùng ngôn ngữ data", () => {
+        const messages = buildConsultantMessages({
+            tenantLang: "vi", replyLang: "auto", tenantBlock: "<data type=\"center\">x</data>",
+            history: [], leadState: {}, today: "2026-09-18", turn: 1,
+            userMessage: "Wie hoch ist die Kursgebühr?",
+        });
+        expect(String(messages.at(-1)!.content)).toContain("Detect the language of the latest user message");
+        expect(String(messages.at(-1)!.content)).toContain("reply in that same language");
+    });
+
     it("system 3 khối giữ cache_control, history + user, tool round-trip", () => {
         const base = buildConsultantMessages({
             tenantLang: "vi", tenantBlock: "<data type=\"center\">x</data>",

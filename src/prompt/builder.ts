@@ -102,10 +102,12 @@ export function buildConsultantMessages(i: ConsultantPromptInput): LlmMessage[] 
     // vì dữ liệu tenant là tiếng Việt (prod 2026-09-15). replyLang = detectLang(tin khách) ?? ngôn ngữ FE/tenant —
     // nêu ĐÍCH DANH ("Reply in English"), câu điều kiện "language of the message" Flash vẫn bỏ qua.
     const reply = i.replyLang ?? i.tenantLang;
-    const langName = LANG_NAMES[reply] ?? reply;
+    const languageInstruction = reply === "auto"
+        ? "Detect the language of the latest user message and reply in that same language. Ignore the language of center data and conversation history when choosing the reply language"
+        : `Reply in ${LANG_NAMES[reply] ?? reply}`;
     msgs.push({
         role: "user",
-        content: `${state}\n${parent}${i.userMessage}\n<reminder>Reply in ${langName}. Latest message overrides lead_state. End your reply with the META block.</reminder>`,
+        content: `${state}\n${parent}${i.userMessage}\n<reminder>${languageInstruction}. Latest message overrides lead_state. End your reply with the META block.</reminder>`,
     });
     return msgs;
 }

@@ -49,6 +49,12 @@ export function fmtMoney(price: number | string | null | undefined, currency: st
 const UNIT_WORDS: Record<string, Record<string, [string, string]>> = {
     vi: { ENTRY: ["lượt", "lượt"], DAY: ["ngày", "ngày"], SESSION: ["buổi", "buổi"] },
     en: { ENTRY: ["entry", "entries"], DAY: ["day", "days"], SESSION: ["session", "sessions"] },
+    zh: { ENTRY: ["次", "次"], DAY: ["天", "天"], SESSION: ["节课", "节课"] },
+    th: { ENTRY: ["ครั้ง", "ครั้ง"], DAY: ["วัน", "วัน"], SESSION: ["คลาส", "คลาส"] },
+    id: { ENTRY: ["kunjungan", "kunjungan"], DAY: ["hari", "hari"], SESSION: ["sesi", "sesi"] },
+    ms: { ENTRY: ["kemasukan", "kemasukan"], DAY: ["hari", "hari"], SESSION: ["sesi", "sesi"] },
+    fr: { ENTRY: ["entrée", "entrées"], DAY: ["jour", "jours"], SESSION: ["séance", "séances"] },
+    es: { ENTRY: ["entrada", "entradas"], DAY: ["día", "días"], SESSION: ["sesión", "sesiones"] },
 };
 export function fmtUnit(unitType: string | null | undefined, count: number | null | undefined, lang: string, fallback: string | null): string {
     if (!unitType || count === null || count === undefined) return fallback ? clean(fallback) : "";
@@ -59,7 +65,7 @@ export function fmtUnit(unitType: string | null | undefined, count: number | nul
 const SESSIONS = (n: number | null | undefined, lang: string) => (n ? fmtUnit("SESSION", n, lang, null) : "");
 
 /** Từ khoá "học thử" đa ngữ — lọc FAQ/pricing khi tenant tắt học thử (settings.trialEnabled=false). */
-export const TRIAL_RE = /học thử|hoc thu|trial|ทดลอง|coba|percubaan|试听|体验|体験|お試し/i;
+export const TRIAL_RE = /học thử|hoc thu|trial|ทดลอง|coba|percubaan|试听|体验|体験|お試し|cours d['’]essai|classe d['’]essai|essai gratuit|clase de prueba|clase gratuita/i;
 
 export interface TenantBlockOpts {
     /** Bỏ FAQ/pricing nhắc học thử khỏi data — deterministic, không trông vào model tuân thủ instruction. */

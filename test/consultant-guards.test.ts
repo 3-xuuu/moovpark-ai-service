@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { ensureClosingQuestion, leadDetailsChanged, needsScheduleHint, redactParentSessions, shouldRefundUnanswered, summaryForLead, unknownChildMention, unknownChildReply } from "../src/chat/consultant.js";
+import { ensureClosingQuestion, leadDetailsChanged, needsScheduleHint, PRIMARY_LANGS, redactParentSessions, shouldRefundUnanswered, summaryForLead, unknownChildMention, unknownChildReply } from "../src/chat/consultant.js";
 
 describe("consultant deterministic guards", () => {
+    it("câu cố định quan trọng có đủ 8 ngôn ngữ chính", () => {
+        for (const lang of PRIMARY_LANGS) {
+            expect(unknownChildReply("Alex", lang), lang).toContain("Alex");
+            expect(ensureClosingQuestion("Nội dung", lang), lang).not.toContain("undefined");
+        }
+    });
+
     it("refunds only explicit missing-information replies", () => {
         expect(shouldRefundUnanswered(false, "Em chưa có thông tin về chính sách này ạ.")).toBe(true);
         expect(shouldRefundUnanswered(false, "I'm not sure about that policy.")).toBe(true);

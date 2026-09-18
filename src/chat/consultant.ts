@@ -54,21 +54,40 @@ export type Emit = (f: Frame) => void;
 /** Tối đa vòng gọi LLM 1 lượt (plan §16.5). Vòng cuối ép trả lời, không tool. */
 const MAX_ROUNDS = 4;
 
-const FALLBACK: Record<string, string> = {
+export const PRIMARY_LANGS = ["vi", "en", "zh", "th", "id", "ms", "fr", "es"] as const;
+type PrimaryLang = (typeof PRIMARY_LANGS)[number];
+/** Cho phép lookup locale runtime và buộc khai báo đủ 8 ngôn ngữ chính. */
+type LocalizedText = Record<string, string> & Record<PrimaryLang, string>;
+
+const FALLBACK: LocalizedText = {
     vi: "Dạ em xin phép ghi nhận câu hỏi của anh/chị, nhân viên trung tâm sẽ liên hệ lại sớm nhất ạ.",
     en: "Thank you — I've noted your question and a staff member will get back to you shortly.",
     th: "ขอบคุณค่ะ ทางศูนย์ได้รับคำถามของคุณแล้ว เจ้าหน้าที่จะติดต่อกลับโดยเร็วที่สุดค่ะ",
     id: "Terima kasih — pertanyaan Anda sudah kami catat, staf kami akan segera menghubungi Anda.",
     ms: "Terima kasih — soalan anda telah dicatat, kakitangan kami akan menghubungi anda tidak lama lagi.",
     zh: "感谢您的提问，我们已记录，工作人员会尽快与您联系。",
+    fr: "Merci — votre question a bien été notée et un membre de l'équipe vous recontactera prochainement.",
+    es: "Gracias — hemos anotado su pregunta y un miembro del equipo se pondrá en contacto con usted pronto.",
 };
-const NOT_CONFIGURED: Record<string, string> = {
+const NOT_CONFIGURED: LocalizedText = {
     vi: "Trợ lý AI của trung tâm này chưa được kích hoạt. Anh/chị vui lòng liên hệ trực tiếp trung tâm ạ.",
     en: "This center's AI assistant is not available yet. Please contact the center directly.",
+    zh: "该中心的 AI 助手尚未启用。请直接联系中心。",
+    th: "ผู้ช่วย AI ของศูนย์นี้ยังไม่เปิดใช้งาน กรุณาติดต่อศูนย์โดยตรง",
+    id: "Asisten AI pusat ini belum tersedia. Silakan hubungi pusat secara langsung.",
+    ms: "Pembantu AI pusat ini belum tersedia. Sila hubungi pusat secara terus.",
+    fr: "L'assistant IA de ce centre n'est pas encore disponible. Veuillez contacter directement le centre.",
+    es: "El asistente de IA de este centro aún no está disponible. Póngase en contacto directamente con el centro.",
 };
-const QUOTA: Record<string, string> = {
+const QUOTA: LocalizedText = {
     vi: "Trợ lý AI tạm hết lượt trong tháng này. Anh/chị vui lòng để lại thông tin, nhân viên sẽ liên hệ lại ạ.",
     en: "The AI assistant has reached its monthly limit. Please leave your contact and staff will reach out.",
+    zh: "AI 助手已达到本月使用上限。请留下您的联系方式，工作人员会与您联系。",
+    th: "ผู้ช่วย AI ถึงขีดจำกัดรายเดือนแล้ว กรุณาทิ้งข้อมูลติดต่อไว้ แล้วเจ้าหน้าที่จะติดต่อกลับ",
+    id: "Asisten AI telah mencapai batas bulanan. Silakan tinggalkan informasi kontak Anda dan staf akan menghubungi Anda.",
+    ms: "Pembantu AI telah mencapai had bulanan. Sila tinggalkan maklumat hubungan anda dan kakitangan akan menghubungi anda.",
+    fr: "L'assistant IA a atteint sa limite mensuelle. Veuillez laisser vos coordonnées et l'équipe vous contactera.",
+    es: "El asistente de IA ha alcanzado su límite mensual. Deje sus datos de contacto y el equipo se comunicará con usted.",
 };
 
 function pickLang(requested: string, tenantLang: string | undefined): string {
@@ -144,8 +163,17 @@ export function redactParentSessions(parentBlock: string): string {
 }
 
 export function unknownChildReply(name: string, lang: string): string {
-    if (lang === "vi") return `Dạ em không tìm thấy bé ${name} trong hồ sơ gia đình nên không thể cung cấp lịch học của bé này. Anh/chị muốn kiểm tra lại tên bé trong hồ sơ không ạ?`;
-    return `I couldn't find ${name} in this family profile, so I can't provide that child's schedule. Would you like to check the child's profile name?`;
+    const replies: LocalizedText = {
+        vi: `Dạ em không tìm thấy bé ${name} trong hồ sơ gia đình nên không thể cung cấp lịch học của bé này. Anh/chị muốn kiểm tra lại tên bé trong hồ sơ không ạ?`,
+        en: `I couldn't find ${name} in this family profile, so I can't provide that child's schedule. Would you like to check the child's profile name?`,
+        zh: `我在该家庭档案中找不到 ${name}，因此无法提供该孩子的课程表。您要核对档案中的孩子姓名吗？`,
+        th: `ไม่พบ ${name} ในโปรไฟล์ครอบครัวนี้ จึงไม่สามารถแจ้งตารางเรียนของเด็กคนนี้ได้ ต้องการตรวจสอบชื่อในโปรไฟล์อีกครั้งไหม?`,
+        id: `Saya tidak menemukan ${name} di profil keluarga ini, jadi saya tidak dapat memberikan jadwal anak tersebut. Apakah Anda ingin memeriksa kembali nama anak di profil?`,
+        ms: `Saya tidak menemui ${name} dalam profil keluarga ini, jadi saya tidak dapat memberikan jadual anak tersebut. Adakah anda mahu menyemak semula nama anak dalam profil?`,
+        fr: `Je n'ai pas trouvé ${name} dans ce profil familial, je ne peux donc pas fournir l'emploi du temps de cet enfant. Souhaitez-vous vérifier son nom dans le profil ?`,
+        es: `No encontré a ${name} en este perfil familiar, por lo que no puedo proporcionar el horario de ese menor. ¿Desea comprobar su nombre en el perfil?`,
+    };
+    return replies[lang] ?? replies.en;
 }
 
 const LEAD_UPDATE_FIELDS = ["parent_name", "child_age", "interest", "area"] as const;
@@ -156,13 +184,15 @@ export function leadDetailsChanged(prev: Record<string, unknown>, next: Record<s
     });
 }
 
-const CLOSING_QUESTION: Record<string, string> = {
+const CLOSING_QUESTION: LocalizedText = {
     vi: "Anh/chị cần em hỗ trợ thêm thông tin gì ạ?",
     en: "What else can I help you with?",
     th: "มีข้อมูลอะไรให้ช่วยเพิ่มเติมไหมคะ?",
     id: "Informasi apa lagi yang dapat saya bantu?",
     ms: "Apakah maklumat lain yang boleh saya bantu?",
     zh: "还需要我协助了解什么信息吗？",
+    fr: "Quelles autres informations puis-je vous fournir ?",
+    es: "¿Con qué otra información puedo ayudarle?",
 };
 
 export function ensureClosingQuestion(reply: string, lang: string): string {
@@ -208,7 +238,10 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
             /* partner sai / BE lỗi → buildTenantBlock bên dưới xử lý */
         }
     }
-    const lang = detectLang(req.message, pageLang);
+    const replyLang = detectLang(req.message, pageLang);
+    // BE chỉ dịch dữ liệu theo các locale sản phẩm. Khi replyLang=auto, lấy data
+    // theo locale trang; model sẽ dịch và trả lời theo ngôn ngữ nó nhận diện từ tin nhắn.
+    const lang = replyLang === "auto" ? pageLang : replyLang;
 
     // 1. Tenant block (gate partner tồn tại). BeNotFound → reply cố định.
     let tenant;
@@ -306,7 +339,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         : null;
     const messages: LlmMessage[] = buildConsultantMessages({
         tenantLang,
-        replyLang: tenantLang,
+        replyLang,
         tone: settings?.tone,
         // Tắt scarcity (settings) → ép qua extra instruction thay vì đổi khối tĩnh (giữ cache).
         extraInstructions: [
