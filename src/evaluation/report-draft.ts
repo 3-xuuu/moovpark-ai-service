@@ -20,6 +20,8 @@ export const DraftRequest = Type.Object({
     /** Node thật sự phát sinh (chi nhánh). Mặc định = root_id. */
     partner_id: Type.Optional(Type.Number()),
     lang: Type.String({ minLength: 2, maxLength: 5 }),
+    period_type: Type.Optional(Type.Union([Type.Literal("TERM"), Type.Literal("SESSION")])),
+    session_date: Type.Optional(Type.Union([Type.String(), Type.Null()])),
     student: Type.Object({
         placeholder: Type.Optional(Type.String()),
         age: Type.Optional(Type.Union([Type.Number(), Type.Null()])),
