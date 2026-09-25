@@ -54,10 +54,28 @@ export async function waitForIngestIdle(): Promise<void> {
 // Hẹp hơn bản log-only cũ vì giờ chunk bị BỎ: "system:" chỉ ở đầu dòng (tránh "Operating system: …"),
 // không bắt "assistant:" (tài liệu nhân sự có "Teaching assistant: …").
 const INJECTION = /ignore (all )?(previous|above) instructions|^\s*system\s*:|you are now (a|an|the)\b|disregard (all|the|previous) (instructions|rules)|<<<META>>>/im;
+const INJECTION_LINE = /ignore (all )?(previous|above) instructions|^\s*system\s*:|you are now (a|an|the)\b|disregard (all|the|previous) (instructions|rules)|<<<META>>>/i;
 /** Bỏ mọi thẻ scaffolding/prompt trong nội dung tài liệu trước khi đưa vào prompt (tool result search_docs). */
 const SCAFFOLD_TAGS = /<\/?(?:data|reminder|state)\b[^>]*>/gi;
 export function sanitizeChunkText(s: string): string {
     return s.replace(SCAFFOLD_TAGS, " ").replace(/[ \t]{2,}/g, " ").trim();
+}
+
+/** Remove suspicious lines, not the complete chunk that contains one. */
+export function quarantineInjectionLines(content: string): { content: string; droppedLines: number } {
+    if (!INJECTION.test(content)) return { content, droppedLines: 0 };
+    let droppedLines = 0;
+    const safe = content
+        .split("\n")
+        .filter((line) => {
+            if (!INJECTION_LINE.test(line)) return true;
+            droppedLines++;
+            return false;
+        })
+        .join("\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+    return { content: safe, droppedLines };
 }
 
 export async function createDocument(p: {
@@ -103,9 +121,16 @@ async function indexDocument(docId: string, partnerId: number, title: string, by
         if (text.length < 20) throw new Error("no extractable text (scanned PDF? OCR not supported yet)");
         const all = chunkText(text).map((c) => ({ ...c, content: sanitizeChunkText(c.content) })).filter((c) => c.content.length > 0);
         if (all.length === 0) throw new Error("no chunks");
-        const chunks = all.filter((c) => !INJECTION.test(c.content));
+        let droppedLines = 0;
+        const chunks = all
+            .map((c) => {
+                const quarantined = quarantineInjectionLines(c.content);
+                droppedLines += quarantined.droppedLines;
+                return { ...c, content: quarantined.content };
+            })
+            .filter((c) => c.content.length > 0);
         const dropped = all.length - chunks.length;
-        if (dropped > 0) logger.warn({ docId, dropped, total: all.length }, "prompt-injection-like chunks quarantined");
+        if (droppedLines > 0) logger.warn({ docId, droppedLines, droppedChunks: dropped, total: all.length }, "prompt-injection-like lines quarantined");
         if (chunks.length === 0) throw new Error(`document rejected: all ${all.length} chunks look like prompt injection`);
         // Trần chunk/tháng theo root (§2.1) — kiểm NGAY TRƯỚC embed, vì đó là chỗ
         // phát sinh chi phí thật. Kiểm ở tầng HTTP là không đủ: lúc đó chưa extract
@@ -147,7 +172,7 @@ async function indexDocument(docId: string, partnerId: number, title: string, by
                 .update(kbDocuments)
                 .set({
                     status: "INDEXED",
-                    error: dropped > 0 ? `${dropped} chunk(s) skipped: instruction-like text (possible prompt injection)` : null,
+                    error: droppedLines > 0 ? `${droppedLines} line(s) skipped: instruction-like text (possible prompt injection)` : null,
                     chunkCount: chunks.length,
                     updatedAt: new Date(),
                 })
@@ -166,10 +191,10 @@ async function indexDocument(docId: string, partnerId: number, title: string, by
                 credits,
                 costUsd: embeddingCostUsd(estimateEmbTokens(chunks.slice(0, billable))),
                 day: new Date().toISOString().slice(0, 10),
-                shape: { docId, chunks: chunks.length, embedded: billable, dropped },
+                shape: { docId, chunks: chunks.length, embedded: billable, dropped, droppedLines },
             });
         }
-        logger.info({ docId, partnerId, chunks: chunks.length, embedded: billable, credits, dropped, ms: Date.now() - t0 }, "kb indexed");
+        logger.info({ docId, partnerId, chunks: chunks.length, embedded: billable, credits, dropped, droppedLines, ms: Date.now() - t0 }, "kb indexed");
     } catch (e) {
         const msg = (e as Error).message.slice(0, 500);
         logger.warn({ docId, err: msg }, "kb index failed");
@@ -247,8 +272,21 @@ export async function getDocument(partnerId: number, id: string): Promise<KbDoc 
 }
 
 export async function deleteDocument(partnerId: number, id: string): Promise<boolean> {
-    const r = await db.delete(kbDocuments).where(and(eq(kbDocuments.id, id), eq(kbDocuments.partnerId, partnerId))).returning({ id: kbDocuments.id });
-    return r.length > 0;
+    return db.transaction(async (tx) => {
+        const owned = await tx
+            .select({ id: kbDocuments.id })
+            .from(kbDocuments)
+            .where(and(eq(kbDocuments.id, id), eq(kbDocuments.partnerId, partnerId)))
+            .limit(1);
+        if (!owned[0]) return false;
+        // Explicit child cleanup also supports databases with an older FK lacking CASCADE.
+        await tx.delete(kbChunks).where(eq(kbChunks.docId, id));
+        const r = await tx
+            .delete(kbDocuments)
+            .where(and(eq(kbDocuments.id, id), eq(kbDocuments.partnerId, partnerId)))
+            .returning({ id: kbDocuments.id });
+        return r.length > 0;
+    });
 }
 
 export interface SearchHit {
