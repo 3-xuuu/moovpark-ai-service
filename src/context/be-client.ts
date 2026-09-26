@@ -87,9 +87,26 @@ interface Slice<T> { partnerId: number; lang: string; data: T }
 
 export class BeNotFound extends Error {}
 
-type Entry = { at: number; value: unknown };
+type Entry = { at: number; ttl: number; value: unknown };
 const cache = new Map<string, Entry>();
 const inflight = new Map<string, Promise<unknown>>();
+
+/**
+ * Trước đây entry chỉ bị bỏ qua khi hết hạn chứ không bị XOÁ: khoá lịch theo khoảng ngày do model chọn
+ * và ngữ cảnh PH theo từng token cứ tích dần → RAM tăng theo thời gian chạy (review AI 2026-09-25 P2-8).
+ * Giờ: quét định kỳ xoá entry hết hạn + trần số entry (vượt → bỏ entry cũ nhất, Map giữ thứ tự chèn).
+ */
+export const CACHE_MAX_ENTRIES = 5_000;
+function cachePut(k: string, value: unknown, ttl: number) {
+    cache.delete(k); // chèn lại ở cuối → thứ tự Map = thứ tự ghi
+    cache.set(k, { at: Date.now(), ttl, value });
+    while (cache.size > CACHE_MAX_ENTRIES) cache.delete(cache.keys().next().value!);
+}
+export function sweepBeCache(now = Date.now()): number {
+    for (const [k, e] of cache) if (now - e.at >= e.ttl) cache.delete(k);
+    return cache.size;
+}
+setInterval(() => sweepBeCache(), 60_000).unref();
 
 async function fetchSlice<T>(pid: number, slice: string, lang: string | undefined, ttlMs: number, query = ""): Promise<T> {
     const k = `${pid}|${slice}|${lang ?? ""}|${query}`;
@@ -109,7 +126,7 @@ async function fetchSlice<T>(pid: number, slice: string, lang: string | undefine
         if (res.status === 404) throw new BeNotFound(`partner ${pid} not found`);
         if (!res.ok) throw new Error(`BE ${slice} ${res.status}`);
         const body = (await res.json()) as Slice<T>;
-        cache.set(k, { at: Date.now(), value: body.data });
+        cachePut(k, body.data, ttlMs);
         return body.data;
     })();
     inflight.set(k, p);
@@ -174,11 +191,11 @@ export const beClient = {
             });
             if (!res.ok) {
                 logger.warn({ status: res.status }, "parent context rejected");
-                cache.set(k, { at: Date.now(), value: null });
+                cachePut(k, null, TWO_MIN);
                 return null;
             }
             const body = (await res.json()) as ParentContext;
-            cache.set(k, { at: Date.now(), value: body });
+            cachePut(k, body, TWO_MIN);
             return body;
         } catch (e) {
             logger.warn({ err: (e as Error).message }, "parent context failed");

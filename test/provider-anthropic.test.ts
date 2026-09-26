@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { convertMessages, convertTools, generationParams } from "../src/llm/provider-anthropic.js";
+import { convertMessages, convertTools, generationParams, maxTokensFor, PROVIDER_CONTENT_KEY } from "../src/llm/provider-anthropic.js";
+import { stripInternalFields } from "../src/llm/gateway.js";
 import { buildConsultantMessages, CONSULTANT_TOOLS } from "../src/prompt/builder.js";
 
 describe("anthropic provider mapping", () => {
@@ -57,5 +58,53 @@ describe("anthropic generationParams (thinking / temperature theo model)", () =>
     it("Sonnet 4.6 / Opus 4.6: còn nhận temperature; thinking → adaptive", () => {
         expect(generationParams("claude-sonnet-4-6", { ...base, temperature: 0.5 })).toEqual({ temperature: 0.5 });
         expect(generationParams("claude-opus-4-6", { ...base, thinking: true })).toEqual({ thinking: { type: "adaptive" } });
+    });
+});
+
+describe("P1-10 — sẵn sàng đổi sang Claude (review 2026-09-25)", () => {
+    const thinkingTurn = [
+        { type: "thinking", thinking: "", signature: "sig-abc" },
+        { type: "text", text: "Để em kiểm tra.", citations: null },
+        { type: "tool_use", id: "tu_1", name: "get_events", input: {} },
+    ];
+
+    it("vòng tool gửi lại NGUYÊN content gốc (thinking + chữ ký), không dựng lại từ tool_calls", () => {
+        const base = buildConsultantMessages({
+            tenantLang: "vi", tenantBlock: "<data type=\"center\">x</data>", history: [], leadState: {},
+            today: "2026-09-25", turn: 1, userMessage: "sự kiện?",
+        });
+        base.push({
+            role: "assistant", content: "Để em kiểm tra.",
+            tool_calls: [{ id: "tu_1", type: "function", function: { name: "get_events", arguments: "{}" } }],
+            [PROVIDER_CONTENT_KEY]: thinkingTurn,
+        } as never);
+        base.push({ role: "tool", tool_call_id: "tu_1", content: "<data type=\"events\">[]</data>" });
+        const { messages } = convertMessages(base);
+        expect(messages.at(-2)).toEqual({ role: "assistant", content: thinkingTurn });
+        expect((messages.at(-1)!.content as { type: string; tool_use_id?: string }[])[0]).toMatchObject({ type: "tool_result", tool_use_id: "tu_1" });
+    });
+
+    it("endpoint OpenAI-compatible không nhận trường nội bộ", () => {
+        const msgs = [
+            { role: "user", content: "hi" },
+            { role: "assistant", content: null, tool_calls: [], [PROVIDER_CONTENT_KEY]: thinkingTurn },
+        ] as never[];
+        const out = stripInternalFields(msgs);
+        expect(out[1]).not.toHaveProperty(PROVIDER_CONTENT_KEY);
+        expect(out[1]).toHaveProperty("tool_calls");
+        expect(out[0]).toBe(msgs[0]);
+    });
+
+    it("max_tokens chừa chỗ cho thinking ở model tự bật thinking", () => {
+        const chat = { purpose: "consultant", messages: [] as never[], maxTokens: 600 };
+        const evalDraft = { purpose: "evaluation", messages: [] as never[], maxTokens: 1500, thinking: true, thinkingBudget: 2000 };
+        expect(maxTokensFor("claude-haiku-4-5", chat)).toBe(600); // thinking tắt, không tự bật
+        expect(maxTokensFor("claude-haiku-4-5", evalDraft)).toBe(2512); // budget + 512
+        for (const m of ["claude-sonnet-5", "claude-opus-5", "claude-opus-5-5", "claude-fable-5-1"]) {
+            expect(maxTokensFor(m, chat), m).toBe(8000);
+            expect(maxTokensFor(m, evalDraft), m).toBe(8000);
+        }
+        expect(maxTokensFor("claude-sonnet-4-6", chat)).toBe(600);
+        expect(maxTokensFor("claude-sonnet-4-5-20250929", chat)).toBe(600);
     });
 });

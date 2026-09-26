@@ -58,7 +58,10 @@ export const messages = pgTable("messages", {
 export const piiVault = pgTable(
     "pii_vault",
     {
-        chatId: text("chat_id").notNull(),
+        // FK cascade (0009): xoá chat theo quyền xoá dữ liệu phải xoá luôn PII trong vault.
+        chatId: text("chat_id")
+            .notNull()
+            .references(() => chats.id, { onDelete: "cascade" }),
         ref: text("ref").notNull(),
         cipher: text("cipher").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -184,7 +187,9 @@ export const embCache = pgTable("emb_cache", {
 
 export const chatFeedback = pgTable("chat_feedback", {
     id: bigserial("id", { mode: "number" }).primaryKey(),
-    chatId: text("chat_id").notNull(),
+    chatId: text("chat_id")
+        .notNull()
+        .references(() => chats.id, { onDelete: "cascade" }),
     messageId: bigint("message_id", { mode: "number" }),
     thumbs: text("thumbs").notNull(),
     comment: text("comment"),

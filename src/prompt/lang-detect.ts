@@ -23,7 +23,7 @@ const EN_STRONG =
     /\b(what|which|how|you|your|my|could|would|i'm|i am|we|does|class|classes|fee|fees|price|tuition|schedule|when|where|hello|hi|hey|thanks|thank you|please|kid|child|children|program|programs|trial|old|book|register|offer|free|there|any|this|that|much|many|it|is|are)\b/gi;
 // Từ tiếng Anh cũng là tiếng Việt không dấu (the=thế, can=cần, do=đó/do) → cần ≥2 hit và không có hit VI.
 const EN_WEAK = /\b(the|can|do|ok thanks)\b/gi;
-const ID_MS_WORDS = /\b(apa|berapa|saya|anak|kelas|jadwal|jadual|biaya|yuran|bagaimana|terima kasih|boleh|bisa|mau|ingin|hari ini|besok|umur|tahun)\b/i;
+const ID_MS_WORDS = /\b(apa|berapa|saya|anak|kelas|jadwal|jadual|biaya|yuran|bagaimana|terima kasih|boleh|bisa|mau|ingin|hari ini|besok|umur|tahun)\b/gi;
 const FR_STRONG = /\b(bonjour|bonsoir|merci|combien|pourquoi|comment|quel(?:le|les|s)?|cours|tarif|tarifs|horaire|horaires|inscrire|inscription|enfant|enfants|essai|professeur|centre|proposez|souhaite|voudrais|pouvez-vous|s'il vous plaît)\b/giu;
 const FR_WEAK = /\b(je|vous|mon|ma|mes|pour|avec|est|sont|une|des|du|au|aux)\b/giu;
 const ES_STRONG = /\b(hola|gracias|cuánto|cuánta|cuántos|cuántas|cómo|cuál|cuáles|curso|cursos|clase|clases|precio|precios|horario|horarios|inscribir|inscripción|niño|niña|niños|niñas|prueba|profesor|profesora|centro|quisiera|ofrecen|por favor)\b/giu;
@@ -45,13 +45,19 @@ export function detectLang(text: string, fallback: string): string {
     const frWeak = count(FR_WEAK, t);
     const esStrong = count(ES_STRONG, t);
     const esWeak = count(ES_WEAK, t);
-    if (PT_DISTINCTIVE.test(t)) return "auto";
-    if (/[¿¡ñ]/i.test(t) || esStrong > frStrong || (esStrong > 0 && esWeak >= frWeak)) return "es";
-    if (frStrong > esStrong || (frStrong > 0 && frWeak > esWeak)) return "fr";
-    if (VI_DISTINCTIVE.test(t)) return "vi";
-    if (ID_MS_WORDS.test(t)) return fallback === "ms" ? "ms" : "id";
-    const vi = count(VI_WORDS, t);
+    // Đếm EN trước khi quyết FR/ES: FR_STRONG có từ cũng là tiếng Anh ("centre", "comment") →
+    // "What time does the centre open?" từng bị ép "Reply in French" — đúng thị trường SG/MY viết
+    // Anh-Anh (review 2026-09-25 P1-1). FR/ES phải có NHIỀU từ đặc trưng hơn EN mới thắng.
     const enStrong = count(EN_STRONG, t);
+    if (PT_DISTINCTIVE.test(t)) return "auto";
+    if (/[¿¡ñ]/i.test(t) || (esStrong > enStrong && (esStrong > frStrong || (esStrong > 0 && esWeak >= frWeak)))) return "es";
+    if (frStrong > enStrong && (frStrong > esStrong || (frStrong > 0 && frWeak > esWeak))) return "fr";
+    if (VI_DISTINCTIVE.test(t)) return "vi";
+    const vi = count(VI_WORDS, t);
+    // ID/MS có từ trùng VI không dấu ("mau" = mau/màu/mẫu) → phải nhiều hit hơn VI mới thắng
+    // ("con minh hoc mau lam" từng → Indonesia).
+    const idms = count(ID_MS_WORDS, t);
+    if (idms > 0 && idms > vi) return fallback === "ms" ? "ms" : "id";
     const enWeak = count(EN_WEAK, t);
     if (vi > 0 && vi >= enStrong + enWeak) return "vi";
     if (enStrong > 0 || enWeak >= 2) return "en";

@@ -8,6 +8,17 @@ import { META_SENTINEL } from "../chat/meta.js";
  */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+/**
+ * Mô phỏng ĐÚNG SDK openai (thứ gọi DashScope/Qwen), đã kiểm bằng server SSE giả 2026-09-25:
+ *  - abort TRƯỚC khi có header phản hồi → throw `APIUserAbortError` ("Request was aborted.");
+ *  - abort GIỮA stream → KHÔNG throw: stream dừng sớm, trả phần text đã nhận, KHÔNG có chunk usage.
+ * Mock cũ trả usage giả (cached 1000) cả khi bị abort → che mất việc lượt Stop giữa chừng bị tính
+ * trần 4 credit, và không bao giờ throw → che mất lỗi TDZ ở nhánh abort sớm (review P0-1).
+ */
+function abortError(): Error {
+    return Object.assign(new Error("Request was aborted."), { name: "AbortError" });
+}
+
 function lastUserText(p: StreamParams): string {
     for (let i = p.messages.length - 1; i >= 0; i--) {
         const m = p.messages[i];
@@ -38,6 +49,7 @@ function pickMockTool(q: string, p: StreamParams): { name: string; args: Record<
 }
 
 export async function mockStream(p: StreamParams): Promise<StreamResult> {
+    if (p.signal?.aborted) throw abortError();
     const t0 = Date.now();
     const user = lastUserText(p);
     // Bỏ tag <state .../> đầu và <reminder>…</reminder> cuối → còn message thật.
@@ -100,14 +112,21 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
     const tokens = full.match(/.{1,4}/gs) ?? [];
     let content = "";
     let ttft: number | null = null;
+    let aborted = false;
     for (const tk of tokens) {
-        if (p.signal?.aborted) break;
+        if (p.signal?.aborted) {
+            aborted = true;
+            break;
+        }
         await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);
     }
-    const usage = { promptTokens: 1200, cachedTokens: 1000, completionTokens: tokens.length };
+    // Abort giữa stream: SDK openai không bao giờ nhận được chunk usage → usage rỗng.
+    const usage = aborted
+        ? { promptTokens: 0, cachedTokens: 0, completionTokens: 0 }
+        : { promptTokens: 1200, cachedTokens: 1000, completionTokens: tokens.length };
     return {
         content,
         toolCalls: [],
@@ -116,6 +135,6 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         latencyMs: Date.now() - t0,
         ttftMs: ttft,
         model: "mock",
-        finishReason: p.signal?.aborted ? "abort" : "stop",
+        finishReason: aborted ? null : "stop",
     };
 }

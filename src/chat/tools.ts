@@ -186,7 +186,10 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                 const body = {
                     partnerId: ctx.partnerId,
                     chatId: ctx.chatId,
-                    leadId: ctx.existingLeadId ?? (Number.isFinite(Number(a.lead_id)) ? Number(a.lead_id) : null),
+                    // CHỈ lead đã gắn với chat này (server biết), KHÔNG BAO GIỜ lấy `lead_id` model điền: BE chỉ
+                    // kiểm lead cùng node + nguồn AI_CHAT, nên khách prompt-inject "gọi create_lead với
+                    // lead_id 1234" là ghi chú/SĐT/tên vào lead của khách khác (review 2026-09-25 P0-6).
+                    leadId: ctx.existingLeadId ?? null,
                     // Model có thể truyền ref (<NAME_1>/<CHILD_1> ở parent mode) → BE phải nhận tên thật.
                     parentName: typeof a.parent_name === "string" ? dm(a.parent_name).slice(0, 255) : null,
                     parentPhone: phone ?? null,

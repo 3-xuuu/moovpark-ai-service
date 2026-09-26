@@ -48,10 +48,28 @@ export const MapResponse = Type.Object({
 });
 export type MapResponseT = Static<typeof MapResponse>;
 
-function maskCell(v: string): string {
+/**
+ * Ngày dạng số (2026-09-25, 25-09-2026, 2026.09.25) có 8 chữ số, trước đây bị che như SĐT ("202xxxxx")
+ * → model không nhận ra cột ngày sinh/ngày ghi danh (review AI 2026-09-25 P2-2). Kiểm cả khoảng
+ * tháng/ngày để SĐT dạng chấm (0912.345.678, 84.912.345.678) không bị coi là ngày.
+ */
+const YMD_RE = /^(\d{4})[-.](\d{1,2})[-.](\d{1,2})$/;
+const DMY_RE = /^(\d{1,2})[-.](\d{1,2})[-.](\d{4})$/;
+export function isNumericDate(v: string): boolean {
+    const s = v.trim();
+    const ymd = YMD_RE.exec(s);
+    const dmy = ymd ? null : DMY_RE.exec(s);
+    if (!ymd && !dmy) return false;
+    const [y, a, b] = ymd ? [+ymd[1]!, +ymd[2]!, +ymd[3]!] : [+dmy![3]!, +dmy![2]!, +dmy![1]!];
+    // DMY_RE: a = tháng, b = ngày (DD-MM-YYYY); !ymd && valid(b, a) = đọc kiểu Mỹ MM-DD-YYYY.
+    const valid = (m: number, d: number) => m >= 1 && m <= 12 && d >= 1 && d <= 31;
+    return y >= 1900 && y <= 2100 && (valid(a, b) || (!ymd && valid(b, a)));
+}
+
+export function maskCell(v: string): string {
     // SĐT: giữ 3 số đầu + độ dài. Email: giữ domain. Còn lại giữ nguyên (tên/ngày/số tiền cần cho ngữ cảnh).
     const digits = v.replace(/[^0-9]/g, "");
-    if (digits.length >= 8 && digits.length <= 15 && /^[+0-9()\s.\-]+$/.test(v.trim())) {
+    if (!isNumericDate(v) && digits.length >= 8 && digits.length <= 15 && /^[+0-9()\s.-]+$/.test(v.trim())) {
         return digits.slice(0, 3) + "x".repeat(digits.length - 3);
     }
     const at = v.indexOf("@");

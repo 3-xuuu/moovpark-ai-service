@@ -207,12 +207,10 @@ export async function buildTenantBlock(pid: number, lang: string | undefined, op
             .filter((t) => !t.pending)
             .slice(0, 3)
             .map((t) => `- "${clean(t.content).slice(0, 200)}" — ${clean(t.customerName)}${t.program ? `, ${clean(t.program)}` : ""}`);
-        parts.push(
-            data(
-                "reviews",
-                [`average: ${reviews.average.toFixed(1)}/5 from ${reviews.count} reviews`, ...tms].join("\n"),
-            ),
-        );
+        // Chỉ có testimonial (0 review) → không in "average: 0.0/5 from 0 reviews": model đọc thành
+        // "trung tâm bị chấm 0 sao" (review AI 2026-09-25 P2-4).
+        const lines = [...(reviews.count > 0 ? [`average: ${reviews.average.toFixed(1)}/5 from ${reviews.count} reviews`] : []), ...tms];
+        if (lines.length) parts.push(data("reviews", lines.join("\n")));
     }
     if (events?.length) {
         const fmt = (iso: string | null | undefined) => (iso ? clean(iso).replace("T", " ").slice(0, 16) : "");

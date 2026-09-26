@@ -67,7 +67,6 @@
           "phone_ref": { "type": "string", "description": "e.g. <PHONE_1>" },
           "email_ref": { "type": "string", "description": "e.g. <EMAIL_1>" },
           "parent_name": { "type": "string" },
-          "lead_id": { "type": "integer", "description": "Existing lead id from lead_state when updating" },
           "child_age": { "type": "integer" },
           "children": {
             "type": "array",

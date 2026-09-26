@@ -112,7 +112,8 @@ export function registerUsageRoutes(app: FastifyInstance) {
             .innerJoin(chats, eq(chats.id, messages.chatId))
             .where(
                 and(
-                    eq(chats.partnerId, rootId),
+                    // rootId (không phải partnerId): chat ở chi nhánh có partner_id = node chi nhánh → trước đây bị bỏ sót (P2-6).
+                    eq(chats.rootId, rootId),
                     eq(messages.role, "user"),
                     // Bỏ lời chào/1-2 từ ("hi", "ok") — không phải câu hỏi cần bổ sung FAQ.
                     dsql`length(${messages.content}) >= 12`,

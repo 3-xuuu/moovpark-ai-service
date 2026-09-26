@@ -209,7 +209,10 @@ export async function reserveCredits(p: {
             );
         const used = (spent[0]?.n ?? 0) + (held[0]?.n ?? 0);
         const subscriptionCredits = p.credits - (p.topupCredits ?? 0);
-        if (p.limit >= 0 && used + subscriptionCredits > p.limit) return { ok: false, used };
+        // Lượt trả TOÀN BỘ bằng top-up không tiêu gì của gói → không so trần gói. Trước đây vẫn so,
+        // nên tenant đã vượt trần (grace 10% / index KB không qua gate) mua top-up vẫn bị chặn
+        // (review 2026-09-25 P0-7).
+        if (p.limit >= 0 && subscriptionCredits > 0 && used + subscriptionCredits > p.limit) return { ok: false, used };
 
         const r = await tx
             .insert(aiCreditReservations)

@@ -24,7 +24,7 @@ import { demaskPii } from "../chat/pii.js";
 type P = { pid: string; cid?: string; chatId?: string };
 
 export function registerConversationRoutes(app: FastifyInstance) {
-    app.get<{ Params: P }>("/api/conversation/partner/:pid/user/:cid/chats/:chatId/messages", async (req, reply) => {
+    app.get<{ Params: P }>("/api/conversation/partner/:pid/user/:cid/chats/:chatId/messages", async (req, _reply) => {
         const rows = await repo.messagesForCustomerChat(Number(req.params.pid), Number(req.params.cid), req.params.chatId!);
         if (!rows) return [];
         // Chính chủ (đúng cả 3 khoá) → trả bản thật: F5 widget không được thấy <PHONE_1>/<CHILD_1>.

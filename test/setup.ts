@@ -11,6 +11,7 @@ process.env.LLM_MODE = "mock";
 process.env.LOG_LEVEL = process.env.LOG_LEVEL ?? "warn";
 process.env.NODE_ENV = "test";
 process.env.WS_MSG_PER_MIN_PER_IP = "10000"; // contract test bắn từ 1 IP loopback
+process.env.WS_MSG_PER_DAY_PER_IP_TENANT = process.env.WS_MSG_PER_DAY_PER_IP_TENANT ?? "10000";
 
 const base = process.env.DATABASE_URL ?? "postgres://postgres:postgres@localhost:5432/moovpark-ai";
 const u = new URL(base);

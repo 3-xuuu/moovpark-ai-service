@@ -95,7 +95,10 @@ export function buildConsultantMessages(i: ConsultantPromptInput): LlmMessage[] 
         msgs.push({ role: h.role, content } as LlmMessage);
     });
 
-    const state = `<state today="${i.today}" turn="${i.turn}" lead_state='${JSON.stringify(i.leadState)}'/>`;
+    // Escape ' < > trong JSON (vẫn là JSON hợp lệ): tên "O'Brien" từng đóng sớm thuộc tính lead_state='…',
+    // còn "/>" trong giá trị đóng luôn thẻ <state> (review AI 2026-09-25 P2-5).
+    const leadJson = JSON.stringify(i.leadState).replace(/'/g, "\\u0027").replace(/</g, "\\u003c").replace(/>/g, "\\u003e");
+    const state = `<state today="${i.today}" turn="${i.turn}" lead_state='${leadJson}'/>`;
     // Nhắc META mỗi lượt ở phần ĐỘNG (không phá cache): Qwen Flash quên rule cuối system sau vài lượt.
     const parent = i.parentBlock ? `${i.parentBlock}\n` : "";
     // Ngôn ngữ nhắc ở phần ĐỘNG: Qwen Flash bỏ rule 2 ở system, trả tiếng Việt cho khách gõ tiếng Anh

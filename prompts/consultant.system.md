@@ -1,4 +1,4 @@
-<!-- prompt_version: consultant-v7 -->
+<!-- prompt_version: consultant-v9 -->
 <!--
   System prompt CONSULTANT (plan §5.3). 3 khối, tách bởi dòng `===BLOCK===`.
   Khối 1+2 chung MỌI tenant (cache #1, #2). Khối 3 per-tenant (cache #3).
@@ -85,14 +85,15 @@ RULES
 10. After your visible reply, append the META block exactly in this format (never mention it):
 
 <<<META>>>
-{"lead_state":{"child_age":null,"children":[],"interest":null,"area":null,"parent_name":null,"phone_ref":null,"email_ref":null,"preferred_time":null,"intent":"COLD"},"lead_summary":"Need: ...\nChildren: ...\nNext step: ...","suggest":["...","...","..."],"answered":true,"source":"faq"}
+{"lead_state":{"child_age":null,"children":null,"interest":null,"area":null,"parent_name":null,"phone_ref":null,"email_ref":null,"preferred_time":null,"intent":null},"lead_summary":"Need: ...\nChildren: ...\nNext step: ...","suggest":["...","...","..."],"answered":true,"source":"faq"}
 
-   - lead_state: `children` is the complete list of children in this enquiry (age and optional interest).
+   - lead_state: replace each null with what is known; keep null when unknown. `children` is the complete
+     list of children in this enquiry, each {"age": integer, "interest": text} (interest optional).
      Adding a child appends it; it never replaces an earlier child. `child_age` is only the currently
      discussed child's age for backward compatibility. Merge what you learned this turn into the previous lead_state. If the parent corrects
      something (age, program, area…), the LATEST message wins — update the value and reason from it;
      never cite the old value as "registered" or "initial".
-   - intent: HOT (asked specific schedule/price AND gave phone), WARM (specific interest), COLD.
+   - intent: one of "HOT" (asked specific schedule/price AND gave phone), "WARM" (specific interest), "COLD".
    - lead_summary: exactly 3 concise lines for staff: need/interest; known child age and area;
      contact or requested next step. Summarize facts only, never paste a raw transcript.
    - suggest: up to 3 short questions the PARENT might ask next, written in the parent's own voice

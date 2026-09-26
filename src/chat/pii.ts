@@ -19,10 +19,18 @@ const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
  * SĐT — 1 regex gộp, cho phép khoảng trắng/chấm/gạch giữa cụm số.
  *  VN: (+84|84|0)[3-9]xxxxxxxx (10 số nội địa)  · SG: [689]xxxxxxx (8 số)
  *  TH: 0[689]xxxxxxxx (10 số)                  · ID: 08xxxxxxxx… (10–13 số)
- *  Quốc tế: +xxxxxxxx… (8–14 số)
+ *  MY: 01x-xxx xxxx / 01x-xxxx xxxx (10–11 số) · Quốc tế: +xxxxxxxx… (8–14 số)
+ *  Mã quốc gia trong ngoặc: (+84) 912…, (84) 912…, +84 (0) 912…
+ * Trước 2026-09-25 thiếu nhánh MY + dạng ngoặc → số thật tới LLM, không có ref nên create_lead
+ * không bao giờ chạy với tenant Malaysia (review P0-8).
  */
 const PHONE_RE =
-    /(?<![\w@.])(?:\+\d{1,3}[\s.-]?\d(?:[\s.-]?\d){7,13}|(?:84|0)[\s.-]?[3-9](?:[\s.-]?\d){8}|0[689](?:[\s.-]?\d){8}|08(?:[\s.-]?\d){8,11}|[689](?:[\s.-]?\d){7})(?![\w@])/g;
+    /(?<![\w@.])(?:\(\+?\d{1,3}\)[\s.-]?(?:\(0\)[\s.-]?)?\d(?:[\s.-]?\d){7,12}|\+\d{1,3}[\s.-]?(?:\(0\)[\s.-]?)?\d(?:[\s.-]?\d){7,13}|(?:84|0)[\s.-]?[3-9](?:[\s.-]?\d){8}|01\d(?:[\s.-]?\d){7,8}|0[689](?:[\s.-]?\d){8}|08(?:[\s.-]?\d){8,11}|[689](?:[\s.-]?\d){7})(?![\w@])/g;
+
+/** Số đứng ngay sau "mã …/ID/code/#" là mã định danh (mã học sinh, mã đơn), không phải SĐT. */
+const ID_BEFORE = /(?:^|[^\p{L}])(?:mã(?:\s+\p{L}+){0,2}|id|code|order|#)\s*[:#.]?\s*$/iu;
+/** Dạng SĐT VN đầy đủ — chấm phân cách kiểu "84.912.345.678" vẫn là SĐT, không phải số tiền. */
+const VN_PHONE_DIGITS = /^(?:84|0)[3-9]\d{8}$/;
 
 /**
  * Số tiền / năm / tuổi — KHÔNG mask dù regex phone bắt trúng.
@@ -39,9 +47,12 @@ function looksLikeNonPhone(match: string, text: string, idx: number): boolean {
     if (MONEY_AFTER.test(after)) return true;
     if (AGE_AFTER.test(after)) return true;
     if (/(\$|₫|rp|฿)\s*$/.test(before)) return true;
+    // Chỉ với số ngắn kiểu SG 8 chữ số (mã học sinh/đơn hay trùng dạng này). Số dài đúng dạng SĐT
+    // vẫn mask dù có chữ "ID" phía trước ("Zalo ID: 0912…" thường CHÍNH LÀ SĐT) — lọt PII tệ hơn mask thừa.
+    if (digits.length <= 8 && ID_BEFORE.test(text.slice(Math.max(0, idx - 24), idx))) return true;
     // Chuỗi toàn 20xx lặp (năm) hoặc số có dấu phân cách nghìn đều đặn kiểu 1.000.000
     if (/^(19|20)\d{2}$/.test(digits)) return true;
-    if (/^\d{1,3}([.,]\d{3})+$/.test(match)) return true;
+    if (/^\d{1,3}([.,]\d{3})+$/.test(match) && !VN_PHONE_DIGITS.test(digits)) return true;
     // Số tròn kết thúc ≥5 số 0 (80000000 = 80 triệu) là tiền, không phải SĐT — pattern SG 8 số
     // `[689]\d{7}` bắt trúng số tiền VN viết liền không đơn vị.
     if (/0{5}$/.test(digits)) return true;
@@ -103,6 +114,27 @@ export function demaskPii(text: string, map: PiiMap): string {
         const v = map.get(ref);
         return v !== undefined ? m.replace(ref, v) : "";
     });
+}
+
+/**
+ * Chiều LƯU câu trả lời assistant (ngược với demaskPii): giá trị thật ĐÃ CÓ trong vault → ref.
+ *
+ * WHY không dùng lại maskPii (regex) như trước (review 2026-09-25 P0-3):
+ *  - Số KHÔNG có trong vault (hotline trung tâm lấy từ tenant block) bị cấp ref mới nhưng ref đó không
+ *    được lưu vault → lượt sau khách gõ SĐT cũng nhận đúng số ref đó → lịch sử hiện SĐT khách ở chỗ
+ *    hotline, model thấy 2 số khác nhau cùng 1 ref. Số công khai của trung tâm giờ giữ nguyên.
+ *  - Tên PH/con (NAME/CHILD) không phải phone/email nên regex bỏ qua → lưu tên thật, lượt sau gửi lại
+ *    cho LLM qua history (trái plan §5.4).
+ * Model chỉ nhìn thấy ref nên mọi giá trị thật trong câu trả lời đều đến từ de-mask = khớp nguyên văn.
+ */
+export function remaskKnown(text: string, map: PiiMap): string {
+    const entries = [...map].filter(([, v]) => v.trim().length >= 2).sort((a, b) => b[1].length - a[1].length);
+    let out = text;
+    for (const [ref, value] of entries) {
+        const esc = value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+        out = out.replace(new RegExp(`(?<![\\p{L}\\p{N}_])${esc}(?![\\p{L}\\p{N}_])`, "gu"), ref);
+    }
+    return out;
 }
 
 // ── Vault AES-256-GCM ────────────────────────────────────────────────────────

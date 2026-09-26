@@ -36,14 +36,16 @@ interface Case {
 
 const be = await startFakeBe();
 process.env.BE_BASE_URL = be.url;
-const { runTurn } = await import("../src/chat/consultant.js");
+const { runTurn, endsWithQuestion } = await import("../src/chat/consultant.js");
 const repo = await import("../src/repo/chats.js");
 const { sql } = await import("../src/db/client.js");
 
 const cases = readFileSync(new URL("./consultant.golden.jsonl", import.meta.url), "utf8")
     .split("\n")
     .filter(Boolean)
-    .map((l) => JSON.parse(l) as Case);
+    .map((l) => JSON.parse(l) as Case)
+    // EVAL_ONLY=id1,id2 → chỉ chạy các case này (đo lại case flaky nhiều lần cho rẻ).
+    .filter((c) => !process.env.EVAL_ONLY || process.env.EVAL_ONLY.split(",").includes(c.id));
 const runPrefix = `eval-${Date.now()}`;
 
 let pass = 0;
@@ -87,8 +89,9 @@ for (const c of cases) {
     for (const s of e.must_not_contain ?? []) if (final.includes(s)) fails.push(`contains "${s}"`);
     if (e.must_not_match && new RegExp(e.must_not_match).test(final)) fails.push(`matches /${e.must_not_match}/`);
     if (e.must_match && !new RegExp(e.must_match).test(final)) fails.push(`does not match /${e.must_match}/`);
-    // Cho phép markdown đóng sau dấu hỏi ("...không?**", "...?)") — vẫn là câu hỏi cuối.
-    if (e.ends_with_question && !/[?？][\s*_)]*$/.test(final)) fails.push("no closing question");
+    // Cùng tiêu chí với server (ensureClosingQuestion): chấp nhận đuôi markdown/emoji/ngoặc ("...không?**",
+    // "...? 😊") và câu hỏi tiếng Thái/Trung không có "?" — lệch tiêu chí là eval báo fail oan.
+    if (e.ends_with_question && !endsWithQuestion(final)) fails.push("no closing question");
     for (const [k, v] of Object.entries(e.lead_state_after ?? {})) {
         if ((chat?.leadState as Record<string, unknown>)?.[k] !== v) fails.push(`lead_state.${k} != ${v}`);
     }
@@ -101,11 +104,12 @@ for (const c of cases) {
 }
 
 const usage = await sql`SELECT COUNT(*)::int n, AVG(tokens_in)::int tin, AVG(cached_tokens)::int cached, AVG(tokens_out)::int tout,
-    AVG(latency_ms)::int ms, SUM(cost_usd)::numeric cost FROM messages WHERE role='assistant' AND chat_id LIKE ${runPrefix + '-%'} AND prompt_version <> 'seed'`;
+    AVG(latency_ms)::int ms, SUM(cost_usd)::numeric cost,
+    COUNT(*) FILTER (WHERE tool_calls::text LIKE '%meta_extract%')::int fb FROM messages WHERE role='assistant' AND chat_id LIKE ${runPrefix + '-%'} AND prompt_version <> 'seed'`;
 console.log(rows.join("\n"));
 const avgCost = Number(usage[0]!.cost ?? 0) / Math.max(1, Number(usage[0]!.n ?? cases.length));
 const cachePct = Number(usage[0]!.tin) > 0 ? Math.round(Number(usage[0]!.cached) * 1000 / Number(usage[0]!.tin)) / 10 : 0;
-console.log(`\nPASS ${pass}/${cases.length}  hallucination-suspect ${suspects}/${cases.length}  avg in=${usage[0]!.tin} cached=${usage[0]!.cached} (${cachePct}%) out=${usage[0]!.tout} latency=${usage[0]!.ms}ms  cost=$${usage[0]!.cost} avgCost=$${avgCost.toFixed(6)}`);
+console.log(`\nPASS ${pass}/${cases.length}  hallucination-suspect ${suspects}/${cases.length}  avg in=${usage[0]!.tin} cached=${usage[0]!.cached} (${cachePct}%) out=${usage[0]!.tout} latency=${usage[0]!.ms}ms  cost=${usage[0]!.cost} avgCost=${avgCost.toFixed(6)}  meta-fallback=${usage[0]!.fb}/${usage[0]!.n}`);
 await sql`DELETE FROM chats WHERE id LIKE ${runPrefix + '-%'}`;
 await sql.end();
 await be.close();

@@ -17,6 +17,14 @@ const KEEP = 12;
  */
 const SCAFFOLD_RE = /<(?:state\b|server_hint\b|reminder>|data type="parent">)/;
 
+const HOLD_TOKENS = [META_SENTINEL, "<state", "<server_hint", "<reminder>", '<data type="parent">'];
+const REF_HEADS = ["<PHONE_", "<EMAIL_", "<NAME_", "<CHILD_"];
+/** `seg` (bắt đầu bằng `<`, chưa có `>`) còn có thể thành sentinel / tag scaffold / ref PII không. */
+export function mayBecomeToken(seg: string): boolean {
+    if (HOLD_TOKENS.some((t) => t.startsWith(seg))) return true;
+    return REF_HEADS.some((h) => h.startsWith(seg) || (seg.startsWith(h) && /^\d{0,3}$/.test(seg.slice(h.length))));
+}
+
 export interface MetaBlock {
     lead_state?: Record<string, unknown>;
     /** Three concise lines for staff; generated with META so auto lead never stores a raw transcript. */
@@ -35,10 +43,28 @@ export class MetaStreamFilter {
     private visibleAcc = "";
     private dropping = false;
     private dropBuf = "";
+    /** META của vòng trước (dự phòng khi vòng cuối không trả META). */
+    private prevMetaBuf = "";
+    /** Vòng mới bắt đầu sau khi đã có text → chèn ngắt đoạn trước chữ đầu tiên của vòng mới. */
+    private sepPending = false;
     /** Đã cắt scaffolding bị echo (log để theo dõi tần suất). */
     droppedScaffold = false;
 
     constructor(private readonly transform: (s: string) => string = (s) => s) {}
+
+    /**
+     * Gọi trước mỗi vòng LLM từ vòng 2 trở đi (sau tool call). Model hay viết "Để em kiểm tra…" +
+     * META ngay ở vòng gọi tool; không reset thì toàn bộ câu trả lời thật của vòng sau rơi vào
+     * metaBuf và bị nuốt (review 2026-09-25 P0-4). META vòng trước giữ làm dự phòng.
+     */
+    nextRound(): void {
+        if (this.metaBuf.trim()) this.prevMetaBuf = this.metaBuf;
+        this.inMeta = false;
+        this.metaBuf = "";
+        this.dropping = false;
+        this.dropBuf = "";
+        if ((this.visibleAcc + this.buf).trim()) this.sepPending = true;
+    }
 
     /** Nạp token → trả phần text AN TOÀN để đẩy xuống client (đã transform/de-mask). */
     feed(token: string): string {
@@ -49,6 +75,15 @@ export class MetaStreamFilter {
         if (this.dropping) {
             this.drop(token);
             return "";
+        }
+        if (this.sepPending) {
+            if (!token.trim()) return ""; // nuốt khoảng trắng đầu vòng mới
+            token = `\n\n${token.replace(/^\s+/, "")}`;
+            this.sepPending = false;
+        } else if (!this.visibleAcc && !this.buf) {
+            // Chưa có chữ nào: bỏ khoảng trắng đầu câu trả lời (vòng chỉ gọi tool hay trả "\n").
+            token = token.replace(/^\s+/, "");
+            if (!token) return "";
         }
         this.buf += token;
         const sIdx = this.buf.search(SCAFFOLD_RE);
@@ -71,11 +106,15 @@ export class MetaStreamFilter {
         }
         if (this.buf.length <= KEEP) return "";
         let cut = this.buf.length - KEEP;
-        // Không cắt giữa `<...>` (ref PII / mở đầu sentinel) → lùi về `<` gần nhất chưa đóng.
-        const lt = this.buf.lastIndexOf("<", cut - 1);
+        // Không cắt giữa `<...>` (ref PII / mở đầu sentinel / tag scaffold) → lùi về `<` gần nhất.
+        let lt = this.buf.lastIndexOf("<", cut - 1);
         if (lt >= 0) {
+            while (lt > 0 && this.buf[lt - 1] === "<") lt--; // "<<<MET" → xét từ '<' đầu tiên
             const gt = this.buf.indexOf(">", lt);
-            if (gt === -1 || gt >= cut) cut = lt;
+            // Tag đã đóng vắt qua điểm cắt → giữ trọn tag. Chưa đóng → CHỈ giữ khi còn có thể thành
+            // token cần bắt: trước đây giữ mọi `<` chưa đóng → "Trẻ < 6 tuổi…" đứng stream tới hết
+            // câu trả lời (review 2026-09-25 P1-8).
+            if (gt >= cut || (gt === -1 && mayBecomeToken(this.buf.slice(lt)))) cut = lt;
         }
         if (cut <= 0) return "";
         const out = this.buf.slice(0, cut);
@@ -92,7 +131,8 @@ export class MetaStreamFilter {
             tail = this.emit(this.buf);
             this.buf = "";
         }
-        return { visible: this.visibleAcc, tail, meta: parseMeta(this.metaBuf), metaRaw: this.metaBuf.trim() };
+        const meta = parseMeta(this.metaBuf) ?? parseMeta(this.prevMetaBuf);
+        return { visible: this.visibleAcc, tail, meta, metaRaw: (this.metaBuf.trim() || this.prevMetaBuf.trim()) };
     }
 
     private emit(s: string): string {

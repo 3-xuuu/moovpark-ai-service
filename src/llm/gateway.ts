@@ -5,7 +5,7 @@ import { logger } from "../logger.js";
 import type { Usage } from "./cost.js";
 import { costUsd } from "./cost.js";
 import { mockStream } from "./mock.js";
-import { anthropicStream } from "./provider-anthropic.js";
+import { anthropicStream, PROVIDER_CONTENT_KEY } from "./provider-anthropic.js";
 
 /**
  * gateway — ĐIỂM DUY NHẤT gọi LLM (CLAUDE.md bất biến).
@@ -58,6 +58,24 @@ export interface StreamResult {
     ttftMs: number | null;
     model: string;
     finishReason: string | null;
+    /**
+     * Anthropic: content block GỐC của lượt assistant (thinking + chữ ký, text, tool_use). Khi thinking
+     * bật (Sonnet 5 / Opus 5 bật MẶC ĐỊNH), vòng tool kế tiếp phải gửi lại nguyên vẹn các block này;
+     * dựng lại từ `tool_calls` kiểu OpenAI là mất thinking block (review 2026-09-25 P1-10).
+     * consultant.ts gắn vào message assistant dưới khoá PROVIDER_CONTENT_KEY.
+     */
+    providerContent?: unknown[];
+}
+
+export { PROVIDER_CONTENT_KEY };
+
+/** Bỏ các trường nội bộ khỏi messages trước khi gửi endpoint OpenAI-compatible (field lạ → 400). */
+export function stripInternalFields(messages: LlmMessage[]): LlmMessage[] {
+    return messages.map((m) => {
+        if (!(PROVIDER_CONTENT_KEY in m)) return m;
+        const { [PROVIDER_CONTENT_KEY]: _drop, ...rest } = m as LlmMessage & Record<string, unknown>;
+        return rest as LlmMessage;
+    });
 }
 
 let client: OpenAI | null = null;
@@ -150,7 +168,7 @@ async function openaiCompatStream(model: string, p: StreamParams): Promise<Strea
     const stream = await openai().chat.completions.create(
         {
             model,
-            messages: dashscope ? p.messages : stripCacheMarkers(p.messages),
+            messages: dashscope ? stripInternalFields(p.messages) : stripCacheMarkers(stripInternalFields(p.messages)),
             stream: true,
             stream_options: { include_usage: true },
             temperature: p.temperature ?? config.chat.temperature,

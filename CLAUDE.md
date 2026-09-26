@@ -83,6 +83,33 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   (trước ~2/12); full suite hallucination-suspect 0-1/34 (case còn lại không liên quan, đã biết từ trước).
   Cũng sửa 3 golden case bị false-positive do assertion quá rộng (chặn nhầm cả câu trả lời đúng, có nguồn).
 
+- **Review AI 2026-09-25 — P0 đã sửa (nhánh `fix/ai-review-p0`)**: xem `docs/AI_REVIEW_2026-09-25.md`.
+  8 lỗi P0 (abort không tính credit do TDZ, guard "bé lạ" chặn nhầm, mask sai khi lưu câu trả lời,
+  META ở vòng tool nuốt câu trả lời, template META xoá lead_state, lead_id từ model, gate top-up vượt
+  trần, SĐT MY). Test mới: `test/turn-scripted.test.ts` (LLM giả lập theo kịch bản — dùng file này
+  khi cần tái hiện hình dạng output model), `test/credit-topup-overlimit.test.ts`. Mock LLM giờ mô
+  phỏng đúng SDK openai khi abort (đã kiểm với server SSE giả): abort TRƯỚC header → throw
+  `APIUserAbortError`; abort GIỮA stream → KHÔNG throw, dừng sớm, KHÔNG có usage (code cũ vì vậy tính
+  trần 4 credit cho lượt khách bấm Stop).
+  Cùng đợt: global_policy bỏ 2 khẳng định sai cho mọi tenant ("không cần hẹn khi tham quan",
+  "học phí theo gói") → consultant-v8, eval 36/37 ×2; gate chặn ngay khi aiMonthlyCredits=0 (AI tắt,
+  không trừ top-up); lượt abort chưa có chữ nào tới khách = không tính credit, đã stream một phần =
+  tính theo hình dạng lượt, thiếu usage không bị coi là cache miss.
+  **P1 cũng đã sửa** (298/303 test, eval 36/37 ×2): hint parent mode không ép get_schedule; lang-detect
+  (centre/comment ≠ FR, "mau" ≠ ID); race KB `embedCachedCounted`; migration 0009 FK cascade PII (xoá
+  dòng mồ côi khi deploy); validate đầu vào WS + trần (IP, tenant)/ngày `WS_MSG_PER_DAY_PER_IP_TENANT`;
+  handoff keyword bỏ câu phủ định; `maskKnownNames` không che "ngày mai"/"miền Nam"; stream không đứng
+  vì `<`; nháp báo cáo hủy theo `REPORT_DRAFT_DEADLINE_MS` (40s < 45s BE); log khi câu trả lời bị cắt
+  vì max_tokens. Prod dùng Qwen: phần Anthropic của P1-10 (giữ thinking block qua vòng tool,
+  `maxTokensFor`) chỉ cần nếu đổi provider, CHƯA chạy với API Claude thật.
+- **Review AI 2026-09-26 — mục treo + 12 P2 đã sửa** (cùng nhánh, xem bảng "Đợt 2026-09-26" trong
+  `docs/AI_REVIEW_2026-09-25.md`): consultant-v9 (tool bỏ `lead_id`, template META dùng `null`, server
+  `cleanLeadValue` loại giá trị sai kiểu); BE `submitFromAi` chỉ nhận `leadId` của đúng chat; BE che tên
+  bé/bạn cùng lớp trong input nháp báo cáo (`NameMasker`); `stop_reason: message_too_long` (FE 2 app đã
+  thêm notice); `WS_MAX_CONN_PER_IP` (20); `npm run lint` chạy được (eslint 10). **Cài npm package mới:
+  npm bug #4828 có thể xoá binding native theo nền tảng khỏi lockfile** (rolldown/lightningcss) → vitest
+  không chạy, `npm ci` trên CI Linux hỏng. Sau khi cài, so lockfile với HEAD, thiếu thì ghép lại rồi `npm ci`.
+
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
   (plan §4). 2 app FE (web, family-web) parse đúng shape này. Thêm field = OK, đổi/xoá = KHÔNG.

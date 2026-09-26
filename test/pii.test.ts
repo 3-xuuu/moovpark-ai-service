@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { maskPii, demaskPii, encryptPii, decryptPii } from "../src/chat/pii.js";
+import { maskPii, demaskPii, encryptPii, decryptPii, remaskKnown } from "../src/chat/pii.js";
 
 describe("maskPii", () => {
     it("VN phone variants", () => {
@@ -14,6 +14,27 @@ describe("maskPii", () => {
         expect(maskPii("โทร 0812345678").masked).toBe("โทร <PHONE_1>");
         expect(maskPii("wa 081234567890").masked).toBe("wa <PHONE_1>");
         expect(maskPii("tel +6591234567").masked).toBe("tel <PHONE_1>");
+    });
+    it("MY nội địa + mã quốc gia trong ngoặc + VN chấm nhóm 3 (review 2026-09-25 P0-8)", () => {
+        for (const s of [
+            "012-345 6789", "012-3456789", "011-2345 6789", "0123456789", "019 876 5432",
+            "(+84) 912 345 678", "(84) 912 345 678", "+84 (0) 912 345 678", "84.912.345.678",
+            "(+60) 12-345 6789", "+60 12-345 6789",
+        ]) {
+            const r = maskPii(`số em ${s} nhé`);
+            expect(r.masked, s).toBe("số em <PHONE_1> nhé");
+            expect(r.added.get("<PHONE_1>"), s).toBe(s);
+        }
+    });
+    it("mã định danh đứng sau 'mã …/ID/code/#' KHÔNG bị coi là SĐT", () => {
+        for (const s of ["mã HS 60123456", "Mã học sinh: 91234567", "ID 61234567", "order #61234567", "code: 81234567"]) {
+            expect(maskPii(s).masked, s).toBe(s);
+        }
+        // Số dài đúng dạng SĐT vẫn mask dù đứng sau "ID" (Zalo ID thường là SĐT).
+        expect(maskPii("Zalo ID: 0912345678").masked).toBe("Zalo ID: <PHONE_1>");
+        // "mà/ma" không dấu vẫn mask (số của mẹ/má — không được lọt).
+        expect(maskPii("so cua ma 0912345678").masked).toBe("so cua ma <PHONE_1>");
+        expect(maskPii("SĐT: 0912345678").masked).toBe("SĐT: <PHONE_1>");
     });
     it("email", () => {
         const r = maskPii("mail: An.Nguyen@gmail.com ok");
@@ -49,6 +70,35 @@ describe("maskPii", () => {
         const map = new Map([["<PHONE_1>", "0912345678"]]);
         expect(demaskPii("gọi <PHONE_2> để gặp nhân viên, hoặc <PHONE_1> ạ", map)).toBe("gọi để gặp nhân viên, hoặc 0912345678 ạ");
         expect(demaskPii("liên hệ <EMAIL_9>.", new Map())).toBe("liên hệ.");
+    });
+});
+
+describe("remaskKnown — chiều lưu câu trả lời (review 2026-09-25 P0-3)", () => {
+    const vault = new Map([
+        ["<PHONE_1>", "0987 654 321"],
+        ["<EMAIL_1>", "lan@gmail.com"],
+        ["<NAME_1>", "Nguyễn Thị Lan"],
+        ["<CHILD_1>", "Nguyễn Văn Bin"],
+        ["<CHILD_2>", "Bin"],
+    ]);
+
+    it("số KHÔNG có trong vault (hotline trung tâm) giữ nguyên, không đẻ ref mồ côi", () => {
+        expect(remaskKnown("Anh/chị gọi hotline 0901 234 567 nhé.", vault)).toBe("Anh/chị gọi hotline 0901 234 567 nhé.");
+    });
+
+    it("giá trị có trong vault → ref (SĐT, email, tên PH, tên con)", () => {
+        expect(remaskKnown("Em đã ghi nhận số 0987 654 321 và email lan@gmail.com.", vault)).toBe("Em đã ghi nhận số <PHONE_1> và email <EMAIL_1>.");
+        expect(remaskKnown("Chào chị Nguyễn Thị Lan, lịch của Nguyễn Văn Bin là thứ 7.", vault)).toBe("Chào chị <NAME_1>, lịch của <CHILD_1> là thứ 7.");
+    });
+
+    it("tên dài khớp trước, không khớp giữa chữ", () => {
+        expect(remaskKnown("Nguyễn Văn Bin và Bin", vault)).toBe("<CHILD_1> và <CHILD_2>");
+        expect(remaskKnown("Bình và Binh", vault)).toBe("Bình và Binh");
+    });
+
+    it("round-trip với demaskPii", () => {
+        const stored = "Lịch của <CHILD_1>: thứ 7. Em gọi lại số <PHONE_1> ạ.";
+        expect(remaskKnown(demaskPii(stored, vault), vault)).toBe(stored);
     });
 });
 

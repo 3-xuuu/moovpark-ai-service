@@ -332,6 +332,10 @@ Mở rộng KHÔNG phá contract (FE bỏ qua field lạ):
 - `data.mode: "sandbox"` trong `chat.generate` → không tạo lead, không tính metric.
 - frame `resource` thêm `type: "lead_captured"` → FE sau này show badge.
 - frame `resource` thêm `type: "handoff"` → FE show "nhân viên sẽ liên hệ".
+- `stop_reason` hiện có: `user`, `superseded`, `rate_limited`, `insufficient_credits`, `sandbox_unauthorized`,
+  `chat_conflict`, `message_too_long` (2026-09-26, kèm `max_chars`; trước đó tin > 2.000 ký tự trả nhầm
+  `rate_limited`). FE gặp `stop_reason` lạ → không có câu thông báo, nên thêm giá trị mới phải thêm
+  `STOP_NOTICE` ở cả web + family-web cùng đợt.
 
 ### 4.2 REST lịch sử (proxy Next gọi, không CORS)
 

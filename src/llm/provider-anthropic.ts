@@ -3,6 +3,9 @@ import { config } from "../config.js";
 import { costUsd } from "./cost.js";
 import type { LlmMessage, LlmTool, StreamParams, StreamResult, ToolCallOut } from "./gateway.js";
 
+/** Khoá nội bộ gắn content gốc của provider vào LlmMessage assistant — gateway bỏ đi trước khi gửi endpoint OpenAI. */
+export const PROVIDER_CONTENT_KEY = "provider_content";
+
 /**
  * provider-anthropic — chuyển contract nội bộ (OpenAI chat format) sang Anthropic Messages API.
  *
@@ -59,10 +62,17 @@ export function convertMessages(messages: LlmMessage[]): { system: Anthropic.Tex
         } else if (m.role === "user") {
             push({ role: "user", content: textParts(m.content) });
         } else if (m.role === "assistant") {
+            // Lượt assistant của CHÍNH vòng tool này: gửi lại nguyên content gốc (gồm thinking block +
+            // chữ ký) — API bắt buộc khi thinking bật; dựng lại từ tool_calls sẽ mất thinking.
+            const native = (m as unknown as Record<string, unknown>)[PROVIDER_CONTENT_KEY];
+            if (Array.isArray(native) && native.length) {
+                push({ role: "assistant", content: native as Anthropic.ContentBlockParam[] });
+                continue;
+            }
             const blocks: Anthropic.ContentBlockParam[] = [...textParts(m.content)];
             for (const tc of m.tool_calls ?? []) {
                 if (tc.type !== "function") continue;
-                let input: unknown = {};
+                let input: unknown;
                 try {
                     input = JSON.parse(tc.function.arguments || "{}");
                 } catch {
@@ -107,6 +117,24 @@ function thinkingParam(model: string, p: StreamParams): Anthropic.MessageCreateP
     return { type: "adaptive" };
 }
 
+/**
+ * Model tự BẬT thinking khi không truyền `thinking`: Sonnet 5, Opus 5, Opus 5.5 (không tắt được),
+ * Fable/Mythos (luôn bật). Thinking ăn vào max_tokens → chat 600 token có thể hết trước khi ra chữ.
+ */
+const DEFAULT_THINKING_ON = /sonnet-5|opus-5|fable|mythos/;
+/** Chỗ cho thinking + câu trả lời. Không tốn thêm tiền: chỉ tính token thật sự sinh ra. */
+const THINKING_HEADROOM = 8000;
+
+/** max_tokens theo model — tách ra để test không cần gọi API (review 2026-09-25 P1-10). */
+export function maxTokensFor(model: string, p: StreamParams): number {
+    const base = p.maxTokens ?? config.chat.maxTokens;
+    const thinking = thinkingParam(model, p);
+    // enabled: Anthropic bắt buộc max_tokens > budget_tokens.
+    if (thinking?.type === "enabled") return Math.max(base, thinking.budget_tokens + 512);
+    if (thinking || DEFAULT_THINKING_ON.test(model)) return Math.max(base, THINKING_HEADROOM);
+    return base;
+}
+
 /** Phần thinking/temperature của request theo model — tách ra để test không cần gọi API. */
 export function generationParams(model: string, p: StreamParams): Pick<Anthropic.MessageCreateParams, "thinking" | "temperature"> {
     const thinking = thinkingParam(model, p);
@@ -121,9 +149,7 @@ export async function anthropicStream(model: string, p: StreamParams): Promise<S
     let ttft: number | null = null;
     const { system, messages } = convertMessages(p.messages);
     const tools = convertTools(p.tools);
-    const thinking = thinkingParam(model, p);
-    // thinking bật → Anthropic bắt buộc max_tokens > budget_tokens (chế độ enabled).
-    const maxTokens = Math.max(p.maxTokens ?? config.chat.maxTokens, thinking?.type === "enabled" ? thinking.budget_tokens + 512 : 0);
+    const maxTokens = maxTokensFor(model, p);
 
     const stream = anthropic().messages.stream(
         {
@@ -162,5 +188,7 @@ export async function anthropicStream(model: string, p: StreamParams): Promise<S
         ttftMs: ttft,
         model,
         finishReason: msg.stop_reason,
+        // Chỉ cần khi có vòng tool tiếp theo (consultant gắn vào message assistant).
+        ...(toolCalls.length ? { providerContent: msg.content as unknown[] } : {}),
     };
 }

@@ -7,6 +7,7 @@ import { creditsForReportDraft } from "../llm/credits.js";
 import { costUsd } from "../llm/cost.js";
 import { beClient } from "../context/be-client.js";
 import { logger } from "../logger.js";
+import { config } from "../config.js";
 
 /**
  * POST /api/evaluation/report-draft (BE gọi, gate service-key — plan §7.1).
@@ -70,8 +71,17 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
             }
         }
 
+        // Hủy khi BE đã bỏ đi (đóng kết nối trước khi có phản hồi) hoặc quá hạn tổng: chạy tiếp là
+        // giáo viên thấy lỗi mà ví vẫn bị trừ 4 credit (review 2026-09-25 P1-9). Hủy → nhánh catch
+        // bên dưới nhả chỗ, không tính tiền.
+        const clientGone = new AbortController();
+        reply.raw.on("close", () => {
+            if (!reply.raw.writableFinished) clientGone.abort();
+        });
+        const signal = AbortSignal.any([clientGone.signal, AbortSignal.timeout(config.chat.reportDraftDeadlineMs)]);
+
         try {
-            const r = await generateReportDraft(input);
+            const r = await generateReportDraft(input, signal);
             if (rootId !== undefined) {
                 const credits = creditsForReportDraft();
                 await settleSpend(spend, {

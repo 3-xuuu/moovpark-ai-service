@@ -87,23 +87,52 @@ export function buildParentBlock(ctx: ParentContext, piiMap: PiiMap): ParentBloc
     return { text: `<data type="parent">\n${lines.join("\n")}\n</data>`, added, names, phoneRef };
 }
 
+/** Đứng trước tên gọi = chắc chắn đang gọi người ("bé mai", "con Nam", "chị Lan"). */
+const PERSON_MARKERS = new Set(["bé", "be", "con", "cháu", "chau", "anh", "chị", "chi", "cô", "chú", "chu", "em"]);
+/** Trước từ viết hoa mà tạo thành địa danh/thời gian ("miền Nam", "quận Bình Thạnh", "ngày Mai"). */
+const PLACE_TIME_PRECEDERS = new Set([
+    "miền", "mien", "phía", "phia", "hướng", "huong", "ngày", "ngay", "sáng", "sang", "chiều", "chieu", "tối", "toi",
+    "hôm", "hom", "quận", "quan", "huyện", "huyen", "phường", "phuong", "đường", "duong", "tỉnh", "tinh", "thành", "thanh",
+    "phố", "pho", "khu", "làng", "lang", "xã", "xa", "hồ", "ho", "núi", "nui", "sông", "song", "cầu", "cau", "chợ", "cho",
+]);
+/** Tên riêng cũng là từ thông dụng khi viết thường ("ngày mai", "an toàn", "anh muốn hỏi", "miền nam"). */
+const COMMON_WORD_NAMES = new Set([
+    "mai", "nam", "an", "anh", "minh", "hoa", "long", "bình", "binh", "hải", "hai", "sơn", "son", "thu", "xuân", "xuan",
+    "đông", "dong", "tâm", "tam", "phúc", "phuc", "vui", "na", "hà", "ha", "hồng", "hong", "lan", "trang", "ngọc", "ngoc",
+    "vy", "vi", "mi", "my", "hạnh", "hanh", "thảo", "thao", "trung", "quang", "tiến", "tien", "tài", "tai", "lộc", "loc",
+]);
+
 /**
- * Thay tên PH/con (đã biết từ BE) trong text khách gõ bằng ref. So khớp cả tên đầy đủ lẫn
- * từ cuối (tên gọi tiếng Việt), không phân biệt hoa thường, chỉ khi ≥ 2 ký tự và đứng độc lập.
+ * Thay tên PH/con (đã biết từ BE) trong text khách gõ bằng ref. Tên đầy đủ: không phân biệt hoa thường.
+ * Tên gọi (từ cuối) đứng một mình dễ trùng từ thường — "Ngày mai con có học không?" với bé tên Mai
+ * từng thành "Ngày <CHILD_1> con…", "miền Nam" với bé tên Nam thành "miền <CHILD_2>" (review
+ * 2026-09-25 P1-7). Tên gọi chỉ bị thay khi:
+ *  - có "bé/con/cháu/anh/chị…" đứng ngay trước; hoặc
+ *  - viết HOA và từ trước không tạo địa danh/thời gian ("miền", "ngày", "quận"…); hoặc
+ *  - viết thường và KHÔNG phải từ thông dụng ("bin" → thay, "mai" → giữ).
+ * Còn mơ hồ: "Mai con có học không?" (viết hoa đầu câu) vẫn bị coi là tên bé — người đọc cũng không
+ * phân biệt được, và có ngữ cảnh ref thì model vẫn trả lời theo lịch của bé.
  */
 export function maskKnownNames(text: string, names: Map<string, string>): string {
     let out = text;
-    const pairs: [string, string][] = [];
+    const pairs: [string, string, boolean][] = [];
     for (const [full, ref] of names) {
-        pairs.push([full, ref]);
+        pairs.push([full, ref, true]);
         const last = full.split(" ").pop() ?? "";
-        if (last.length >= 2 && last !== full) pairs.push([last, ref]);
+        if (last.length >= 2 && last !== full) pairs.push([last, ref, false]);
     }
     // Tên dài trước để "Nguyễn Văn Bin" không bị "Bin" ăn trước.
     pairs.sort((a, b) => b[0].length - a[0].length);
-    for (const [name, ref] of pairs) {
+    for (const [name, ref, isFull] of pairs) {
         const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-        out = out.replace(new RegExp(`(^|[^\\p{L}\\p{N}_])${esc}(?![\\p{L}\\p{N}_])`, "giu"), (_m, pre: string) => `${pre}${ref}`);
+        out = out.replace(new RegExp(`(^|[^\\p{L}\\p{N}_])(${esc})(?![\\p{L}\\p{N}_])`, "giu"), (m: string, pre: string, word: string, offset: number, src: string) => {
+            if (isFull) return `${pre}${ref}`;
+            const prev = (/(\p{L}+)[^\p{L}]*$/u.exec(src.slice(0, offset + pre.length))?.[1] ?? "").toLowerCase();
+            if (PERSON_MARKERS.has(prev)) return `${pre}${ref}`;
+            const capitalized = word[0] !== word[0]!.toLowerCase();
+            if (capitalized) return PLACE_TIME_PRECEDERS.has(prev) ? m : `${pre}${ref}`;
+            return COMMON_WORD_NAMES.has(word.toLowerCase()) ? m : `${pre}${ref}`;
+        });
     }
     return out;
 }

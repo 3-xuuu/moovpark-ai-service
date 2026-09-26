@@ -88,7 +88,8 @@ export async function startFakeBe(): Promise<FakeBe> {
             case "programs":
                 return slice(pid, [{ id: 1, name: "STEM Junior", description: "Robotics cơ bản", courses: [{ courseId: 7, title: "Level 1", level: "K1", totalLessons: 12, introduction: "Lego WeDo", lessons: [{ lessonId: 1, title: "Buổi 1", activities: "x" }] }] }]);
             case "reviews":
-                return slice(pid, { average: 4.8, count: 12, items: [], testimonials: [{ customerName: "Chị Hoa", customerRole: "PH", rating: 5, content: "Con rất thích", program: "STEM", pending: false }] });
+                // pid 13: chỉ có testimonial, chưa có review (P2-4 — không được in "0.0/5 from 0 reviews").
+                return slice(pid, { average: pid === 13 ? 0 : 4.8, count: pid === 13 ? 0 : 12, items: [], testimonials: [{ customerName: "Chị Hoa", customerRole: "PH", rating: 5, content: "Con rất thích", program: "STEM", pending: false }] });
             case "suggested-questions":
                 return slice(pid, ["Học phí bao nhiêu?", "Lịch học thế nào?"]);
             case "classes":

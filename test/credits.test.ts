@@ -70,6 +70,13 @@ describe("shapeOf", () => {
         expect(shapeOf({ promptTokens: 4000, cachedTokens: 0, completionTokens: 300 }, 1, false).cacheHit).toBe(false);
     });
 
+    it("usage chưa biết (lượt bị Stop trước khi provider gửi usage) KHÔNG bị tính là cache miss", () => {
+        // Review 2026-09-25 P0-1: coi usage 0 là miss → lượt abort bị tính trần 4 credit.
+        const s = shapeOf({ promptTokens: 0, cachedTokens: 0, completionTokens: 0 }, 1, false);
+        expect(s.cacheHit).toBe(true);
+        expect(creditsForChat(s)).toBe(1);
+    });
+
     it("toolRounds nhỏ hơn 1 được nâng về 1 (không có lượt 0 vòng)", () => {
         expect(shapeOf({ promptTokens: 1, cachedTokens: 0, completionTokens: 1 }, 0, false).toolRounds).toBe(1);
     });

@@ -137,6 +137,11 @@ export async function reserveSpend(p: {
         const g = await checkAiCredits(p.rootId, p.today, prof);
         return { allowed: g.allowed, handle: null, limit, used: g.used, unit };
     }
+    // 0 = AI TẮT với tenant này (BE: admin tắt, hoặc thiếu cấu hình gói → fail-closed), KHÔNG phải
+    // "hết credit gói". BE trả aiEnabled=false nên chat đã dừng trước gate; nhưng nháp báo cáo không
+    // xem aiEnabled và trước đây rơi xuống nhánh top-up → chat tắt mà báo cáo vẫn trừ top-up
+    // (review 2026-09-25). Mọi gói đang bán đều có credit > 0, nên top-up chỉ là phần nạp thêm.
+    if (limit === 0) return { allowed: false, handle: null, limit, used: 0, unit };
     if (limit < 0) return { allowed: true, handle: null, limit, used: 0, unit };
 
     const ceiling = p.ceiling ?? chatReserveCeiling();
@@ -158,7 +163,10 @@ export async function reserveSpend(p: {
     const r = await repo.reserveCredits(base);
     if (r.ok) return { allowed: true, handle: { reservationId: r.reservationId }, limit, used: 0, unit };
 
-    const deficit = Math.max(0, r.used + ceiling - limit);
+    // Kẹp ở `ceiling`: đã vượt trần thì phần thiếu của LƯỢT NÀY tối đa là cả lượt. Không kẹp thì
+    // used 1.100/1.000 → deficit 104 cho 1 lượt 4 credit → vi phạm CHECK topup_credits <= credits
+    // (0008) và giữ treo 104 credit top-up bên BE (review 2026-09-25 P0-7).
+    const deficit = Math.min(ceiling, Math.max(0, r.used + ceiling - limit));
     if (deficit === 0) return { allowed: false, handle: null, limit, used: r.used, unit };
 
     const reserveAgainstGrace = async (): Promise<ReserveOutcome> => {
@@ -171,21 +179,31 @@ export async function reserveSpend(p: {
     };
 
     const reference = `ai-${p.rootId}-${randomUUID()}`;
+    let topupHeld = false;
     try {
         const topup = await beClient.reserveTopUp(p.rootId, reference, deficit, Math.ceil(base.ttlMs / 1000));
-        if (!topup.allowed) return reserveAgainstGrace();
-        const retried = await repo.reserveCredits({ ...base, topupCredits: deficit });
-        if (!retried.ok) {
-            await beClient.releaseTopUp(reference);
-            return reserveAgainstGrace();
+        if (topup.allowed) {
+            topupHeld = true;
+            const retried = await repo.reserveCredits({ ...base, topupCredits: deficit });
+            if (retried.ok) {
+                return { allowed: true, handle: { reservationId: retried.reservationId,
+                    topupReference: reference, topupReserved: deficit,
+                    subscriptionReserved: ceiling - deficit }, limit, used: 0, unit };
+            }
         }
-        return { allowed: true, handle: { reservationId: retried.reservationId,
-            topupReference: reference, topupReserved: deficit,
-            subscriptionReserved: ceiling - deficit }, limit, used: 0, unit };
     } catch (e) {
         logger.warn({ err: e, rootId: p.rootId }, "top-up credit reserve failed");
-        return reserveAgainstGrace();
     }
+    // Top-up không phủ được lượt này → nhả phần đã giữ bên BE ở MỌI nhánh (kể cả khi reserveCredits
+    // throw — trước đây nhánh catch bỏ quên, top-up bị giữ tới hết TTL phía BE).
+    if (topupHeld) {
+        try {
+            await beClient.releaseTopUp(reference);
+        } catch (e) {
+            logger.warn({ err: e, reference }, "top-up release failed — BE tự hết hạn theo TTL");
+        }
+    }
+    return reserveAgainstGrace();
 }
 
 /**

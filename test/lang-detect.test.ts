@@ -34,6 +34,19 @@ describe("detectLang", () => {
         ["Quisiera conocer los horarios", "en", "es"],
         ["Qué precio tiene?", "vi", "es"],
         ["Quel tarif préférez-vous ?", "vi", "fr"],
+        // Anh-Anh (SG/MY) có "centre"/"comment" — từng bị nhận là tiếng Pháp (review 2026-09-25 P1-1).
+        ["What time does the centre open?", "en", "en"],
+        ["Is there parking near the centre?", "vi", "en"],
+        ["Do you offer a programme for toddlers at your centre?", "en", "en"],
+        ["Any comment from the teacher?", "en", "en"],
+        // FR thật có "centre"/"comment" vẫn là FR.
+        ["Comment inscrire mon enfant au centre ?", "en", "fr"],
+        ["Bonjour, le centre est ouvert le samedi ?", "en", "fr"],
+        // VI không dấu có "mau" (mau/màu/mẫu) không bị nhận là Indonesia; ID thật vẫn là ID.
+        ["con minh hoc mau lam", "en", "vi"],
+        ["cho em xem mau dong phuc", "en", "vi"],
+        ["Anak saya umur 6 tahun, ada kelas apa?", "en", "id"],
+        ["Saya mau daftar", "en", "id"],
         // Các ngôn ngữ ngoài locale chính thức được chuyển cho model tự nhận diện.
         ["Wie hoch ist die Kursgebühr?", "vi", "auto"],
         ["Quanto custa o curso?", "vi", "auto"],

@@ -1,6 +1,6 @@
 import { config } from "../config.js";
 import { logger } from "../logger.js";
-import { streamChat, type LlmMessage, type ToolCallOut } from "../llm/gateway.js";
+import { PROVIDER_CONTENT_KEY, streamChat, type LlmMessage, type ToolCallOut } from "../llm/gateway.js";
 import type { Usage } from "../llm/cost.js";
 import { creditsForChat, shapeOf } from "../llm/credits.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
@@ -12,7 +12,7 @@ import { beClient } from "../context/be-client.js";
 import { buildConsultantMessages, CONSULTANT_PROMPT_VERSION, CONSULTANT_TOOLS, META_EXTRACT_PROMPT } from "../prompt/builder.js";
 import { MetaStreamFilter, parseMeta, type MetaBlock } from "./meta.js";
 import { findUngroundedNumbers } from "./grounding.js";
-import { demaskPii, maskPii } from "./pii.js";
+import { demaskPii, maskPii, remaskKnown } from "./pii.js";
 import { execTool, type ToolCtx } from "./tools.js";
 import * as repo from "../repo/chats.js";
 
@@ -110,14 +110,60 @@ function todayIn(tz: string | undefined): string {
  * null, model nhỏ hay "quên" 1 field ở lượt sau → null đè mất phone_ref/parent_name đã có → AI hỏi
  * lại tên/tuổi (vi phạm rule 4) và `nameArrived` kích hoạt create_lead thừa (review 2026-09-16).
  * Sửa thông tin ("thực ra bé 5 tuổi") luôn là giá trị mới non-null nên latest-wins vẫn giữ.
+ *
+ * Cùng lý do với null: template META trong prompt có sẵn `"children":[]` và `"intent":"COLD"` — model
+ * chép nguyên template là XOÁ danh sách con + HẠ lead HOT về COLD (review 2026-09-25 P0-5). Nên:
+ * mảng rỗng không đè, intent chỉ tăng (COLD < WARM < HOT).
+ *
+ * consultant-v9 đổi template sang `null` và mô tả kiểu ở dòng giải thích → model có thể chép kiểu
+ * ("HOT|WARM|COLD", `{"age":"integer"}`) thay cho giá trị. `cleanLeadValue` loại mọi giá trị sai kiểu
+ * trước khi gộp; tuổi ngoài 0–30 cũng bị loại (BE `@Max(30)` từ chối cả lead).
  */
+const INTENT_RANK: Record<string, number> = { COLD: 0, WARM: 1, HOT: 2 };
+const validAge = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 30;
+function cleanLeadValue(key: string, v: unknown): unknown {
+    if (v === null || v === undefined || (typeof v === "string" && !v.trim())) return undefined;
+    // lead_id do server ghi (persist) — model chép/sửa số này trong META thì bỏ qua.
+    if (key === "lead_id") return undefined;
+    if (key === "intent") return typeof v === "string" && v in INTENT_RANK ? v : undefined;
+    if (key === "child_age") {
+        const n = typeof v === "string" && /^\d{1,2}$/.test(v.trim()) ? Number(v) : v;
+        return validAge(n) ? n : undefined;
+    }
+    if (key === "children") {
+        if (!Array.isArray(v)) return undefined;
+        const kids = v.flatMap((c) => {
+            if (!c || typeof c !== "object") return [];
+            const o = c as Record<string, unknown>;
+            if (!validAge(o.age)) return [];
+            // Không thêm `interest: null` khi thiếu: so với state cũ (`{"age":5}`) sẽ thành "đổi thông tin" giả.
+            return [typeof o.interest === "string" && o.interest.trim() ? { age: o.age, interest: o.interest } : { age: o.age }];
+        });
+        return kids.length ? kids : undefined;
+    }
+    if (Array.isArray(v) && v.length === 0) return undefined;
+    return v;
+}
 export function mergeLeadState(prev: Record<string, unknown>, next: Record<string, unknown> | undefined): Record<string, unknown> {
     const out = { ...prev };
-    for (const [k, v] of Object.entries(next ?? {})) {
-        if (v === null || v === undefined || (typeof v === "string" && !v.trim())) continue;
+    for (const [k, raw] of Object.entries(next ?? {})) {
+        const v = cleanLeadValue(k, raw);
+        if (v === undefined) continue;
+        if (k === "intent" && typeof out.intent === "string"
+            && (INTENT_RANK[v as string] ?? -1) < (INTENT_RANK[out.intent] ?? -1)) continue;
         out[k] = v;
     }
     return out;
+}
+
+/** Dạng so sánh ổn định: object sort key (model đổi thứ tự key không phải "thay đổi"). */
+function canonical(v: unknown): string {
+    if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+    if (v && typeof v === "object") {
+        const o = v as Record<string, unknown>;
+        return `{${Object.keys(o).sort().map((k) => `${JSON.stringify(k)}:${canonical(o[k])}`).join(",")}}`;
+    }
+    return String(v ?? "").trim();
 }
 
 const REFUND_UNANSWERED_RE = /(?:kh[oô]ng\s+(?:c[oó]\s+)?th[oô]ng\s+tin|kh[oô]ng\s+ch[aắ]c|ch[uư]a\s+c[oó]|(?:not|no)\s+sure|no\s+information|don['’]?t\s+(?:have|know)(?:\s+that)?\s+information|cannot\s+(?:confirm|answer))/iu;
@@ -132,7 +178,7 @@ export function shouldRefundUnanswered(answered: boolean | undefined, reply: str
 // chung trigger) không chạy, lộ lịch thật của con khác dưới tên bé không có trong hồ sơ (probe
 // 2026-09-17: "Bé Na ... hôm nay có học không?" / "Con Mai hôm nay đi học không?" đều lọt qua).
 const SCHEDULE_QUERY_RE =
-    /(?:lịch|lich hoc|ngày\s+nào|ngay\s+nao|thời\s*gian|thoi\s*gian|mấy\s*giờ|may\s*gio|giờ\s*học|gio\s+hoc|thứ\s*(?:hai|ba|tư|tu|năm|nam|sáu|sau|bảy|bay|[2-7])|(?:có|đi|được|nghỉ)\s*học|schedule|timetable|what\s+(?:day|time)|which\s+day|have\s+class|class(?:es)?\s+today|class(?:es)?\s+tomorrow)/iu;
+    /(?:lịch|lich hoc|ngày\s+nào|ngay\s+nao|thời\s*gian|thoi\s*gian|mấy\s*giờ|may\s*gio|giờ\s*học|gio\s+hoc|thứ\s*(?:hai|ba|tư|tu|năm|nam|sáu|sau|bảy|bay|mấy|[2-7])|thu\s+may|(?:có|đi|được|nghỉ)\s*học|schedule|timetable|what\s+(?:day|time)|which\s+day|have\s+class|class(?:es)?\s+today|class(?:es)?\s+tomorrow)/iu;
 
 export function needsScheduleHint(message: string): boolean {
     return !/(?:lịch\s+sử|lich\s+su)/iu.test(message) && SCHEDULE_QUERY_RE.test(message);
@@ -146,12 +192,25 @@ const GENERIC_CHILD_WORDS = new Set([
     "anh", "chị", "chi", "bao", "mấy", "may", "của", "cua", "nó", "no", "bé", "be",
 ]);
 
-/** Run after maskKnownNames: a known child is <CHILD_n>; a remaining "bé Na" is not on the profile. */
-export function unknownChildMention(maskedMessage: string): string | null {
-    const match = /(?:^|[^\p{L}\p{N}_])(?:bé|be|con)\s+([\p{L}][\p{L}'’.-]{1,40})/iu.exec(maskedMessage);
-    if (!match) return null;
-    const name = match[1]!.replace(/[.,!?]+$/, "");
-    return GENERIC_CHILD_WORDS.has(name.toLowerCase()) ? null : name;
+/**
+ * Run after maskKnownNames: a known child is <CHILD_n>; a remaining "bé Na" is not on the profile.
+ *
+ * Tên phải VIẾT HOA chữ cái đầu ("Bé Na", "con Mai"). Bản trước lấy BẤT KỲ từ nào sau bé/con →
+ * "Hôm nay bé có học không?" = bé tên "có", "Lịch học của con tuần này" = bé "tuần", và "be" tiếng
+ * Anh ("Will there be class…") = bé "class" → phụ huynh nhận câu "không tìm thấy bé…" cho gần như
+ * mọi câu hỏi lịch (review 2026-09-25 P0-2). Chỉ chạy với tiếng Việt: "be" (EN) / "con" (ES = "với")
+ * không phải từ chỉ trẻ. Đánh đổi: tên gõ thường ("bé na") không bị guard bắt — rule 11 của prompt
+ * vẫn cấm dùng lịch của con khác.
+ * Không dùng cờ `i`: với `iu`, `\p{Lu}` khớp cả chữ thường.
+ */
+const CHILD_NAME_RE = /(?:^|[^\p{L}\p{N}_])(?:[bB][éÉeE]|[cC][oO][nN])\s+(\p{Lu}[\p{L}'’.-]{0,40})/gu;
+export function unknownChildMention(maskedMessage: string, lang = "vi"): string | null {
+    if (lang !== "vi") return null;
+    for (const match of maskedMessage.matchAll(CHILD_NAME_RE)) {
+        const name = match[1]!.replace(/[.,!?]+$/, "");
+        if (name && !GENERIC_CHILD_WORDS.has(name.toLowerCase())) return name;
+    }
+    return null;
 }
 
 /** Remove all session rows when the requested child is unknown, so another child's schedule cannot leak. */
@@ -179,9 +238,10 @@ export function unknownChildReply(name: string, lang: string): string {
 const LEAD_UPDATE_FIELDS = ["parent_name", "child_age", "children", "interest", "area"] as const;
 export function leadDetailsChanged(prev: Record<string, unknown>, next: Record<string, unknown> | undefined): boolean {
     return LEAD_UPDATE_FIELDS.some((key) => {
-        const value = next?.[key];
-        const normalized = (input: unknown) => typeof input === "object" ? JSON.stringify(input) : String(input ?? "").trim();
-        return value !== null && value !== undefined && normalized(value) !== "" && normalized(value) !== normalized(prev[key]);
+        const value = cleanLeadValue(key, next?.[key]);
+        if (value === undefined) return false;
+        const n = canonical(value);
+        return n !== "" && n !== canonical(prev[key]);
     });
 }
 
@@ -196,9 +256,22 @@ const CLOSING_QUESTION: LocalizedText = {
     es: "¿Con qué otra información puedo ayudarle?",
 };
 
+// Đuôi trang trí sau dấu hỏi: markdown (`?**`), emoji (`? 😊`), ngoặc/nháy đóng (`?)`, `?"`).
+const TRAILING_DECOR_RE = /[\s*_~`)\]}」』"'”’»\p{Extended_Pictographic}\p{Emoji_Modifier}️‍]+$/u;
+// Tiếng Thái thường không dùng "?": câu hỏi kết bằng từ để hỏi + tiểu từ lịch sự (ไหมคะ, หรือเปล่าครับ…).
+// "คะ" (thanh trắc) là tiểu từ hỏi, khác "ค่ะ" (câu kể) — nên "ค่ะ" không nằm trong nhánh đứng một mình.
+const THAI_QUESTION_RE = /(?:(?:ไหม|มั้ย|หรือไม่|หรือเปล่า|ไหน|อะไร|เมื่อไร|เมื่อไหร่|ยังไง|อย่างไร|เท่าไร|เท่าไหร่|กี่\S{0,6})(?:\s*(?:นะ)?(?:คะ|ค่ะ|ครับ|คับ|จ๊ะ|จ้ะ))?|คะ)$/u;
+// Tiếng Trung đôi khi bỏ "？" sau tiểu từ nghi vấn.
+const ZH_QUESTION_RE = /[吗嗎呢]$/u;
+
+export function endsWithQuestion(reply: string): boolean {
+    const core = reply.replace(TRAILING_DECOR_RE, "");
+    return /[?？]$/.test(core) || THAI_QUESTION_RE.test(core) || ZH_QUESTION_RE.test(core);
+}
+
 export function ensureClosingQuestion(reply: string, lang: string): string {
     const clean = reply.trimEnd();
-    return /[?？]\s*$/.test(clean) ? clean : `${clean}\n\n${CLOSING_QUESTION[lang] ?? CLOSING_QUESTION.en}`;
+    return endsWithQuestion(clean) ? clean : `${clean}\n\n${CLOSING_QUESTION[lang] ?? CLOSING_QUESTION.en}`;
 }
 
 export function summaryForLead(meta: MetaBlock | null, state: Record<string, unknown>, latestMessage: string): string {
@@ -232,7 +305,26 @@ function addUsage(a: Usage, b: Usage): Usage {
     };
 }
 
+/**
+ * Lỗi bất ngờ sau khi đã giữ credit (DB hỏng giữa lượt, savePiiRefs, BE parent context…) → nhả chỗ
+ * ngay thay vì để khách/tenant bị khoá phần credit đó tới hết TTL giữ chỗ (review AI 2026-09-25 P2-7).
+ * `hold.spend` = null khi lượt đã chốt/nhả, nên không bao giờ nhả 2 lần (nhả top-up đã tiêu).
+ */
 export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit): Promise<void> {
+    const hold: { spend: SpendHandle } = { spend: null };
+    try {
+        await runTurnImpl(req, signal, emit, hold);
+    } catch (e) {
+        if (hold.spend) {
+            const h = hold.spend;
+            hold.spend = null;
+            await abandonSpend(h);
+        }
+        throw e;
+    }
+}
+
+async function runTurnImpl(req: TurnRequest, signal: AbortSignal, emit: Emit, hold: { spend: SpendHandle }): Promise<void> {
     const t0 = Date.now();
     // Ngôn ngữ lượt này = ngôn ngữ khách GÕ (lang-detect), fallback locale trang FE gửi, rồi ngôn ngữ tenant.
     // Dùng cho CẢ tenant block + câu gợi ý + reminder: trang VI mà khách gõ "hello" → trả lời EN thì chip
@@ -252,7 +344,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
 
     // 1. Tenant block (gate partner tồn tại). BeNotFound → reply cố định.
     let tenant;
-    let settings: Awaited<ReturnType<typeof repo.getTenantSettings>> = null;
+    let settings: Awaited<ReturnType<typeof repo.getTenantSettings>>;
     try {
         // Settings cần TRƯỚC tenant block: trialEnabled=false phải LỌC FAQ/pricing nhắc học thử khỏi data
         // (eval 2026-09-16: FAQ "miễn phí 1 buổi" thắng center instruction "no trial"). profile() có cache.
@@ -282,7 +374,6 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     //
     // Giữ trước theo TRẦN 1 lượt (§3.3), nhả phần thừa lúc chốt. Atomic theo root
     // nên hai lượt song song không cùng đọc thấy "còn đủ" rồi cùng chạy.
-    let spend: SpendHandle = null;
     if (req.mode === "live") {
         const gate = await reserveSpend({ rootId, partnerId: req.partnerId, purpose: "chat", today, profile: tenant.profile });
         if (!gate.allowed) {
@@ -293,7 +384,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
             emit({ type: "stop", data: { stopped: true, stop_reason: "insufficient_credits" } });
             return;
         }
-        spend = gate.handle;
+        hold.spend = gate.handle;
     }
 
     // 2. Chat + history + PII.
@@ -302,7 +393,8 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         chat = await repo.getOrCreateChat({ chatId: req.chatId, partnerId: req.partnerId, rootId, customerId: req.customerId, lang: tenantLang, mode: req.mode });
     } catch (e) {
         if (e instanceof repo.ChatConflict) {
-            await abandonSpend(spend);
+            await abandonSpend(hold.spend);
+            hold.spend = null;
             // Widget nhận stop{chat_conflict} → bỏ chat_id local, cấp id mới rồi gửi lại (useTenantChat).
             logger.warn({ chatId: req.chatId, pid: req.partnerId, cid: req.customerId, mode: req.mode }, "chat id conflict");
             emit({ type: "stop", data: { stopped: true, stop_reason: "chat_conflict" } });
@@ -337,12 +429,17 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     await repo.savePiiRefs(req.chatId, added);
 
     const leadState = (chat.leadState ?? {}) as Record<string, unknown>;
-    const unknownChild = parentBlock && needsScheduleHint(userMasked) ? unknownChildMention(userMasked) : null;
+    const unknownChild = parentBlock && needsScheduleHint(userMasked) ? unknownChildMention(userMasked, lang) : null;
     const safeParentBlock = unknownChild ? redactParentSessions(parentBlock!) : parentBlock;
     const scheduleHint = needsScheduleHint(userMasked)
         ? unknownChild
             ? `<server_hint>The requested child name "${unknownChild}" is NOT linked to this parent profile. Session rows were withheld. Say the child was not found; NEVER use another child's class or schedule.</server_hint>`
-            : "<server_hint>The user is asking about a day, time, or schedule. You MUST call get_schedule before answering, even if static class data exists.</server_hint>"
+            : parentBlock
+              // Parent mode: get_schedule bị chặn (tools.ts) — hint cũ ép gọi nó → vòng LLM thừa (+1 credit)
+              // và eval thật thấy model bỏ cuộc "em xin phép cập nhật hệ thống" thay vì đọc lịch có sẵn
+              // (review 2026-09-25 P1-6). Lịch của con nằm sẵn trong khối parent.
+              ? '<server_hint>The parent is asking about a day, time, or schedule. Answer ONLY from the sessions listed in <data type="parent"> (do NOT call get_schedule — it is unavailable in parent mode). For a date after the window stated there, say you can only see that window.</server_hint>'
+              : "<server_hint>The user is asking about a day, time, or schedule. You MUST call get_schedule before answering, even if static class data exists.</server_hint>"
         : null;
     const messages: LlmMessage[] = buildConsultantMessages({
         tenantLang,
@@ -417,6 +514,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         for (let round = 1; round <= MAX_ROUNDS; round++) {
             const last = round === MAX_ROUNDS;
             toolRounds = round;
+            if (round > 1) filter.nextRound();
             const r = await streamChat({
                 purpose: "consultant",
                 messages,
@@ -432,6 +530,11 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
             });
             usage = addUsage(usage, r.usage);
             costUsd += r.costUsd;
+            // Bị cắt vì max_tokens (OpenAI "length", Anthropic "max_tokens") → câu trả lời cụt, thường
+            // mất cả META. Trước đây không ai kiểm (review 2026-09-25 P1-10) — log để đo tần suất.
+            if (r.finishReason === "length" || r.finishReason === "max_tokens") {
+                logger.warn({ chatId: req.chatId, round, model: r.model, finishReason: r.finishReason }, "llm reply truncated by max_tokens");
+            }
             if (ttftMs === null && r.ttftMs !== null) ttftMs = Date.now() - t0 - (r.latencyMs - r.ttftMs);
             if (r.toolCalls.length === 0 || signal.aborted) break;
 
@@ -444,7 +547,9 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                     type: "function" as const,
                     function: { name: tc.name, arguments: tc.arguments || "{}" },
                 })),
-            });
+                // Anthropic: content gốc (thinking + chữ ký) phải gửi lại nguyên vẹn ở vòng sau (gateway.ts).
+                ...(r.providerContent ? { [PROVIDER_CONTENT_KEY]: r.providerContent } : {}),
+            } as LlmMessage);
             for (const tc of r.toolCalls) {
                 // Keyword đã gọi handoff trước LLM → model gọi lại thì không bắn BE lần 2 (notif trùng).
                 const out =
@@ -460,6 +565,8 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                 }
                 if (out.leadId !== undefined) {
                     leadCaptured = { leadId: out.leadId, updated: out.leadUpdated === true };
+                    // Vòng sau gọi create_lead lại (khách vừa xưng tên) phải cập nhật ĐÚNG lead này.
+                    if (out.leadId > 0) toolCtx.existingLeadId = out.leadId;
                     try {
                         const leadArgs = JSON.parse(tc.arguments || "{}") as Record<string, unknown>;
                         capturedPhoneRef = strOf(leadArgs.phone_ref);
@@ -474,15 +581,19 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         }
     } catch (e) {
         if (signal.aborted) {
-            // WS layer đã gửi frame stop; lưu phần đã stream để history nhất quán.
+            // WS layer đã gửi frame stop. SDK openai (DashScope/Qwen) chỉ THROW khi abort TRƯỚC khi có
+            // header phản hồi (Stop/superseded rất sớm); abort giữa stream thì stream kết thúc bình
+            // thường và đi nhánh `signal.aborted` phía dưới. Trước 2026-09-25 persist() ở đây đọc
+            // `visible` chưa khai báo (TDZ) → lỗi bị nuốt → không tính credit + lưu bong bóng rỗng.
             const f = filter.finish();
-            await persist(f.visible, f.meta, f.metaRaw);
+            await persistAborted(f.visible, f.meta, f.metaRaw);
             return;
         }
         logger.error({ err: e, chatId: req.chatId }, "llm failed");
         // LLM hỏng → không persist, nên phải NHẢ CHỖ ở đây. Không nhả thì mỗi lượt
         // lỗi giữ 4 credit suốt TTL; LLM chết một lúc là ví tenant bị khoá oan.
-        await abandonSpend(spend);
+        await abandonSpend(hold.spend);
+        hold.spend = null;
         emitFixed(emit, FALLBACK[tenantLang] ?? FALLBACK.en!, { type: "resource", data: { type: "handoff", reason: "llm_error" } });
         return;
     }
@@ -513,7 +624,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
         if (meta) toolLog.push({ name: "meta_extract(fallback)", args: "", result: JSON.stringify(meta).slice(0, 200) });
     }
     if (signal.aborted) {
-        await persist(visible, meta, metaRaw);
+        await persistAborted(visible, meta, metaRaw);
         return;
     }
     const closedVisible = ensureClosingQuestion(visible, tenantLang);
@@ -571,7 +682,6 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                     parent_name: ls.parent_name ?? parentName ?? undefined,
                     child_age: ls.child_age ?? undefined,
                     children: ls.children ?? undefined,
-                    lead_id: chat.leadId ?? undefined,
                     interest: ls.interest ?? undefined,
                     area: ls.area ?? undefined,
                     preferred_time: ls.preferred_time ?? undefined,
@@ -606,6 +716,20 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
     emit({ type: "resource", data: { type: "suggested_questions", questions: suggest } });
     emit({ type: "done", data: { final_content: visible } });
 
+    /**
+     * Lượt bị Stop/superseded. Chưa có chữ nào tới widget và lượt chưa gây side-effect (lead, handoff)
+     * → không lưu (khỏi để lại bong bóng assistant rỗng trong history) và nhả chỗ, không tính credit.
+     * Đã stream một phần → lưu + tính như lượt thường (khách đã nhận được nội dung).
+     */
+    async function persistAborted(visibleText: string, meta: MetaBlock | null, metaRaw: string) {
+        if (!visibleText.trim() && !leadCaptured && !handoff) {
+            await abandonSpend(hold.spend);
+            hold.spend = null;
+            return;
+        }
+        await persist(visibleText, meta, metaRaw);
+    }
+
     async function persist(visibleText: string, meta: MetaBlock | null, metaRaw: string) {
         const newLead = mergeLeadState(leadState, meta?.lead_state);
         if (leadCaptured && leadCaptured.leadId > 0) {
@@ -613,8 +737,8 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
             if (!strOf(newLead.phone_ref) && capturedPhoneRef) newLead.phone_ref = capturedPhoneRef;
             if (!strOf(newLead.email_ref) && capturedEmailRef) newLead.email_ref = capturedEmailRef;
         }
-        // Lưu bản MASK (visibleAcc đã de-mask → mask lại bằng map để nhất quán).
-        const assistantMasked = maskPii(visibleText, piiMap).masked;
+        // Lưu bản MASK: visibleAcc đã de-mask → thay NGƯỢC giá trị có trong vault về ref (pii.ts remaskKnown).
+        const assistantMasked = remaskKnown(visibleText, piiMap);
         try {
             await repo.saveTurn({
                 chatId: req.chatId,
@@ -639,7 +763,7 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                 // trong nhánh live này; `day` dùng chung biến với bumpUsage để tổng
                 // tháng của 2 bảng không bao giờ lệch nhau.
                 const shape = shapeOf(usage, toolRounds, ragUsed);
-                await settleSpend(spend, {
+                await settleSpend(hold.spend, {
                     rootId,
                     partnerId: req.partnerId,
                     chatId: req.chatId,
@@ -650,17 +774,19 @@ export async function runTurn(req: TurnRequest, signal: AbortSignal, emit: Emit)
                     shape: { ...shape },
                     // META là kết luận sau filter, không tin text hiển thị. Vẫn ghi charge rồi
                     // refund âm trong cùng transaction để ledger giữ đủ dấu vết đối soát.
-                    refundReason: shouldRefundUnanswered(meta?.answered, visible) ? "answered_false" : undefined,
+                    // Dùng tham số, KHÔNG dùng biến `visible` của runTurn: nhánh abort gọi persist trước
+                    // khi `visible` được khai báo (TDZ).
+                    refundReason: shouldRefundUnanswered(meta?.answered, visibleText) ? "answered_false" : undefined,
                 });
-                spend = null;
+                hold.spend = null;
                 if (leadCaptured && !leadCaptured.updated && leadCaptured.leadId > 0) await repo.bumpLeads(rootId, today);
             }
         } catch (e) {
             logger.error({ err: e, chatId: req.chatId }, "persist turn failed");
             // saveTurn hỏng → settleSpend phía dưới không chạy. Nhả chỗ ngay thay vì
             // chờ hết TTL; khách không bị tính tiền cho lượt không lưu được.
-            await abandonSpend(spend);
-            spend = null;
+            await abandonSpend(hold.spend);
+            hold.spend = null;
         }
     }
 }
@@ -706,20 +832,35 @@ async function extractMetaFallback(
  * Chỉ giữ dạng CÓ ĐỘNG TỪ yêu cầu (gặp/nói chuyện/chuyển/talk to/speak to): bản đầu có "người thật"/
  * "real person" trần → "Bạn là AI hay người thật?" (hỏi danh tính) cũng gọi staff (probe 2026-09-17).
  */
-const DEFAULT_HANDOFF_KEYWORDS = [
+export const DEFAULT_HANDOFF_KEYWORDS = [
     "gặp nhân viên", "gặp người thật", "nói chuyện với nhân viên", "nói chuyện với người thật",
-    "chuyển cho nhân viên", "chuyển cho người thật", "cho tôi gặp", "muốn gặp tư vấn viên", "gặp tư vấn viên",
+    // "cho tôi gặp" trần từng khớp "cho tôi gặp cô giáo của bé để hỏi bài" (review 2026-09-25 P1-5).
+    "chuyển cho nhân viên", "chuyển cho người thật", "gặp quản lý", "muốn gặp tư vấn viên", "gặp tư vấn viên",
     "tư vấn viên trực tiếp", "gọi cho tôi ngay", "nhân viên hỗ trợ trực tiếp",
-    "talk to a human", "speak to a human", "talk to a real person", "speak to a real person", "talk to someone",
+    // Không dấu (gõ điện thoại).
+    "gap nhan vien", "noi chuyen voi nhan vien", "gap tu van vien", "gap nguoi that", "gap quan ly",
+    // "talk to someone" trần từng khớp "will he have to talk to someone new?".
+    "talk to a human", "speak to a human", "talk to a real person", "speak to a real person", "talk to a person",
+    "speak to a person", "talk to a manager", "speak to a manager",
     "speak with a staff member", "speak to a staff member", "connect me with a person", "connect me to a human",
 ];
+
+/**
+ * Phủ định đứng NGAY trước từ khoá, cách tối đa 2 từ và KHÔNG qua dấu câu: "không cần gặp nhân viên",
+ * "I don't want to talk to a human" → không phải xin gặp người. "Tôi không hiểu, cho gặp nhân viên" có
+ * dấu phẩy ngắt → vẫn là xin gặp. "Sao không cho tôi gặp…" (trách móc = đang đòi gặp) không tính phủ định.
+ */
+const HANDOFF_NEGATION_BEFORE = /(?:^|[^\p{L}])(?<!(?:sao|why)\s)(?:không|chẳng|chả|đừng|khỏi|chưa|ko|khong|chang|dung|don'?t|do not|doesn'?t|no need to|not|never|without)(?:\s+\p{L}[\p{L}'’]*){0,2}\s*$/iu;
 
 /** Khớp từ khoá handoff (không phân biệt hoa thường, đứng độc lập hoặc là cụm). Trả từ khớp đầu tiên. */
 export function matchHandoffKeyword(message: string, keywords: string[]): string | null {
     const m = message.toLowerCase();
     for (const k of keywords) {
         const key = k.trim().toLowerCase();
-        if (key.length >= 2 && m.includes(key)) return k.trim();
+        if (key.length < 2) continue;
+        for (let at = m.indexOf(key); at >= 0; at = m.indexOf(key, at + 1)) {
+            if (!HANDOFF_NEGATION_BEFORE.test(m.slice(Math.max(0, at - 40), at))) return k.trim();
+        }
     }
     return null;
 }

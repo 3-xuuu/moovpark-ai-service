@@ -117,6 +117,12 @@ export const config = {
         maxMessageChars: 2000,
         /** Cache tenant block từ BE (plan §5.2). */
         tenantCacheMs: 10 * 60_000,
+        /**
+         * Tổng thời hạn 1 nháp báo cáo (cả 2 lần thử + fallback model). Phải NHỎ HƠN read timeout của
+         * BE (`AiServiceClient` 45s): quá hạn mà vẫn chạy tiếp là giáo viên thấy lỗi nhưng vẫn bị trừ
+         * credit (review 2026-09-25 P1-9).
+         */
+        reportDraftDeadlineMs: num("REPORT_DRAFT_DEADLINE_MS", 40_000),
         profileCacheMs: 5 * 60_000,
     },
     ws: {
@@ -129,7 +135,14 @@ export const config = {
         /** Public visitor budget per rolling session. Key = customer + IP. */
         msgPerVisitorSession: num("WS_MSG_PER_VISITOR_SESSION", 30),
         visitorSessionMs: num("WS_VISITOR_SESSION_MS", 24 * 60 * 60_000),
-        maxConnPerIp: 3,
+        /** Trần (IP, tenant)/24h — chặn đổi customer_id để lách trần visitor (review 2026-09-25 P1-4). */
+        msgPerDayPerIpTenant: num("WS_MSG_PER_DAY_PER_IP_TENANT", 200),
+        /**
+         * Kết nối WS đồng thời / IP. URL WS không mang tenant nên chỉ đếm được theo IP; 3 (cũ) chặn
+         * nhầm trường học/quán cà phê sau NAT/CGNAT và PH mở vài tab (review AI 2026-09-25 P2-9).
+         * Chi phí vẫn do trần theo TIN NHẮN (IP/phút, (IP, tenant)/ngày, visitor, tenant/giờ) giữ.
+         */
+        maxConnPerIp: num("WS_MAX_CONN_PER_IP", 20),
     },
 } as const;
 

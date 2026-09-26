@@ -151,8 +151,7 @@ async function indexDocument(docId: string, partnerId: number, title: string, by
             }
         }
 
-        const vectors = await embedCached(chunks.map((c) => embedText(title, c)));
-        const embedded = lastEmbeddedCount;
+        const { vectors, embedded } = await embedCachedCounted(chunks.map((c) => embedText(title, c)));
         await db.transaction(async (tx) => {
             await tx.delete(kbChunks).where(eq(kbChunks.docId, docId));
             // Batch 50 row/insert.
@@ -179,7 +178,7 @@ async function indexDocument(docId: string, partnerId: number, title: string, by
                 .where(eq(kbDocuments.id, docId));
         });
         // Tính tiền theo chunk THẬT SỰ phải embed, không theo tổng chunk (xem
-        // lastEmbeddedCount). KB tenant đã scope theo ROOT (BE ép partnerId = root),
+        // embedCachedCounted). KB tenant đã scope theo ROOT (BE ép partnerId = root),
         // nên partnerId ở đây vừa là ví vừa là node.
         const billable = embedded;
         const credits = creditsForKbIndex(billable);
@@ -223,21 +222,21 @@ export async function recoverPendingOnBoot(): Promise<number> {
     return r.length;
 }
 
-/** Embed với cache sha256 (plan §16.4). Batch 25. */
 /**
- * Số chunk của lần `embedCached` gần nhất phải gọi API embedding thật (cache miss).
+ * Embed với cache sha256 (plan §16.4). Batch 25. Trả kèm `embedded` = số text phải gọi API
+ * embedding thật (cache miss).
  *
  * WHY cần con số này: tính tiền index KB theo TỔNG chunk sẽ thu tiền cho cả phần
  * cache hit — mà cache hit tốn $0. Trung tâm sửa 1 dòng trong file chính sách rồi
  * upload lại thì gần như toàn bộ chunk trùng cũ; thu đủ giá là thu tiền cho việc
  * ta không hề làm.
  *
- * Trả qua biến module thay vì đổi kiểu trả về để không phải sửa mọi caller —
- * `embedCached` chỉ được gọi tuần tự trong hàng đợi index (enqueue), không song song.
+ * WHY trả trong kết quả, không qua biến module: bản trước dùng `lastEmbeddedCount` toàn cục với
+ * giả định chỉ hàng đợi index gọi hàm này — sai, `searchDocs` của mọi lượt chat cũng gọi, song
+ * song. Index tài liệu lớn đang chờ embed mà có khách chat → số bị ghi đè thành 0/1 → tính 0–1
+ * credit và `shape.embedded` sai nên trần chunk/tháng không bao giờ đầy (review 2026-09-25 P1-2).
  */
-export let lastEmbeddedCount = 0;
-
-export async function embedCached(texts: string[]): Promise<number[][]> {
+export async function embedCachedCounted(texts: string[]): Promise<{ vectors: number[][]; embedded: number }> {
     const model = config.emb.model;
     const keys = texts.map((t) => createHash("sha256").update(`${model}\n${t}`).digest("hex"));
     const out: (number[] | null)[] = new Array(texts.length).fill(null);
@@ -249,7 +248,6 @@ export async function embedCached(texts: string[]): Promise<number[][]> {
         if (v) out[i] = v;
         else missing.push(i);
     });
-    lastEmbeddedCount = missing.length;
     for (let i = 0; i < missing.length; i += 25) {
         const idx = missing.slice(i, i + 25);
         const vecs = await embed(idx.map((j) => texts[j]!));
@@ -259,7 +257,12 @@ export async function embedCached(texts: string[]): Promise<number[][]> {
             .values(idx.map((j, k) => ({ sha256: keys[j]!, model, embedding: vecs[k]! })))
             .onConflictDoNothing();
     }
-    return out as number[][];
+    return { vectors: out as number[][], embedded: missing.length };
+}
+
+/** Chỉ cần vector (search query). */
+export async function embedCached(texts: string[]): Promise<number[][]> {
+    return (await embedCachedCounted(texts)).vectors;
 }
 
 export async function listDocuments(partnerId: number): Promise<KbDoc[]> {

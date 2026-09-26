@@ -56,6 +56,7 @@ export function htmlToText(html: string): string {
 }
 
 // Ký tự điều khiển (trừ \t \n) — hay lọt từ PDF text layer.
+// eslint-disable-next-line no-control-regex -- cố ý khớp ký tự điều khiển
 const CONTROL_CHARS = new RegExp("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]", "g");
 
 /** Gọn whitespace, bỏ ký tự điều khiển, giữ xuống dòng đoạn. */

@@ -111,7 +111,12 @@ export function embeddingCostUsd(tokens: number): number {
 
 /** Suy `ChatShape` từ usage + log tool của 1 lượt. Giữ ở đây để consultant.ts không phải biết luật. */
 export function shapeOf(usage: Usage, toolRounds: number, rag: boolean): ChatShape {
-    return { cacheHit: usage.cachedTokens > 0, rag, toolRounds: Math.max(1, toolRounds) };
+    // promptTokens = 0 nghĩa là KHÔNG biết usage — không phải cache miss. SDK openai (DashScope/Qwen)
+    // bị abort giữa stream thì không bao giờ nhận chunk usage; trước 2026-09-25 mọi lượt khách bấm
+    // Stop / gửi tin mới giữa chừng vì vậy bị tính TRẦN 4 credit — đúng những lượt khách nhận ít
+    // nội dung nhất (review P0-1).
+    const usageKnown = usage.promptTokens > 0;
+    return { cacheHit: !usageKnown || usage.cachedTokens > 0, rag, toolRounds: Math.max(1, toolRounds) };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ensureClosingQuestion, leadDetailsChanged, needsScheduleHint, PRIMARY_LANGS, redactParentSessions, shouldRefundUnanswered, summaryForLead, unknownChildMention, unknownChildReply } from "../src/chat/consultant.js";
+import { DEFAULT_HANDOFF_KEYWORDS, endsWithQuestion, ensureClosingQuestion, leadDetailsChanged, matchHandoffKeyword, needsScheduleHint, PRIMARY_LANGS, redactParentSessions, shouldRefundUnanswered, summaryForLead, unknownChildMention, unknownChildReply } from "../src/chat/consultant.js";
 
 describe("consultant deterministic guards", () => {
     it("câu cố định quan trọng có đủ 8 ngôn ngữ chính", () => {
@@ -30,6 +30,9 @@ describe("consultant deterministic guards", () => {
         expect(needsScheduleHint("Con Mai hôm nay đi học không ạ?")).toBe(true);
         expect(needsScheduleHint("Hôm nay bé được nghỉ học không?")).toBe(true);
         expect(needsScheduleHint("Does Bin have class today?")).toBe(true);
+        // "học thứ mấy" = hỏi ngày học, rất phổ biến — thiếu thì không có hint (review 2026-09-25 P1-6).
+        expect(needsScheduleHint("Lớp Kids A học thứ mấy?")).toBe(true);
+        expect(needsScheduleHint("lop kids a hoc thu may")).toBe(true);
     });
 
     it("detects an unknown named child after known names were masked and removes other children's sessions", () => {
@@ -48,6 +51,58 @@ describe("consultant deterministic guards", () => {
         expect(unknownChildReply("Na", "vi")).not.toContain("16:30");
     });
 
+    it("unknownChildMention: câu hỏi lịch bình thường KHÔNG bị coi là tên bé lạ (review 2026-09-25 P0-2)", () => {
+        for (const m of [
+            "Hôm nay bé có học không?",
+            "Con có lịch học hôm nay không?",
+            "Lịch học của con tuần này thế nào?",
+            "Lịch học của con hôm nay?",
+            "Con trai tôi hôm nay có học không?",
+            "Con gái em học thứ mấy?",
+            "Bé lớn nhà em thứ 7 học mấy giờ?",
+            "Bé út học mấy giờ?",
+            "con lich hoc tuan nay khong",
+            "Ngày <CHILD_1> con có học không?",
+        ]) expect(unknownChildMention(m, "vi"), m).toBeNull();
+    });
+
+    it("unknownChildMention: tên viết hoa không có trong hồ sơ vẫn bị bắt, kể cả khi không phải lần 'bé' đầu tiên", () => {
+        expect(unknownChildMention("Bé Na hôm nay có học không?", "vi")).toBe("Na");
+        expect(unknownChildMention("Con Mai hôm nay đi học không?", "vi")).toBe("Mai");
+        expect(unknownChildMention("Lịch học của be Bin?", "vi")).toBe("Bin");
+        expect(unknownChildMention("Hôm nay bé có học không, còn bé Na thì sao?", "vi")).toBe("Na");
+        expect(unknownChildMention("Lịch của bé Ánh tuần này?", "vi")).toBe("Ánh");
+    });
+
+    it("unknownChildMention: chỉ tiếng Việt — 'be' (EN) / 'con' (ES) không phải từ chỉ trẻ", () => {
+        expect(unknownChildMention("Will there be class tomorrow?", "en")).toBeNull();
+        expect(unknownChildMention("Will there be Saturday classes?", "en")).toBeNull();
+        expect(unknownChildMention("Can you be more specific about the schedule?", "en")).toBeNull();
+        expect(unknownChildMention("¿Hay clase con Ana hoy?", "es")).toBeNull();
+    });
+
+    it("handoff keyword: câu phủ định / cụm quá rộng KHÔNG gọi nhân viên (review 2026-09-25 P1-5)", () => {
+        for (const m of [
+            "Không cần gặp nhân viên đâu, em trả lời giúp chị học phí nhé",
+            "chưa cần gặp tư vấn viên, cho chị xem lịch trước",
+            "I don't want to talk to a human, just answer",
+            "No need to speak to a person, thanks",
+            "Cho tôi gặp cô giáo của bé để hỏi bài được không?",
+            "My son is shy, will he have to talk to someone new?",
+        ]) expect(matchHandoffKeyword(m, DEFAULT_HANDOFF_KEYWORDS), m).toBeNull();
+    });
+
+    it("handoff keyword: xin gặp người thật vẫn khớp (kể cả không dấu, có phủ định ở mệnh đề khác)", () => {
+        for (const m of [
+            "Tôi muốn gặp nhân viên",
+            "Tôi không hiểu, cho tôi gặp nhân viên",
+            "Sao không cho tôi gặp nhân viên?",
+            "cho toi gap nhan vien",
+            "I'm not sure about this. Can I talk to a human?",
+            "Please let me speak to a manager",
+        ]) expect(matchHandoffKeyword(m, DEFAULT_HANDOFF_KEYWORDS), m).not.toBeNull();
+    });
+
     it("updates an existing lead when meaningful details change", () => {
         const old = { parent_name: "An", child_age: 6, interest: "Kids A", area: "Q1" };
         expect(leadDetailsChanged(old, { child_age: 8 })).toBe(true);
@@ -59,6 +114,29 @@ describe("consultant deterministic guards", () => {
     it("adds a localized closing question only when missing", () => {
         expect(ensureClosingQuestion("Dạ em đã ghi nhận.", "vi")).toMatch(/\?$/);
         expect(ensureClosingQuestion("Anh/chị quan tâm lớp nào ạ?", "vi")).toBe("Anh/chị quan tâm lớp nào ạ?");
+    });
+
+    it("không thêm câu hỏi thứ hai khi câu hỏi có đuôi markdown/emoji/ngoặc (P2-1)", () => {
+        for (const reply of [
+            "**Anh/chị muốn đăng ký học thử không ạ?**",
+            "Anh/chị cần thêm thông tin gì không ạ? 😊",
+            "Would you like to book a visit? 👍🏻",
+            "(Anh/chị muốn em gửi lịch lớp Kids A không?)",
+            "Anh/chị hỏi \"lớp nào còn chỗ?\"",
+            "Bạn muốn xem lịch nào?_",
+        ]) expect(ensureClosingQuestion(reply, "vi"), reply).toBe(reply);
+    });
+
+    it("nhận câu hỏi tiếng Thái / tiếng Trung không có dấu hỏi (P2-1)", () => {
+        expect(endsWithQuestion("สนใจทดลองเรียนไหมคะ")).toBe(true);
+        expect(endsWithQuestion("ลูกอายุกี่ขวบครับ")).toBe(true);
+        expect(endsWithQuestion("ต้องการให้เจ้าหน้าที่ติดต่อกลับหรือเปล่าคะ 😊")).toBe(true);
+        expect(endsWithQuestion("สะดวกวันไหนคะ")).toBe(true);
+        expect(endsWithQuestion("您想预约试听课吗")).toBe(true);
+        expect(endsWithQuestion("ขอบคุณค่ะ")).toBe(false);
+        expect(endsWithQuestion("ค่าเรียน 2,400,000 ดอง ค่ะ")).toBe(false);
+        expect(endsWithQuestion("Dạ em đã ghi nhận.")).toBe(false);
+        expect(endsWithQuestion("Dạ em đã ghi nhận 😊")).toBe(false);
     });
 
     it("uses a three-line META lead summary instead of transcript", () => {
