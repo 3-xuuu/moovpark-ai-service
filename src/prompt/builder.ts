@@ -34,6 +34,8 @@ const GLOBAL_POLICY = stripComments(load("global_policy.md"));
 export const CONSULTANT_TOOLS: LlmTool[] = JSON.parse(load("consultant.tools.json")) as LlmTool[];
 
 export const EVALUATION_PROMPT = stripComments(load("evaluation.system.md"));
+/** One-time legacy report-template classification (AI Insights A3). */
+export const SKILL_MAPPING_PROMPT = stripComments(load("skill-mapping.system.md"));
 export const META_EXTRACT_PROMPT = stripComments(load("lead_state.extract.md"));
 /** Migration Center — map cột file nguồn → trường MoovOS (BE gọi /api/migration/map-columns). */
 export const MIGRATION_MAP_PROMPT = stripComments(load("migration.map-columns.system.md"));

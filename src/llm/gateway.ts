@@ -93,7 +93,7 @@ function openai(): OpenAI {
 
 function defaultModel(p: StreamParams): string {
     if (p.model) return p.model;
-    return p.purpose === "evaluation" ? config.llm.evalModel : config.llm.chatModel;
+    return p.purpose === "evaluation" || p.purpose === "skill-mapping" ? config.llm.evalModel : config.llm.chatModel;
 }
 
 export async function streamChat(p: StreamParams): Promise<StreamResult> {

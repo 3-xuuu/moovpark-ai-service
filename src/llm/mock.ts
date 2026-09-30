@@ -81,7 +81,15 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
 
     let visible: string;
     let meta: Record<string, unknown>;
-    if (p.purpose === "evaluation") {
+    if (p.purpose === "skill-mapping") {
+        const raw = /<data type="skill_mapping_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
+        const input = JSON.parse(raw) as { skills?: { key: string }[]; sections?: { section_id: number }[] };
+        const key = input.skills?.[0]?.key ?? null;
+        visible = JSON.stringify({ suggestions: (input.sections ?? []).map((s) => ({
+            section_id: s.section_id, skill_key: key, confidence: 0.5, reason: "Mock taxonomy suggestion",
+        })) });
+        meta = {};
+    } else if (p.purpose === "evaluation") {
         visible = JSON.stringify({
             // Đủ dài (≥ 80 từ) + có {{child}} + tiếng Việt để qua validateDraft (report-draft.ts).
             comment:
@@ -107,7 +115,9 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "evaluation" ? visible : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
+    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping"
+        ? visible
+        : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
     const tokens = full.match(/.{1,4}/gs) ?? [];
     let content = "";
