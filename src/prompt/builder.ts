@@ -34,6 +34,8 @@ const GLOBAL_POLICY = stripComments(load("global_policy.md"));
 export const CONSULTANT_TOOLS: LlmTool[] = JSON.parse(load("consultant.tools.json")) as LlmTool[];
 
 export const EVALUATION_PROMPT = stripComments(load("evaluation.system.md"));
+/** Longitudinal child growth profile and roadmap (AI Insights C2). */
+export const GROWTH_PROFILE_PROMPT = stripComments(load("growth-profile.system.md"));
 /** One-time legacy report-template classification (AI Insights A3). */
 export const SKILL_MAPPING_PROMPT = stripComments(load("skill-mapping.system.md"));
 export const META_EXTRACT_PROMPT = stripComments(load("lead_state.extract.md"));

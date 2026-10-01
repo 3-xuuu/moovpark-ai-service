@@ -123,6 +123,7 @@ export const config = {
          * credit (review 2026-09-25 P1-9).
          */
         reportDraftDeadlineMs: num("REPORT_DRAFT_DEADLINE_MS", 40_000),
+        growthProfileDeadlineMs: num("GROWTH_PROFILE_DEADLINE_MS", 60_000),
         profileCacheMs: 5 * 60_000,
     },
     ws: {

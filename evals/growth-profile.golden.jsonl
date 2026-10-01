@@ -1,0 +1,8 @@
+{"id":"trend-down-vi","lang":"vi","scenario":"trend_down","trend":"DOWN","candidate_ids":[77]}
+{"id":"two-points-en","lang":"en","scenario":"two_points","trend":"UP","candidate_ids":[77]}
+{"id":"course-change-th","lang":"th","scenario":"course_change","trend":"STEADY","candidate_ids":[77,88]}
+{"id":"excused-absence-id","lang":"id","scenario":"excused_absences","trend":"STEADY","candidate_ids":[77]}
+{"id":"sensitive-note-ms","lang":"ms","scenario":"sensitive_notes","trend":"UP","candidate_ids":[77]}
+{"id":"no-candidate-zh","lang":"zh","scenario":"no_candidates","trend":"UP","candidate_ids":[]}
+{"id":"longitudinal-fr","lang":"fr","scenario":"longitudinal","trend":"UP","candidate_ids":[77]}
+{"id":"steady-es","lang":"es","scenario":"steady","trend":"STEADY","candidate_ids":[77]}

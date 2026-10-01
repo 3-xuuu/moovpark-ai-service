@@ -18,6 +18,7 @@
     "eval": "tsx evals/run-eval.ts",
     "eval:report": "tsx evals/run-eval-report.ts",
     "eval:skill-mapping": "tsx evals/run-eval-skill-mapping.ts",
+    "eval:growth-profile": "tsx evals/run-eval-growth-profile.ts",
     "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {

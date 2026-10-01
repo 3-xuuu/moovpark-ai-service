@@ -81,7 +81,45 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
 
     let visible: string;
     let meta: Record<string, unknown>;
-    if (p.purpose === "skill-mapping") {
+    if (p.purpose === "growth-profile") {
+        const raw = /<data type="growth_profile_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
+        const input = JSON.parse(raw) as {
+            lang?: string;
+            skill_series?: { skill: string; trend: "UP" | "STEADY" | "DOWN" }[];
+            candidate_courses?: { id: number }[];
+        };
+        const courseId = input.candidate_courses?.[0]?.id ?? null;
+        const phrases: Record<string, [string, number]> = {
+            vi: ["học tốt hơn qua hoạt động thực hành rõ ràng cùng giáo viên và bạn bè.", 12],
+            en: ["learns well through clear classroom practice with teachers and peers while building confidence.", 14],
+            th: ["เรียนรู้ได้ดีขึ้นผ่านการฝึกปฏิบัติที่ชัดเจนในชั้นเรียนร่วมกับครูและเพื่อนอย่างมั่นใจ", 5],
+            id: ["belajar dengan baik dalam kelas melalui latihan yang jelas bersama guru dan teman.", 14],
+            ms: ["belajar dengan baik dalam kelas melalui latihan yang jelas bersama guru dan rakan.", 14],
+            zh: ["通过清晰的课堂练习与老师和同伴一起学习并逐步建立主动性。", 12],
+            fr: ["apprend avec confiance dans la classe grâce à des activités claires avec les enseignants et les autres enfants.", 11],
+            es: ["aprende con confianza en la clase mediante actividades claras con docentes y otros niños.", 14],
+            ja: ["教室で先生や仲間と明確な実践活動に取り組みながら自信を持って学びます。", 10],
+            ko: ["교실에서 교사와 친구들과 함께 명확한 실습 활동을 하며 자신 있게 배웁니다.", 10],
+        };
+        const [phrase, repeats] = phrases[input.lang ?? "vi"] ?? phrases.en!;
+        const overview = `{{child}} ${Array.from({ length: repeats }, () => phrase).join(" ")}`;
+        visible = JSON.stringify({
+            overview,
+            skill_insights: (input.skill_series ?? []).map((s) => ({
+                skill: s.skill,
+                direction: s.trend.toLowerCase(),
+                narrative: phrase,
+            })),
+            learning_style: [phrase],
+            roadmap: [
+                { horizon: "1-3m", goal: phrase, in_class: [phrase], at_home: [phrase], suggested_course_id: courseId },
+                { horizon: "3-6m", goal: phrase, in_class: [phrase], at_home: [phrase], suggested_course_id: courseId },
+                { horizon: "6-12m", goal: phrase, in_class: [phrase], at_home: [phrase], suggested_course_id: courseId },
+            ],
+            parent_tips: [phrase, phrase, phrase],
+        });
+        meta = {};
+    } else if (p.purpose === "skill-mapping") {
         const raw = /<data type="skill_mapping_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { skills?: { key: string }[]; sections?: { section_id: number }[] };
         const key = input.skills?.[0]?.key ?? null;
@@ -115,7 +153,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping"
+    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -128,7 +166,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        await sleep(8);
+        if (p.purpose !== "growth-profile") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);

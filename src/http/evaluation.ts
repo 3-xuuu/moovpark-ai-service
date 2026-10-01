@@ -3,6 +3,7 @@ import { Value } from "@sinclair/typebox/value";
 import { requireServiceKey } from "./auth.js";
 import { DraftRequest, generateReportDraft, type DraftRequestT } from "../evaluation/report-draft.js";
 import { SkillMappingRequest, suggestSkillMappings, type SkillMappingRequestT } from "../evaluation/skill-mapping.js";
+import { GrowthProfileRequest, generateGrowthProfile, type GrowthProfileRequestT } from "../evaluation/growth-profile.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
 import { creditsForReportDraft } from "../llm/credits.js";
 import { costUsd } from "../llm/cost.js";
@@ -19,6 +20,33 @@ import { config } from "../config.js";
  * nên trước đó nó chạy hoàn toàn miễn phí là lỗ hổng doanh thu lớn nhất còn lại.
  */
 export function registerEvaluationRoutes(app: FastifyInstance) {
+    app.post<{ Body: unknown }>("/api/evaluation/growth-profile", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(GrowthProfileRequest, req.body)) {
+            const errors = [...Value.Errors(GrowthProfileRequest, req.body)].slice(0, 5)
+                .map((e) => `${e.path}: ${e.message}`);
+            return reply.code(400).send({ error: "invalid body", details: errors });
+        }
+
+        // Credit reserve/persistence belong to C3. C2 is a server-to-server generation contract only.
+        const clientGone = new AbortController();
+        reply.raw.on("close", () => {
+            if (!reply.raw.writableFinished) clientGone.abort();
+        });
+        const signal = AbortSignal.any([
+            clientGone.signal,
+            AbortSignal.timeout(config.chat.growthProfileDeadlineMs),
+        ]);
+        try {
+            const result = await generateGrowthProfile(req.body as GrowthProfileRequestT, signal);
+            const { usage, model, ...profile } = result;
+            return { ...profile, model, usage };
+        } catch (error) {
+            logger.error({ err: (error as Error).message }, "growth-profile failed");
+            return reply.code(502).send({ error: (error as Error).message });
+        }
+    });
+
     app.post<{ Body: unknown }>("/api/evaluation/skill-mapping", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         if (!Value.Check(SkillMappingRequest, req.body)) {
