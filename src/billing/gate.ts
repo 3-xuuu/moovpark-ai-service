@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { beClient, type Profile } from "../context/be-client.js";
-import { chatReserveCeiling, resolveAiLimit } from "../llm/credits.js";
+import { chatReserveCeiling, resolveAiLimit, type CreditPurpose } from "../llm/credits.js";
 import { logger } from "../logger.js";
 import * as repo from "../repo/chats.js";
 
@@ -69,7 +69,7 @@ export async function recordSpend(p: {
     rootId: number;
     partnerId: number;
     chatId?: string | null;
-    purpose: "chat" | "report_draft" | "kb_index";
+    purpose: CreditPurpose;
     credits: number;
     costUsd: number;
     day: string;
@@ -103,7 +103,7 @@ export interface ReserveOutcome {
  * Chat được phép vượt tối đa 10% hạn mức, nhưng không quá 500 credit, để bot không
  * tắt đột ngột ngay khi ví vừa chạm đáy. Hạn mức trả về UI vẫn là limit gốc.
  */
-export function limitWithChatGrace(limit: number, purpose: "chat" | "report_draft"): number {
+export function limitWithChatGrace(limit: number, purpose: "chat" | "report_draft" | "growth_profile"): number {
     if (limit <= 0 || purpose !== "chat") return limit;
     return limit + Math.min(500, Math.ceil(limit * 0.1));
 }
@@ -123,7 +123,7 @@ export function limitWithChatGrace(limit: number, purpose: "chat" | "report_draf
 export async function reserveSpend(p: {
     rootId: number;
     partnerId: number;
-    purpose: "chat" | "report_draft";
+    purpose: "chat" | "report_draft" | "growth_profile";
     today: string;
     profile?: Pick<Profile, "aiMonthlyCredits" | "aiMonthlyTurns" | "aiCreditPeriodStart">;
     /** Trần cần giữ. Mặc định = trần 1 lượt chat. */
@@ -218,7 +218,7 @@ export async function settleSpend(
         rootId: number;
         partnerId: number;
         chatId?: string | null;
-        purpose: "chat" | "report_draft" | "kb_index";
+        purpose: CreditPurpose;
         credits: number;
         costUsd: number;
         day: string;

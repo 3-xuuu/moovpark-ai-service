@@ -4,6 +4,7 @@ import {
     creditDrift,
     creditsForChat,
     creditsForKbIndex,
+    creditsForGrowthProfile,
     creditsForReportDraft,
     embeddingCostUsd,
     referenceCostUsd,
@@ -110,6 +111,12 @@ describe("creditsForReportDraft", () => {
         // Ở 12, một trung tâm 500 HS làm báo cáo quý (~167 bản/tháng) tốn 2.000 credit,
         // vượt gấp đôi hạn mức bundled 1.000 → hỏng đúng tính năng đáng giá nhất.
         expect(creditsForReportDraft()).toBe(4);
+    });
+});
+
+describe("creditsForGrowthProfile", () => {
+    it("charges fixed 8 credits", () => {
+        expect(creditsForGrowthProfile()).toBe(8);
     });
 });
 

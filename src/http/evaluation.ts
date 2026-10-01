@@ -5,7 +5,7 @@ import { DraftRequest, generateReportDraft, type DraftRequestT } from "../evalua
 import { SkillMappingRequest, suggestSkillMappings, type SkillMappingRequestT } from "../evaluation/skill-mapping.js";
 import { GrowthProfileRequest, generateGrowthProfile, type GrowthProfileRequestT } from "../evaluation/growth-profile.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
-import { creditsForReportDraft } from "../llm/credits.js";
+import { creditsForGrowthProfile, creditsForReportDraft } from "../llm/credits.js";
 import { costUsd } from "../llm/cost.js";
 import { beClient } from "../context/be-client.js";
 import { logger } from "../logger.js";
@@ -28,7 +28,43 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
             return reply.code(400).send({ error: "invalid body", details: errors });
         }
 
-        // Credit reserve/persistence belong to C3. C2 is a server-to-server generation contract only.
+        const input = req.body as GrowthProfileRequestT;
+        const rootId = input.root_id;
+        const partnerId = input.partner_id ?? rootId;
+        if (rootId === undefined) {
+            logger.warn("growth profile không có root_id — chạy nhưng KHÔNG tính credit");
+        }
+
+        let today = new Date().toISOString().slice(0, 10);
+        let spend: SpendHandle = null;
+        if (rootId !== undefined) {
+            try {
+                const profile = await beClient.profile(rootId);
+                if (profile.timezone) {
+                    today = new Intl.DateTimeFormat("en-CA", { timeZone: profile.timezone }).format(new Date());
+                }
+                const gate = await reserveSpend({
+                    rootId,
+                    partnerId: partnerId ?? rootId,
+                    purpose: "growth_profile",
+                    today,
+                    profile,
+                    ceiling: creditsForGrowthProfile(),
+                });
+                spend = gate.handle;
+                if (!gate.allowed) {
+                    return reply.code(402).send({
+                        error: "insufficient_credits",
+                        limit: gate.limit,
+                        used: gate.used,
+                        unit: gate.unit,
+                    });
+                }
+            } catch (error) {
+                logger.warn({ err: (error as Error).message, rootId }, "không kiểm được credit — vẫn cho chạy growth profile");
+            }
+        }
+
         const clientGone = new AbortController();
         reply.raw.on("close", () => {
             if (!reply.raw.writableFinished) clientGone.abort();
@@ -38,10 +74,30 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
             AbortSignal.timeout(config.chat.growthProfileDeadlineMs),
         ]);
         try {
-            const result = await generateGrowthProfile(req.body as GrowthProfileRequestT, signal);
+            const result = await generateGrowthProfile(input, signal);
+            if (rootId !== undefined) {
+                await settleSpend(spend, {
+                    rootId,
+                    partnerId: partnerId ?? rootId,
+                    purpose: "growth_profile",
+                    credits: creditsForGrowthProfile(),
+                    costUsd: costUsd({
+                        promptTokens: result.usage.promptTokens,
+                        cachedTokens: 0,
+                        completionTokens: result.usage.completionTokens,
+                    }),
+                    day: today,
+                    shape: {
+                        model: result.model,
+                        promptTokens: result.usage.promptTokens,
+                        completionTokens: result.usage.completionTokens,
+                    },
+                });
+            }
             const { usage, model, ...profile } = result;
             return { ...profile, model, usage };
         } catch (error) {
+            await abandonSpend(spend);
             logger.error({ err: (error as Error).message }, "growth-profile failed");
             return reply.code(502).send({ error: (error as Error).message });
         }

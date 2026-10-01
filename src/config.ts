@@ -81,6 +81,8 @@ export const config = {
         chatReserveMax: num("CREDITS_CHAT_RESERVE_MAX", 4),
         /** Nháp báo cáo. Nếu sau này tách EVAL_MODEL sang Sonnet 5 thì phải nâng lên 14. */
         reportDraft: num("CREDITS_REPORT_DRAFT", 4),
+        /** Hồ sơ phát triển dài hạn. */
+        growthProfile: num("CREDITS_GROWTH_PROFILE", 8),
         /** 1 credit cho mỗi N chunk (≈17 credit/MB với CHUNK_SIZE=1500, OVERLAP=200). */
         kbChunksPerCredit: num("CREDITS_KB_CHUNKS_PER", 50),
         /**

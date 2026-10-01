@@ -53,7 +53,7 @@ const get = async (rootId: number) => {
     return { status: r.status, body: (await r.json()) as Balance };
 };
 
-const spend = async (rootId: number, partnerId: number, purpose: "chat" | "report_draft" | "kb_index", credits: number, shape?: Record<string, unknown>) => {
+const spend = async (rootId: number, partnerId: number, purpose: "chat" | "report_draft" | "growth_profile" | "kb_index", credits: number, shape?: Record<string, unknown>) => {
     const repo = await import("../src/repo/chats.js");
     await repo.recordCreditEvent({ rootId, partnerId, purpose, credits, costUsd: 0.0001, day: today(), shape: shape ?? null });
 };

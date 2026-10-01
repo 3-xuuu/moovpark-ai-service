@@ -19,7 +19,7 @@ import type { Usage } from "./cost.js";
  */
 
 /** Loại hành động tiêu credit. Khớp cột `purpose` của `ai_credit_events`. */
-export type CreditPurpose = "chat" | "report_draft" | "kb_index";
+export type CreditPurpose = "chat" | "report_draft" | "growth_profile" | "kb_index";
 
 export interface ChatShape {
     /** Prompt có hit cache không. Live 2026-09-17: miss ước tính đắt ~3,8× lượt chuẩn cache 95,3%. */
@@ -54,6 +54,11 @@ export function creditsForChat(s: ChatShape): number {
 /** Nháp báo cáo đánh giá — 1 call LLM dài (thinking ON + JSON mode). */
 export function creditsForReportDraft(): number {
     return config.credits.reportDraft;
+}
+
+/** Hồ sơ phát triển dài hạn — input/output lớn, thinking ON, retry có validator. */
+export function creditsForGrowthProfile(): number {
+    return config.credits.growthProfile;
 }
 
 /**

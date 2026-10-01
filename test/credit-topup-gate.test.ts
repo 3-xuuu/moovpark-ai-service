@@ -88,7 +88,7 @@ describe("top-up credit gate", () => {
     });
 
     it("aiMonthlyCredits = 0 (AI tắt) → chặn luôn, KHÔNG thử trừ top-up (review 2026-09-25)", async () => {
-        for (const purpose of ["chat", "report_draft"] as const) {
+        for (const purpose of ["chat", "report_draft", "growth_profile"] as const) {
             const out = await reserveSpend({
                 rootId: 7, partnerId: 8, purpose, today: "2026-09-17", ceiling: 4,
                 profile: { aiMonthlyCredits: 0, aiCreditPeriodStart: "2026-09-01" },

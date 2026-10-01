@@ -14,6 +14,7 @@ describe("chat credit overdraft grace", () => {
 
     it("does not grant overdraft to report drafts or disabled plans", () => {
         expect(limitWithChatGrace(1_000, "report_draft")).toBe(1_000);
+        expect(limitWithChatGrace(1_000, "growth_profile")).toBe(1_000);
         expect(limitWithChatGrace(0, "chat")).toBe(0);
         expect(limitWithChatGrace(-1, "chat")).toBe(-1);
     });
