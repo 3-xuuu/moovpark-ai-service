@@ -1,6 +1,6 @@
 import { config } from "../config.js";
 import { logger } from "../logger.js";
-import { beClient } from "../context/be-client.js";
+import { beClient, tuitionVisible } from "../context/be-client.js";
 import { fmtMoney } from "../context/tenant-block.js";
 import { demaskPii, type PiiMap } from "./pii.js";
 import { searchDocs } from "../kb/index.js";
@@ -96,7 +96,10 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                             seats_left: c.capacity != null && c.enrolledCount != null ? Math.max(0, c.capacity - c.enrolledCount) : null,
                             sessions: c.numberOfSessions,
                             open: c.open,
-                            tuition: (c.tuition ?? []).map((t) => ({ plan: t.planName, amount: fmtMoney(t.amount, t.currency), sessions: t.sessions })),
+                            // Khách chưa đăng nhập chỉ nghe giá đã công khai (chốt 2026-10-01).
+                            tuition: (c.tuition ?? [])
+                                .filter((t) => tuitionVisible(t, !ctx.parentMode))
+                                .map((t) => ({ plan: t.planName, amount: fmtMoney(t.amount, t.currency), sessions: t.sessions })),
                         })),
                     ),
                 };

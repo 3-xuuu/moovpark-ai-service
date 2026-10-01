@@ -350,7 +350,13 @@ async function runTurnImpl(req: TurnRequest, signal: AbortSignal, emit: Emit, ho
         // (eval 2026-09-16: FAQ "miễn phí 1 buổi" thắng center instruction "no trial"). profile() có cache.
         const prof = await beClient.profile(req.partnerId, lang);
         settings = await repo.getTenantSettings(prof.rootTenantId ?? req.partnerId);
-        tenant = await buildTenantBlock(req.partnerId, lang, { hideTrial: settings?.trialEnabled === false });
+        // publicOnly: khách chưa đăng nhập (không JWT) chỉ nghe học phí đã công khai. Khối tenant dựng
+        //   TRƯỚC khi xác thực ngữ cảnh phụ huynh nên dùng "có JWT" làm tín hiệu; tool get_classes dùng
+        //   parentMode đã xác thực.
+        tenant = await buildTenantBlock(req.partnerId, lang, {
+            hideTrial: settings?.trialEnabled === false,
+            publicOnly: !req.authToken,
+        });
     } catch (e) {
         if (e instanceof BeNotFound) {
             emitFixed(emit, NOT_CONFIGURED[lang] ?? NOT_CONFIGURED.en!);

@@ -26,3 +26,21 @@ describe("tenant block — reviews (review AI 2026-09-25 P2-4)", () => {
         expect(tb.text).toContain("Con rất thích");
     });
 });
+
+describe("tenant block — học phí chưa công khai (chốt 2026-10-01)", () => {
+    it("khách chưa đăng nhập: bỏ gói chưa bật 'Hiện trên website', lớp rơi vào nhóm nhân viên báo giá", async () => {
+        const tb = await buildTenantBlock(14, "vi", { publicOnly: true });
+        expect(tb.text).not.toContain("Gói 12 buổi");
+        expect(tb.text).toContain("no tuition configured for: Kids A");
+    });
+
+    it("phụ huynh đã đăng nhập: vẫn thấy đủ học phí", async () => {
+        const tb = await buildTenantBlock(14, "vi", { publicOnly: false });
+        expect(tb.text).toContain("Gói 12 buổi");
+    });
+
+    it("tổ hợp / BE cũ (publicListed true hoặc thiếu): khách vẫn thấy giá", async () => {
+        const tb = await buildTenantBlock(12, "vi", { publicOnly: true });
+        expect(tb.text).toContain("Gói 12 buổi");
+    });
+});

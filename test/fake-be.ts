@@ -2,7 +2,8 @@ import Fastify from "fastify";
 
 /**
  * Fake Spring BE — phục vụ /api/public/ai-context/{pid}/{slice} cho contract test.
- * pid 12 = tenant VN hợp lệ; pid 13 = giống 12 nhưng KHÔNG có FAQ (không nhắc học thử) — eval global_policy; pid khác → 404.
+ * pid 12 = tenant VN hợp lệ; pid 13 = giống 12 nhưng KHÔNG có FAQ (không nhắc học thử) — eval global_policy;
+ * pid 14 = giống 12 nhưng học phí CHƯA bật "Hiện trên website" (publicListed=false); pid khác → 404.
  */
 export interface FakeBe {
     url: string;
@@ -65,7 +66,7 @@ export async function startFakeBe(): Promise<FakeBe> {
     app.get<{ Params: { pid: string; slice: string } }>("/api/public/ai-context/:pid/:slice", async (req, reply) => {
         calls.push(`${req.params.pid}/${req.params.slice}`);
         const pid = Number(req.params.pid);
-        if (pid !== 12 && pid !== 13) return reply.code(404).send({ error: "not found" });
+        if (pid !== 12 && pid !== 13 && pid !== 14) return reply.code(404).send({ error: "not found" });
         switch (req.params.slice) {
             case "profile":
                 return slice(pid, {
@@ -82,7 +83,8 @@ export async function startFakeBe(): Promise<FakeBe> {
             case "pricing":
                 return slice(pid, [{ name: "Vé 10 lượt", price: 500000, currency: "VND", unit: "10 lượt", unitType: "ENTRY", unitCount: 10 }]);
             case "tuition-plans":
-                return slice(pid, pid === 13 ? [] : [{ name: "Gói 12 buổi", chargeType: "ONE_TIME", sessions: 12, amount: 2400000, pricePerSession: null, currency: "VND" }]);
+                // pid 14: trung tâm chưa bật "Hiện trên website" cho gói (publicListed=false, chốt 2026-10-01).
+                return slice(pid, pid === 13 ? [] : [{ name: "Gói 12 buổi", chargeType: "ONE_TIME", sessions: 12, amount: 2400000, pricePerSession: null, currency: "VND", publicListed: pid !== 14 }]);
             case "teachers":
                 return slice(pid, [{ fullName: "Cô Lan", degree: "ThS", areaOfExpertise: "Robotics", yearsOfExperience: "5" }]);
             case "programs":
@@ -96,7 +98,7 @@ export async function startFakeBe(): Promise<FakeBe> {
                 return slice(pid, [
                     {
                         className: "Kids A", teacherName: "Cô Lan", capacity: 12, numberOfSessions: 12, open: true, enrolledCount: 10,
-                        tuition: pid === 13 ? [] : [{ planName: "Gói 12 buổi", chargeType: "ONE_TIME", sessions: 12, amount: 2400000, currency: "VND" }],
+                        tuition: pid === 13 ? [] : [{ planName: "Gói 12 buổi", chargeType: "ONE_TIME", sessions: 12, amount: 2400000, currency: "VND", publicListed: pid !== 14 }],
                     },
                     // Lớp đầy + chưa gắn gói học phí — dùng để test AI không mời đăng ký lớp full và
                     // không gán giá "Gói 12 buổi" (12 buổi) cho lớp 8 buổi khác (review 2026-09-17).

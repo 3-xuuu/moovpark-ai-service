@@ -1,4 +1,4 @@
-import { beClient, type Profile } from "./be-client.js";
+import { beClient, tuitionVisible, type Profile } from "./be-client.js";
 import { logger } from "../logger.js";
 
 /**
@@ -70,6 +70,11 @@ export const TRIAL_RE = /học thử|hoc thu|trial|ทดลอง|coba|percubaa
 export interface TenantBlockOpts {
     /** Bỏ FAQ/pricing nhắc học thử khỏi data — deterministic, không trông vào model tuân thủ instruction. */
     hideTrial?: boolean;
+    /**
+     * Khách chưa đăng nhập (widget website): bỏ học phí trung tâm KHÔNG công khai khỏi data — lớp đó
+     * rơi vào nhóm "chưa cấu hình học phí" → AI nói nhân viên sẽ báo giá (chốt 2026-10-01).
+     */
+    publicOnly?: boolean;
 }
 
 export async function buildTenantBlock(pid: number, lang: string | undefined, opts: TenantBlockOpts = {}): Promise<TenantBlock> {
@@ -129,10 +134,15 @@ export async function buildTenantBlock(pid: number, lang: string | undefined, op
 
     // ── Học phí lớp (nguồn DUY NHẤT cho "học phí") — tách hẳn khỏi MoovPass bên dưới. ──
     // Luôn phát khối này kể cả rỗng: model không thấy "tuition" sẽ vơ pass làm học phí (probe 2026-09-17).
-    const openClasses = (classes ?? []).filter((c) => !opts.hideTrial || !TRIAL_RE.test(clean(c.className)));
+    const publicOnly = opts.publicOnly === true;
+    const openClasses = (classes ?? [])
+        .filter((c) => !opts.hideTrial || !TRIAL_RE.test(clean(c.className)))
+        .map((c) => ({ ...c, tuition: (c.tuition ?? []).filter((t) => tuitionVisible(t, publicOnly)) }));
     const withFee = openClasses.filter((c) => (c.tuition ?? []).length > 0);
     const noFee = openClasses.filter((c) => !(c.tuition ?? []).length);
-    const planList = (tuitionPlans ?? []).filter((p) => !opts.hideTrial || !TRIAL_RE.test(String(p.name)));
+    const planList = (tuitionPlans ?? [])
+        .filter((p) => !opts.hideTrial || !TRIAL_RE.test(String(p.name)))
+        .filter((p) => tuitionVisible(p, publicOnly));
     const feeLine = (t: { planName: string; amount: number | string | null; currency: string; sessions: number | null; chargeType: string }) =>
         `${clean(t.planName)}: ${t.amount === null || t.amount === undefined ? "price on request" : fmtMoney(t.amount, t.currency)}${
             t.sessions ? ` / ${SESSIONS(t.sessions, L)}` : ""

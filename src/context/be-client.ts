@@ -58,9 +58,22 @@ export interface Pricing {
 export interface TuitionPlanItem {
     name: string; chargeType: "ONE_TIME" | "PER_SESSION"; sessions: number | null;
     amount: number | string | null; pricePerSession: number | string | null; currency: string;
+    /** Báo được cho khách CHƯA đăng nhập — xem ClassTuition.publicListed. */
+    publicListed?: boolean;
 }
 /** Gói học phí đã gắn vào lớp, amount đã resolve (override + số buổi thật). */
-export interface ClassTuition { planName: string; chargeType: string; sessions: number | null; amount: number | string | null; currency: string }
+export interface ClassTuition {
+    planName: string; chargeType: string; sessions: number | null; amount: number | string | null; currency: string;
+    /**
+     * Chốt 2026-10-01: khách CHƯA đăng nhập (widget website) chỉ được nghe giá trung tâm đã bật "Hiện
+     * trên website"; phụ huynh đăng nhập nghe đủ. BE luôn true cho tổ hợp. undefined = BE cũ → coi như true.
+     */
+    publicListed?: boolean;
+}
+
+/** Giá này nói được với người đang chat không. */
+export const tuitionVisible = (t: { publicListed?: boolean }, publicOnly: boolean): boolean =>
+    !publicOnly || t.publicListed !== false;
 export interface Review { rating: number; comment: string; author: string; targetLabel: string | null }
 export interface Testimonial { customerName: string; customerRole: string | null; rating: number; content: string; program: string | null; pending: boolean }
 export interface Reviews { average: number; count: number; items: Review[]; testimonials: Testimonial[] }
