@@ -20,6 +20,7 @@
     "eval:skill-mapping": "tsx evals/run-eval-skill-mapping.ts",
     "eval:growth-profile": "tsx evals/run-eval-growth-profile.ts",
     "eval:churn-explanation": "tsx evals/run-eval-churn-explanation.ts",
+    "eval:satisfaction-classification": "tsx evals/run-eval-satisfaction-classification.ts",
     "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {

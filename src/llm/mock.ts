@@ -119,6 +119,43 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             parent_tips: [phrase, phrase, phrase],
         });
         meta = {};
+    } else if (p.purpose === "satisfaction-classification") {
+        const raw = /<data type="satisfaction_classification_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
+        const input = JSON.parse(raw) as {
+            output_lang?: string;
+            items?: { id: string; rating?: number | null; text: string }[];
+        };
+        const summaries: Record<string, string> = {
+            vi: "Phản hồi nêu trải nghiệm của gia đình với trung tâm.",
+            en: "The feedback describes the family's experience with the center.",
+            th: "ความคิดเห็นกล่าวถึงประสบการณ์ของครอบครัวกับศูนย์การเรียนรู้",
+            id: "Umpan balik menjelaskan pengalaman keluarga dengan pusat belajar.",
+            ms: "Maklum balas menerangkan pengalaman keluarga dengan pusat pembelajaran.",
+            zh: "该反馈描述了家庭在学习中心的体验。",
+            fr: "Le commentaire décrit l’expérience de la famille avec le centre.",
+            es: "El comentario describe la experiencia de la familia con el centro.",
+        };
+        const topic = (text: string): string => {
+            const value = text.toLowerCase();
+            if (/safe|safety|an toàn|bảo vệ|accident|injury/.test(value)) return "SAFETY";
+            if (/teacher|giáo viên|coach|instructor/.test(value)) return "TEACHER";
+            if (/curriculum|program|content|chương trình|nội dung/.test(value)) return "CURRICULUM";
+            if (/facility|room|equipment|cơ sở|thiết bị/.test(value)) return "FACILITIES";
+            if (/schedule|time|lịch|giờ học/.test(value)) return "SCHEDULE";
+            if (/tuition|fee|price|học phí|giá/.test(value)) return "TUITION";
+            if (/communication|reply|contact|giao tiếp|phản hồi/.test(value)) return "COMMUNICATION";
+            return "OTHER";
+        };
+        visible = JSON.stringify({ classifications: (input.items ?? []).map((item) => ({
+            id: item.id,
+            topics: [topic(item.text)],
+            sentiment: item.rating != null && item.rating <= 2
+                ? "NEGATIVE"
+                : /bad|poor|unsafe|disappointed|tệ|không hài lòng/i.test(item.text) ? "NEGATIVE"
+                    : item.rating != null && item.rating >= 4 ? "POSITIVE" : "NEUTRAL",
+            summary: summaries[input.output_lang ?? "en"] ?? summaries.en,
+        })) });
+        meta = {};
     } else if (p.purpose === "churn-explanation") {
         const raw = /<data type="churn_explanation_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { lang?: string; signals?: { code: string }[] };
@@ -202,7 +239,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation"
+    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -215,7 +252,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);

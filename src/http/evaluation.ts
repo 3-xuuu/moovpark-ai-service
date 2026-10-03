@@ -5,6 +5,7 @@ import { DraftRequest, generateReportDraft, type DraftRequestT } from "../evalua
 import { SkillMappingRequest, suggestSkillMappings, type SkillMappingRequestT } from "../evaluation/skill-mapping.js";
 import { GrowthProfileRequest, generateGrowthProfile, type GrowthProfileRequestT } from "../evaluation/growth-profile.js";
 import { ChurnExplanationRequest, generateChurnExplanation, validateChurnExplanationInput, type ChurnExplanationRequestT } from "../evaluation/churn-explanation.js";
+import { SatisfactionClassificationRequest, classifySatisfaction, validateSatisfactionInput, type SatisfactionClassificationRequestT } from "../evaluation/satisfaction-classification.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
 import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft } from "../llm/credits.js";
 import { costUsd } from "../llm/cost.js";
@@ -21,6 +22,35 @@ import { config } from "../config.js";
  * nên trước đó nó chạy hoàn toàn miễn phí là lỗ hổng doanh thu lớn nhất còn lại.
  */
 export function registerEvaluationRoutes(app: FastifyInstance) {
+    app.post<{ Body: unknown }>("/api/evaluation/satisfaction-classification", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(SatisfactionClassificationRequest, req.body)) {
+            const errors = [...Value.Errors(SatisfactionClassificationRequest, req.body)].slice(0, 5)
+                .map((error) => `${error.path}: ${error.message}`);
+            return reply.code(400).send({ error: "invalid body", details: errors });
+        }
+        const input = req.body as SatisfactionClassificationRequestT;
+        const inputIssue = validateSatisfactionInput(input);
+        if (inputIssue) return reply.code(400).send({ error: "invalid body", details: [inputIssue] });
+
+        const clientGone = new AbortController();
+        reply.raw.on("close", () => {
+            if (!reply.raw.writableFinished) clientGone.abort();
+        });
+        const signal = AbortSignal.any([
+            clientGone.signal,
+            AbortSignal.timeout(config.chat.satisfactionClassificationDeadlineMs),
+        ]);
+        try {
+            const result = await classifySatisfaction(input, signal);
+            const { usage, model, ...classification } = result;
+            return { ...classification, model, usage };
+        } catch (error) {
+            logger.error({ err: (error as Error).message }, "satisfaction-classification failed");
+            return reply.code(502).send({ error: (error as Error).message });
+        }
+    });
+
     app.post<{ Body: unknown }>("/api/evaluation/churn-explanation", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         if (!Value.Check(ChurnExplanationRequest, req.body)) {
