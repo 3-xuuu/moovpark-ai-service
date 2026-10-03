@@ -7,11 +7,12 @@ import { GrowthProfileRequest, generateGrowthProfile, type GrowthProfileRequestT
 import { ChurnExplanationRequest, generateChurnExplanation, validateChurnExplanationInput, type ChurnExplanationRequestT } from "../evaluation/churn-explanation.js";
 import { SatisfactionClassificationRequest, classifySatisfaction, validateSatisfactionInput, type SatisfactionClassificationRequestT } from "../evaluation/satisfaction-classification.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
-import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft } from "../llm/credits.js";
+import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft, creditsForSatisfactionClassification } from "../llm/credits.js";
 import { costUsd } from "../llm/cost.js";
 import { beClient } from "../context/be-client.js";
 import { logger } from "../logger.js";
 import { config } from "../config.js";
+import { listSatisfactionFeedback } from "../repo/feedback.js";
 
 /**
  * POST /api/evaluation/report-draft (BE gọi, gate service-key — plan §7.1).
@@ -22,6 +23,24 @@ import { config } from "../config.js";
  * nên trước đó nó chạy hoàn toàn miễn phí là lỗ hổng doanh thu lớn nhất còn lại.
  */
 export function registerEvaluationRoutes(app: FastifyInstance) {
+    app.get<{ Querystring: { root_id?: string; partner_ids?: string; from?: string; limit?: string } }>(
+        "/api/evaluation/satisfaction-feedback",
+        async (req, reply) => {
+            if (!requireServiceKey(req, reply)) return;
+            const rootId = Number(req.query.root_id);
+            const from = req.query.from ? new Date(req.query.from) : new Date(Date.now() - 30 * 86_400_000);
+            const limit = req.query.limit == null ? 200 : Number(req.query.limit);
+            const partnerIds = req.query.partner_ids?.split(",").filter(Boolean).map(Number);
+            if (!Number.isInteger(rootId) || rootId <= 0 || Number.isNaN(from.getTime())
+                || !Number.isInteger(limit) || limit < 1 || limit > 200
+                || partnerIds?.some((id) => !Number.isInteger(id) || id <= 0)) {
+                return reply.code(400).send({ error: "invalid query" });
+            }
+            const items = await listSatisfactionFeedback({ rootId, partnerIds, from, limit });
+            return { items };
+        },
+    );
+
     app.post<{ Body: unknown }>("/api/evaluation/satisfaction-classification", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         if (!Value.Check(SatisfactionClassificationRequest, req.body)) {
@@ -33,6 +52,37 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
         const inputIssue = validateSatisfactionInput(input);
         if (inputIssue) return reply.code(400).send({ error: "invalid body", details: [inputIssue] });
 
+        const rootId = input.root_id;
+        const partnerId = input.partner_id;
+        if (rootId === undefined || partnerId === undefined) {
+            return reply.code(400).send({ error: "root_id and partner_id are required for billing" });
+        }
+        let today = new Date().toISOString().slice(0, 10);
+        let spend: SpendHandle;
+        try {
+            const profile = await beClient.profile(rootId);
+            if (profile.timezone) {
+                today = new Intl.DateTimeFormat("en-CA", { timeZone: profile.timezone }).format(new Date());
+            }
+            const gate = await reserveSpend({
+                rootId,
+                partnerId,
+                purpose: "satisfaction_classification",
+                today,
+                profile,
+                ceiling: creditsForSatisfactionClassification(),
+            });
+            spend = gate.handle;
+            if (!gate.allowed) {
+                return reply.code(402).send({
+                    error: "insufficient_credits", limit: gate.limit, used: gate.used, unit: gate.unit,
+                });
+            }
+        } catch (error) {
+            logger.error({ err: (error as Error).message, rootId }, "satisfaction-classification credit gate failed");
+            return reply.code(503).send({ error: "billing_unavailable" });
+        }
+
         const clientGone = new AbortController();
         reply.raw.on("close", () => {
             if (!reply.raw.writableFinished) clientGone.abort();
@@ -43,9 +93,28 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
         ]);
         try {
             const result = await classifySatisfaction(input, signal);
+            await settleSpend(spend, {
+                rootId,
+                partnerId,
+                purpose: "satisfaction_classification",
+                credits: creditsForSatisfactionClassification(),
+                costUsd: costUsd({
+                    promptTokens: result.usage.promptTokens,
+                    cachedTokens: 0,
+                    completionTokens: result.usage.completionTokens,
+                }),
+                day: today,
+                shape: {
+                    model: result.model,
+                    promptTokens: result.usage.promptTokens,
+                    completionTokens: result.usage.completionTokens,
+                    itemCount: input.items.length,
+                },
+            });
             const { usage, model, ...classification } = result;
             return { ...classification, model, usage };
         } catch (error) {
+            await abandonSpend(spend);
             logger.error({ err: (error as Error).message }, "satisfaction-classification failed");
             return reply.code(502).send({ error: (error as Error).message });
         }

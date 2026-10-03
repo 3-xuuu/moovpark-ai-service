@@ -63,7 +63,7 @@ describe("satisfaction classification validation", () => {
 });
 
 describe("POST /api/evaluation/satisfaction-classification", () => {
-    it("requires service auth, rejects loose input, and returns safe mock classifications", async () => {
+    it("requires service auth, rejects loose input, and requires billing identity", async () => {
         const app = Fastify();
         registerEvaluationRoutes(app);
         const unauthorized = await app.inject({ method: "POST", url: "/api/evaluation/satisfaction-classification", payload: input });
@@ -71,10 +71,9 @@ describe("POST /api/evaluation/satisfaction-classification", () => {
         const headers = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };
         const invalid = await app.inject({ method: "POST", url: "/api/evaluation/satisfaction-classification", headers, payload: { ...input, extra: true } });
         expect(invalid.statusCode).toBe(400);
-        const response = await app.inject({ method: "POST", url: "/api/evaluation/satisfaction-classification", headers, payload: { ...input, root_id: undefined, partner_id: undefined } });
-        expect(response.statusCode, response.body).toBe(200);
-        expect(response.json().classifications).toHaveLength(2);
-        expect(response.json()).toEqual(expect.objectContaining({ model: "mock" }));
+        const response = await app.inject({ method: "POST", url: "/api/evaluation/satisfaction-classification", headers, payload: input });
+        expect(response.statusCode).toBe(400);
+        expect(response.json().error).toContain("required for billing");
         await app.close();
     });
 });
