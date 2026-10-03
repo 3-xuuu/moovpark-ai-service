@@ -1,0 +1,8 @@
+{"id":"attendance-drop-vi","lang":"vi","signal_codes":["ATTENDANCE_DROP","MOOVPASS_SCAN_DROP"]}
+{"id":"unexcused-absence-en","lang":"en","signal_codes":["CONSECUTIVE_UNEXCUSED_ABSENCE"]}
+{"id":"tuition-review-th","lang":"th","signal_codes":["OVERDUE_TUITION","LOW_REVIEW"]}
+{"id":"leave-requests-id","lang":"id","signal_codes":["FREQUENT_LEAVE_REQUESTS","LOW_REVIEW"]}
+{"id":"moovpass-drop-ms","lang":"ms","signal_codes":["MOOVPASS_SCAN_DROP","CLASS_ENDING_NO_NEXT_ENROLLMENT"]}
+{"id":"class-ending-zh","lang":"zh","signal_codes":["CLASS_ENDING_NO_NEXT_ENROLLMENT","REPORT_SCORE_DECLINE"]}
+{"id":"report-decline-fr","lang":"fr","signal_codes":["REPORT_SCORE_DECLINE","LOW_REVIEW"]}
+{"id":"mixed-high-es","lang":"es","signal_codes":["ATTENDANCE_DROP","OVERDUE_TUITION","REPORT_SCORE_DECLINE"]}

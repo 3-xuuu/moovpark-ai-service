@@ -36,6 +36,8 @@ export const CONSULTANT_TOOLS: LlmTool[] = JSON.parse(load("consultant.tools.jso
 export const EVALUATION_PROMPT = stripComments(load("evaluation.system.md"));
 /** Longitudinal child growth profile and roadmap (AI Insights C2). */
 export const GROWTH_PROFILE_PROMPT = stripComments(load("growth-profile.system.md"));
+/** Evidence-bound retention explanation and parent outreach draft (AI Insights D2). */
+export const CHURN_EXPLANATION_PROMPT = stripComments(load("churn-explanation.system.md"));
 /** One-time legacy report-template classification (AI Insights A3). */
 export const SKILL_MAPPING_PROMPT = stripComments(load("skill-mapping.system.md"));
 export const META_EXTRACT_PROMPT = stripComments(load("lead_state.extract.md"));

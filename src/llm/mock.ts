@@ -119,6 +119,55 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             parent_tips: [phrase, phrase, phrase],
         });
         meta = {};
+    } else if (p.purpose === "churn-explanation") {
+        const raw = /<data type="churn_explanation_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
+        const input = JSON.parse(raw) as { lang?: string; signals?: { code: string }[] };
+        const copy = input.signals?.map((signal) => signal.code) ?? [];
+        const localized: Record<string, { reason: string; approach: string[]; message: string }> = {
+            vi: {
+                reason: "Các dấu hiệu gần đây quanh việc tham gia lớp của {{child}} cho thấy trung tâm nên chủ động hỏi thăm để hiểu nhu cầu hỗ trợ của gia đình.",
+                approach: ["Trao đổi riêng với gia đình bằng giọng điệu cởi mở và lắng nghe.", "Thống nhất một cách hỗ trợ nhẹ nhàng phù hợp với lịch sinh hoạt của {{child}}."],
+                message: "Chào gia đình, trung tâm muốn hỏi thăm về trải nghiệm học gần đây của {{child}}. Chúng tôi nhận thấy một vài thay đổi trong việc tham gia lớp và rất mong nghe thêm góc nhìn của gia đình để cùng hỗ trợ con thoải mái hơn. Khi thuận tiện, gia đình có thể trao đổi cùng trung tâm được không ạ?",
+            },
+            en: {
+                reason: "Recent class participation patterns around {{child}} suggest a supportive check-in with the family may help clarify what support would be useful.",
+                approach: ["Contact the family privately with an open and supportive tone.", "Agree on a gentle next step that fits the routine of {{child}} and the family."],
+                message: "Hello, we would like to check in about how {{child}} has been feeling about class lately. We have noticed some changes in participation and would value your perspective so we can support a comfortable learning routine together. Could we connect when convenient?",
+            },
+            th: {
+                reason: "รูปแบบการเข้าร่วมชั้นเรียนช่วงหลังของ {{child}} แสดงว่าศูนย์ควรสอบถามครอบครัวอย่างอ่อนโยนเพื่อเข้าใจความช่วยเหลือที่เหมาะสม",
+                approach: ["ติดต่อครอบครัวเป็นการส่วนตัวด้วยน้ำเสียงเปิดกว้างและพร้อมรับฟัง", "ร่วมกันเลือกแนวทางสนับสนุนที่สบายใจและเหมาะกับกิจวัตรของ {{child}}"],
+                message: "สวัสดีค่ะ ทางศูนย์อยากสอบถามว่าช่วงนี้ {{child}} รู้สึกอย่างไรกับการมาเรียน เราสังเกตเห็นการเปลี่ยนแปลงบางอย่างในการเข้าร่วมกิจกรรมและอยากรับฟังมุมมองของครอบครัว เพื่อร่วมกันดูแลให้การเรียนเป็นไปอย่างสบายใจ หากสะดวกขอพูดคุยกันได้ไหมคะ",
+            },
+            id: {
+                reason: "Pola kehadiran dan keterlibatan kelas terbaru dari {{child}} menunjukkan bahwa percakapan suportif dengan keluarga dapat membantu memahami dukungan yang sesuai.",
+                approach: ["Hubungi keluarga secara pribadi dengan nada terbuka dan penuh dukungan.", "Sepakati langkah lembut yang sesuai dengan rutinitas {{child}} dan keluarga."],
+                message: "Halo, kami ingin menanyakan bagaimana perasaan {{child}} tentang kelas belakangan ini. Kami melihat beberapa perubahan dalam keterlibatan belajar dan sangat menghargai pandangan keluarga agar kita dapat memberi dukungan yang nyaman bersama. Apakah kita dapat berbicara saat keluarga berkenan?",
+            },
+            ms: {
+                reason: "Corak kehadiran dan penglibatan kelas terkini bagi {{child}} menunjukkan bahawa perbualan yang menyokong dengan keluarga dapat membantu memahami sokongan yang sesuai.",
+                approach: ["Hubungi keluarga secara peribadi dengan nada terbuka dan penuh sokongan.", "Persetujui langkah lembut yang sesuai dengan rutin {{child}} dan keluarga."],
+                message: "Salam, kami ingin bertanya tentang perasaan {{child}} terhadap kelas kebelakangan ini. Kami melihat beberapa perubahan dalam penglibatan pembelajaran dan menghargai pandangan keluarga supaya kita dapat memberi sokongan yang selesa bersama. Bolehkah kita berbual apabila keluarga berkelapangan?",
+            },
+            zh: {
+                reason: "{{child}} 最近的课堂参与情况有所变化，中心适合主动与家庭温和沟通，以了解更合适的支持方式。",
+                approach: ["以开放和支持的语气私下联系家庭并认真倾听。", "与家庭一起商定适合 {{child}} 日常安排的温和支持方式。"],
+                message: "您好，我们想了解 {{child}} 最近对课堂的感受。我们留意到孩子参与课堂的情况有一些变化，也希望听听家庭的看法，以便一起提供更舒适的学习支持。方便的时候可以和我们聊一聊吗？",
+            },
+            fr: {
+                reason: "Les changements récents dans la participation en classe de {{child}} suggèrent qu’un échange bienveillant avec la famille aiderait à comprendre le soutien utile.",
+                approach: ["Contacter la famille en privé avec un ton ouvert et bienveillant.", "Convenir d’une étape douce adaptée à la routine de {{child}} et de la famille."],
+                message: "Bonjour, nous souhaitons savoir comment {{child}} vit les cours en ce moment. Nous avons remarqué quelques changements dans la participation en classe et aimerions connaître le point de vue de la famille afin de proposer ensemble un soutien confortable. Pourrions-nous échanger lorsque cela vous conviendra ?",
+            },
+            es: {
+                reason: "Los cambios recientes en la participación en clase de {{child}} sugieren que una conversación amable con la familia ayudaría a comprender el apoyo más útil.",
+                approach: ["Contactar a la familia en privado con un tono abierto y comprensivo.", "Acordar un paso amable que se adapte a la rutina de {{child}} y de la familia."],
+                message: "Hola, nos gustaría saber cómo se ha sentido {{child}} con las clases últimamente. Hemos observado algunos cambios en la participación y valoramos la perspectiva de la familia para ofrecer juntos un apoyo cómodo. ¿Podríamos conversar cuando les resulte conveniente?",
+            },
+        };
+        const value = localized[input.lang ?? "vi"] ?? localized.en!;
+        visible = JSON.stringify({ reason: value.reason, evidence_codes: copy, approach: value.approach, message_draft: value.message });
+        meta = {};
     } else if (p.purpose === "skill-mapping") {
         const raw = /<data type="skill_mapping_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { skills?: { key: string }[]; sections?: { section_id: number }[] };
@@ -153,7 +202,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile"
+    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -166,7 +215,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);

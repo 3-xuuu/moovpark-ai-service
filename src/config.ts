@@ -126,6 +126,7 @@ export const config = {
          */
         reportDraftDeadlineMs: num("REPORT_DRAFT_DEADLINE_MS", 40_000),
         growthProfileDeadlineMs: num("GROWTH_PROFILE_DEADLINE_MS", 60_000),
+        churnExplanationDeadlineMs: num("CHURN_EXPLANATION_DEADLINE_MS", 40_000),
         profileCacheMs: 5 * 60_000,
     },
     ws: {

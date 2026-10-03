@@ -4,6 +4,7 @@ import { requireServiceKey } from "./auth.js";
 import { DraftRequest, generateReportDraft, type DraftRequestT } from "../evaluation/report-draft.js";
 import { SkillMappingRequest, suggestSkillMappings, type SkillMappingRequestT } from "../evaluation/skill-mapping.js";
 import { GrowthProfileRequest, generateGrowthProfile, type GrowthProfileRequestT } from "../evaluation/growth-profile.js";
+import { ChurnExplanationRequest, generateChurnExplanation, validateChurnExplanationInput, type ChurnExplanationRequestT } from "../evaluation/churn-explanation.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
 import { creditsForGrowthProfile, creditsForReportDraft } from "../llm/credits.js";
 import { costUsd } from "../llm/cost.js";
@@ -20,6 +21,37 @@ import { config } from "../config.js";
  * nên trước đó nó chạy hoàn toàn miễn phí là lỗ hổng doanh thu lớn nhất còn lại.
  */
 export function registerEvaluationRoutes(app: FastifyInstance) {
+    // D2 chỉ sinh chữ từ score/evidence D1. Reserve/settle một credit và persistence thuộc D3.
+    app.post<{ Body: unknown }>("/api/evaluation/churn-explanation", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(ChurnExplanationRequest, req.body)) {
+            const errors = [...Value.Errors(ChurnExplanationRequest, req.body)].slice(0, 5)
+                .map((error) => `${error.path}: ${error.message}`);
+            return reply.code(400).send({ error: "invalid body", details: errors });
+        }
+
+        const input = req.body as ChurnExplanationRequestT;
+        const inputIssue = validateChurnExplanationInput(input);
+        if (inputIssue) return reply.code(400).send({ error: "invalid body", details: [inputIssue] });
+
+        const clientGone = new AbortController();
+        reply.raw.on("close", () => {
+            if (!reply.raw.writableFinished) clientGone.abort();
+        });
+        const signal = AbortSignal.any([
+            clientGone.signal,
+            AbortSignal.timeout(config.chat.churnExplanationDeadlineMs),
+        ]);
+        try {
+            const result = await generateChurnExplanation(input, signal);
+            const { usage, model, ...explanation } = result;
+            return { ...explanation, model, usage };
+        } catch (error) {
+            logger.error({ err: (error as Error).message }, "churn-explanation failed");
+            return reply.code(502).send({ error: (error as Error).message });
+        }
+    });
+
     app.post<{ Body: unknown }>("/api/evaluation/growth-profile", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         if (!Value.Check(GrowthProfileRequest, req.body)) {
