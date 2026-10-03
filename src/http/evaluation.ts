@@ -6,7 +6,7 @@ import { SkillMappingRequest, suggestSkillMappings, type SkillMappingRequestT } 
 import { GrowthProfileRequest, generateGrowthProfile, type GrowthProfileRequestT } from "../evaluation/growth-profile.js";
 import { ChurnExplanationRequest, generateChurnExplanation, validateChurnExplanationInput, type ChurnExplanationRequestT } from "../evaluation/churn-explanation.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
-import { creditsForGrowthProfile, creditsForReportDraft } from "../llm/credits.js";
+import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft } from "../llm/credits.js";
 import { costUsd } from "../llm/cost.js";
 import { beClient } from "../context/be-client.js";
 import { logger } from "../logger.js";
@@ -21,7 +21,6 @@ import { config } from "../config.js";
  * nên trước đó nó chạy hoàn toàn miễn phí là lỗ hổng doanh thu lớn nhất còn lại.
  */
 export function registerEvaluationRoutes(app: FastifyInstance) {
-    // D2 chỉ sinh chữ từ score/evidence D1. Reserve/settle một credit và persistence thuộc D3.
     app.post<{ Body: unknown }>("/api/evaluation/churn-explanation", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         if (!Value.Check(ChurnExplanationRequest, req.body)) {
@@ -34,6 +33,41 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
         const inputIssue = validateChurnExplanationInput(input);
         if (inputIssue) return reply.code(400).send({ error: "invalid body", details: [inputIssue] });
 
+        const rootId = input.root_id;
+        const partnerId = input.partner_id ?? rootId;
+        let today = new Date().toISOString().slice(0, 10);
+        let spend: SpendHandle = null;
+        if (rootId !== undefined) {
+            try {
+                const profile = await beClient.profile(rootId);
+                if (profile.timezone) {
+                    today = new Intl.DateTimeFormat("en-CA", { timeZone: profile.timezone }).format(new Date());
+                }
+                const gate = await reserveSpend({
+                    rootId,
+                    partnerId: partnerId ?? rootId,
+                    purpose: "churn_explanation",
+                    today,
+                    profile,
+                    ceiling: creditsForChurnExplanation(),
+                });
+                spend = gate.handle;
+                if (!gate.allowed) {
+                    return reply.code(402).send({
+                        error: "insufficient_credits",
+                        limit: gate.limit,
+                        used: gate.used,
+                        unit: gate.unit,
+                    });
+                }
+            } catch (error) {
+                logger.error({ err: (error as Error).message, rootId }, "churn-explanation credit gate failed");
+                return reply.code(503).send({ error: "billing_unavailable" });
+            }
+        } else {
+            logger.warn("churn explanation không có root_id — chạy nhưng KHÔNG tính credit");
+        }
+
         const clientGone = new AbortController();
         reply.raw.on("close", () => {
             if (!reply.raw.writableFinished) clientGone.abort();
@@ -44,9 +78,30 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
         ]);
         try {
             const result = await generateChurnExplanation(input, signal);
+            if (rootId !== undefined) {
+                await settleSpend(spend, {
+                    rootId,
+                    partnerId: partnerId ?? rootId,
+                    purpose: "churn_explanation",
+                    credits: creditsForChurnExplanation(),
+                    costUsd: costUsd({
+                        promptTokens: result.usage.promptTokens,
+                        cachedTokens: 0,
+                        completionTokens: result.usage.completionTokens,
+                    }),
+                    day: today,
+                    shape: {
+                        model: result.model,
+                        promptTokens: result.usage.promptTokens,
+                        completionTokens: result.usage.completionTokens,
+                        signalCount: input.signals.length,
+                    },
+                });
+            }
             const { usage, model, ...explanation } = result;
             return { ...explanation, model, usage };
         } catch (error) {
+            await abandonSpend(spend);
             logger.error({ err: (error as Error).message }, "churn-explanation failed");
             return reply.code(502).send({ error: (error as Error).message });
         }

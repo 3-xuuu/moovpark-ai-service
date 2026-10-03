@@ -83,6 +83,8 @@ export const config = {
         reportDraft: num("CREDITS_REPORT_DRAFT", 4),
         /** Hồ sơ phát triển dài hạn. */
         growthProfile: num("CREDITS_GROWTH_PROFILE", 8),
+        /** Diễn giải một học viên đã được D1 gắn cờ churn. */
+        churnExplanation: num("CREDITS_CHURN_EXPLANATION", 1),
         /** 1 credit cho mỗi N chunk (≈17 credit/MB với CHUNK_SIZE=1500, OVERLAP=200). */
         kbChunksPerCredit: num("CREDITS_KB_CHUNKS_PER", 50),
         /**

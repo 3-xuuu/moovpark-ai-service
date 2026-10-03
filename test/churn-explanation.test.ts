@@ -24,6 +24,7 @@ const input: ChurnExplanationRequestT = {
         { code: "OVERDUE_TUITION", points: 30, current_value: 1, baseline_value: null, occurrences: 1, evidence_date: "2026-09-28", context: "parent@example.com" },
     ],
 };
+const unbilledInput = { ...input, root_id: undefined, partner_id: undefined };
 
 function goodOutput(): ChurnExplanationResponseT {
     return {
@@ -81,7 +82,7 @@ describe("POST /api/evaluation/churn-explanation", () => {
     it("requires service auth, rejects loose input, and returns a safe mock response", async () => {
         const app = Fastify();
         registerEvaluationRoutes(app);
-        const unauthorized = await app.inject({ method: "POST", url: "/api/evaluation/churn-explanation", payload: input });
+        const unauthorized = await app.inject({ method: "POST", url: "/api/evaluation/churn-explanation", payload: unbilledInput });
         expect(unauthorized.statusCode).toBe(401);
 
         const headers = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };
@@ -89,11 +90,11 @@ describe("POST /api/evaluation/churn-explanation", () => {
             method: "POST",
             url: "/api/evaluation/churn-explanation",
             headers,
-            payload: { ...input, student: { placeholder: "Alex" } },
+            payload: { ...unbilledInput, student: { placeholder: "Alex" } },
         });
         expect(invalid.statusCode).toBe(400);
 
-        const response = await app.inject({ method: "POST", url: "/api/evaluation/churn-explanation", headers, payload: input });
+        const response = await app.inject({ method: "POST", url: "/api/evaluation/churn-explanation", headers, payload: unbilledInput });
         expect(response.statusCode).toBe(200);
         expect(response.json()).toEqual(expect.objectContaining({
             evidence_codes: ["ATTENDANCE_DROP", "OVERDUE_TUITION"],
@@ -112,7 +113,7 @@ describe("POST /api/evaluation/churn-explanation", () => {
                 method: "POST",
                 url: "/api/evaluation/churn-explanation",
                 headers,
-                payload: { ...input, lang },
+                payload: { ...unbilledInput, lang },
             });
             expect(response.statusCode, `${lang}: ${response.body}`).toBe(200);
         }
