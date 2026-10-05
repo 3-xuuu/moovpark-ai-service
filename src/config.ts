@@ -88,6 +88,7 @@ export const config = {
         satisfactionClassification: num("CREDITS_SATISFACTION_CLASSIFICATION", 1),
         satisfactionSummary: num("CREDITS_SATISFACTION_SUMMARY", 4),
         teacherCoaching: num("CREDITS_TEACHER_COACHING", 4),
+        voiceNotes: num("CREDITS_VOICE_NOTES", 1),
         /** 1 credit cho mỗi N chunk (≈17 credit/MB với CHUNK_SIZE=1500, OVERLAP=200). */
         kbChunksPerCredit: num("CREDITS_KB_CHUNKS_PER", 50),
         /**

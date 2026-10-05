@@ -19,7 +19,7 @@ import type { Usage } from "./cost.js";
  */
 
 /** Loại hành động tiêu credit. Khớp cột `purpose` của `ai_credit_events`. */
-export type CreditPurpose = "chat" | "report_draft" | "growth_profile" | "churn_explanation" | "satisfaction_classification" | "satisfaction_summary" | "teacher_coaching" | "kb_index";
+export type CreditPurpose = "chat" | "report_draft" | "growth_profile" | "churn_explanation" | "satisfaction_classification" | "satisfaction_summary" | "teacher_coaching" | "voice_notes" | "kb_index";
 
 export interface ChatShape {
     /** Prompt có hit cache không. Live 2026-09-17: miss ước tính đắt ~3,8× lượt chuẩn cache 95,3%. */
@@ -74,6 +74,7 @@ export function creditsForSatisfactionClassification(): number {
 export function creditsForSatisfactionSummary(): number { return config.credits.satisfactionSummary; }
 
 export function creditsForTeacherCoaching(): number { return config.credits.teacherCoaching; }
+export function creditsForVoiceNotes(): number { return config.credits.voiceNotes; }
 
 /**
  * Index KB — tính theo CHUNK, không theo MB.

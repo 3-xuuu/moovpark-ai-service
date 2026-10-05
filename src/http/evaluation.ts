@@ -8,8 +8,9 @@ import { ChurnExplanationRequest, generateChurnExplanation, validateChurnExplana
 import { SatisfactionClassificationRequest, classifySatisfaction, validateSatisfactionInput, type SatisfactionClassificationRequestT } from "../evaluation/satisfaction-classification.js";
 import { SatisfactionSummaryRequest, generateSatisfactionSummary, type SatisfactionSummaryRequestT } from "../evaluation/satisfaction-summary.js";
 import { TeacherCoachingRequest, generateTeacherCoaching, validateTeacherCoachingInput, type TeacherCoachingRequestT } from "../evaluation/teacher-coaching.js";
+import { VoiceNotesRequest, generateVoiceNotes, type VoiceNotesRequestT } from "../evaluation/voice-notes.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
-import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft, creditsForSatisfactionClassification, creditsForSatisfactionSummary, creditsForTeacherCoaching } from "../llm/credits.js";
+import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft, creditsForSatisfactionClassification, creditsForSatisfactionSummary, creditsForTeacherCoaching, creditsForVoiceNotes } from "../llm/credits.js";
 import { costUsd } from "../llm/cost.js";
 import { beClient } from "../context/be-client.js";
 import { logger } from "../logger.js";
@@ -25,6 +26,24 @@ import { listSatisfactionFeedback } from "../repo/feedback.js";
  * nên trước đó nó chạy hoàn toàn miễn phí là lỗ hổng doanh thu lớn nhất còn lại.
  */
 export function registerEvaluationRoutes(app: FastifyInstance) {
+    app.post<{ Body: unknown }>("/api/evaluation/voice-notes", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(VoiceNotesRequest, req.body)) return reply.code(400).send({ error: "invalid body" });
+        const input = req.body as VoiceNotesRequestT;
+        let spend: SpendHandle;
+        const today = new Date().toISOString().slice(0, 10);
+        try {
+            const profile = await beClient.profile(input.root_id);
+            const gate = await reserveSpend({ rootId: input.root_id, partnerId: input.partner_id, purpose: "voice_notes", today, profile, ceiling: creditsForVoiceNotes() });
+            spend = gate.handle;
+            if (!gate.allowed) return reply.code(402).send({ error: "insufficient_credits", limit: gate.limit, used: gate.used, unit: gate.unit });
+        } catch { return reply.code(503).send({ error: "billing_unavailable" }); }
+        try {
+            const result = await generateVoiceNotes(input, AbortSignal.timeout(config.chat.reportDraftDeadlineMs));
+            await settleSpend(spend, { rootId: input.root_id, partnerId: input.partner_id, purpose: "voice_notes", credits: creditsForVoiceNotes(), costUsd: costUsd({ promptTokens: result.usage.promptTokens, cachedTokens: 0, completionTokens: result.usage.completionTokens }), day: today, shape: { sessionId: input.session_id } });
+            return result;
+        } catch (error) { await abandonSpend(spend); return reply.code(502).send({ error: (error as Error).message }); }
+    });
     app.post<{ Body: unknown }>("/api/evaluation/teacher-coaching", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         if (!Value.Check(TeacherCoachingRequest, req.body)) {

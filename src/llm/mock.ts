@@ -119,6 +119,10 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             parent_tips: [phrase, phrase, phrase],
         });
         meta = {};
+    } else if (p.purpose === "voice-notes") {
+        const input = JSON.parse(user) as { transcript?: string; roster_aliases?: string[] };
+        visible = JSON.stringify({ notes: (input.roster_aliases ?? []).filter((alias) => input.transcript?.includes(alias)).map((alias) => ({ student_alias: alias, note: "Draft observation from teacher voice note." })) });
+        meta = {};
     } else if (p.purpose === "satisfaction-summary") {
         const raw = /<data type="satisfaction_summary_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { examples?: { id: string; sentiment: string }[] };
@@ -266,7 +270,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching"
+    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -279,7 +283,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);
