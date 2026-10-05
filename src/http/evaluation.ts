@@ -50,20 +50,22 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
         }
     });
 
-    app.get<{ Querystring: { root_id?: string; partner_ids?: string; from?: string; limit?: string } }>(
+    app.get<{ Querystring: { root_id?: string; partner_ids?: string; from?: string; limit?: string; after_id?: string } }>(
         "/api/evaluation/satisfaction-feedback",
         async (req, reply) => {
             if (!requireServiceKey(req, reply)) return;
             const rootId = Number(req.query.root_id);
             const from = req.query.from ? new Date(req.query.from) : new Date(Date.now() - 30 * 86_400_000);
             const limit = req.query.limit == null ? 200 : Number(req.query.limit);
+            const afterId = req.query.after_id == null ? undefined : Number(req.query.after_id);
             const partnerIds = req.query.partner_ids?.split(",").filter(Boolean).map(Number);
             if (!Number.isInteger(rootId) || rootId <= 0 || Number.isNaN(from.getTime())
                 || !Number.isInteger(limit) || limit < 1 || limit > 200
+                || (afterId !== undefined && (!Number.isInteger(afterId) || afterId < 0))
                 || partnerIds?.some((id) => !Number.isInteger(id) || id <= 0)) {
                 return reply.code(400).send({ error: "invalid query" });
             }
-            const items = await listSatisfactionFeedback({ rootId, partnerIds, from, limit });
+            const items = await listSatisfactionFeedback({ rootId, partnerIds, from, limit, afterId });
             return { items };
         },
     );

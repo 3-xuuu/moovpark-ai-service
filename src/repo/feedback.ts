@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray } from "drizzle-orm";
+import { and, asc, eq, gt, gte, inArray } from "drizzle-orm";
 import { maskPii } from "../chat/pii.js";
 import { db } from "../db/client.js";
 import { chatFeedback, chats } from "../db/schema.js";
@@ -12,9 +12,11 @@ export async function listSatisfactionFeedback(input: {
     partnerIds?: number[];
     from: Date;
     limit: number;
+    afterId?: number;
 }) {
     const scope = [eq(chats.rootId, input.rootId), gte(chatFeedback.createdAt, input.from)];
     if (input.partnerIds?.length) scope.push(inArray(chats.partnerId, input.partnerIds));
+    if (input.afterId !== undefined) scope.push(gt(chatFeedback.id, input.afterId));
     const rows = await db.select({
         id: chatFeedback.id,
         partnerId: chats.partnerId,

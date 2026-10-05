@@ -43,4 +43,24 @@ describe("GET /api/evaluation/satisfaction-feedback", () => {
         });
         expect(response.statusCode).toBe(400);
     });
+
+    it("continues after the supplied feedback cursor", async () => {
+        const first = await app.inject({
+            method: "GET",
+            url: "/api/evaluation/satisfaction-feedback?root_id=12&from=2026-01-01&limit=1",
+            headers: { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" },
+        });
+        const firstId = first.json().items[0].id as number;
+
+        const second = await app.inject({
+            method: "GET",
+            url: `/api/evaluation/satisfaction-feedback?root_id=12&from=2026-01-01&limit=20&after_id=${firstId}`,
+            headers: { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" },
+        });
+
+        expect(second.statusCode).toBe(200);
+        expect(second.json().items).toHaveLength(1);
+        expect(second.json().items[0].id).toBeGreaterThan(firstId);
+        expect(second.json().items[0]).toMatchObject({ partnerId: 22, thumbs: "up" });
+    });
 });
