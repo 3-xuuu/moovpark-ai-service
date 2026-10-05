@@ -103,7 +103,7 @@ export interface ReserveOutcome {
  * Chat được phép vượt tối đa 10% hạn mức, nhưng không quá 500 credit, để bot không
  * tắt đột ngột ngay khi ví vừa chạm đáy. Hạn mức trả về UI vẫn là limit gốc.
  */
-export function limitWithChatGrace(limit: number, purpose: "chat" | "report_draft" | "growth_profile" | "churn_explanation" | "satisfaction_classification" | "satisfaction_summary"): number {
+export function limitWithChatGrace(limit: number, purpose: CreditPurpose): number {
     if (limit <= 0 || purpose !== "chat") return limit;
     return limit + Math.min(500, Math.ceil(limit * 0.1));
 }
@@ -123,7 +123,7 @@ export function limitWithChatGrace(limit: number, purpose: "chat" | "report_draf
 export async function reserveSpend(p: {
     rootId: number;
     partnerId: number;
-    purpose: "chat" | "report_draft" | "growth_profile" | "churn_explanation" | "satisfaction_classification" | "satisfaction_summary";
+    purpose: CreditPurpose;
     today: string;
     profile?: Pick<Profile, "aiMonthlyCredits" | "aiMonthlyTurns" | "aiCreditPeriodStart">;
     /** Trần cần giữ. Mặc định = trần 1 lượt chat. */

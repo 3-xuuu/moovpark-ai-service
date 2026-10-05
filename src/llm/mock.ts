@@ -129,6 +129,23 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             representative_quote_ids: examples.slice(0, Math.min(3, examples.length)).map((item) => item.id),
         });
         meta = {};
+    } else if (p.purpose === "teacher-coaching") {
+        const raw = /<data type="teacher_coaching_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
+        const input = JSON.parse(raw) as { evidence?: { id: string; sentiment: string }[] };
+        const evidence = input.evidence ?? [];
+        const positive = evidence.filter((item) => item.sentiment === "POSITIVE").map((item) => item.id);
+        const watch = evidence.filter((item) => item.sentiment === "NEGATIVE").map((item) => item.id);
+        visible = JSON.stringify({
+            strengths: [
+                { title: "Supportive classroom tone", evidence_ids: [positive[0] ?? evidence[0]?.id].filter(Boolean), note: "Families notice warm and steady classroom guidance." },
+                { title: "Consistent class routines", evidence_ids: [positive[1] ?? positive[0] ?? evidence[1]?.id].filter(Boolean), note: "Classroom habits give families confidence in learning progress." },
+            ],
+            improvements: [
+                { title: "Feedback rhythm", evidence_ids: [watch[0] ?? evidence.at(-1)?.id].filter(Boolean), action: "Add a short feedback routine after assignments so families see next steps sooner." },
+            ],
+            tone_note: "Use this privately as coaching support, not as formal evaluation.",
+        });
+        meta = {};
     } else if (p.purpose === "satisfaction-classification") {
         const raw = /<data type="satisfaction_classification_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as {
@@ -249,7 +266,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary"
+    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -262,7 +279,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);

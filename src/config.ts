@@ -87,6 +87,7 @@ export const config = {
         churnExplanation: num("CREDITS_CHURN_EXPLANATION", 1),
         satisfactionClassification: num("CREDITS_SATISFACTION_CLASSIFICATION", 1),
         satisfactionSummary: num("CREDITS_SATISFACTION_SUMMARY", 4),
+        teacherCoaching: num("CREDITS_TEACHER_COACHING", 4),
         /** 1 credit cho mỗi N chunk (≈17 credit/MB với CHUNK_SIZE=1500, OVERLAP=200). */
         kbChunksPerCredit: num("CREDITS_KB_CHUNKS_PER", 50),
         /**
@@ -133,6 +134,7 @@ export const config = {
         churnExplanationDeadlineMs: num("CHURN_EXPLANATION_DEADLINE_MS", 40_000),
         satisfactionClassificationDeadlineMs: num("SATISFACTION_CLASSIFICATION_DEADLINE_MS", 40_000),
         satisfactionSummaryDeadlineMs: num("SATISFACTION_SUMMARY_DEADLINE_MS", 40_000),
+        teacherCoachingDeadlineMs: num("TEACHER_COACHING_DEADLINE_MS", 40_000),
         profileCacheMs: 5 * 60_000,
     },
     ws: {

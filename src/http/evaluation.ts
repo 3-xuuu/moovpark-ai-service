@@ -7,8 +7,9 @@ import { GrowthProfileRequest, generateGrowthProfile, type GrowthProfileRequestT
 import { ChurnExplanationRequest, generateChurnExplanation, validateChurnExplanationInput, type ChurnExplanationRequestT } from "../evaluation/churn-explanation.js";
 import { SatisfactionClassificationRequest, classifySatisfaction, validateSatisfactionInput, type SatisfactionClassificationRequestT } from "../evaluation/satisfaction-classification.js";
 import { SatisfactionSummaryRequest, generateSatisfactionSummary, type SatisfactionSummaryRequestT } from "../evaluation/satisfaction-summary.js";
+import { TeacherCoachingRequest, generateTeacherCoaching, validateTeacherCoachingInput, type TeacherCoachingRequestT } from "../evaluation/teacher-coaching.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
-import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft, creditsForSatisfactionClassification, creditsForSatisfactionSummary } from "../llm/credits.js";
+import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft, creditsForSatisfactionClassification, creditsForSatisfactionSummary, creditsForTeacherCoaching } from "../llm/credits.js";
 import { costUsd } from "../llm/cost.js";
 import { beClient } from "../context/be-client.js";
 import { logger } from "../logger.js";
@@ -24,6 +25,65 @@ import { listSatisfactionFeedback } from "../repo/feedback.js";
  * nên trước đó nó chạy hoàn toàn miễn phí là lỗ hổng doanh thu lớn nhất còn lại.
  */
 export function registerEvaluationRoutes(app: FastifyInstance) {
+    app.post<{ Body: unknown }>("/api/evaluation/teacher-coaching", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(TeacherCoachingRequest, req.body)) {
+            const errors = [...Value.Errors(TeacherCoachingRequest, req.body)].slice(0, 5)
+                .map((error) => `${error.path}: ${error.message}`);
+            return reply.code(400).send({ error: "invalid body", details: errors });
+        }
+        const input = req.body as TeacherCoachingRequestT;
+        const inputIssue = validateTeacherCoachingInput(input);
+        if (inputIssue) return reply.code(400).send({ error: "invalid body", details: [inputIssue] });
+
+        let today = new Date().toISOString().slice(0, 10);
+        let spend: SpendHandle;
+        try {
+            const profile = await beClient.profile(input.root_id);
+            if (profile.timezone) today = new Intl.DateTimeFormat("en-CA", { timeZone: profile.timezone }).format(new Date());
+            const gate = await reserveSpend({
+                rootId: input.root_id,
+                partnerId: input.partner_id,
+                purpose: "teacher_coaching",
+                today,
+                profile,
+                ceiling: creditsForTeacherCoaching(),
+            });
+            spend = gate.handle;
+            if (!gate.allowed) return reply.code(402).send({ error: "insufficient_credits", limit: gate.limit, used: gate.used, unit: gate.unit });
+        } catch (error) {
+            logger.error({ err: (error as Error).message, rootId: input.root_id }, "teacher-coaching credit gate failed");
+            return reply.code(503).send({ error: "billing_unavailable" });
+        }
+
+        const clientGone = new AbortController();
+        reply.raw.on("close", () => {
+            if (!reply.raw.writableFinished) clientGone.abort();
+        });
+        const signal = AbortSignal.any([
+            clientGone.signal,
+            AbortSignal.timeout(config.chat.teacherCoachingDeadlineMs),
+        ]);
+        try {
+            const result = await generateTeacherCoaching(input, signal);
+            await settleSpend(spend, {
+                rootId: input.root_id,
+                partnerId: input.partner_id,
+                purpose: "teacher_coaching",
+                credits: creditsForTeacherCoaching(),
+                costUsd: costUsd({ promptTokens: result.usage.promptTokens, cachedTokens: 0, completionTokens: result.usage.completionTokens }),
+                day: today,
+                shape: { model: result.model, teacherId: input.teacher_id, month: input.month },
+            });
+            const { usage, model, ...coaching } = result;
+            return { ...coaching, model, usage };
+        } catch (error) {
+            await abandonSpend(spend);
+            logger.error({ err: (error as Error).message }, "teacher-coaching failed");
+            return reply.code(502).send({ error: (error as Error).message });
+        }
+    });
+
     app.post<{ Body: unknown }>("/api/evaluation/satisfaction-summary", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         if (!Value.Check(SatisfactionSummaryRequest, req.body)) return reply.code(400).send({ error: "invalid body" });
