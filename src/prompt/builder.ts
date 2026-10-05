@@ -40,6 +40,7 @@ export const GROWTH_PROFILE_PROMPT = stripComments(load("growth-profile.system.m
 export const CHURN_EXPLANATION_PROMPT = stripComments(load("churn-explanation.system.md"));
 /** Fixed-taxonomy multilingual feedback classification (AI Insights E2). */
 export const SATISFACTION_CLASSIFICATION_PROMPT = stripComments(load("satisfaction-classification.system.md"));
+export const SATISFACTION_SUMMARY_PROMPT = stripComments(load("satisfaction-summary.system.md"));
 /** One-time legacy report-template classification (AI Insights A3). */
 export const SKILL_MAPPING_PROMPT = stripComments(load("skill-mapping.system.md"));
 export const META_EXTRACT_PROMPT = stripComments(load("lead_state.extract.md"));

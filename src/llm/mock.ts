@@ -119,6 +119,16 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             parent_tips: [phrase, phrase, phrase],
         });
         meta = {};
+    } else if (p.purpose === "satisfaction-summary") {
+        const raw = /<data type="satisfaction_summary_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
+        const input = JSON.parse(raw) as { examples?: { id: string; sentiment: string }[] };
+        const examples = input.examples ?? [];
+        visible = JSON.stringify({
+            top_praises: ["Families value positive experiences reported during the month."],
+            recurring_issues: ["Negative feedback should receive focused follow-up."],
+            representative_quote_ids: examples.slice(0, Math.min(3, examples.length)).map((item) => item.id),
+        });
+        meta = {};
     } else if (p.purpose === "satisfaction-classification") {
         const raw = /<data type="satisfaction_classification_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as {
@@ -239,7 +249,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification"
+    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -252,7 +262,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);

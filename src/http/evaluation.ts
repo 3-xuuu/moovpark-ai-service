@@ -6,8 +6,9 @@ import { SkillMappingRequest, suggestSkillMappings, type SkillMappingRequestT } 
 import { GrowthProfileRequest, generateGrowthProfile, type GrowthProfileRequestT } from "../evaluation/growth-profile.js";
 import { ChurnExplanationRequest, generateChurnExplanation, validateChurnExplanationInput, type ChurnExplanationRequestT } from "../evaluation/churn-explanation.js";
 import { SatisfactionClassificationRequest, classifySatisfaction, validateSatisfactionInput, type SatisfactionClassificationRequestT } from "../evaluation/satisfaction-classification.js";
+import { SatisfactionSummaryRequest, generateSatisfactionSummary, type SatisfactionSummaryRequestT } from "../evaluation/satisfaction-summary.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
-import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft, creditsForSatisfactionClassification } from "../llm/credits.js";
+import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft, creditsForSatisfactionClassification, creditsForSatisfactionSummary } from "../llm/credits.js";
 import { costUsd } from "../llm/cost.js";
 import { beClient } from "../context/be-client.js";
 import { logger } from "../logger.js";
@@ -23,6 +24,32 @@ import { listSatisfactionFeedback } from "../repo/feedback.js";
  * nên trước đó nó chạy hoàn toàn miễn phí là lỗ hổng doanh thu lớn nhất còn lại.
  */
 export function registerEvaluationRoutes(app: FastifyInstance) {
+    app.post<{ Body: unknown }>("/api/evaluation/satisfaction-summary", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(SatisfactionSummaryRequest, req.body)) return reply.code(400).send({ error: "invalid body" });
+        const input = req.body as SatisfactionSummaryRequestT;
+        let today = new Date().toISOString().slice(0, 10);
+        let spend: SpendHandle;
+        try {
+            const profile = await beClient.profile(input.root_id);
+            if (profile.timezone) today = new Intl.DateTimeFormat("en-CA", { timeZone: profile.timezone }).format(new Date());
+            const gate = await reserveSpend({ rootId: input.root_id, partnerId: input.partner_id, purpose: "satisfaction_summary", today, profile, ceiling: creditsForSatisfactionSummary() });
+            spend = gate.handle;
+            if (!gate.allowed) return reply.code(402).send({ error: "insufficient_credits", limit: gate.limit, used: gate.used, unit: gate.unit });
+        } catch (error) {
+            logger.error({ err: (error as Error).message, rootId: input.root_id }, "satisfaction-summary credit gate failed");
+            return reply.code(503).send({ error: "billing_unavailable" });
+        }
+        try {
+            const result = await generateSatisfactionSummary(input, AbortSignal.timeout(config.chat.satisfactionSummaryDeadlineMs));
+            await settleSpend(spend, { rootId: input.root_id, partnerId: input.partner_id, purpose: "satisfaction_summary", credits: creditsForSatisfactionSummary(), costUsd: costUsd({ promptTokens: result.usage.promptTokens, cachedTokens: 0, completionTokens: result.usage.completionTokens }), day: today, shape: { model: result.model, month: input.month, exampleCount: input.examples.length } });
+            return result;
+        } catch (error) {
+            await abandonSpend(spend);
+            return reply.code(502).send({ error: (error as Error).message });
+        }
+    });
+
     app.get<{ Querystring: { root_id?: string; partner_ids?: string; from?: string; limit?: string } }>(
         "/api/evaluation/satisfaction-feedback",
         async (req, reply) => {
