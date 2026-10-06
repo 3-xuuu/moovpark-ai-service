@@ -43,6 +43,8 @@ export const SATISFACTION_CLASSIFICATION_PROMPT = stripComments(load("satisfacti
 export const SATISFACTION_SUMMARY_PROMPT = stripComments(load("satisfaction-summary.system.md"));
 export const TEACHER_COACHING_PROMPT = stripComments(load("teacher-coaching.system.md"));
 export const VOICE_NOTES_PROMPT = stripComments(load("voice-notes.system.md"));
+export const EXECUTIVE_WEEKLY_SUMMARY_PROMPT = stripComments(load("executive-weekly-summary.system.md"));
+export const SALES_MESSAGE_DRAFT_PROMPT = stripComments(load("sales-message-draft.system.md"));
 /** One-time legacy report-template classification (AI Insights A3). */
 export const SKILL_MAPPING_PROMPT = stripComments(load("skill-mapping.system.md"));
 export const META_EXTRACT_PROMPT = stripComments(load("lead_state.extract.md"));

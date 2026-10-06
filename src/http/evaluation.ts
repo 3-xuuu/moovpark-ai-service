@@ -9,6 +9,8 @@ import { SatisfactionClassificationRequest, classifySatisfaction, validateSatisf
 import { SatisfactionSummaryRequest, generateSatisfactionSummary, type SatisfactionSummaryRequestT } from "../evaluation/satisfaction-summary.js";
 import { TeacherCoachingRequest, generateTeacherCoaching, validateTeacherCoachingInput, type TeacherCoachingRequestT } from "../evaluation/teacher-coaching.js";
 import { VoiceNotesRequest, generateVoiceNotes, type VoiceNotesRequestT } from "../evaluation/voice-notes.js";
+import { ExecutiveWeeklySummaryRequest, generateExecutiveWeeklySummary, type ExecutiveWeeklySummaryRequestT } from "../evaluation/executive-weekly-summary.js";
+import { SalesMessageDraftRequest, generateSalesMessageDraft, type SalesMessageDraftRequestT } from "../evaluation/sales-message-draft.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
 import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft, creditsForSatisfactionClassification, creditsForSatisfactionSummary, creditsForTeacherCoaching, creditsForVoiceNotes } from "../llm/credits.js";
 import { costUsd } from "../llm/cost.js";
@@ -26,6 +28,22 @@ import { listSatisfactionFeedback } from "../repo/feedback.js";
  * nên trước đó nó chạy hoàn toàn miễn phí là lỗ hổng doanh thu lớn nhất còn lại.
  */
 export function registerEvaluationRoutes(app: FastifyInstance) {
+    app.post<{ Body: unknown }>("/api/evaluation/sales-message-draft", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(SalesMessageDraftRequest, req.body)) return reply.code(400).send({ error: "invalid body" });
+        try { return await generateSalesMessageDraft(req.body as SalesMessageDraftRequestT, AbortSignal.timeout(config.chat.reportDraftDeadlineMs)); }
+        catch (error) { logger.error({ err: (error as Error).message }, "sales-message-draft failed"); return reply.code(502).send({ error: (error as Error).message }); }
+    });
+    app.post<{ Body: unknown }>("/api/evaluation/executive-weekly-summary", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(ExecutiveWeeklySummaryRequest, req.body)) return reply.code(400).send({ error: "invalid body" });
+        try {
+            return await generateExecutiveWeeklySummary(req.body as ExecutiveWeeklySummaryRequestT, AbortSignal.timeout(config.chat.reportDraftDeadlineMs));
+        } catch (error) {
+            logger.error({ err: (error as Error).message }, "executive-weekly-summary failed");
+            return reply.code(502).send({ error: (error as Error).message });
+        }
+    });
     app.post<{ Body: unknown }>("/api/evaluation/voice-notes", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         if (!Value.Check(VoiceNotesRequest, req.body)) return reply.code(400).send({ error: "invalid body" });
