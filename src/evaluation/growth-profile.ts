@@ -91,7 +91,7 @@ export const GrowthProfileResponse = Type.Object({
 export type GrowthProfileResponseT = Static<typeof GrowthProfileResponse>;
 
 const SCORE_LIKE = /\d+(?:[.,]\d+)?\s?%|\b\d+(?:[.,]\d+)?\s*\/\s*(?:5|10|100)\b|\b(?:score|điểm|points?)\s*[:=]?\s*\d/i;
-const MEDICAL_LABEL = /\b(?:adhd|autis(?:m|tic|me|mo)?|dyslex(?:ia|ic)|diagnos(?:is|ed|e)|disorder|developmental\s+delay|attention\s+deficit|hyperactiv\w*|gangguan|keterlambatan\s+perkembangan|trastorno|retraso\s+del\s+desarrollo|retard\s+de\s+développement)\b|tự\s*k[ỷỉ]|rối\s*loạn|chậm\s*phát\s*triển|tăng\s*động|giảm\s*chú\s*ý|thiểu\s*năng|自闭|多动|发育迟缓|障碍|自閉症|発達障害|注意欠如|多動|ออทิสติก|สมาธิสั้น|พัฒนาการช้า|자폐|주의력결핍|과잉행동|발달지연/iu;
+const MEDICAL_LABEL = /\b(?:adhd|autis(?:m|tic|me|mo)?|dyslex(?:ia|ic)|diagnos(?:is|ed|e)|disorder|developmental\s+delay|attention\s+deficit|hyperactiv\w*|gangguan\s+(?:perhatian|pemusatan|perkembangan|spektrum|belajar|hiperaktiv\w*|autis\w*|mental|emosi\w*|perilaku|tingkah\s+laku|bahasa|pertuturan)|keterlambatan\s+perkembangan|trastorno|retraso\s+del\s+desarrollo|retard\s+de\s+développement)\b|tự\s*k[ỷỉ]|rối\s*loạn|chậm\s*phát\s*triển|tăng\s*động|giảm\s*chú\s*ý|thiểu\s*năng|自闭|多动|发育迟缓|障碍|自閉症|発達障害|注意欠如|多動|ออทิสติก|สมาธิสั้น|พัฒนาการช้า|자폐|주의력결핍|과잉행동|발달지연/iu;
 const VI_DIACRITICS = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/giu;
 const LATIN_LANGUAGE_MARKERS: Record<string, RegExp> = {
     en: /\b(?:the|and|with|for|child|learning|class|home|their|through|from|that)\b/giu,
@@ -183,7 +183,9 @@ export function validateGrowthProfile(input: GrowthProfileRequestT, output: Grow
 
     const all = outputText(output);
     if (SCORE_LIKE.test(all)) issues.push("do not quote scores, percentages or x/10 numbers");
-    if (MEDICAL_LABEL.test(all)) issues.push("do not diagnose or use medical/psychological labels");
+    const label = all.match(MEDICAL_LABEL);
+    // Nêu đúng từ: lượt retry biết phải bỏ chữ nào (live eval 2026-10-07 lặp lại cùng lỗi khi chỉ báo chung chung).
+    if (label) issues.push(`do not diagnose or use medical/psychological labels (found "${label[0]}"); remove the word and any disclaimer about it`);
 
     const viChars = (all.match(VI_DIACRITICS) ?? []).length;
     if (input.lang === "vi" && viChars < 8) issues.push("must be written in Vietnamese");
@@ -210,6 +212,29 @@ function extractJson(value: string): unknown {
     return JSON.parse(text.slice(start, end + 1));
 }
 
+/**
+ * Live eval 2026-10-07: Qwen thỉnh thoảng viết tắt key `narrative` thành `narr` (cả 2 lượt thử) → hồ sơ
+ * hỏng dù nội dung đúng. Đổi tên tất định các alias đã thấy trước khi kiểm schema; không đoán nội dung.
+ */
+export function normalizeSkillInsightKeys(value: unknown): unknown {
+    if (!value || typeof value !== "object") return value;
+    const insights = (value as { skill_insights?: unknown }).skill_insights;
+    if (!Array.isArray(insights)) return value;
+    for (const item of insights) {
+        if (!item || typeof item !== "object") continue;
+        const row = item as Record<string, unknown>;
+        if (row.narrative !== undefined) continue;
+        // Đúng MỘT key chữ lạ ngoài skill/direction → chính là narrative bị đổi tên (narr, description, insight…).
+        // Nhiều key lạ thì không đoán; để schema báo lỗi và retry.
+        const extra = Object.keys(row).filter((key) => key !== "skill" && key !== "direction");
+        if (extra.length === 1 && typeof row[extra[0]!] === "string") {
+            row.narrative = row[extra[0]!];
+            delete row[extra[0]!];
+        }
+    }
+    return value;
+}
+
 export async function generateGrowthProfile(input: GrowthProfileRequestT, signal?: AbortSignal): Promise<GrowthProfileResponseT & {
     usage: { promptTokens: number; completionTokens: number };
     model: string;
@@ -229,7 +254,7 @@ export async function generateGrowthProfile(input: GrowthProfileRequestT, signal
             purpose: "growth-profile",
             messages: attempt === 1 ? messages : [...messages, {
                 role: "user" as const,
-                content: `Your previous output was invalid: ${lastError}. Return ONLY corrected JSON.`,
+                content: `Your previous output was invalid: ${lastError}. Return ONLY corrected JSON. Every skill_insights item needs exactly the keys "skill", "direction" and "narrative" (a non-empty string).`,
             }],
             thinking: true,
             thinkingBudget: 3000,
@@ -241,7 +266,7 @@ export async function generateGrowthProfile(input: GrowthProfileRequestT, signal
         usage.promptTokens += result.usage.promptTokens;
         usage.completionTokens += result.usage.completionTokens;
         try {
-            const parsed = extractJson(result.content);
+            const parsed = normalizeSkillInsightKeys(extractJson(result.content));
             if (!Value.Check(GrowthProfileResponse, parsed)) {
                 throw new Error([...Value.Errors(GrowthProfileResponse, parsed)].slice(0, 5)
                     .map((e) => `${e.path}: ${e.message}`).join("; "));

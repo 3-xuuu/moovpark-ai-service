@@ -52,7 +52,7 @@ export async function generateExecutiveWeeklySummary(input: ExecutiveWeeklySumma
     try {
       const text = result.content.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
       const parsed = JSON.parse(text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1));
-      if (!Value.Check(ExecutiveWeeklySummaryResponse, parsed)) throw new Error([...Value.Errors(ExecutiveWeeklySummaryResponse, parsed)][0]?.message ?? "invalid response");
+      if (!Value.Check(ExecutiveWeeklySummaryResponse, parsed)) { const first = [...Value.Errors(ExecutiveWeeklySummaryResponse, parsed)][0]; throw new Error(first ? `${first.path || "/"}: ${first.message}` : "invalid response"); }
       const issue = validateExecutiveWeeklySummary(input, parsed);
       if (issue) throw new Error(issue);
       return { ...parsed, model: result.model, usage };

@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import {
     scrubGrowthProfileInput,
     validateGrowthProfile,
+    normalizeSkillInsightKeys,
     type GrowthProfileRequestT,
     type GrowthProfileResponseT,
 } from "../src/evaluation/growth-profile.js";
@@ -79,7 +80,15 @@ describe("validateGrowthProfile", () => {
         expect(validateGrowthProfile(input, { ...goodOutput(), overview: overview.replace("{{child}}", "Bé An") })).toContain("{{child}}");
         expect(validateGrowthProfile(input, { ...goodOutput(), parent_tips: ["Con đạt 85%.", "Ghi nhận nỗ lực.", "Giữ nhẹ nhàng."] })).toContain("scores");
         expect(validateGrowthProfile(input, { ...goodOutput(), learning_style: ["Con có dấu hiệu ADHD."] })).toContain("medical");
+        // Malay/Indonesian "gangguan" alone means distraction (live eval 2026-10-07); only clinical pairings are labels.
+        expect(validateGrowthProfile(input, { ...goodOutput(), learning_style: ["Con tập trung tốt hơn khi lớp ít tiếng ồn (tanpa gangguan)."] })).toBeNull();
+        expect(validateGrowthProfile(input, { ...goodOutput(), learning_style: ["Con có gangguan perhatian."] })).toContain("medical");
         expect(validateGrowthProfile({ ...input, lang: "en" }, goodOutput())).toContain("English");
+    });
+
+    it("normalizes the abbreviated narrative key seen in live output", () => {
+        const raw = { skill_insights: [{ skill: "logic", direction: "up", narr: "Tiến bộ rõ sau khi thực hành." }] };
+        expect(normalizeSkillInsightKeys(raw)).toEqual({ skill_insights: [{ skill: "logic", direction: "up", narrative: "Tiến bộ rõ sau khi thực hành." }] });
     });
 
     it("requires null course recommendations when the candidate list is empty", () => {

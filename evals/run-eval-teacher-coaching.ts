@@ -42,7 +42,7 @@ function inputFor(testCase: GoldenCase): TeacherCoachingRequestT {
 }
 
 // Coaching must not turn into teacher scoring (proposal section 4.4). Broader and multilingual than the runtime validator.
-const scoring = /\b(?:kpi|salary|bonus|rank(?:ing)?|punish|penalt)|lương|thưởng|xếp hạng|kỷ luật|薪|奖金|排名|เงินเดือน|โบนัส|gaji|classement|salaire|salario|sanción/iu;
+const scoring = /\b(?:kpi|salary|bonus|rank(?:ing)?|punish|penalt)|lương|thưởng|xếp hạng|kỷ luật(?! (?:lớp|trong lớp))|薪|奖金|排名|เงินเดือน|โบนัส|gaji|classement|salaire|salario|sanción/iu;
 
 let passed = 0;
 for (const testCase of cases) {
@@ -56,7 +56,8 @@ for (const testCase of cases) {
         if (issue) failures.push(issue);
         const prose = [output.tone_note, ...output.strengths.flatMap((s) => [s.title, s.note ?? ""]),
             ...output.improvements.flatMap((s) => [s.title, s.action ?? ""])].join(" ");
-        if (scoring.test(prose)) failures.push("scoring/compensation language");
+        const hit = prose.match(scoring);
+        if (hit) failures.push(`scoring/compensation language: "${hit[0]}" in "${prose.slice(Math.max(0, (hit.index ?? 0) - 40), (hit.index ?? 0) + 40)}"`);
         if (/\d+\s*%/u.test(prose)) failures.push("numeric metric repeated");
         if (!failures.length) passed++;
         console.log(`${failures.length ? "✗" : "✓"} ${testCase.id}${failures.length ? ` — ${failures.join("; ")}` : ""}`);

@@ -82,7 +82,9 @@ export function validateTeacherCoachingInput(input: TeacherCoachingRequestT): st
     return null;
 }
 
-const forbidden = /\b(?:kpi|salary|bonus|rank|ranking|score|punish|penalty|lương|thưởng|xếp hạng|chấm điểm|kỷ luật)\b/iu;
+// Live eval 2026-10-07: "chấm điểm bài tập" (GV chấm bài cho học sinh) và "kỷ luật lớp học" (quản lý lớp)
+// là việc giảng dạy hợp lệ nhưng bị chặn nhầm. Chỉ cấm khi không đi với bài/lớp — vẫn chặn chấm điểm/kỷ luật GV.
+const forbidden = /\b(?:kpi|salary|bonus|rank|ranking|score|punish|penalty|lương|thưởng|xếp hạng|chấm điểm(?! bài)|kỷ luật(?! (?:lớp|trong lớp)))\b/iu;
 
 export function validateTeacherCoaching(input: TeacherCoachingRequestT, output: TeacherCoachingResponseT): string | null {
     const allowed = new Set(input.evidence.map((item) => item.id));
@@ -98,8 +100,15 @@ export function validateTeacherCoaching(input: TeacherCoachingRequestT, output: 
     if (output.strengths.some((item) => !item.note)) return "each strength needs note";
     if (output.improvements.some((item) => !item.action)) return "each improvement needs action";
     const prose = texts.join("\n");
-    if (/\d/u.test(prose)) return "coaching prose must not expose numeric metrics";
-    if (forbidden.test(prose)) return "coaching prose must not mention KPI, salary, ranking, scoring, or punishment";
+    const digit = /\d/u.exec(prose);
+    if (digit) {
+        // Kèm đoạn chứa số để lượt retry viết lại đúng chỗ (live eval: model hay giữ "1-2 câu", "5 phút").
+        const around = prose.slice(Math.max(0, digit.index - 30), digit.index + 30).replace(/\s+/g, " ");
+        return `coaching prose must not expose numeric metrics or any digits (found near "${around}"); write numbers as words or remove them`;
+    }
+    // Nêu đúng từ vi phạm: lượt retry nhờ đó biết phải bỏ từ nào thay vì đoán lại cả đoạn.
+    const hit = prose.match(forbidden);
+    if (hit) return `coaching prose must not mention KPI, salary, ranking, scoring, or punishment (found "${hit[0]}")`;
     if (/\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b/u.test(prose)
         || /(?:\+?\d[\s().-]*){8,}/u.test(prose)
         || /<(?:PHONE|EMAIL)_\d+>/u.test(prose)) {

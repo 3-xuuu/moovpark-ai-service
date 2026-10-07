@@ -90,6 +90,22 @@ describe("teacher coaching", () => {
         })).toContain("KPI");
     });
 
+    it("allows Vietnamese classroom practice phrases but still blocks teacher scoring", () => {
+        const withAction = (action: string) => validateTeacherCoaching(input, {
+            strengths: [
+                { title: "Hỗ trợ ấm áp", evidence_ids: ["REVIEW:1"], note: "Phụ huynh thấy lớp học nhẹ nhàng." },
+                { title: "Lớp ổn định", evidence_ids: ["REVIEW:2"], note: "Nề nếp lớp học rõ ràng." },
+            ],
+            improvements: [{ title: "Phản hồi bài tập", evidence_ids: ["METRIC:assignment_feedback"], action }],
+            tone_note: "Dùng như ghi chú coaching riêng tư.",
+        });
+        // Live eval 2026-10-07: grading homework and classroom discipline are teaching practice, not teacher scoring.
+        expect(withAction("Chấm điểm bài tập kèm một câu nhận xét ngắn.")).toBeNull();
+        expect(withAction("Giữ kỷ luật lớp học bằng quy tắc đầu giờ.")).toBeNull();
+        expect(withAction("Trung tâm sẽ chấm điểm giáo viên theo tháng.")).toContain("chấm điểm");
+        expect(withAction("Giáo viên có thể bị kỷ luật nếu chậm nộp báo cáo.")).toContain("kỷ luật");
+    });
+
     it("scrubs contact PII before model input", () => {
         const scrubbed = scrubTeacherCoachingInput({
             ...input,
