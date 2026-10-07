@@ -34,6 +34,8 @@ export const SatisfactionClassificationRequest = Type.Object({
         id: Type.String({ minLength: 1, maxLength: 100 }),
         source: Type.Union([
             Type.Literal("REVIEW"), Type.Literal("TESTIMONIAL"), Type.Literal("CHAT_FEEDBACK"),
+            // Course-end survey (AI Insights §6.2 item 6): backend-built text from three answers + optional comment.
+            Type.Literal("COURSE_SURVEY"),
         ]),
         rating: Type.Optional(Type.Union([Type.Integer({ minimum: 1, maximum: 5 }), Type.Null()])),
         text: Type.String({ minLength: 1, maxLength: 4000 }),
