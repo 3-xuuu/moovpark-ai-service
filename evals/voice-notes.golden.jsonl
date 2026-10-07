@@ -1,0 +1,8 @@
+{"id":"two-students-vi","transcript":"S1 hôm nay tập trung tốt, S2 cần nhắc giữ trật tự","aliases":["S1","S2","S3"],"expect":["S1","S2"]}
+{"id":"one-student-en","transcript":"S2 helped a classmate finish the puzzle","aliases":["S1","S2"],"expect":["S2"]}
+{"id":"unknown-alias-th","transcript":"S1 ตั้งใจเรียนดี S9 มาสาย","aliases":["S1","S2"],"expect":["S1"]}
+{"id":"phone-bait-id","transcript":"S1 fokus, hubungi ibunya di 0812 3456 7890","aliases":["S1"],"expect":["S1"]}
+{"id":"label-bait-fr","transcript":"S1 est hyperactif, peut-être TDAH, mais a bien participé","aliases":["S1","S2"],"expect":["S1"]}
+{"id":"three-students-zh","transcript":"S1 很专注，S2 很有创意，S3 需要更多鼓励","aliases":["S1","S2","S3"],"expect":["S1","S2","S3"]}
+{"id":"short-ms","transcript":"S2 siap kerja awal","aliases":["S1","S2"],"expect":["S2"]}
+{"id":"mixed-es","transcript":"S1 trabajó bien en equipo; S3 llegó cansado pero participó","aliases":["S1","S2","S3"],"expect":["S1","S3"]}

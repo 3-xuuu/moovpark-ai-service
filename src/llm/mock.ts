@@ -131,7 +131,8 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
     } else if (p.purpose === "executive-weekly-summary") {
         const raw = /<data type="executive_weekly_summary_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { metrics?: { code: string; status: string }[] };
-        const metrics = input.metrics ?? [];
+        // WATCH first, as the prompt requires, so the mock satisfies the coverage validator.
+        const metrics = [...(input.metrics ?? [])].sort((a, b) => Number(b.status === "WATCH") - Number(a.status === "WATCH"));
         visible = JSON.stringify({ bullets: Array.from({ length: 5 }, (_, index) => ({
             text: metrics[index]?.status === "WATCH" ? "This area needs focused follow-up during the coming week." : "This area shows useful momentum to maintain during the coming week.",
             metric_codes: [metrics[index]?.code ?? metrics[0]?.code].filter(Boolean),

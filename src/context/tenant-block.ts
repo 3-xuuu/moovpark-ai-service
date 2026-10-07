@@ -188,6 +188,8 @@ export async function buildTenantBlock(pid: number, lang: string | undefined, op
                     (c) =>
                         `  - [course#${c.courseId}] ${clean(c.title)}${c.level ? ` (level ${clean(c.level)})` : ""}${
                             c.totalLessons ? `, ${c.totalLessons} lessons` : ""
+                        }${ageRange(c)}${
+                            c.nextCourseIds?.length ? `, next: ${c.nextCourseIds.map((id) => `course#${id}`).join(", ")}` : ""
                         }${c.introduction ? `: ${clean(c.introduction).slice(0, 300)}` : ""}`,
                 )
                 .join("\n");
@@ -250,4 +252,17 @@ export async function buildTenantBlock(pid: number, lang: string | undefined, op
     if (sug.length) parts.push(data("suggested_questions", sug.map((s) => `- ${clean(s)}`).join("\n")));
 
     return { profile, text: parts.join("\n\n"), suggested: sug };
+}
+
+/**
+ * Độ tuổi khóa học do trung tâm nhập (AI_INSIGHTS_PROPOSAL §3.1). Chỉ in khi có số thật —
+ * thiếu thì im lặng để model hỏi lại phụ huynh thay vì đoán tuổi từ tên khóa.
+ */
+export function ageRange(c: { minAge?: number | null; maxAge?: number | null }): string {
+    const min = c.minAge ?? null;
+    const max = c.maxAge ?? null;
+    if (min !== null && max !== null) return `, ages ${min}-${max}`;
+    if (min !== null) return `, ages ${min}+`;
+    if (max !== null) return `, ages up to ${max}`;
+    return "";
 }

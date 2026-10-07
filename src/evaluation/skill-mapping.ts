@@ -5,8 +5,8 @@ import { SKILL_MAPPING_PROMPT } from "../prompt/builder.js";
 import { logger } from "../logger.js";
 
 export const SkillMappingRequest = Type.Object({
-    root_id: Type.Optional(Type.Number()),
-    partner_id: Type.Optional(Type.Number()),
+    root_id: Type.Integer({ minimum: 1 }),
+    partner_id: Type.Integer({ minimum: 1 }),
     lang: Type.Optional(Type.String({ minLength: 2, maxLength: 8 })),
     skills: Type.Array(Type.Object({
         key: Type.String({ minLength: 2, maxLength: 64, pattern: "^[a-z][a-z0-9_]+$" }),

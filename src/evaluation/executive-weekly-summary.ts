@@ -28,6 +28,12 @@ export function validateExecutiveWeeklySummary(input: ExecutiveWeeklySummaryRequ
     if (bullet.metric_codes.some((code) => !allowed.has(code))) return "metric codes must come from input";
     if (/\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b|(?:\+?\d[\s().-]*){8,}/u.test(bullet.text)) return "summary must not expose contact PII";
   }
+  // Golden eval 2026-10-07: a summary could skip every WATCH metric and read as all good news.
+  // 5 bullets x up to 3 codes = 15 slots; require the first 10 WATCH codes so the shape always fits.
+  const cited = new Set(output.bullets.flatMap((bullet) => bullet.metric_codes));
+  const missing = input.metrics.filter((item) => item.status === "WATCH").slice(0, 10)
+    .map((item) => item.code).filter((code) => !cited.has(code));
+  if (missing.length) return `WATCH metrics must be cited: ${missing.join(", ")}`;
   return null;
 }
 

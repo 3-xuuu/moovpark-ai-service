@@ -12,7 +12,8 @@ import { VoiceNotesRequest, generateVoiceNotes, type VoiceNotesRequestT } from "
 import { ExecutiveWeeklySummaryRequest, generateExecutiveWeeklySummary, type ExecutiveWeeklySummaryRequestT } from "../evaluation/executive-weekly-summary.js";
 import { SalesMessageDraftRequest, generateSalesMessageDraft, type SalesMessageDraftRequestT } from "../evaluation/sales-message-draft.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
-import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft, creditsForSatisfactionClassification, creditsForSatisfactionSummary, creditsForTeacherCoaching, creditsForVoiceNotes } from "../llm/credits.js";
+import { creditsForChurnExplanation, creditsForGrowthProfile, creditsForReportDraft, creditsForSatisfactionClassification, creditsForSatisfactionSummary, creditsForTeacherCoaching, creditsForVoiceNotes, creditsForSkillMapping, creditsForExecutiveSummary, creditsForSalesMessageDraft } from "../llm/credits.js";
+import { runCharged } from "../billing/charged.js";
 import { costUsd } from "../llm/cost.js";
 import { beClient } from "../context/be-client.js";
 import { logger } from "../logger.js";
@@ -31,18 +32,22 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
     app.post<{ Body: unknown }>("/api/evaluation/sales-message-draft", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         if (!Value.Check(SalesMessageDraftRequest, req.body)) return reply.code(400).send({ error: "invalid body" });
-        try { return await generateSalesMessageDraft(req.body as SalesMessageDraftRequestT, AbortSignal.timeout(config.chat.reportDraftDeadlineMs)); }
-        catch (error) { logger.error({ err: (error as Error).message }, "sales-message-draft failed"); return reply.code(502).send({ error: (error as Error).message }); }
+        const input = req.body as SalesMessageDraftRequestT;
+        return runCharged(reply, {
+            rootId: input.root_id, partnerId: input.partner_id, purpose: "sales_message_draft",
+            credits: creditsForSalesMessageDraft(), deadlineMs: config.chat.reportDraftDeadlineMs,
+            shape: { leadId: input.lead_id },
+        }, (signal) => generateSalesMessageDraft(input, signal));
     });
     app.post<{ Body: unknown }>("/api/evaluation/executive-weekly-summary", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         if (!Value.Check(ExecutiveWeeklySummaryRequest, req.body)) return reply.code(400).send({ error: "invalid body" });
-        try {
-            return await generateExecutiveWeeklySummary(req.body as ExecutiveWeeklySummaryRequestT, AbortSignal.timeout(config.chat.reportDraftDeadlineMs));
-        } catch (error) {
-            logger.error({ err: (error as Error).message }, "executive-weekly-summary failed");
-            return reply.code(502).send({ error: (error as Error).message });
-        }
+        const input = req.body as ExecutiveWeeklySummaryRequestT;
+        return runCharged(reply, {
+            rootId: input.root_id, partnerId: input.partner_id, purpose: "executive_summary",
+            credits: creditsForExecutiveSummary(), deadlineMs: config.chat.reportDraftDeadlineMs,
+            shape: { weekStart: input.week_start },
+        }, (signal) => generateExecutiveWeeklySummary(input, signal));
     });
     app.post<{ Body: unknown }>("/api/evaluation/voice-notes", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
@@ -422,13 +427,14 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
                 .map((e) => `${e.path}: ${e.message}`);
             return reply.code(400).send({ error: "invalid body", details: errs });
         }
-        try {
-            const result = await suggestSkillMappings(req.body as SkillMappingRequestT);
-            return { suggestions: result.suggestions, model: result.model, usage: result.usage };
-        } catch (e) {
-            logger.error({ err: (e as Error).message }, "skill-mapping failed");
-            return reply.code(502).send({ error: (e as Error).message });
-        }
+        const input = req.body as SkillMappingRequestT;
+        const result = await runCharged(reply, {
+            rootId: input.root_id, partnerId: input.partner_id, purpose: "skill_mapping",
+            credits: creditsForSkillMapping(), deadlineMs: config.chat.reportDraftDeadlineMs,
+            shape: { sections: input.sections.length },
+        }, (signal) => suggestSkillMappings(input, signal));
+        if (!result) return;
+        return { suggestions: result.suggestions, model: result.model, usage: result.usage };
     });
 
     app.post<{ Body: unknown }>("/api/evaluation/report-draft", async (req, reply) => {

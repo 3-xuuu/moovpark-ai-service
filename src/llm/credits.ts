@@ -19,7 +19,7 @@ import type { Usage } from "./cost.js";
  */
 
 /** Loại hành động tiêu credit. Khớp cột `purpose` của `ai_credit_events`. */
-export type CreditPurpose = "chat" | "report_draft" | "growth_profile" | "churn_explanation" | "satisfaction_classification" | "satisfaction_summary" | "teacher_coaching" | "voice_notes" | "kb_index";
+export type CreditPurpose = "chat" | "report_draft" | "growth_profile" | "churn_explanation" | "satisfaction_classification" | "satisfaction_summary" | "teacher_coaching" | "voice_notes" | "skill_mapping" | "migration_mapping" | "executive_summary" | "sales_message_draft" | "kb_index";
 
 export interface ChatShape {
     /** Prompt có hit cache không. Live 2026-09-17: miss ước tính đắt ~3,8× lượt chuẩn cache 95,3%. */
@@ -75,6 +75,10 @@ export function creditsForSatisfactionSummary(): number { return config.credits.
 
 export function creditsForTeacherCoaching(): number { return config.credits.teacherCoaching; }
 export function creditsForVoiceNotes(): number { return config.credits.voiceNotes; }
+export function creditsForSkillMapping(): number { return config.credits.skillMapping; }
+export function creditsForMigrationMapping(): number { return config.credits.migrationMapping; }
+export function creditsForExecutiveSummary(): number { return config.credits.executiveSummary; }
+export function creditsForSalesMessageDraft(): number { return config.credits.salesMessageDraft; }
 
 /**
  * Index KB — tính theo CHUNK, không theo MB.

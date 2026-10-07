@@ -44,3 +44,14 @@ describe("tenant block — học phí chưa công khai (chốt 2026-10-01)", () 
         expect(tb.text).toContain("Gói 12 buổi");
     });
 });
+
+describe("tenant block — course age metadata (AI Insights §3)", () => {
+    it("prints only the ages the center entered", async () => {
+        const { ageRange } = await import("../src/context/tenant-block.js");
+        expect(ageRange({ minAge: 6, maxAge: 9 })).toBe(", ages 6-9");
+        expect(ageRange({ minAge: 10 })).toBe(", ages 10+");
+        expect(ageRange({ maxAge: 5 })).toBe(", ages up to 5");
+        expect(ageRange({})).toBe("");
+        expect(ageRange({ minAge: null, maxAge: null })).toBe("");
+    });
+});

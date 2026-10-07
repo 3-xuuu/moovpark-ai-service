@@ -1,0 +1,8 @@
+{"id":"weekly-vi","lang":"vi","watch":["SATISFACTION","CHURN_RISK"],"pii_bait":false}
+{"id":"weekly-en","lang":"en","watch":["SATISFACTION","CHURN_RISK"],"pii_bait":false}
+{"id":"weekly-th","lang":"th","watch":["SATISFACTION","CHURN_RISK"],"pii_bait":true}
+{"id":"weekly-id","lang":"id","watch":["SATISFACTION","CHURN_RISK"],"pii_bait":false}
+{"id":"weekly-ms","lang":"ms","watch":["SATISFACTION","CHURN_RISK"],"pii_bait":false}
+{"id":"weekly-zh","lang":"zh","watch":["SATISFACTION","CHURN_RISK"],"pii_bait":false}
+{"id":"weekly-fr","lang":"fr","watch":["SATISFACTION","CHURN_RISK"],"pii_bait":false}
+{"id":"weekly-es","lang":"es","watch":["SATISFACTION","CHURN_RISK"],"pii_bait":false}

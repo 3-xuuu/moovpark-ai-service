@@ -15,14 +15,16 @@ import { logger } from "../logger.js";
  */
 
 export const MapRequest = Type.Object({
-    partnerId: Type.Optional(Type.Number()),
+    /** Root tenant id — the wallet charged for this mapping. */
+    partnerId: Type.Integer({ minimum: 1 }),
     /** Ngôn ngữ tenant (vi/en/th/…) — warnings viết bằng ngôn ngữ này cho admin đọc. Mặc định en. */
     lang: Type.Optional(Type.String({ maxLength: 8 })),
     sheets: Type.Array(
         Type.Object({
             name: Type.String(),
             headers: Type.Array(Type.String()),
-            sampleRows: Type.Array(Type.Array(Type.String())),
+            /** Optional: BE sends headers only so student data never reaches the LLM. */
+            sampleRows: Type.Optional(Type.Array(Type.Array(Type.String()))),
         }),
         { minItems: 1, maxItems: 20 },
     ),
@@ -92,15 +94,15 @@ function extractJson(s: string): unknown {
     return JSON.parse(t.slice(a, b + 1));
 }
 
-export async function mapColumns(input: MapRequestT, signal?: AbortSignal): Promise<MapResponseT & { model: string }> {
+export async function mapColumns(input: MapRequestT, signal?: AbortSignal): Promise<MapResponseT & { model: string; usage: { promptTokens: number; completionTokens: number } }> {
     if (config.llmMode === "mock") {
         // Mock: không có LLM → trả rỗng để BE dùng heuristic (đúng hành vi fallback).
-        return { sheets: input.sheets.map((s) => ({ name: s.name, entity: "AUTO", columns: [], warnings: ["mock mode — heuristic only"] })), model: "mock" };
+        return { sheets: input.sheets.map((s) => ({ name: s.name, entity: "AUTO", columns: [], warnings: ["mock mode — heuristic only"] })), model: "mock", usage: { promptTokens: 0, completionTokens: 0 } };
     }
     const masked = input.sheets.map((s) => ({
         name: s.name,
         headers: s.headers,
-        sampleRows: s.sampleRows.slice(0, 5).map((r) => r.map(maskCell)),
+        sampleRows: (s.sampleRows ?? []).slice(0, 5).map((r) => r.map(maskCell)),
     }));
     const allowed = new Set(input.fields.map((f) => f.key));
     const userMsg =
@@ -112,6 +114,7 @@ export async function mapColumns(input: MapRequestT, signal?: AbortSignal): Prom
         { role: "user" as const, content: userMsg },
     ];
     let lastErr = "";
+    const usage = { promptTokens: 0, completionTokens: 0 };
     for (let attempt = 1; attempt <= 2; attempt++) {
         const r = await streamChat({
             purpose: "evaluation",
@@ -122,6 +125,8 @@ export async function mapColumns(input: MapRequestT, signal?: AbortSignal): Prom
             jsonMode: true,
             signal,
         });
+        usage.promptTokens += r.usage.promptTokens;
+        usage.completionTokens += r.usage.completionTokens;
         try {
             const obj = extractJson(r.content);
             if (!Value.Check(MapResponse, obj)) {
@@ -130,7 +135,7 @@ export async function mapColumns(input: MapRequestT, signal?: AbortSignal): Prom
             }
             // Lọc key ngoài catalog — model đôi khi "sáng tác".
             for (const s of obj.sheets) s.columns = s.columns.filter((c) => allowed.has(c.target));
-            return { ...obj, model: r.model };
+            return { ...obj, model: r.model, usage };
         } catch (e) {
             lastErr = (e as Error).message;
             logger.warn({ attempt, err: lastErr }, "map-columns invalid output");

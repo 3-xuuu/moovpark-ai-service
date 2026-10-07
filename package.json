@@ -22,6 +22,10 @@
     "eval:churn-explanation": "tsx evals/run-eval-churn-explanation.ts",
     "eval:satisfaction-classification": "tsx evals/run-eval-satisfaction-classification.ts",
     "eval:satisfaction-summary": "tsx evals/run-eval-satisfaction-summary.ts",
+    "eval:teacher-coaching": "tsx evals/run-eval-teacher-coaching.ts",
+    "eval:voice-notes": "tsx evals/run-eval-voice-notes.ts",
+    "eval:executive-weekly-summary": "tsx evals/run-eval-executive-weekly-summary.ts",
+    "eval:sales-message-draft": "tsx evals/run-eval-sales-message-draft.ts",
     "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {

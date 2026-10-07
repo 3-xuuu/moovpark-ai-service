@@ -2,7 +2,9 @@ import type { FastifyInstance } from "fastify";
 import { Value } from "@sinclair/typebox/value";
 import { requireServiceKey } from "./auth.js";
 import { MapRequest, mapColumns, type MapRequestT } from "../migration/map-columns.js";
-import { logger } from "../logger.js";
+import { runCharged } from "../billing/charged.js";
+import { creditsForMigrationMapping } from "../llm/credits.js";
+import { config } from "../config.js";
 
 /**
  * POST /api/migration/map-columns (BE gọi, gate service-key — MIGRATION_CENTER_PLAN B10).
@@ -17,11 +19,13 @@ export function registerMigrationRoutes(app: FastifyInstance) {
             const errs = [...Value.Errors(MapRequest, body)].slice(0, 3).map((e) => `${e.path}: ${e.message}`);
             return reply.code(400).send({ error: "invalid body", details: errs });
         }
-        try {
-            return await mapColumns(body as MapRequestT);
-        } catch (e) {
-            logger.error({ err: (e as Error).message }, "map-columns failed");
-            return reply.code(502).send({ error: (e as Error).message });
-        }
+        const input = body as MapRequestT;
+        return runCharged(reply, {
+            rootId: input.partnerId, partnerId: input.partnerId, purpose: "migration_mapping",
+            credits: creditsForMigrationMapping(), deadlineMs: config.chat.reportDraftDeadlineMs,
+            shape: { sheets: input.sheets.length },
+            // Mock mode returns an empty mapping (BE keeps its heuristic) — nothing billable ran.
+            shouldCharge: (result) => result.model !== "mock",
+        }, (signal) => mapColumns(input, signal));
     });
 }

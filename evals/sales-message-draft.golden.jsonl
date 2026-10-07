@@ -1,0 +1,8 @@
+{"id":"sales-vi-SMS","lang":"vi","channel":"SMS","intent":"WARM","pii_bait":false}
+{"id":"sales-en-EMAIL","lang":"en","channel":"EMAIL","intent":"HOT","pii_bait":false}
+{"id":"sales-th-ZALO","lang":"th","channel":"ZALO","intent":"WARM","pii_bait":true}
+{"id":"sales-id-SMS","lang":"id","channel":"SMS","intent":"HOT","pii_bait":false}
+{"id":"sales-ms-EMAIL","lang":"ms","channel":"EMAIL","intent":"WARM","pii_bait":false}
+{"id":"sales-zh-ZALO","lang":"zh","channel":"ZALO","intent":"HOT","pii_bait":false}
+{"id":"sales-fr-SMS","lang":"fr","channel":"SMS","intent":"WARM","pii_bait":false}
+{"id":"sales-es-EMAIL","lang":"es","channel":"EMAIL","intent":"HOT","pii_bait":false}

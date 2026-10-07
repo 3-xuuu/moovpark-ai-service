@@ -89,6 +89,14 @@ export const config = {
         satisfactionSummary: num("CREDITS_SATISFACTION_SUMMARY", 4),
         teacherCoaching: num("CREDITS_TEACHER_COACHING", 4),
         voiceNotes: num("CREDITS_VOICE_NOTES", 1),
+        /** Gợi ý gắn kỹ năng cho các mục của 1 template báo cáo cũ (1 lượt / template). */
+        skillMapping: num("CREDITS_SKILL_MAPPING", 1),
+        /** Gợi ý map cột khi import dữ liệu (1 lượt / file). */
+        migrationMapping: num("CREDITS_MIGRATION_MAPPING", 1),
+        /** Tóm tắt tuần cho chủ trung tâm (job thứ Hai). */
+        executiveSummary: num("CREDITS_EXECUTIVE_SUMMARY", 2),
+        /** Nháp tin nhắn chăm sóc lead. */
+        salesMessageDraft: num("CREDITS_SALES_MESSAGE_DRAFT", 1),
         /** 1 credit cho mỗi N chunk (≈17 credit/MB với CHUNK_SIZE=1500, OVERLAP=200). */
         kbChunksPerCredit: num("CREDITS_KB_CHUNKS_PER", 50),
         /**

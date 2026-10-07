@@ -45,6 +45,8 @@ export interface Lesson { lessonId: number; title: string; activities: string | 
 export interface Course {
     courseId: number; title: string; level: string | null; totalLessons: number | null;
     introduction: string | null; lessons: Lesson[] | null;
+    /** AI Insights metadata do trung tâm nhập (BE cũ chưa gửi → undefined). */
+    minAge?: number | null; maxAge?: number | null; levelOrder?: number | null; nextCourseIds?: number[] | null;
 }
 export interface Program { id: number; name: string; description: string | null; courses: Course[] | null }
 export interface Teacher { fullName: string; degree: string | null; areaOfExpertise: string | null; yearsOfExperience: string | null }
