@@ -12,44 +12,41 @@ import { maskPii } from "../chat/pii.js";
  */
 
 export const DraftRequest = Type.Object({
-    /**
-     * Ví credit (root tenant). OPTIONAL vì BE cũ chưa gửi — bắt buộc sẽ làm mọi
-     * nháp báo cáo 400 ngay khi ai-service deploy trước BE. Thiếu → chạy nhưng
-     * KHÔNG tính tiền được, và ghi warn để thấy cửa sổ đó đang mở.
-     */
-    root_id: Type.Optional(Type.Number()),
-    /** Node thật sự phát sinh (chi nhánh). Mặc định = root_id. */
-    partner_id: Type.Optional(Type.Number()),
+    /** Ví credit (root tenant). Bắt buộc để không có lượt AI miễn phí ngoài ý muốn. */
+    root_id: Type.Integer({ minimum: 1 }),
+    /** Node thật sự phát sinh (chi nhánh). */
+    partner_id: Type.Integer({ minimum: 1 }),
     lang: Type.String({ minLength: 2, maxLength: 5 }),
     period_type: Type.Optional(Type.Union([Type.Literal("TERM"), Type.Literal("SESSION")])),
-    session_date: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+    session_date: Type.Optional(Type.Union([Type.String({ maxLength: 32 }), Type.Null()])),
     student: Type.Object({
-        placeholder: Type.Optional(Type.String()),
+        placeholder: Type.Optional(Type.String({ maxLength: 32 })),
         age: Type.Optional(Type.Union([Type.Number(), Type.Null()])),
-        gender: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-    }),
+        gender: Type.Optional(Type.Union([Type.String({ maxLength: 32 }), Type.Null()])),
+    }, { additionalProperties: false }),
     course: Type.Object({
-        title: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-        level: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-        term: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-    }),
+        title: Type.Optional(Type.Union([Type.String({ maxLength: 300 }), Type.Null()])),
+        level: Type.Optional(Type.Union([Type.String({ maxLength: 120 }), Type.Null()])),
+        term: Type.Optional(Type.Union([Type.String({ maxLength: 120 }), Type.Null()])),
+    }, { additionalProperties: false }),
     criteria: Type.Array(
         Type.Object({
-            section: Type.Union([Type.String(), Type.Null()]),
-            label: Type.String(),
-            type: Type.String(),
-            value: Type.Union([Type.String(), Type.Null()]),
+            section: Type.Union([Type.String({ maxLength: 120 }), Type.Null()]),
+            label: Type.String({ maxLength: 300 }),
+            type: Type.String({ maxLength: 32 }),
+            value: Type.Union([Type.String({ maxLength: 2000 }), Type.Null()]),
             max: Type.Optional(Type.Union([Type.Number(), Type.Null()])),
-        }),
+        }, { additionalProperties: false }),
+        { maxItems: 200 },
     ),
-    section_scores: Type.Array(Type.Object({ section: Type.String(), score: Type.Number() })),
+    section_scores: Type.Array(Type.Object({ section: Type.String({ maxLength: 120 }), score: Type.Number() }, { additionalProperties: false }), { maxItems: 100 }),
     /**
      * Điểm section CỦA REPORT TRƯỚC ĐÓ (BE tính, cùng công thức section_scores) — cho phép so
      * sánh tiến bộ ĐÚNG SỐ (rồi viết lại bằng lời, không nêu số — rule 3) thay vì chỉ dựa vào
      * previous_report_summary (văn tự do, không có con số để đối chiếu). Ghép theo tên section
      * TRÙNG với section_scores; section không khớp = không có dữ liệu so sánh, bỏ qua.
      */
-    section_scores_previous: Type.Optional(Type.Array(Type.Object({ section: Type.String(), score: Type.Number() }))),
+    section_scores_previous: Type.Optional(Type.Array(Type.Object({ section: Type.String({ maxLength: 120 }), score: Type.Number() }, { additionalProperties: false }), { maxItems: 100 })),
     attendance: Type.Optional(
         Type.Union(
             [
@@ -81,12 +78,13 @@ export const DraftRequest = Type.Object({
                     /** Tối đa vài bài gần nhất kèm điểm/feedback GV — không phải toàn bộ lịch sử. */
                     items: Type.Array(
                         Type.Object({
-                            title: Type.String(),
+                            title: Type.String({ maxLength: 300 }),
                             submitted: Type.Boolean(),
                             late: Type.Boolean(),
-                            grade: Type.Union([Type.String(), Type.Null()]),
-                            feedback: Type.Union([Type.String(), Type.Null()]),
-                        }),
+                            grade: Type.Union([Type.String({ maxLength: 120 }), Type.Null()]),
+                            feedback: Type.Union([Type.String({ maxLength: 2000 }), Type.Null()]),
+                        }, { additionalProperties: false }),
+                        { maxItems: 20 },
                     ),
                 }),
                 Type.Null(),
@@ -94,16 +92,16 @@ export const DraftRequest = Type.Object({
         ),
     ),
     /** Tên bài học/chủ đề lớp đã học trong kỳ này — để next_steps gợi ý cụ thể thay vì chung chung. */
-    lessons_covered: Type.Optional(Type.Array(Type.String())),
+    lessons_covered: Type.Optional(Type.Array(Type.String({ maxLength: 300 }), { maxItems: 100 })),
     /**
      * Ghi chú 1 dòng của GV mỗi buổi điểm danh trong kỳ (tối đa 20 dòng gần nhất, theo thứ tự
      * thời gian) — nguồn quan sát THẬT duy nhất giữa 2 kỳ báo cáo, khác `teacher_notes` (1 câu
      * GV gõ 1 lần lúc tạo report). Dùng để bám sát thay đổi/thói quen thật, không suy diễn.
      */
-    session_notes: Type.Optional(Type.Array(Type.String())),
-    teacher_notes: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-    previous_report_summary: Type.Optional(Type.Union([Type.String(), Type.Null()])),
-});
+    session_notes: Type.Optional(Type.Array(Type.String({ maxLength: 2000 }), { maxItems: 30 })),
+    teacher_notes: Type.Optional(Type.Union([Type.String({ maxLength: 5000 }), Type.Null()])),
+    previous_report_summary: Type.Optional(Type.Union([Type.String({ maxLength: 5000 }), Type.Null()])),
+}, { additionalProperties: false });
 export type DraftRequestT = Static<typeof DraftRequest>;
 
 export const DraftResponse = Type.Object({

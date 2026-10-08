@@ -8,11 +8,11 @@ import { GROWTH_PROFILE_PROMPT } from "../prompt/builder.js";
 const Trend = Type.Union([Type.Literal("UP"), Type.Literal("STEADY"), Type.Literal("DOWN")]);
 const Direction = Type.Union([Type.Literal("up"), Type.Literal("steady"), Type.Literal("down")]);
 const Horizon = Type.Union([Type.Literal("1-3m"), Type.Literal("3-6m"), Type.Literal("6-12m")]);
-const NullableText = Type.Union([Type.String(), Type.Null()]);
+const NullableText = Type.Union([Type.String({ maxLength: 1000 }), Type.Null()]);
 
 export const GrowthProfileRequest = Type.Object({
-    root_id: Type.Optional(Type.Integer()),
-    partner_id: Type.Optional(Type.Integer()),
+    root_id: Type.Integer({ minimum: 1 }),
+    partner_id: Type.Integer({ minimum: 1 }),
     lang: Type.String({ minLength: 2, maxLength: 8 }),
     student: Type.Object({
         placeholder: Type.Literal("{{child}}"),
@@ -68,7 +68,7 @@ export const GrowthProfileRequest = Type.Object({
         scans: Type.Number({ minimum: 0 }),
         period_days: Type.Number({ minimum: 1 }),
     }), Type.Null()])),
-});
+}, { additionalProperties: false });
 export type GrowthProfileRequestT = Static<typeof GrowthProfileRequest>;
 
 export const GrowthProfileResponse = Type.Object({

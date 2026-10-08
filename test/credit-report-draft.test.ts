@@ -123,23 +123,15 @@ describe("nháp báo cáo — chặn khi hết credit", () => {
     });
 });
 
-describe("nháp báo cáo — cửa sổ deploy lệch", () => {
-    it("BE cũ không gửi root_id → VẪN CHẠY, không chặn giáo viên", async () => {
-        be.profilePatch.aiMonthlyCredits = 1000;
-        const res = await post(draftBody());
-        // Bắt buộc root_id sẽ làm mọi nháp báo cáo 400 ngay khi ai-service deploy
-        // trước BE — chặn việc đang làm của giáo viên vì một lý do thuần nội bộ.
-        expect(res.status).toBe(200);
+describe("nháp báo cáo — fail closed", () => {
+    it("thiếu danh tính tenant → 400, không gọi LLM", async () => {
+        expect((await post(draftBody())).status).toBe(400);
+        expect((await post(draftBody({ root_id: PARTNER }))).status).toBe(400);
     });
 
-    it("không có root_id thì không ghi sổ cho ai (không đoán bừa)", async () => {
-        be.profilePatch.aiMonthlyCredits = 1000;
-        const repo = await import("../src/repo/chats.js");
-        const before = await repo.monthlyCredits(PARTNER, monthStart());
-
-        const res = await post(draftBody());
-        expect(res.status).toBe(200);
-        // Đoán root từ partner gần nhất sẽ tính tiền NHẦM TENANT — tệ hơn không tính.
-        expect(await repo.monthlyCredits(PARTNER, monthStart())).toBe(before);
+    it("không lấy được billing profile → 503", async () => {
+        const res = await post(draftBody({ root_id: 999_999, partner_id: 999_999 }));
+        expect(res.status).toBe(503);
+        expect(await res.json()).toMatchObject({ error: "billing_unavailable" });
     });
 });

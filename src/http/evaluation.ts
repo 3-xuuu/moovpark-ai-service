@@ -264,18 +264,17 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
         if (inputIssue) return reply.code(400).send({ error: "invalid body", details: [inputIssue] });
 
         const rootId = input.root_id;
-        const partnerId = input.partner_id ?? rootId;
+        const partnerId = input.partner_id;
         let today = new Date().toISOString().slice(0, 10);
-        let spend: SpendHandle = null;
-        if (rootId !== undefined) {
-            try {
+        let spend: SpendHandle;
+        try {
                 const profile = await beClient.profile(rootId);
                 if (profile.timezone) {
                     today = new Intl.DateTimeFormat("en-CA", { timeZone: profile.timezone }).format(new Date());
                 }
                 const gate = await reserveSpend({
                     rootId,
-                    partnerId: partnerId ?? rootId,
+                    partnerId,
                     purpose: "churn_explanation",
                     today,
                     profile,
@@ -290,12 +289,9 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
                         unit: gate.unit,
                     });
                 }
-            } catch (error) {
-                logger.error({ err: (error as Error).message, rootId }, "churn-explanation credit gate failed");
-                return reply.code(503).send({ error: "billing_unavailable" });
-            }
-        } else {
-            logger.warn("churn explanation không có root_id — chạy nhưng KHÔNG tính credit");
+        } catch (error) {
+            logger.error({ err: (error as Error).message, rootId }, "churn-explanation credit gate failed");
+            return reply.code(503).send({ error: "billing_unavailable" });
         }
 
         const clientGone = new AbortController();
@@ -308,10 +304,9 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
         ]);
         try {
             const result = await generateChurnExplanation(input, signal);
-            if (rootId !== undefined) {
-                await settleSpend(spend, {
+            await settleSpend(spend, {
                     rootId,
-                    partnerId: partnerId ?? rootId,
+                    partnerId,
                     purpose: "churn_explanation",
                     credits: creditsForChurnExplanation(),
                     costUsd: costUsd({
@@ -327,7 +322,6 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
                         signalCount: input.signals.length,
                     },
                 });
-            }
             const { usage, model, ...explanation } = result;
             return { ...explanation, model, usage };
         } catch (error) {
@@ -347,22 +341,18 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
 
         const input = req.body as GrowthProfileRequestT;
         const rootId = input.root_id;
-        const partnerId = input.partner_id ?? rootId;
-        if (rootId === undefined) {
-            logger.warn("growth profile không có root_id — chạy nhưng KHÔNG tính credit");
-        }
+        const partnerId = input.partner_id;
 
         let today = new Date().toISOString().slice(0, 10);
-        let spend: SpendHandle = null;
-        if (rootId !== undefined) {
-            try {
+        let spend: SpendHandle;
+        try {
                 const profile = await beClient.profile(rootId);
                 if (profile.timezone) {
                     today = new Intl.DateTimeFormat("en-CA", { timeZone: profile.timezone }).format(new Date());
                 }
                 const gate = await reserveSpend({
                     rootId,
-                    partnerId: partnerId ?? rootId,
+                    partnerId,
                     purpose: "growth_profile",
                     today,
                     profile,
@@ -377,9 +367,9 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
                         unit: gate.unit,
                     });
                 }
-            } catch (error) {
-                logger.warn({ err: (error as Error).message, rootId }, "không kiểm được credit — vẫn cho chạy growth profile");
-            }
+        } catch (error) {
+            logger.error({ err: (error as Error).message, rootId }, "growth-profile credit gate failed");
+            return reply.code(503).send({ error: "billing_unavailable" });
         }
 
         const clientGone = new AbortController();
@@ -392,10 +382,9 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
         ]);
         try {
             const result = await generateGrowthProfile(input, signal);
-            if (rootId !== undefined) {
-                await settleSpend(spend, {
+            await settleSpend(spend, {
                     rootId,
-                    partnerId: partnerId ?? rootId,
+                    partnerId,
                     purpose: "growth_profile",
                     credits: creditsForGrowthProfile(),
                     costUsd: costUsd({
@@ -410,7 +399,6 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
                         completionTokens: result.usage.completionTokens,
                     },
                 });
-            }
             const { usage, model, ...profile } = result;
             return { ...profile, model, usage };
         } catch (error) {
@@ -446,20 +434,13 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
         }
         const input = body as DraftRequestT;
         const rootId = input.root_id;
-        const partnerId = input.partner_id ?? rootId;
+        const partnerId = input.partner_id;
 
-        // BE cũ chưa gửi danh tính → vẫn chạy (không chặn giáo viên vì lệch deploy),
-        // nhưng KHÔNG tính tiền được. Log warn để cửa sổ đó không âm thầm kéo dài.
-        if (rootId === undefined) {
-            logger.warn("report draft không có root_id — chạy nhưng KHÔNG tính credit (BE chưa gửi danh tính)");
-        }
-
-        // Ngày theo timezone tenant, khớp `day` của sổ. Lỗi lấy profile không được
-        // chặn bản nháp: mất tiền 1 lượt còn hơn chặn việc giáo viên đang làm.
+        // Ngày theo timezone tenant, khớp `day` của sổ. Không lấy được profile
+        // thì fail closed để tránh gọi model mà không tính được credit.
         let today = new Date().toISOString().slice(0, 10);
-        let spend: SpendHandle = null;
-        if (rootId !== undefined) {
-            try {
+        let spend: SpendHandle;
+        try {
                 const p = await beClient.profile(rootId);
                 if (p.timezone) {
                     today = new Intl.DateTimeFormat("en-CA", { timeZone: p.timezone }).format(new Date());
@@ -468,7 +449,7 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
                 // chat) → commit luôn bằng phần đã giữ, không có phần thừa để hoàn.
                 const gate = await reserveSpend({
                     rootId,
-                    partnerId: partnerId ?? rootId,
+                    partnerId,
                     purpose: "report_draft",
                     today,
                     profile: p,
@@ -485,9 +466,9 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
                         unit: gate.unit,
                     });
                 }
-            } catch (e) {
-                logger.warn({ err: (e as Error).message, rootId }, "không kiểm được credit — vẫn cho chạy nháp");
-            }
+        } catch (e) {
+            logger.error({ err: (e as Error).message, rootId }, "report-draft credit gate failed");
+            return reply.code(503).send({ error: "billing_unavailable" });
         }
 
         // Hủy khi BE đã bỏ đi (đóng kết nối trước khi có phản hồi) hoặc quá hạn tổng: chạy tiếp là
@@ -501,11 +482,10 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
 
         try {
             const r = await generateReportDraft(input, signal);
-            if (rootId !== undefined) {
-                const credits = creditsForReportDraft();
-                await settleSpend(spend, {
+            const credits = creditsForReportDraft();
+            await settleSpend(spend, {
                     rootId,
-                    partnerId: partnerId ?? rootId,
+                    partnerId,
                     purpose: "report_draft",
                     credits,
                     // generateReportDraft không trả cachedTokens (không cache prompt
@@ -514,7 +494,6 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
                     day: today,
                     shape: { model: r.model, promptTokens: r.usage.promptTokens, completionTokens: r.usage.completionTokens },
                 });
-            }
             return { comment: r.comment, strengths: r.strengths, improvements: r.improvements, next_steps: r.next_steps, model: r.model, usage: r.usage };
         } catch (e) {
             // Nháp hỏng → nhả chỗ: khách không bị tính tiền cho thứ không chạy được.

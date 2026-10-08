@@ -120,6 +120,8 @@ describe("settings + feedback", () => {
 
 describe("evaluation report-draft", () => {
     const body = {
+        root_id: 12,
+        partner_id: 12,
         lang: "vi",
         student: { placeholder: "{{child}}", age: 5, gender: "F" },
         course: { title: "STEM Junior", level: "K2", term: "TERM 2" },

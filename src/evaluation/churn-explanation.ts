@@ -27,8 +27,8 @@ const nullableDate = Type.Union([Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$"
 const nullableContext = Type.Union([Type.String({ maxLength: 1000 }), Type.Null()]);
 
 export const ChurnExplanationRequest = Type.Object({
-    root_id: Type.Optional(Type.Integer()),
-    partner_id: Type.Optional(Type.Integer()),
+    root_id: Type.Integer({ minimum: 1 }),
+    partner_id: Type.Integer({ minimum: 1 }),
     lang: ChurnLanguage,
     student: Type.Object({
         placeholder: Type.Literal("{{child}}"),

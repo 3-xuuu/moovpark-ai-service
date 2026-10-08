@@ -48,6 +48,7 @@ afterAll(async () => {
 
 const body = {
     root_id: 12,
+    partner_id: 12,
     lang: "vi",
     student: { placeholder: "{{child}}", age: 6, gender: "M" },
     course: { title: "STEM Junior", level: "K1", term: "HK1" },

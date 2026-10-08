@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { readFileSync } from "node:fs";
 import { Value } from "@sinclair/typebox/value";
@@ -80,6 +80,8 @@ describe("churn explanation privacy", () => {
 
 describe("POST /api/evaluation/churn-explanation", () => {
     it("requires service auth, rejects loose input, and returns a safe mock response", async () => {
+        const { beClient } = await import("../src/context/be-client.js");
+        vi.spyOn(beClient, "profile").mockResolvedValue({ partnerId: 12, name: "Test", introduction: null, phone: null, email: null, address: null, lang: "vi", slug: null, subdomain: null, customDomain: null, aiMonthlyCredits: -1 });
         const app = Fastify();
         registerEvaluationRoutes(app);
         const unauthorized = await app.inject({ method: "POST", url: "/api/evaluation/churn-explanation", payload: unbilledInput });
@@ -94,7 +96,10 @@ describe("POST /api/evaluation/churn-explanation", () => {
         });
         expect(invalid.statusCode).toBe(400);
 
-        const response = await app.inject({ method: "POST", url: "/api/evaluation/churn-explanation", headers, payload: unbilledInput });
+        const missingIdentity = await app.inject({ method: "POST", url: "/api/evaluation/churn-explanation", headers, payload: unbilledInput });
+        expect(missingIdentity.statusCode).toBe(400);
+
+        const response = await app.inject({ method: "POST", url: "/api/evaluation/churn-explanation", headers, payload: input });
         expect(response.statusCode).toBe(200);
         expect(response.json()).toEqual(expect.objectContaining({
             evidence_codes: ["ATTENDANCE_DROP", "OVERDUE_TUITION"],
@@ -105,6 +110,8 @@ describe("POST /api/evaluation/churn-explanation", () => {
     });
 
     it("returns validator-safe mock output for all eight rollout languages", async () => {
+        const { beClient } = await import("../src/context/be-client.js");
+        vi.spyOn(beClient, "profile").mockResolvedValue({ partnerId: 12, name: "Test", introduction: null, phone: null, email: null, address: null, lang: "vi", slug: null, subdomain: null, customDomain: null, aiMonthlyCredits: -1 });
         const app = Fastify();
         registerEvaluationRoutes(app);
         const headers = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };
@@ -113,7 +120,7 @@ describe("POST /api/evaluation/churn-explanation", () => {
                 method: "POST",
                 url: "/api/evaluation/churn-explanation",
                 headers,
-                payload: { ...unbilledInput, lang },
+                payload: { ...input, lang },
             });
             expect(response.statusCode, `${lang}: ${response.body}`).toBe(200);
         }

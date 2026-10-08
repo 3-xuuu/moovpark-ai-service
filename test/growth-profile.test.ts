@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 import { readFileSync } from "node:fs";
 import {
@@ -117,6 +117,8 @@ describe("growth profile privacy", () => {
 
 describe("POST /api/evaluation/growth-profile", () => {
     it("requires service auth, validates input, and returns a safe mock profile", async () => {
+        const { beClient } = await import("../src/context/be-client.js");
+        vi.spyOn(beClient, "profile").mockResolvedValue({ partnerId: 12, name: "Test", introduction: null, phone: null, email: null, address: null, lang: "vi", slug: null, subdomain: null, customDomain: null, aiMonthlyCredits: -1 });
         const app = Fastify();
         registerEvaluationRoutes(app);
         const unauthorized = await app.inject({ method: "POST", url: "/api/evaluation/growth-profile", payload: input });
@@ -139,6 +141,8 @@ describe("POST /api/evaluation/growth-profile", () => {
     }, 15_000);
 
     it("returns validator-safe mock output for all eight rollout languages", async () => {
+        const { beClient } = await import("../src/context/be-client.js");
+        vi.spyOn(beClient, "profile").mockResolvedValue({ partnerId: 12, name: "Test", introduction: null, phone: null, email: null, address: null, lang: "vi", slug: null, subdomain: null, customDomain: null, aiMonthlyCredits: -1 });
         const app = Fastify();
         registerEvaluationRoutes(app);
         const headers = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };

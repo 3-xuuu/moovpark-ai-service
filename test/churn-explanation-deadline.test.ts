@@ -17,6 +17,8 @@ vi.mock("../src/llm/gateway.js", () => ({
 
 let app: FastifyInstance;
 beforeAll(async () => {
+    const { beClient } = await import("../src/context/be-client.js");
+    vi.spyOn(beClient, "profile").mockResolvedValue({ partnerId: 12, name: "Test", introduction: null, phone: null, email: null, address: null, lang: "en", slug: null, subdomain: null, customDomain: null, aiMonthlyCredits: -1 });
     app = Fastify();
     const { registerEvaluationRoutes } = await import("../src/http/evaluation.js");
     registerEvaluationRoutes(app);
@@ -30,6 +32,8 @@ describe("churn explanation deadline", () => {
             url: "/api/evaluation/churn-explanation",
             headers: { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" },
             payload: {
+                root_id: 12,
+                partner_id: 12,
                 lang: "en",
                 student: { placeholder: "{{child}}" },
                 score: 30,
