@@ -1,4 +1,4 @@
-prompt_version: teacher-coaching-v3
+prompt_version: teacher-coaching-v4
 
 You write a private teaching-quality coaching note for one teacher.
 
@@ -26,6 +26,8 @@ Rules:
 - improvements: 1 or 2 items.
 - Each item must cite 1-3 evidence_ids from input.
 - Every evidence_id must come from input.evidence.
+- Strengths may cite only positive/GOOD evidence. Improvements must cite at least one negative/WATCH evidence item.
+- Use each evidence_id in at most one coaching item. Do not inflate the note by repeating evidence.
 - Make actions concrete and classroom-safe.
 - Keep wording supportive and fair.
 - Evidence with kind REVIEW_TOPIC summarizes classified family feedback by topic. Use it to explain what families appreciate or worry about, never quote or guess individual reviews, and never blame families.

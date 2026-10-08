@@ -3,6 +3,7 @@ import { Value } from "@sinclair/typebox/value";
 import { DraftRequest } from "../src/evaluation/report-draft.js";
 import { GrowthProfileRequest } from "../src/evaluation/growth-profile.js";
 import { ChurnExplanationRequest } from "../src/evaluation/churn-explanation.js";
+import { SatisfactionClassificationRequest } from "../src/evaluation/satisfaction-classification.js";
 
 const draft = {
     root_id: 12,
@@ -32,6 +33,9 @@ describe("evaluation input limits", () => {
             signals: [{ code: "CONSECUTIVE_UNEXCUSED_ABSENCE", points: 30, current_value: 3, occurrences: 3 }],
         })).toBe(false);
         expect(Value.Check(DraftRequest, { ...draft, root_id: 0 })).toBe(false);
+        expect(Value.Check(SatisfactionClassificationRequest, {
+            output_lang: "en", items: [{ id: "1", source: "REVIEW", text: "Good" }],
+        })).toBe(false);
     });
 
     it("rejects oversized report text and arrays", () => {

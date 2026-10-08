@@ -13,21 +13,21 @@ export const SkillMappingRequest = Type.Object({
         name: Type.String({ minLength: 1, maxLength: 120 }),
     }), { minItems: 1, maxItems: 50 }),
     sections: Type.Array(Type.Object({
-        section_id: Type.Number(),
+        section_id: Type.Integer({ minimum: 1 }),
         heading: Type.String({ minLength: 1, maxLength: 500 }),
         criteria: Type.Array(Type.String({ minLength: 1, maxLength: 500 }), { maxItems: 100 }),
     }), { minItems: 1, maxItems: 100 }),
-});
+}, { additionalProperties: false });
 export type SkillMappingRequestT = Static<typeof SkillMappingRequest>;
 
 export const SkillMappingResponse = Type.Object({
     suggestions: Type.Array(Type.Object({
-        section_id: Type.Number(),
-        skill_key: Type.Union([Type.String(), Type.Null()]),
+        section_id: Type.Integer({ minimum: 1 }),
+        skill_key: Type.Union([Type.String({ minLength: 2, maxLength: 64 }), Type.Null()]),
         confidence: Type.Number({ minimum: 0, maximum: 1 }),
         reason: Type.String({ minLength: 1, maxLength: 500 }),
-    })),
-});
+    }, { additionalProperties: false }), { minItems: 1, maxItems: 100 }),
+}, { additionalProperties: false });
 export type SkillMappingResponseT = Static<typeof SkillMappingResponse>;
 
 function extractJson(s: string): unknown {
@@ -51,6 +51,9 @@ export function validateSkillMapping(input: SkillMappingRequestT, output: SkillM
         if (suggestion.skill_key !== null && !allowed.has(suggestion.skill_key)) {
             issues.push(`skill_key ${suggestion.skill_key} is not in the supplied taxonomy`);
         }
+    }
+    if (output.suggestions.some((suggestion, index) => suggestion.section_id !== input.sections[index]?.section_id)) {
+        issues.push("suggestions must preserve input section order");
     }
     for (const id of expected) if (!seen.has(id)) issues.push(`missing section_id ${id}`);
     return issues.length ? issues.join("; ") : null;

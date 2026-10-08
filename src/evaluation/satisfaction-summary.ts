@@ -67,6 +67,15 @@ export function validateSatisfactionSummary(
     if (output.representative_quote_ids.some((id) => !allowed.has(id))) {
         return "quote ids must be distinct input ids";
     }
+    const selected = input.examples.filter((item) => output.representative_quote_ids.includes(item.id));
+    const positive = input.examples.filter((item) => item.sentiment === "POSITIVE");
+    const negative = input.examples.filter((item) => item.sentiment === "NEGATIVE");
+    if (output.top_praises.length && !positive.length) return "praises require positive evidence";
+    if (output.recurring_issues.length && negative.length < 2) return "recurring issues require at least two negative examples";
+    if (positive.length && negative.length
+        && (!selected.some((item) => item.sentiment === "POSITIVE") || !selected.some((item) => item.sentiment === "NEGATIVE"))) {
+        return "representative quote ids must cover both positive and negative evidence";
+    }
     const prose = [...output.top_praises, ...output.recurring_issues].join("\n");
     if (/\d/u.test(prose)) return "summary prose must not expose numeric metrics";
     if (/\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b/u.test(prose)

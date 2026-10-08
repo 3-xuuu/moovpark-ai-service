@@ -62,7 +62,14 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
             if (!gate.allowed) return reply.code(402).send({ error: "insufficient_credits", limit: gate.limit, used: gate.used, unit: gate.unit });
         } catch { return reply.code(503).send({ error: "billing_unavailable" }); }
         try {
-            const result = await generateVoiceNotes(input, AbortSignal.timeout(config.chat.reportDraftDeadlineMs));
+            const clientGone = new AbortController();
+            reply.raw.on("close", () => {
+                if (!reply.raw.writableFinished) clientGone.abort();
+            });
+            const result = await generateVoiceNotes(input, AbortSignal.any([
+                clientGone.signal,
+                AbortSignal.timeout(config.chat.reportDraftDeadlineMs),
+            ]));
             await settleSpend(spend, { rootId: input.root_id, partnerId: input.partner_id, purpose: "voice_notes", credits: creditsForVoiceNotes(), costUsd: costUsd({ promptTokens: result.usage.promptTokens, cachedTokens: 0, completionTokens: result.usage.completionTokens }), day: today, shape: { sessionId: input.session_id } });
             return result;
         } catch (error) { await abandonSpend(spend); return reply.code(502).send({ error: (error as Error).message }); }
@@ -143,7 +150,14 @@ export function registerEvaluationRoutes(app: FastifyInstance) {
             return reply.code(503).send({ error: "billing_unavailable" });
         }
         try {
-            const result = await generateSatisfactionSummary(input, AbortSignal.timeout(config.chat.satisfactionSummaryDeadlineMs));
+            const clientGone = new AbortController();
+            reply.raw.on("close", () => {
+                if (!reply.raw.writableFinished) clientGone.abort();
+            });
+            const result = await generateSatisfactionSummary(input, AbortSignal.any([
+                clientGone.signal,
+                AbortSignal.timeout(config.chat.satisfactionSummaryDeadlineMs),
+            ]));
             await settleSpend(spend, { rootId: input.root_id, partnerId: input.partner_id, purpose: "satisfaction_summary", credits: creditsForSatisfactionSummary(), costUsd: costUsd({ promptTokens: result.usage.promptTokens, cachedTokens: 0, completionTokens: result.usage.completionTokens }), day: today, shape: { model: result.model, month: input.month, exampleCount: input.examples.length } });
             return result;
         } catch (error) {

@@ -50,4 +50,18 @@ describe("satisfaction monthly summary", () => {
         });
         expect(JSON.stringify(scrubbed)).not.toMatch(/0912|parent@example/);
     });
+    it("requires repeated negative evidence and balanced representatives", () => {
+        expect(validateSatisfactionSummary(input, {
+            top_praises: ["Families value teacher support."], recurring_issues: ["Families request clearer communication."],
+            representative_quote_ids: ["REVIEW:1", "REVIEW:2"],
+        })).toContain("two negative");
+        const repeated: SatisfactionSummaryRequestT = { ...input, metrics: { ...input.metrics, total: 3, positive: 1, negative: 2 }, examples: [
+            ...input.examples,
+            { id: "REVIEW:3", topics: ["COMMUNICATION"], sentiment: "NEGATIVE", summary: "Family requests faster replies." },
+        ] };
+        expect(validateSatisfactionSummary(repeated, {
+            top_praises: ["Families value teacher support."], recurring_issues: ["Families request clearer communication."],
+            representative_quote_ids: ["REVIEW:2", "REVIEW:3"],
+        })).toContain("both positive and negative");
+    });
 });

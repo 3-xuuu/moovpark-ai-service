@@ -26,7 +26,7 @@ export const GrowthProfileRequest = Type.Object({
         points: Type.Array(Type.Object({
             date: Type.String({ pattern: "^\\d{4}-\\d{2}-\\d{2}$" }),
             score: Type.Number({ minimum: 0, maximum: 1 }),
-        }), { minItems: 1, maxItems: 100 }),
+        }), { minItems: 1, maxItems: 40 }),
     }), { maxItems: 50 }),
     courses_taken: Type.Optional(Type.Array(Type.Object({
         title: Type.String({ minLength: 1, maxLength: 300 }),
@@ -180,6 +180,9 @@ export function validateGrowthProfile(input: GrowthProfileRequestT, output: Grow
         }
     }
     for (const horizon of requiredHorizons) if (!seenHorizons.has(horizon)) issues.push(`missing horizon ${horizon}`);
+    const roadmapTexts = output.roadmap.map((step) => [step.goal, ...step.in_class, ...step.at_home]
+        .join(" ").trim().toLowerCase());
+    if (new Set(roadmapTexts).size !== roadmapTexts.length) issues.push("roadmap steps must progress instead of repeating identical content");
 
     const all = outputText(output);
     if (SCORE_LIKE.test(all)) issues.push("do not quote scores, percentages or x/10 numbers");

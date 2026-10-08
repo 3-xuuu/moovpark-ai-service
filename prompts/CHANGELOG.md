@@ -44,3 +44,4 @@ Mỗi lần đổi prompt = 1 dòng: ngày · file · lý do · eval score trư�
 # 2026-10-05 — voice-notes v1
 
 - Added roster-alias-only micro-note drafting for teacher voice transcripts.
+| 2026-10-08 | voice-notes, teacher-coaching, sales-message-draft, executive-weekly-summary, growth-profile, churn-explanation prompts + validators | voice v2, coaching v4, sales v2, executive v4, growth v3, churn v2 | Align evidence direction, block PII/manipulative payment language, add channel limits, retry voice notes, require distinct progressive output, and tighten deterministic validation. | Unit regression suite; live eval pending |

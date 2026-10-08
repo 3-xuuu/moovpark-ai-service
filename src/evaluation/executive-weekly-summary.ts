@@ -34,6 +34,12 @@ export function validateExecutiveWeeklySummary(input: ExecutiveWeeklySummaryRequ
   const missing = input.metrics.filter((item) => item.status === "WATCH").slice(0, 10)
     .map((item) => item.code).filter((code) => !cited.has(code));
   if (missing.length) return `WATCH metrics must be cited: ${missing.join(", ")}`;
+  const good = input.metrics.filter((item) => item.status === "GOOD").map((item) => item.code);
+  if (good.length && input.metrics.filter((item) => item.status === "WATCH").length < 5
+    && !good.some((code) => cited.has(code))) return "at least one GOOD metric must be cited";
+  if (new Set(output.bullets.map((bullet) => bullet.text.trim().toLowerCase())).size !== output.bullets.length) {
+    return "summary bullets must not repeat the same text";
+  }
   return null;
 }
 

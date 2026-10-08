@@ -88,14 +88,31 @@ const forbidden = /\b(?:kpi|salary|bonus|rank|ranking|score|punish|penalty|lươ
 
 export function validateTeacherCoaching(input: TeacherCoachingRequestT, output: TeacherCoachingResponseT): string | null {
     const allowed = new Set(input.evidence.map((item) => item.id));
+    const evidenceById = new Map(input.evidence.map((item) => [item.id, item]));
+    const directionById = new Map(input.metric_signals.map((item) => [item.evidence_id, item.direction]));
+    const used = new Set<string>();
     const texts = [output.tone_note];
-    for (const item of [...output.strengths, ...output.improvements]) {
-        for (const id of item.evidence_ids) {
-            if (!allowed.has(id)) return "evidence ids must come from input";
+    for (const [kind, items] of [["strength", output.strengths], ["improvement", output.improvements]] as const) {
+        for (const item of items) {
+            let hasImprovementEvidence = false;
+            for (const id of item.evidence_ids) {
+                if (!allowed.has(id)) return "evidence ids must come from input";
+                if (used.has(id)) return `evidence id ${id} must not be reused across coaching items`;
+                used.add(id);
+                const evidence = evidenceById.get(id);
+                const direction = directionById.get(id);
+                if (kind === "strength" && (evidence?.sentiment === "NEGATIVE" || direction === "WATCH")) {
+                    return `strength must not cite negative or WATCH evidence: ${id}`;
+                }
+                if (evidence?.sentiment === "NEGATIVE" || direction === "WATCH") hasImprovementEvidence = true;
+            }
+            if (kind === "improvement" && !hasImprovementEvidence) {
+                return "each improvement must cite NEGATIVE or WATCH evidence";
+            }
+            if (item.note) texts.push(item.note);
+            if (item.action) texts.push(item.action);
+            texts.push(item.title);
         }
-        if (item.note) texts.push(item.note);
-        if (item.action) texts.push(item.action);
-        texts.push(item.title);
     }
     if (output.strengths.some((item) => !item.note)) return "each strength needs note";
     if (output.improvements.some((item) => !item.action)) return "each improvement needs action";

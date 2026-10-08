@@ -112,9 +112,9 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             })),
             learning_style: [phrase],
             roadmap: [
-                { horizon: "1-3m", goal: phrase, in_class: [phrase], at_home: [phrase], suggested_course_id: courseId },
-                { horizon: "3-6m", goal: phrase, in_class: [phrase], at_home: [phrase], suggested_course_id: courseId },
-                { horizon: "6-12m", goal: phrase, in_class: [phrase], at_home: [phrase], suggested_course_id: courseId },
+                { horizon: "1-3m", goal: `Foundation: ${phrase}`, in_class: [phrase], at_home: [phrase], suggested_course_id: courseId },
+                { horizon: "3-6m", goal: `Application: ${phrase}`, in_class: [phrase], at_home: [phrase], suggested_course_id: courseId },
+                { horizon: "6-12m", goal: `Independence: ${phrase}`, in_class: [phrase], at_home: [phrase], suggested_course_id: courseId },
             ],
             parent_tips: [phrase, phrase, phrase],
         });
@@ -126,15 +126,16 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
     } else if (p.purpose === "sales-message-draft") {
         const raw = /<data type="sales_message_draft_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { evidence?: { code: string }[] };
-        visible = JSON.stringify({ message: "Hello {{parent}}, would you like more details about the learning option you asked about? I can help with the next suitable step.", evidence_codes: (input.evidence ?? []).slice(0, 3).map((item) => item.code) });
+        visible = JSON.stringify({ message: "Hello {{parent}}, would you like more details about the learning option you asked about? I can help with the next suitable step.", evidence_codes: (input.evidence ?? []).map((item) => item.code) });
         meta = {};
     } else if (p.purpose === "executive-weekly-summary") {
         const raw = /<data type="executive_weekly_summary_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { metrics?: { code: string; status: string }[] };
         // WATCH first, as the prompt requires, so the mock satisfies the coverage validator.
         const metrics = [...(input.metrics ?? [])].sort((a, b) => Number(b.status === "WATCH") - Number(a.status === "WATCH"));
+        const phrases = ["Review priorities", "Assign ownership", "Check progress", "Maintain momentum", "Plan follow-up"];
         visible = JSON.stringify({ bullets: Array.from({ length: 5 }, (_, index) => ({
-            text: metrics[index]?.status === "WATCH" ? "This area needs focused follow-up during the coming week." : "This area shows useful momentum to maintain during the coming week.",
+            text: metrics[index]?.status === "WATCH" ? `${phrases[index]} for this concern during the coming week.` : `${phrases[index]} for this positive area during the coming week.`,
             metric_codes: [metrics[index]?.code ?? metrics[0]?.code].filter(Boolean),
         })) });
         meta = {};
@@ -142,10 +143,15 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const raw = /<data type="satisfaction_summary_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { examples?: { id: string; sentiment: string }[] };
         const examples = input.examples ?? [];
+        const positive = examples.filter((item) => item.sentiment === "POSITIVE");
+        const negative = examples.filter((item) => item.sentiment === "NEGATIVE");
+        const representatives = positive.length && negative.length
+            ? [positive[0]!, negative[0]!, ...examples.filter((item) => item !== positive[0] && item !== negative[0])]
+            : examples;
         visible = JSON.stringify({
-            top_praises: ["Families value positive experiences reported during the month."],
-            recurring_issues: ["Negative feedback should receive focused follow-up."],
-            representative_quote_ids: examples.slice(0, Math.min(3, examples.length)).map((item) => item.id),
+            top_praises: positive.length ? ["Families value positive experiences reported during the month."] : [],
+            recurring_issues: negative.length >= 2 ? ["Negative feedback should receive focused follow-up."] : [],
+            representative_quote_ids: representatives.slice(0, Math.min(3, representatives.length)).map((item) => item.id),
         });
         meta = {};
     } else if (p.purpose === "teacher-coaching") {
@@ -261,13 +267,14 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         meta = {};
     } else if (p.purpose === "evaluation") {
         visible = JSON.stringify({
-            // Đủ dài (≥ 80 từ) + có {{child}} + tiếng Việt để qua validateDraft (report-draft.ts).
+            // Đủ dài (120–180 từ) + có {{child}} + tiếng Việt để qua validateDraft.
             comment:
                 "Trong kỳ học này, {{child}} đã có những tiến bộ rõ rệt cả về kỹ năng lẫn thái độ học tập. " +
                 "Chúng tôi nhận thấy con tập trung tốt hơn trong các hoạt động nhóm, chủ động đặt câu hỏi và sẵn sàng thử " +
                 "những thử thách mới mà trước đây còn e ngại. Con hoàn thành các bài thực hành đúng hạn và biết tự kiểm tra lại kết quả. " +
                 "Ở phần vận động, con phối hợp tay mắt ổn định hơn và tuân thủ luật chơi tốt. " +
-                "Chúng tôi mong gia đình tiếp tục đồng hành để con phát huy sự tự tin và tinh thần hợp tác trong kỳ tới. (mock)",
+                "Chúng tôi mong gia đình tiếp tục đồng hành để con phát huy sự tự tin và tinh thần hợp tác trong kỳ tới. " +
+                "Sự khích lệ đều đặn sẽ giúp con duy trì những thói quen tích cực này. (mock)",
             strengths: ["Tập trung tốt"],
             improvements: ["Làm việc nhóm"],
             next_steps: ["Đăng ký khoá tiếp theo"],

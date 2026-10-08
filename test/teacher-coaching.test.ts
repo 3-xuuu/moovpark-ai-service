@@ -113,4 +113,24 @@ describe("teacher coaching", () => {
         });
         expect(JSON.stringify(scrubbed)).not.toMatch(/0912|parent@example/);
     });
+
+    it("keeps evidence direction aligned and prevents reuse", () => {
+        const base = {
+            strengths: [
+                { title: "Warm support", evidence_ids: ["REVIEW:1"], note: "Families see supportive classroom guidance." },
+                { title: "Calm class", evidence_ids: ["REVIEW:2"], note: "Families see calm routines." },
+            ],
+            improvements: [{ title: "Feedback habit", evidence_ids: ["METRIC:assignment_feedback"], action: "Add a short feedback routine after each assignment." }],
+            tone_note: "Use this as private coaching only.",
+        };
+        expect(validateTeacherCoaching(input, { ...base, strengths: [
+            { ...base.strengths[0]!, evidence_ids: ["METRIC:assignment_feedback"] }, base.strengths[1]!,
+        ] })).toContain("WATCH");
+        expect(validateTeacherCoaching(input, { ...base, improvements: [
+            { ...base.improvements[0]!, evidence_ids: ["METRIC:on_time"] },
+        ] })).toContain("NEGATIVE");
+        expect(validateTeacherCoaching(input, { ...base, improvements: [
+            { ...base.improvements[0]!, evidence_ids: ["REVIEW:1", "METRIC:assignment_feedback"] },
+        ] })).toContain("reused");
+    });
 });

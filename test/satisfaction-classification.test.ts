@@ -73,7 +73,7 @@ describe("POST /api/evaluation/satisfaction-classification", () => {
         expect(invalid.statusCode).toBe(400);
         const response = await app.inject({ method: "POST", url: "/api/evaluation/satisfaction-classification", headers, payload: input });
         expect(response.statusCode).toBe(400);
-        expect(response.json().error).toContain("required for billing");
+        expect(response.json().error).toBe("invalid body");
         await app.close();
     });
 });

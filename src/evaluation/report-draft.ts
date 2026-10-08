@@ -134,11 +134,11 @@ export function validateDraft(d: DraftResponseT, lang: string, attendance?: Atte
     if (!d.comment.includes("{{child}}")) issues.push("comment must use the literal placeholder {{child}} for the child's name");
     const cjk = ["zh", "ja", "th"].includes(lang);
     const len = cjk ? d.comment.length : words(d.comment);
-    const [lo, hi] = cjk ? [100, 700] : [80, 260];
+    const [lo, hi] = cjk ? [120, 600] : [120, 180];
     if (len < lo || len > hi) issues.push(`comment length ${len} ${cjk ? "chars" : "words"} outside ${lo}–${hi}`);
     for (const [k, arr] of [["strengths", d.strengths], ["improvements", d.improvements], ["next_steps", d.next_steps]] as const) {
         if (arr.length < 1 || arr.length > 6) issues.push(`${k} must have 1–6 items`);
-        if (arr.some((x) => !x.trim() || words(x) > 40)) issues.push(`${k} items must be non-empty and ≤ 40 words`);
+        if (arr.some((x) => !x.trim() || words(x) > 20)) issues.push(`${k} items must be non-empty and ≤ 20 words`);
     }
     const all = [d.comment, ...d.strengths, ...d.improvements, ...d.next_steps].join("\n");
     const scored = isPerfectAttendance(attendance) ? all.replace(PERFECT_ATTENDANCE_PCT, "") : all;

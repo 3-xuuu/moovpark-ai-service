@@ -21,9 +21,18 @@ export const SalesMessageDraftResponse = Type.Object({
 export function validateSalesMessageDraft(input: SalesMessageDraftRequestT, output: Static<typeof SalesMessageDraftResponse>): string | null {
   const allowed = new Set(input.evidence.map((item) => item.code));
   if (output.evidence_codes.some((code) => !allowed.has(code))) return "evidence codes must come from input";
+  const expected = input.evidence.map((item) => item.code);
+  if (output.evidence_codes.length !== expected.length || output.evidence_codes.some((code, index) => code !== expected[index])) {
+    return "evidence codes must exactly copy input evidence in order";
+  }
   if (!output.message.includes("{{parent}}")) return "message must keep {{parent}} placeholder";
   if (/\b(?:HOT|WARM|lead score|internal score)\b/iu.test(output.message)) return "message must not expose internal lead scoring";
   if (/\b[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}\b|(?:\+?\d[\s().-]*){8,}/u.test(output.message)) return "message must not expose contact PII";
+  const channelLimit = input.channel === "SMS" ? 320 : input.channel === "ZALO" ? 700 : 1000;
+  if (output.message.length > channelLimit) return `${input.channel} message exceeds ${channelLimit} characters`;
+  if (/\b(?:act now|last chance|guaranteed|only today|urgent)\b|(?:chỉ\s+hôm\s+nay|cơ\s+hội\s+cuối|cam\s+kết\s+chắc\s+chắn)/iu.test(output.message)) {
+    return "message must not use manipulative urgency or guarantees";
+  }
   return null;
 }
 

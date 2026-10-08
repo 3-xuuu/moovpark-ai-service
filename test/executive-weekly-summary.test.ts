@@ -24,4 +24,12 @@ describe("executive weekly summary", () => {
     expect(validateExecutiveWeeklySummary(input, { bullets: [{ ...bullets[0]!, metric_codes: ["INVENTED"] }, ...bullets.slice(1)] })).toContain("input");
     expect(validateExecutiveWeeklySummary(input, { bullets: [{ ...bullets[0]!, text: "Call 0912 345 678 this week." }, ...bullets.slice(1)] })).toContain("PII");
   });
+  it("requires concern, progress, and distinct bullets", () => {
+    const repeated = Array.from({ length: 5 }, () => ({ text: "Review this area during the coming week.", metric_codes: ["SATISFACTION"] }));
+    expect(validateExecutiveWeeklySummary(input, { bullets: repeated })).toContain("GOOD");
+    const mixed = repeated.map((bullet, index) => ({ ...bullet, text: `${bullet.text} ${String.fromCharCode(65 + index)}` }));
+    mixed[0] = { text: "Maintain this positive area during the coming week.", metric_codes: ["ENROLLMENT_NET"] };
+    expect(validateExecutiveWeeklySummary(input, { bullets: mixed })).toBeNull();
+    expect(validateExecutiveWeeklySummary(input, { bullets: [mixed[0]!, mixed[0]!, ...mixed.slice(2)] })).toContain("repeat");
+  });
 });

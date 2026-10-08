@@ -27,8 +27,8 @@ const SatisfactionLanguage = Type.Union([
 ]);
 
 export const SatisfactionClassificationRequest = Type.Object({
-    root_id: Type.Optional(Type.Integer()),
-    partner_id: Type.Optional(Type.Integer()),
+    root_id: Type.Integer({ minimum: 1 }),
+    partner_id: Type.Integer({ minimum: 1 }),
     output_lang: SatisfactionLanguage,
     items: Type.Array(Type.Object({
         id: Type.String({ minLength: 1, maxLength: 100 }),

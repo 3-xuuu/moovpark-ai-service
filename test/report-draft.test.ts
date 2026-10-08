@@ -6,7 +6,7 @@ const good = {
         "Trong kỳ học này, {{child}} đã có những tiến bộ rõ rệt cả về kỹ năng lẫn thái độ học tập. Chúng tôi nhận thấy con tập trung tốt hơn " +
         "trong các hoạt động nhóm, chủ động đặt câu hỏi và sẵn sàng thử những thử thách mới mà trước đây còn e ngại. Con hoàn thành các bài " +
         "thực hành đúng hạn và biết tự kiểm tra lại kết quả. Ở phần vận động, con phối hợp tay mắt ổn định hơn và tuân thủ luật chơi tốt. " +
-        "Chúng tôi mong gia đình tiếp tục đồng hành để con phát huy sự tự tin và tinh thần hợp tác trong kỳ tới.",
+        "Chúng tôi mong gia đình tiếp tục đồng hành để con phát huy sự tự tin và tinh thần hợp tác trong kỳ tới. Sự khích lệ đều đặn sẽ giúp con duy trì những thói quen tích cực này.",
     strengths: ["Tập trung tốt"],
     improvements: ["Làm việc nhóm"],
     next_steps: ["Đăng ký khoá tiếp theo"],

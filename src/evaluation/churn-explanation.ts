@@ -133,6 +133,12 @@ export function validateChurnExplanation(input: ChurnExplanationRequestT, output
     if (MEDICAL_LABEL.test(all)) issues.push("do not diagnose or use medical/psychological labels");
     if (CHILD_LABEL.test(all)) issues.push("do not label or blame the child");
     if (INTERNAL_RISK_LABEL.test(output.message_draft)) issues.push("message_draft must not expose internal churn/risk labels");
+    if (/\b(?:debt|owe|overdue payment|collection|pay immediately)\b|nợ\s*học\s*phí|quá\s*hạn\s*thanh\s*toán|thanh\s*toán\s*ngay/iu.test(output.message_draft)) {
+        issues.push("message_draft must use a discreet administrative check-in for payment signals");
+    }
+    if (new Set(output.approach.map((item) => item.trim().toLowerCase())).size !== output.approach.length) {
+        issues.push("approach items must be distinct");
+    }
 
     const viChars = (all.match(VI_DIACRITICS) ?? []).length;
     const latinMarkers = LATIN_LANGUAGE_MARKERS[input.lang];

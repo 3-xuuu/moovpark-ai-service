@@ -31,4 +31,11 @@ describe("validateSkillMapping", () => {
         expect(issue).toContain("unknown section_id 99");
         expect(issue).toContain("missing section_id 11");
     });
+
+    it("preserves section order", () => {
+        expect(validateSkillMapping(input, { suggestions: [
+            { section_id: 11, skill_key: "motor_skills", confidence: 0.9, reason: "Movement" },
+            { section_id: 10, skill_key: "logic", confidence: 0.9, reason: "Sequence" },
+        ] })).toContain("order");
+    });
 });
