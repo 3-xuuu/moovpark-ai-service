@@ -13,6 +13,7 @@ export interface FakeBe {
     leads: Record<string, unknown>[];
     handoffs: Record<string, unknown>[];
     trials: Record<string, unknown>[];
+    placements: Record<string, unknown>[];
     /** schedule_id mà POST trial-bookings từ chối như buổi vừa đầy (400 CLASS_FULL) — test set / xoá. */
     trialRejects: Set<number>;
     /**
@@ -29,6 +30,7 @@ export async function startFakeBe(): Promise<FakeBe> {
     const leads: Record<string, unknown>[] = [];
     const handoffs: Record<string, unknown>[] = [];
     const trials: Record<string, unknown>[] = [];
+    const placements: Record<string, unknown>[] = [];
     const trialRejects = new Set<number>();
     const profilePatch: Record<string, unknown> = {};
 
@@ -60,6 +62,12 @@ export async function startFakeBe(): Promise<FakeBe> {
         trials.push(req.body);
         const leadId = req.body.leadId ?? 600 + trials.length;
         return { leadId, leadUpdated: req.body.leadId != null, bookingId: 700 + trials.length, className: slot.className, date: slot.date, startTime: slot.startTime, endTime: slot.endTime };
+    });
+    app.post<{ Body: Record<string, unknown> }>("/api/public/ai/placement-tests", async (req, reply) => {
+        if (!gate(req)) return reply.code(401).send({ error: "key" });
+        placements.push(req.body);
+        const leadId = req.body.leadId ?? 800 + placements.length;
+        return { leadId, leadUpdated: req.body.leadId != null, placementTestId: 900 + placements.length, scheduledAt: req.body.scheduledAt, courseId: req.body.courseId ?? null, courseTitle: req.body.courseId ? "Level 1" : null };
     });
     app.post<{ Body: Record<string, unknown> }>("/api/public/ai/handoff", async (req, reply) => {
         if (!gate(req)) return reply.code(401).send({ error: "key" });
@@ -143,5 +151,5 @@ export async function startFakeBe(): Promise<FakeBe> {
     await app.listen({ port: 0, host: "127.0.0.1" });
     const addr = app.server.address();
     const port = typeof addr === "object" && addr ? addr.port : 0;
-    return { url: `http://127.0.0.1:${port}`, close: () => app.close(), calls, leads, handoffs, trials, trialRejects, profilePatch };
+    return { url: `http://127.0.0.1:${port}`, close: () => app.close(), calls, leads, handoffs, trials, placements, trialRejects, profilePatch };
 }

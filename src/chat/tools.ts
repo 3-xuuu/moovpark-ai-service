@@ -326,6 +326,46 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                     leadUpdated: out.leadUpdated === true,
                 };
             }
+            case "schedule_placement_test": {
+                if (ctx.parentMode) return { content: err("parent mode: placement-test scheduling is handled by staff — use create_lead") };
+                const scheduledAt = typeof a.scheduled_at === "string" ? a.scheduled_at.trim() : "";
+                if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(scheduledAt)) {
+                    return { content: err("scheduled_at must be an exact future center-local time in yyyy-MM-ddTHH:mm format") };
+                }
+                const phoneRef = typeof a.phone_ref === "string" ? a.phone_ref.trim() : "";
+                const emailRef = typeof a.email_ref === "string" ? a.email_ref.trim() : "";
+                const phone = ctx.piiMap.get(phoneRef);
+                const email = ctx.piiMap.get(emailRef);
+                if (!phone && !email) return { content: err("a known phone_ref or email_ref is required — ask the parent for a phone number or email first") };
+                const dm = (v: string) => demaskPii(v, ctx.piiMap);
+                const body = {
+                    partnerId: ctx.partnerId,
+                    chatId: ctx.chatId,
+                    leadId: ctx.existingLeadId ?? null,
+                    scheduledAt,
+                    courseId: Number.isInteger(Number(a.course_id)) && Number(a.course_id) > 0 ? Number(a.course_id) : null,
+                    parentName: typeof a.parent_name === "string" ? dm(a.parent_name).slice(0, 255) : null,
+                    parentPhone: phone ?? null,
+                    parentEmail: email ?? null,
+                    childAge: Number.isFinite(Number(a.child_age)) ? Number(a.child_age) : null,
+                    interests: typeof a.interest === "string" ? dm(a.interest).slice(0, 255) : null,
+                    summary: typeof a.summary === "string" && a.summary.trim() ? dm(a.summary).slice(0, 2000) : "AI chat placement-test booking",
+                };
+                if (ctx.mode === "sandbox") {
+                    return { content: data("placement_test_booking", { sandbox: true, status: "scheduled", scheduled_at: scheduledAt }), leadId: 0 };
+                }
+                const r = await bePost("/api/public/ai/placement-tests", body);
+                if (!r.ok) {
+                    logger.warn({ status: r.status, json: r.json }, "schedule_placement_test failed");
+                    return { content: err(`the placement test was NOT scheduled${beReason(r.json) ? `: ${beReason(r.json)}` : ""}; tell the parent staff will confirm another time`) };
+                }
+                const out = r.json as { leadId: number; leadUpdated: boolean; placementTestId: number; scheduledAt: string; courseId: number | null; courseTitle: string | null };
+                return {
+                    content: data("placement_test_booking", { status: "scheduled", placement_test_id: out.placementTestId, scheduled_at: out.scheduledAt, course_id: out.courseId, course: out.courseTitle }),
+                    leadId: out.leadId,
+                    leadUpdated: out.leadUpdated,
+                };
+            }
             case "request_handoff": {
                 const reason = typeof a.reason === "string" && a.reason.trim() ? a.reason.slice(0, 500) : "visitor asked for a human";
                 if (ctx.mode !== "sandbox") {
