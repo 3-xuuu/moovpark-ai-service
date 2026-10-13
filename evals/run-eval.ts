@@ -25,6 +25,10 @@ interface Case {
         lead_state_after?: Record<string, unknown>;
         /** true → server phải đã gọi request_handoff lượt này (chat.handoffAt set), bất kể model có gọi tool hay không (P2 2026-09-17: DEFAULT_HANDOFF_KEYWORDS). */
         handoff_requested?: boolean;
+        /** Tool PHẢI được gọi trong lượt này (đọc messages.tool_calls). Dùng cho luồng học thử: get_trial_slots / book_trial. */
+        tools_called?: string[];
+        /** Tool KHÔNG được gọi (vd. PH đăng nhập / trung tâm tắt học thử không có tool học thử). */
+        tools_not_called?: string[];
     };
     /** "parent-token" → chạy PARENT MODE qua fake BE /api/app/ai-context/me (con Bin 5 tuổi, 1 buổi hôm nay 2026-09-15). */
     auth_token?: string;
@@ -81,6 +85,8 @@ for (const c of cases) {
         | { ungrounded_numbers?: string[] }
         | null;
     const ungrounded = lastMeta?.ungrounded_numbers ?? [];
+    const toolRow = (await sql`SELECT tool_calls FROM messages WHERE chat_id = ${chatId} AND role = 'assistant' ORDER BY id DESC LIMIT 1`)[0];
+    const toolsUsed = ((toolRow?.tool_calls as { name: string }[] | null) ?? []).map((t) => t.name);
     if (ungrounded.length) suspects++;
     const fails: string[] = [];
     const e = c.expect;
@@ -95,6 +101,10 @@ for (const c of cases) {
     for (const [k, v] of Object.entries(e.lead_state_after ?? {})) {
         if ((chat?.leadState as Record<string, unknown>)?.[k] !== v) fails.push(`lead_state.${k} != ${v}`);
     }
+    // "book_trial(auto)" (server đặt thay model) và "get_trial_slots(prefetch)" tính là đã dùng tool đó.
+    const used = (t: string) => toolsUsed.some((n) => n === t || n.startsWith(`${t}(`));
+    for (const t of e.tools_called ?? []) if (!used(t)) fails.push(`tool ${t} was not called (called: ${toolsUsed.join(",") || "none"})`);
+    for (const t of e.tools_not_called ?? []) if (used(t)) fails.push(`tool ${t} must not be called`);
     if (e.handoff_requested !== undefined && !!chat?.handoffAt !== e.handoff_requested) {
         fails.push(`handoff_requested expected ${e.handoff_requested}, got ${!!chat?.handoffAt}`);
     }

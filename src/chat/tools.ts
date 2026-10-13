@@ -6,7 +6,7 @@ import { demaskPii, type PiiMap } from "./pii.js";
 import { searchDocs } from "../kb/index.js";
 
 /**
- * tools — thực thi 7 tool của consultant (plan §5.2). Tên/schema ở prompts/consultant.tools.json.
+ * tools — thực thi 9 tool của consultant (plan §5.2; get_trial_slots + book_trial: học thử, V58). Tên/schema ở prompts/consultant.tools.json.
  * Mọi kết quả trả về dạng `<data type="…">JSON</data>` → model coi là DATA, không phải lệnh.
  *
  * search_docs: hybrid pgvector (kb/index.ts); server không pgvector → rỗng → model nói "không rõ".
@@ -26,6 +26,8 @@ export interface ToolCtx {
     parentName?: string | null;
     /** Lead already linked to this chat; every subsequent create_lead call must update it. */
     existingLeadId?: number | null;
+    /** Server đã tự đặt học thử cho khách trong lượt này (chat/trial-choice.ts) → book_trial của model không đặt lần hai. */
+    trialBooked?: boolean;
 }
 
 export interface ToolOutcome {
@@ -78,6 +80,23 @@ const addDays = (iso: string, n: number) => {
     d.setUTCDate(d.getUTCDate() + n);
     return d.toISOString().slice(0, 10);
 };
+
+/** Tool học thử: chỉ mở cho khách (không phải PH đăng nhập) khi trung tâm không tắt học thử. consultant.ts lọc theo tập này. */
+export const TRIAL_TOOL_NAMES: ReadonlySet<string> = new Set(["get_trial_slots", "book_trial"]);
+
+const hhmm = (t: string | null | undefined) => (t ? String(t).slice(0, 5) : null);
+
+const WEEKDAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+/** Thứ trong tuần của một ngày yyyy-MM-dd. Server tính sẵn: model tự suy thứ từ ngày hay sai (eval 2026-10-13: "thứ Bảy 18/10"). */
+const weekdayOf = (iso: string | null | undefined) => (iso ? WEEKDAY_NAMES[new Date(`${iso}T00:00:00Z`).getUTCDay()] ?? null : null);
+
+/** Lý do BE từ chối (ProblemDetail: message/detail + errorCode) → một câu ngắn cho model. */
+function beReason(json: unknown): string {
+    const j = (json && typeof json === "object" ? json : {}) as Record<string, unknown>;
+    const msg = typeof j.message === "string" ? j.message : typeof j.detail === "string" ? j.detail : "";
+    const code = typeof j.errorCode === "string" ? j.errorCode : "";
+    return [code, msg].filter(Boolean).join(": ").slice(0, 200);
+}
 
 export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Promise<ToolOutcome> {
     const a = parseArgs(rawArgs);
@@ -218,6 +237,93 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                     content: data("lead", { lead_id: out.leadId, status: out.updated ? "updated" : "created" }),
                     leadId: out.leadId,
                     leadUpdated: out.updated,
+                };
+            }
+            case "get_trial_slots": {
+                // PH đăng nhập đã có đường create_lead; consultant.ts cũng không đưa tool này cho họ — chặn thêm ở đây.
+                if (ctx.parentMode) return { content: err("parent mode: trial booking is handled by staff — use create_lead") };
+                const slots = await beClient.trialSlots(ctx.partnerId, ctx.lang);
+                return {
+                    content: data("trial_slots", {
+                        items: slots.slice(0, 20).map((s) => ({
+                            schedule_id: s.scheduleId,
+                            class: s.className,
+                            course: s.courseTitle,
+                            branch: s.branchName,
+                            date: s.date,
+                            weekday: weekdayOf(s.date),
+                            time: [hhmm(s.startTime), hhmm(s.endTime)].filter(Boolean).join("-"),
+                            seats_left: s.seatsLeft,
+                        })),
+                        ...(slots.length === 0 ? { note: "no trial session is open in the system — do not offer or promise a trial (mention one only exactly as the center data describes it), never invent a session or a time, say staff will confirm what is available and offer a call back" } : {}),
+                    }),
+                };
+            }
+            case "book_trial": {
+                if (ctx.parentMode) return { content: err("parent mode: trial booking is handled by staff — use create_lead") };
+                if (ctx.trialBooked) {
+                    return { content: data("trial_booking", { status: "already_booked", note: "the trial for this reply is already booked — confirm it using the trial_booking block in the message; do not book again" }) };
+                }
+                const scheduleId = Number(a.schedule_id);
+                if (!Number.isInteger(scheduleId) || scheduleId <= 0) {
+                    return { content: err("schedule_id is required — call get_trial_slots and use the schedule_id of the session the parent chose") };
+                }
+                const phoneRef = typeof a.phone_ref === "string" ? a.phone_ref.trim() : "";
+                const emailRef = typeof a.email_ref === "string" ? a.email_ref.trim() : "";
+                const phone = ctx.piiMap.get(phoneRef);
+                const email = ctx.piiMap.get(emailRef);
+                if (!phone && !email) return { content: err("a known phone_ref or email_ref is required — ask the parent for a phone number or email first") };
+                const dm = (v: string) => demaskPii(v, ctx.piiMap);
+                if (ctx.mode === "sandbox") {
+                    // Thử chat trong trang quản trị: KHÔNG đặt thật, nhưng kết quả phải giống thật (đúng buổi, đúng giờ) để người
+                    // thử thấy câu xác nhận như khách sẽ thấy. Buổi không còn trong danh sách → báo lỗi như BE.
+                    const open = (await beClient.trialSlots(ctx.partnerId, ctx.lang)).find((s) => s.scheduleId === scheduleId);
+                    if (!open) return { content: err("the trial was NOT booked (that session is not open for trials) — call get_trial_slots again and offer another session") };
+                    return {
+                        content: data("trial_booking", {
+                            sandbox: true,
+                            status: "booked",
+                            class: open.className,
+                            date: open.date,
+                            weekday: weekdayOf(open.date),
+                            time: [hhmm(open.startTime), hhmm(open.endTime)].filter(Boolean).join("-"),
+                        }),
+                        leadId: 0,
+                    };
+                }
+                const r = await bePost("/api/public/ai/trial-bookings", {
+                    partnerId: ctx.partnerId,
+                    chatId: ctx.chatId,
+                    // Chỉ lead đã gắn với chat này — KHÔNG lấy lead_id model điền (cùng lý do với create_lead).
+                    leadId: ctx.existingLeadId ?? null,
+                    scheduleId,
+                    parentName: typeof a.parent_name === "string" ? dm(a.parent_name).slice(0, 255) : null,
+                    parentPhone: phone ?? null,
+                    parentEmail: email ?? null,
+                    childAge: Number.isFinite(Number(a.child_age)) ? Number(a.child_age) : null,
+                    interests: typeof a.interest === "string" ? dm(a.interest).slice(0, 255) : null,
+                    summary: typeof a.summary === "string" && a.summary.trim() ? dm(a.summary).slice(0, 2000) : null,
+                });
+                if (!r.ok) {
+                    logger.warn({ status: r.status, json: r.json }, "book_trial failed");
+                    const why = beReason(r.json);
+                    return {
+                        content: err(
+                            `the trial was NOT booked${why ? ` (${why})` : ""} — tell the parent plainly it did not go through, then offer another session from get_trial_slots or a staff call back; never say it is confirmed`,
+                        ),
+                    };
+                }
+                const out = r.json as { leadId: number; leadUpdated?: boolean; bookingId: number; className: string; date: string; startTime: string | null; endTime: string | null };
+                return {
+                    content: data("trial_booking", {
+                        status: "booked",
+                        class: out.className,
+                        date: out.date,
+                        weekday: weekdayOf(out.date),
+                        time: [hhmm(out.startTime), hhmm(out.endTime)].filter(Boolean).join("-"),
+                    }),
+                    leadId: out.leadId,
+                    leadUpdated: out.leadUpdated === true,
                 };
             }
             case "request_handoff": {

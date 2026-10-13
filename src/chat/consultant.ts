@@ -5,7 +5,7 @@ import type { Usage } from "../llm/cost.js";
 import { creditsForChat, shapeOf } from "../llm/credits.js";
 import { abandonSpend, reserveSpend, settleSpend, type SpendHandle } from "../billing/gate.js";
 import { BeNotFound } from "../context/be-client.js";
-import { buildTenantBlock } from "../context/tenant-block.js";
+import { buildTenantBlock, TRIAL_RE } from "../context/tenant-block.js";
 import { buildParentBlock, maskKnownNames } from "../context/parent-block.js";
 import { detectLang } from "../prompt/lang-detect.js";
 import { beClient } from "../context/be-client.js";
@@ -13,14 +13,15 @@ import { buildConsultantMessages, CONSULTANT_PROMPT_VERSION, CONSULTANT_TOOLS, M
 import { MetaStreamFilter, parseMeta, type MetaBlock } from "./meta.js";
 import { findUngroundedNumbers } from "./grounding.js";
 import { demaskPii, maskPii, remaskKnown } from "./pii.js";
-import { execTool, type ToolCtx } from "./tools.js";
+import { execTool, TRIAL_TOOL_NAMES, type ToolCtx, type ToolOutcome } from "./tools.js";
+import { parseTrialSlots, pickTrialSession, type TrialSlotView } from "./trial-choice.js";
 import * as repo from "../repo/chats.js";
 
 /**
  * consultant — 1 lượt chat (plan §5.1), độc lập transport (WS gọi vào đây).
  *
  * gate (partner, aiEnabled, quota) → mask PII → load chat/history → build messages
- * → LLM stream với 7 tools → tool_call → exec → append → gọi tiếp (≤4 vòng, vòng cuối tool_choice none)
+ * → LLM stream với 9 tools (2 tool học thử chỉ cho khách) → tool_call → exec → append → gọi tiếp (≤4 vòng, vòng cuối tool_choice none)
  * → filter (de-mask + META) → persist (masked) → resource{suggested_questions|lead_captured|handoff} → done.
  *
  * Lỗi LLM/BE → câu fallback + resource handoff, không treo widget.
@@ -53,6 +54,36 @@ export type Emit = (f: Frame) => void;
 
 /** Tối đa vòng gọi LLM 1 lượt (plan §16.5). Vòng cuối ép trả lời, không tool. */
 const MAX_ROUNDS = 4;
+
+/** Số tin gần nhất (cả hai phía) xét để biết cuộc trò chuyện đang nói về học thử. */
+const TRIAL_CONTEXT_MESSAGES = 4;
+/** Cuộc trò chuyện đang nói về học thử: tin mới nhất hoặc vài tin trước có nhắc học thử (đa ngữ — TRIAL_RE). */
+export function trialConversation(userMasked: string, history: { content: string }[]): boolean {
+    return TRIAL_RE.test(userMasked) || history.slice(-TRIAL_CONTEXT_MESSAGES).some((h) => TRIAL_RE.test(h.content));
+}
+/**
+ * Đi kèm khối `<data type="trial_slots">` mà server tự lấy (xem runTurn). Không dựa vào việc model nhớ gọi get_trial_slots:
+ * model nhỏ hay viết "để em kiểm tra lịch" rồi không gọi tool, và hay hứa "em sẽ đặt" mà không gọi book_trial.
+ */
+export const TRIAL_HINT =
+    '<server_hint>The conversation is about a trial class. The sessions open for booking right now are in the <data type="trial_slots"> block above (schedule_id is internal: use it only for book_trial, never show it). Offer ONLY sessions from that block. If it is empty, the center has NO trial session open in the system: do not offer or promise a trial (mention one only exactly as the center data describes it), never invent a session or a time, say staff will confirm what is available, and ask for a phone number or email so staff can call back. When the parent has chosen a session and a phone or email reference is known (in this message or in lead_state), CALL book_trial in THIS reply with that session\'s schedule_id — do not call create_lead for it and never say you will book it later. If the parent has not chosen a session yet, ask which one; if no contact is known yet, ask for a phone number or email first.</server_hint>';
+/** Server vừa đặt chỗ thành công (trial-choice → book_trial): model chỉ xác nhận bằng số liệu BE trả. */
+export const TRIAL_BOOKED_HINT =
+    '<server_hint>The server just booked the trial class shown in <data type="trial_booking"> above. Your reply MUST begin with ONE sentence confirming the booking — the class, the weekday, the date and the time exactly as in that block (no other date or time) — and this replaces the usual "noted your number" acknowledgement. Then end with the closing question (if the name of the parent is still unknown you may ask for it). The lead is already saved: do not call book_trial or create_lead again and do not ask for the phone or email again.</server_hint>';
+/** Server đã thử đặt buổi khách chọn nhưng BE từ chối. */
+export const TRIAL_FAILED_HINT =
+    '<server_hint>The server tried to book the trial session the parent chose and it did NOT go through (see the error above). Say so plainly in one sentence with the reason (for example the session just filled up), then offer another session from the <data type="trial_slots"> block or a staff call back. Never say the trial is confirmed.</server_hint>';
+
+/** Ref liên hệ đã biết: vừa gõ trong lượt này, hoặc lead_state từ lượt trước (còn trong vault). */
+function knownContactRefs(added: Map<string, string>, leadState: Record<string, unknown>, piiMap: Map<string, string>) {
+    const pick = (prefix: string, key: string): string | null => {
+        const fresh = [...added.keys()].find((k) => k.startsWith(prefix));
+        if (fresh) return fresh;
+        const known = leadState[key];
+        return typeof known === "string" && piiMap.has(known) ? known : null;
+    };
+    return { phoneRef: pick("<PHONE_", "phone_ref"), emailRef: pick("<EMAIL_", "email_ref") };
+}
 
 export const PRIMARY_LANGS = ["vi", "en", "zh", "th", "id", "ms", "fr", "es"] as const;
 type PrimaryLang = (typeof PRIMARY_LANGS)[number];
@@ -447,6 +478,52 @@ async function runTurnImpl(req: TurnRequest, signal: AbortSignal, emit: Emit, ho
               ? '<server_hint>The parent is asking about a day, time, or schedule. Answer ONLY from the sessions listed in <data type="parent"> (do NOT call get_schedule — it is unavailable in parent mode). For a date after the window stated there, say you can only see that window.</server_hint>'
               : "<server_hint>The user is asking about a day, time, or schedule. You MUST call get_schedule before answering, even if static class data exists.</server_hint>"
         : null;
+    // Học thử: khách (không phải PH đăng nhập) và trung tâm không tắt học thử mới có tool + khối buổi học thử.
+    const trialToolsOn = settings?.trialEnabled !== false && !parentBlock;
+    const toolCtx: ToolCtx = { partnerId: req.partnerId, rootId, chatId: req.chatId, lang: tenantLang, mode: req.mode, piiMap, today, parentMode: !!parentBlock, parentPhoneRef, parentName, existingLeadId: chat.leadId };
+    // Cuộc trò chuyện đang nói về học thử → server lấy sẵn các buổi còn chỗ và đặt vào tin nhắn (cùng kiểu scheduleHint /
+    // keyword handoff), thay vì trông vào việc model gọi get_trial_slots. Chat đã đặt học thử xong thì thôi: mỗi lead một lượt.
+    let trialData: string | null = null;
+    let trialSlots: TrialSlotView[] = [];
+    if (trialToolsOn && trialConversation(userMasked, history) && !(await repo.hasBookedTrial(req.chatId))) {
+        const prefetched = await execTool("get_trial_slots", "{}", toolCtx);
+        if (!prefetched.content.startsWith('<data type="error">')) {
+            trialData = prefetched.content;
+            trialSlots = parseTrialSlots(prefetched.content);
+        }
+    }
+    // Khách đã chốt buổi và đã có liên hệ → server tự đặt chỗ (model nhỏ hay hứa "em sẽ đặt" mà không gọi tool). Việc CHỌN buổi
+    // là một call phụ rẻ (trial-choice.ts); đặt chỗ đi qua đúng tool book_trial nên BE kiểm đủ luật như khi model gọi.
+    let autoTrial: { out: ToolOutcome; args: string } | null = null;
+    let trialPickUsage = ZERO_USAGE;
+    let trialPickCost = 0;
+    const refs = knownContactRefs(added, leadState, piiMap);
+    if (trialSlots.length > 0 && (refs.phoneRef || refs.emailRef) && !signal.aborted) {
+        const pick = await pickTrialSession({ slots: trialSlots, history, userMasked, signal });
+        trialPickUsage = pick.usage;
+        trialPickCost = pick.costUsd;
+        if (pick.scheduleId !== null && !signal.aborted) {
+            const knownAge = validAge(leadState.child_age) ? leadState.child_age : undefined;
+            const args = JSON.stringify({
+                schedule_id: pick.scheduleId,
+                phone_ref: refs.phoneRef ?? undefined,
+                email_ref: refs.emailRef ?? undefined,
+                parent_name: typeof leadState.parent_name === "string" && leadState.parent_name.trim() ? leadState.parent_name : parentName ?? undefined,
+                child_age: pick.childAge ?? knownAge,
+                interest: typeof leadState.interest === "string" && leadState.interest.trim() ? leadState.interest : undefined,
+            });
+            autoTrial = { out: await execTool("book_trial", args, toolCtx), args };
+            if (autoTrial.out.leadId !== undefined) toolCtx.trialBooked = true;
+        }
+    }
+    const trialExtras = autoTrial
+        ? autoTrial.out.leadId !== undefined
+            ? `${autoTrial.out.content}\n${TRIAL_BOOKED_HINT}`
+            : `${autoTrial.out.content}${trialData ? `\n${trialData}` : ""}\n${TRIAL_FAILED_HINT}`
+        : trialData
+          ? `${trialData}\n${TRIAL_HINT}`
+          : null;
+    const userExtras = [scheduleHint, trialExtras].filter(Boolean).join("\n");
     const messages: LlmMessage[] = buildConsultantMessages({
         tenantLang,
         replyLang,
@@ -468,16 +545,19 @@ async function runTurnImpl(req: TurnRequest, signal: AbortSignal, emit: Emit, ho
         leadState,
         today,
         turn: Math.floor(history.length / 2) + 1,
-        userMessage: scheduleHint ? `${userMasked}\n${scheduleHint}` : userMasked,
+        userMessage: userExtras ? `${userMasked}\n${userExtras}` : userMasked,
         parentBlock: safeParentBlock,
     });
 
     // 3. LLM stream + tool loop.
     const filter = new MetaStreamFilter((s) => demaskPii(s, piiMap));
-    const toolCtx: ToolCtx = { partnerId: req.partnerId, rootId, chatId: req.chatId, lang: tenantLang, mode: req.mode, piiMap, today, parentMode: !!parentBlock, parentPhoneRef, parentName, existingLeadId: chat.leadId };
     const toolLog: { name: string; args: string; result: string }[] = [];
     // Nguồn số liệu hợp lệ cho grounding check (grounding.ts): tool result NGUYÊN VẸN (toolLog cắt 500 ký tự).
     const groundingSources: string[] = [];
+    if (trialData) {
+        toolLog.push({ name: "get_trial_slots(prefetch)", args: "", result: trialData.slice(0, 500) });
+        groundingSources.push(trialData);
+    }
     // Khai báo sớm: persist() ở nhánh abort chạy TRƯỚC khi check → tránh TDZ.
     let ungrounded: string[] = [];
     let usage = ZERO_USAGE;
@@ -495,6 +575,19 @@ async function runTurnImpl(req: TurnRequest, signal: AbortSignal, emit: Emit, ho
     let capturedEmailRef: string | null = null;
     const strOf = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
     let handoff = false;
+    // Call phụ chọn buổi tính vào usage / cost như meta-extract (audit 2026-09-15 P1-7).
+    usage = addUsage(usage, trialPickUsage);
+    costUsd += trialPickCost;
+    if (autoTrial) {
+        toolLog.push({ name: "book_trial(auto)", args: autoTrial.args, result: autoTrial.out.content.slice(0, 500) });
+        groundingSources.push(autoTrial.out.content);
+        if (autoTrial.out.leadId !== undefined) {
+            leadCaptured = { leadId: autoTrial.out.leadId, updated: autoTrial.out.leadUpdated === true };
+            if (autoTrial.out.leadId > 0) toolCtx.existingLeadId = autoTrial.out.leadId;
+            capturedPhoneRef = refs.phoneRef;
+            capturedEmailRef = refs.emailRef;
+        }
+    }
 
     // Từ khoá chuyển nhân viên: DEFAULT_HANDOFF_KEYWORDS (luôn bật, không phụ thuộc center có cấu hình
     // hay không) + settings.handoffKeywords (center tự thêm). Trước 2026-09-17: danh sách rỗng mặc định
@@ -516,6 +609,11 @@ async function runTurnImpl(req: TurnRequest, signal: AbortSignal, emit: Emit, ho
         }
     }
 
+    // Học thử: chỉ đưa tool cho khách (PH đăng nhập đã có đường create_lead) và khi trung tâm không tắt học thử.
+    const tools = trialToolsOn
+        ? CONSULTANT_TOOLS
+        : CONSULTANT_TOOLS.filter((t) => t.type !== "function" || !TRIAL_TOOL_NAMES.has(t.function.name));
+
     try {
         for (let round = 1; round <= MAX_ROUNDS; round++) {
             const last = round === MAX_ROUNDS;
@@ -524,7 +622,7 @@ async function runTurnImpl(req: TurnRequest, signal: AbortSignal, emit: Emit, ho
             const r = await streamChat({
                 purpose: "consultant",
                 messages,
-                tools: CONSULTANT_TOOLS,
+                tools,
                 toolChoice: last ? "none" : "auto",
                 signal,
                 onToken: (tk) => {

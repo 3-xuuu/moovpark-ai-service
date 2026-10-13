@@ -48,6 +48,8 @@ export const SALES_MESSAGE_DRAFT_PROMPT = stripComments(load("sales-message-draf
 /** One-time legacy report-template classification (AI Insights A3). */
 export const SKILL_MAPPING_PROMPT = stripComments(load("skill-mapping.system.md"));
 export const META_EXTRACT_PROMPT = stripComments(load("lead_state.extract.md"));
+/** Chọn buổi học thử khách đã chốt (call phụ trước lượt chính — chat/trial-choice.ts). */
+export const TRIAL_CHOICE_PROMPT = stripComments(load("trial_choice.extract.md"));
 /** Migration Center — map cột file nguồn → trường MoovOS (BE gọi /api/migration/map-columns). */
 export const MIGRATION_MAP_PROMPT = stripComments(load("migration.map-columns.system.md"));
 

@@ -119,6 +119,10 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             parent_tips: [phrase, phrase, phrase],
         });
         meta = {};
+    } else if (p.purpose === "trial-choice") {
+        // Chưa chọn buổi nào: không bao giờ tự đặt chỗ trong mock.
+        visible = JSON.stringify({ schedule_id: null, child_age: null });
+        meta = {};
     } else if (p.purpose === "voice-notes") {
         const input = JSON.parse(user) as { transcript?: string; roster_aliases?: string[] };
         visible = JSON.stringify({ notes: (input.roster_aliases ?? []).filter((alias) => input.transcript?.includes(alias)).map((alias) => ({ student_alias: alias, note: "Draft observation from teacher voice note." })) });
@@ -292,7 +296,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft"
+    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.

@@ -9,9 +9,12 @@ export interface FakeBe {
     url: string;
     close: () => Promise<void>;
     calls: string[];
-    /** Body các POST intake nhận được (leads / handoff). */
+    /** Body các POST intake nhận được (leads / handoff / trial-bookings). */
     leads: Record<string, unknown>[];
     handoffs: Record<string, unknown>[];
+    trials: Record<string, unknown>[];
+    /** schedule_id mà POST trial-bookings từ chối như buổi vừa đầy (400 CLASS_FULL) — test set / xoá. */
+    trialRejects: Set<number>;
     /**
      * Field ghi đè vào slice `profile` — MUTABLE, test set trước khi gửi request.
      * Dùng để dựng các trạng thái entitlement (aiMonthlyCredits / aiMonthlyTurns)
@@ -25,6 +28,8 @@ export async function startFakeBe(): Promise<FakeBe> {
     const calls: string[] = [];
     const leads: Record<string, unknown>[] = [];
     const handoffs: Record<string, unknown>[] = [];
+    const trials: Record<string, unknown>[] = [];
+    const trialRejects = new Set<number>();
     const profilePatch: Record<string, unknown> = {};
 
     // B2/B3 — intake từ ai-service (gate service-key giống BE thật).
@@ -37,6 +42,24 @@ export async function startFakeBe(): Promise<FakeBe> {
             (req.body.parentPhone && l.parentPhone === req.body.parentPhone)
             || (req.body.parentEmail && l.parentEmail === req.body.parentEmail)).length > 1;
         return { leadId: dup ? 501 : 500 + leads.length, updated: dup };
+    });
+    // Buổi học thử của fixture (pid 12/14): 2 buổi cách hôm nay 3 và 5 ngày, ngày tính động để không bao giờ "đã qua".
+    const dayIso = (plus: number) => new Date(Date.now() + plus * 86_400_000).toISOString().slice(0, 10);
+    const TRIAL_SLOTS = () => [
+        { scheduleId: 9001, className: "Kids A", courseTitle: "Level 1", branchName: "KIDSmoov Test", date: dayIso(3), startTime: "09:00:00", endTime: "10:00:00", seatsLeft: 4 },
+        { scheduleId: 9002, className: "Kids A", courseTitle: "Level 1", branchName: "KIDSmoov Test", date: dayIso(5), startTime: "15:30:00", endTime: "16:30:00", seatsLeft: 2 },
+    ];
+    app.post<{ Body: Record<string, unknown> }>("/api/public/ai/trial-bookings", async (req, reply) => {
+        if (!gate(req)) return reply.code(401).send({ error: "key" });
+        // Buổi 9999 mô phỏng buổi vừa đầy (BE thật trả 400 CLASS_FULL).
+        if (Number(req.body.scheduleId) === 9999 || trialRejects.has(Number(req.body.scheduleId))) {
+            return reply.code(400).send({ title: "Business Error", status: 400, detail: "This session has no free seat.", message: "This session has no free seat.", errorCode: "CLASS_FULL" });
+        }
+        const slot = TRIAL_SLOTS().find((s) => s.scheduleId === Number(req.body.scheduleId));
+        if (!slot) return reply.code(404).send({ title: "Resource Not Found", status: 404, message: "Schedule not found." });
+        trials.push(req.body);
+        const leadId = req.body.leadId ?? 600 + trials.length;
+        return { leadId, leadUpdated: req.body.leadId != null, bookingId: 700 + trials.length, className: slot.className, date: slot.date, startTime: slot.startTime, endTime: slot.endTime };
     });
     app.post<{ Body: Record<string, unknown> }>("/api/public/ai/handoff", async (req, reply) => {
         if (!gate(req)) return reply.code(401).send({ error: "key" });
@@ -92,6 +115,9 @@ export async function startFakeBe(): Promise<FakeBe> {
             case "reviews":
                 // pid 13: chỉ có testimonial, chưa có review (P2-4 — không được in "0.0/5 from 0 reviews").
                 return slice(pid, { average: pid === 13 ? 0 : 4.8, count: pid === 13 ? 0 : 12, items: [], testimonials: [{ customerName: "Chị Hoa", customerRole: "PH", rating: 5, content: "Con rất thích", program: "STEM", pending: false }] });
+            case "trial-slots":
+                // pid 13 = trung tâm chưa mở buổi học thử nào → rỗng (AI không được hứa học thử).
+                return slice(pid, pid === 13 ? [] : TRIAL_SLOTS());
             case "suggested-questions":
                 return slice(pid, ["Học phí bao nhiêu?", "Lịch học thế nào?"]);
             case "classes":
@@ -117,5 +143,5 @@ export async function startFakeBe(): Promise<FakeBe> {
     await app.listen({ port: 0, host: "127.0.0.1" });
     const addr = app.server.address();
     const port = typeof addr === "object" && addr ? addr.port : 0;
-    return { url: `http://127.0.0.1:${port}`, close: () => app.close(), calls, leads, handoffs, profilePatch };
+    return { url: `http://127.0.0.1:${port}`, close: () => app.close(), calls, leads, handoffs, trials, trialRejects, profilePatch };
 }

@@ -87,6 +87,35 @@
   {
     "type": "function",
     "function": {
+      "name": "get_trial_slots",
+      "description": "Sessions the center has opened for a free-trial visit in the next 30 days, with seats left. Call this before offering or booking any trial class. An empty result means NO trial session is open: do not promise one.",
+      "parameters": { "type": "object", "properties": {}, "additionalProperties": false }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
+      "name": "book_trial",
+      "description": "Book the child into ONE session returned by get_trial_slots. Call only after the parent chose that session AND a phone (<PHONE_n>) or email (<EMAIL_n>) reference is known. It also saves the parent as a lead, so do not call create_lead for the same booking. Report success only if this tool returns status booked.",
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "schedule_id": { "type": "integer", "description": "schedule_id of the chosen session, copied from get_trial_slots" },
+          "phone_ref": { "type": "string", "description": "e.g. <PHONE_1>" },
+          "email_ref": { "type": "string", "description": "e.g. <EMAIL_1>" },
+          "parent_name": { "type": "string" },
+          "child_age": { "type": "integer" },
+          "interest": { "type": "string" },
+          "summary": { "type": "string", "description": "1-3 line note for staff: the child, what the parent wants" }
+        },
+        "required": ["schedule_id"],
+        "additionalProperties": false
+      }
+    }
+  },
+  {
+    "type": "function",
+    "function": {
       "name": "request_handoff",
       "description": "Ask a human staff member to take over: the parent insists on talking to a person, complains, or you could not answer twice in a row.",
       "parameters": {

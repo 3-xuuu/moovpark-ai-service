@@ -440,6 +440,25 @@ export async function markLead(chatId: string, leadId: number): Promise<void> {
     await db.update(chats).set({ leadId, updatedAt: new Date() }).where(eq(chats.id, chatId));
 }
 
+/**
+ * Chat này đã đặt học thử THÀNH CÔNG chưa: một lượt trước tool book_trial trả `<data type="trial_booking">`. Lỗi trả
+ * `<data type="error">` nên không khớp. Mỗi lead một lượt học thử, nên sau khi đặt xong server thôi nhắc đặt tiếp.
+ */
+export async function hasBookedTrial(chatId: string): Promise<boolean> {
+    const r = await db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+            and(
+                eq(messages.chatId, chatId),
+                eq(messages.role, "assistant"),
+                dsql`jsonb_path_exists(${messages.toolCalls}, ${'$[*] ? (@.name like_regex "^book_trial" && @.result like_regex "trial_booking")'}::jsonpath)`,
+            ),
+        )
+        .limit(1);
+    return r.length > 0;
+}
+
 export async function markHandoff(chatId: string): Promise<void> {
     await db.update(chats).set({ handoffAt: new Date(), updatedAt: new Date() }).where(eq(chats.id, chatId));
 }

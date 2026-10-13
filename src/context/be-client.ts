@@ -86,6 +86,11 @@ export interface ClassInfo {
     tuition?: ClassTuition[] | null;
 }
 export interface ScheduleItem { date: string; startTime: string; endTime: string; className: string; courseTitle: string | null; teacherName: string | null; status: string | null }
+/** Buổi còn nhận học thử (BE /trial-slots, V58). seatsLeft null = lớp không giới hạn sĩ số. Không có tên học viên / giáo viên. */
+export interface TrialSlot {
+    scheduleId: number; className: string; courseTitle: string | null; branchName: string | null;
+    date: string; startTime: string | null; endTime: string | null; seatsLeft: number | null;
+}
 
 /** Ngữ cảnh phụ huynh ĐÃ ĐĂNG NHẬP (family-web) — BE `/api/app/ai-context/me`, xác thực bằng JWT của PH. */
 export interface ParentChild { studentId: number; name: string; age: number | null; status: string | null; classes: string[] }
@@ -169,6 +174,8 @@ export interface TopUpWalletResult { allowed: boolean; reserved: number; availab
 
 const T = config.chat.tenantCacheMs;
 const TWO_MIN = 2 * 60_000;
+/** Chỗ học thử đổi theo từng lượt đặt: cache ngắn để không mời một buổi vừa đầy (BE vẫn kiểm lại lúc đặt). */
+const THIRTY_SEC = 30_000;
 const FIVE_MIN = 5 * 60_000;
 
 export const beClient = {
@@ -182,6 +189,7 @@ export const beClient = {
     suggested: (pid: number, lang?: string) => fetchSlice<string[]>(pid, "suggested-questions", lang, T),
     classes: (pid: number, lang?: string) => fetchSlice<ClassInfo[]>(pid, "classes", lang, TWO_MIN),
     events: (pid: number, lang?: string) => fetchSlice<EventItem[]>(pid, "events", lang, FIVE_MIN),
+    trialSlots: (pid: number, lang?: string) => fetchSlice<TrialSlot[]>(pid, "trial-slots", lang, THIRTY_SEC),
     schedule: (pid: number, lang: string | undefined, from?: string, to?: string) =>
         fetchSlice<ScheduleItem[]>(pid, "schedule", lang, TWO_MIN, [from && `from=${from}`, to && `to=${to}`].filter(Boolean).join("&")),
     reserveTopUp: (rootId: number, reference: string, credits: number, ttlSeconds: number) =>
