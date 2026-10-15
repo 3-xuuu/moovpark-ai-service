@@ -6,7 +6,7 @@ import { demaskPii, type PiiMap } from "./pii.js";
 import { searchDocs } from "../kb/index.js";
 
 /**
- * tools — thực thi 9 tool của consultant (plan §5.2; get_trial_slots + book_trial: học thử, V58). Tên/schema ở prompts/consultant.tools.json.
+ * tools — thực thi 10 tool của consultant (plan §5.2; học thử V58 + lịch kiểm tra đầu vào). Tên/schema ở prompts/consultant.tools.json.
  * Mọi kết quả trả về dạng `<data type="…">JSON</data>` → model coi là DATA, không phải lệnh.
  *
  * search_docs: hybrid pgvector (kb/index.ts); server không pgvector → rỗng → model nói "không rõ".

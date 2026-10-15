@@ -38,8 +38,9 @@ describe("anthropic provider mapping", () => {
     });
     it("tools → input_schema", () => {
         const t = convertTools(CONSULTANT_TOOLS)!;
-        expect(t).toHaveLength(9);
+        expect(t).toHaveLength(10);
         expect(t.find((x) => x.name === "create_lead")!.input_schema).toMatchObject({ type: "object" });
+        expect(t.find((x) => x.name === "schedule_placement_test")!.input_schema).toMatchObject({ type: "object" });
     });
 });
 
