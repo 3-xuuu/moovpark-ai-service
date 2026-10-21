@@ -29,7 +29,7 @@
 
 **CẦN TỪ USER (chặn):**
 1. **DashScope API key** (Model Studio, region intl/Singapore) — điền vào `~/moovpark-ai/.env` trên VM (`DASHSCOPE_API_KEY=` + `AI_LLM_MODE=live`) rồi `docker compose up -d`. (§14 câu 4)
-1b. **DNS** `ai.moovpark.com` → `34.142.129.242` (Cloudflare).
+1b. **DNS** `ai.moovpark.com` → `136.85.5.38` (Cloudflare).
 2. **LLM provider**: Alibaba không thanh toán được → chọn Claude Haiku 4.5 (chat) + Sonnet 5 (eval) + Voyage/OpenAI embedding, hoặc OpenAI gpt-4.1-mini; Gemini free tier để test. Chỉ cần đổi env.
 2b. **Phase 2 môi trường**: ai-db trên VM đã là pgvector → có thể dev KB qua SSH tunnel `-L 5433:localhost:5433` (không cần Docker local). Hoặc bật Docker Desktop.
 3. **Gate theo gói** (§14 câu 6): Trial 200 lượt/tháng, Pro 3.000, Hyper unlimited? Chốt thì thêm cột `plan_limits.allow_ai_chat` + `ai_monthly_turns` (migration mới) và bỏ hardcode.

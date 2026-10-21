@@ -3,7 +3,7 @@
 # Dùng: bash scripts/deploy-vm.sh   (cần ~/.ssh/google_compute_engine)
 # ⚠️ Đây là PROD (ai.moovpark.com) — hỏi user trước khi chạy.
 set -euo pipefail
-HOST="${AI_VM_HOST:-moovpark@34.142.129.242}"
+HOST="${AI_VM_HOST:-moovpark@136.85.5.38}"
 KEY="${AI_VM_KEY:-$HOME/.ssh/google_compute_engine}"
 cd "$(dirname "$0")/.."
 tar --exclude=node_modules --exclude=dist --exclude=.env --exclude=.git -czf /tmp/ai-src.tgz .
