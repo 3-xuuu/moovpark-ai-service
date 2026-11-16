@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { maskPii, demaskPii, encryptPii, decryptPii, remaskKnown } from "../src/chat/pii.js";
+import { maskPii, demaskPii, encryptPii, decryptPii, remaskKnown, demaskPiiNoContact } from "../src/chat/pii.js";
 
 describe("maskPii", () => {
     it("VN phone variants", () => {
@@ -107,5 +107,29 @@ describe("vault", () => {
         const c = encryptPii("0912345678");
         expect(c).not.toContain("0912345678");
         expect(decryptPii(c)).toBe("0912345678");
+    });
+});
+
+describe("demaskPiiNoContact — ghi chú tự do của lead (TC-G-03)", () => {
+    const map = new Map([
+        ["<PHONE_1>", "0912345678"],
+        ["<EMAIL_1>", "qa.pii.fake@example.com"],
+        ["<CHILD_1>", "Bé Bin"],
+    ]);
+
+    it("SĐT/email thành [phone]/[email], tên con vẫn giải mã", () => {
+        const out = demaskPiiNoContact("PH <CHILD_1> muốn học thử, liên hệ <PHONE_1> hoặc <EMAIL_1>", map);
+        expect(out).toBe("PH Bé Bin muốn học thử, liên hệ [phone] hoặc [email]");
+        expect(out).not.toContain("0912345678");
+        expect(out).not.toContain("example.com");
+    });
+
+    it("ref không có trong vault bị xoá, không để lại <PHONE_9> thô", () => {
+        expect(demaskPiiNoContact("gọi <PHONE_9> nhé", map)).toBe("gọi [phone] nhé");
+        expect(demaskPiiNoContact("bé <CHILD_9> học lớp A", map)).toBe("bé học lớp A");
+    });
+
+    it("demaskPii (kênh trả lời cho khách) vẫn giải mã đầy đủ", () => {
+        expect(demaskPii("gọi <PHONE_1>", map)).toBe("gọi 0912345678");
     });
 });

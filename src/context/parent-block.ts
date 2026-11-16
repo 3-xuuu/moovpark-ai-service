@@ -77,6 +77,15 @@ export function buildParentBlock(ctx: ParentContext, piiMap: PiiMap): ParentBloc
     // Cửa sổ lịch nêu ĐÍCH DANH ngày cuối: "for the next 7 days" chưa đủ — PH hỏi "tuần sau/tháng sau"
     // model thấy list rỗng → "không có buổi nào" (sai). Rule 11 bắt model nói chỉ xem được tới windowEnd.
     const windowEnd = addDays(ctx.today, 7);
+    if (ctx.childDataConsent === false) {
+        // Chưa đồng ý: BE đã không gửi dữ liệu trẻ. Nói rõ lý do, không để model hiểu thành "tài khoản chưa có con".
+        const text = [
+            `Logged-in parent${parentRef ? `: ${parentRef}` : ""}${phoneRef ? `, phone on file: ${phoneRef} — NEVER ask for their phone number, you already have it` : ""}. today: ${ctx.today}`,
+            "children and schedule: NOT AVAILABLE — this parent has not consented to AI processing of their children's data.",
+            "Do not guess or invent anything about their children or classes. Tell the parent you cannot see their children's information until they give consent to the center, and offer general help instead.",
+        ];
+        return { text: `<data type="parent">\n${text.join("\n")}\n</data>`, added, names, phoneRef };
+    }
     const lines = [
         `Logged-in parent${parentRef ? `: ${parentRef}` : ""}${phoneRef ? `, phone on file: ${phoneRef} — NEVER ask for their phone number, you already have it` : ""}. today: ${ctx.today}`,
         `children (${kids.length}):`,

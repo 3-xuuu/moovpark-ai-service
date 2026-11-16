@@ -37,3 +37,25 @@ describe("maskKnownNames (review 2026-09-25 P1-7)", () => {
         expect(mask("Tôi là Trần Minh Anh")).toBe(`Tôi là ${ref("Trần Minh Anh")}`);
     });
 });
+
+describe("buildParentBlock khi PH chưa đồng ý AI_PROCESSING (TC-G-13)", () => {
+    const ctx = {
+        parentId: 1, parentName: "Trần Minh Anh", parentPhone: "0912000999", partnerId: 12, today: "2026-09-25",
+        children: [], sessions: [], childDataConsent: false,
+    };
+
+    it("nói rõ chưa có đồng ý, không liệt kê trẻ và không bảo là 'không có con'", () => {
+        const block = buildParentBlock(ctx, new Map());
+        expect(block.text).toContain("NOT AVAILABLE");
+        expect(block.text).toContain("not consented");
+        expect(block.text).not.toContain("no children linked");
+        expect(block.text).not.toContain("<CHILD_");
+    });
+
+    it("BE cũ không gửi cờ → coi như đã đồng ý, hành vi cũ giữ nguyên", () => {
+        const { childDataConsent: _drop, ...legacy } = ctx;
+        const block = buildParentBlock(legacy, new Map());
+        expect(block.text).not.toContain("NOT AVAILABLE");
+        expect(block.text).toContain("no children linked");
+    });
+});

@@ -25,6 +25,14 @@ export async function buildApp(): Promise<FastifyInstance> {
     await app.register(websocket, { options: { maxPayload: 64 * 1024 } });
     await app.register(multipart, { limits: { fileSize: 20 * 1024 * 1024, files: 1 } });
 
+    // Spring RestClient (HttpURLConnection) gắn "Content-Type: application/x-www-form-urlencoded" vào MỌI request
+    // DELETE dù không có body → Fastify trả 415 và BE không xoá được tài liệu KB (TC-G-06). Chấp nhận kiểu này CHỈ khi
+    // body rỗng; form thật có nội dung vẫn bị từ chối 415 như trước.
+    app.addContentTypeParser("application/x-www-form-urlencoded", { parseAs: "string" }, (_req, body, done) => {
+        if (body === "") return done(null, undefined);
+        done(Object.assign(new Error("Unsupported Media Type"), { statusCode: 415 }));
+    });
+
     app.get("/healthz", async (_req, reply) => {
         try {
             await sql`SELECT 1`;

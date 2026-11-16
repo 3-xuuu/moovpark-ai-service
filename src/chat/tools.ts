@@ -2,7 +2,7 @@ import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { beClient, tuitionVisible } from "../context/be-client.js";
 import { fmtMoney } from "../context/tenant-block.js";
-import { demaskPii, type PiiMap } from "./pii.js";
+import { demaskPii, demaskPiiNoContact, type PiiMap } from "./pii.js";
 import { searchDocs } from "../kb/index.js";
 
 /**
@@ -204,6 +204,7 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                 const email = ctx.piiMap.get(emailRef);
                 if (ctx.parentMode && typeof a.parent_name !== "string" && ctx.parentName) a.parent_name = ctx.parentName;
                 const dm = (v: string) => demaskPii(v, ctx.piiMap);
+                const dmNote = (v: string) => demaskPiiNoContact(v, ctx.piiMap);
                 if (!phone && !email) return { content: err("a known phone_ref or email_ref is required — ask the parent for a phone number or email") };
                 const body = {
                     partnerId: ctx.partnerId,
@@ -218,10 +219,10 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                     parentEmail: email ?? null,
                     childAge: Number.isFinite(Number(a.child_age)) ? Number(a.child_age) : null,
                     children: Array.isArray(a.children) ? a.children.slice(0, 10) : [],
-                    interests: typeof a.interest === "string" ? dm(a.interest).slice(0, 255) : null,
-                    area: typeof a.area === "string" ? dm(a.area).slice(0, 255) : null,
+                    interests: typeof a.interest === "string" ? dmNote(a.interest).slice(0, 255) : null,
+                    area: typeof a.area === "string" ? dmNote(a.area).slice(0, 255) : null,
                     preferredVisitDate: typeof a.preferred_time === "string" ? a.preferred_time.slice(0, 50) : null,
-                    summary: typeof a.summary === "string" && a.summary.trim() ? dm(a.summary).slice(0, 2000) : "AI chat lead",
+                    summary: typeof a.summary === "string" && a.summary.trim() ? dmNote(a.summary).slice(0, 2000) : "AI chat lead",
                     intent: ["HOT", "WARM", "COLD"].includes(String(a.intent)) ? String(a.intent) : "WARM",
                 };
                 if (ctx.mode === "sandbox") {
@@ -274,6 +275,7 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                 const email = ctx.piiMap.get(emailRef);
                 if (!phone && !email) return { content: err("a known phone_ref or email_ref is required — ask the parent for a phone number or email first") };
                 const dm = (v: string) => demaskPii(v, ctx.piiMap);
+                const dmNote = (v: string) => demaskPiiNoContact(v, ctx.piiMap);
                 if (ctx.mode === "sandbox") {
                     // Thử chat trong trang quản trị: KHÔNG đặt thật, nhưng kết quả phải giống thật (đúng buổi, đúng giờ) để người
                     // thử thấy câu xác nhận như khách sẽ thấy. Buổi không còn trong danh sách → báo lỗi như BE.
@@ -301,8 +303,8 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                     parentPhone: phone ?? null,
                     parentEmail: email ?? null,
                     childAge: Number.isFinite(Number(a.child_age)) ? Number(a.child_age) : null,
-                    interests: typeof a.interest === "string" ? dm(a.interest).slice(0, 255) : null,
-                    summary: typeof a.summary === "string" && a.summary.trim() ? dm(a.summary).slice(0, 2000) : null,
+                    interests: typeof a.interest === "string" ? dmNote(a.interest).slice(0, 255) : null,
+                    summary: typeof a.summary === "string" && a.summary.trim() ? dmNote(a.summary).slice(0, 2000) : null,
                 });
                 if (!r.ok) {
                     logger.warn({ status: r.status, json: r.json }, "book_trial failed");
@@ -338,6 +340,7 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                 const email = ctx.piiMap.get(emailRef);
                 if (!phone && !email) return { content: err("a known phone_ref or email_ref is required — ask the parent for a phone number or email first") };
                 const dm = (v: string) => demaskPii(v, ctx.piiMap);
+                const dmNote = (v: string) => demaskPiiNoContact(v, ctx.piiMap);
                 const body = {
                     partnerId: ctx.partnerId,
                     chatId: ctx.chatId,
@@ -348,8 +351,8 @@ export async function execTool(name: string, rawArgs: string, ctx: ToolCtx): Pro
                     parentPhone: phone ?? null,
                     parentEmail: email ?? null,
                     childAge: Number.isFinite(Number(a.child_age)) ? Number(a.child_age) : null,
-                    interests: typeof a.interest === "string" ? dm(a.interest).slice(0, 255) : null,
-                    summary: typeof a.summary === "string" && a.summary.trim() ? dm(a.summary).slice(0, 2000) : "AI chat placement-test booking",
+                    interests: typeof a.interest === "string" ? dmNote(a.interest).slice(0, 255) : null,
+                    summary: typeof a.summary === "string" && a.summary.trim() ? dmNote(a.summary).slice(0, 2000) : "AI chat placement-test booking",
                 };
                 if (ctx.mode === "sandbox") {
                     return { content: data("placement_test_booking", { sandbox: true, status: "scheduled", scheduled_at: scheduledAt }), leadId: 0 };

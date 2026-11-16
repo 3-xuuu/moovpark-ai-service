@@ -101,6 +101,8 @@ export interface ParentSession {
 export interface ParentContext {
     parentId: number; parentName: string | null; parentPhone?: string | null; partnerId: number; today: string;
     children: ParentChild[]; sessions: ParentSession[];
+    /** false = PH chưa đồng ý AI_PROCESSING → children/sessions rỗng có chủ đích. Thiếu field (BE cũ) = coi như đã đồng ý. */
+    childDataConsent?: boolean;
 }
 
 interface Slice<T> { partnerId: number; lang: string; data: T }

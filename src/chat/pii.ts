@@ -117,6 +117,22 @@ export function demaskPii(text: string, map: PiiMap): string {
 }
 
 /**
+ * De-mask cho ghi chú tự do lưu vào CRM (tóm tắt, sở thích, khu vực của lead): chỉ giải mã TÊN (NAME/CHILD).
+ * SĐT/email đã nằm ở trường riêng của lead (parentPhone/parentEmail) nên trong văn bản chỉ để "[phone]"/"[email]" —
+ * nếu giải mã đầy đủ, `<PHONE_1>` model viết vào ghi chú thành số thật trong text tự do, ai xem lead cũng đọc được
+ * và nó lọt vào log/xuất dữ liệu (TC-G-03). Ref không có trong vault bị xoá, giống demaskPii.
+ */
+export function demaskPiiNoContact(text: string, map: PiiMap): string {
+    return text.replace(/ ?<(PHONE|EMAIL|NAME|CHILD)_\d+>/g, (m, kind: string) => {
+        if (kind === "PHONE") return m.startsWith(" ") ? " [phone]" : "[phone]";
+        if (kind === "EMAIL") return m.startsWith(" ") ? " [email]" : "[email]";
+        const ref = m.trimStart();
+        const v = map.get(ref);
+        return v !== undefined ? m.replace(ref, v) : "";
+    });
+}
+
+/**
  * Chiều LƯU câu trả lời assistant (ngược với demaskPii): giá trị thật ĐÃ CÓ trong vault → ref.
  *
  * WHY không dùng lại maskPii (regex) như trước (review 2026-09-25 P0-3):
