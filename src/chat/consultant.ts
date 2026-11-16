@@ -460,7 +460,7 @@ async function runTurnImpl(req: TurnRequest, signal: AbortSignal, emit: Emit, ho
             await repo.savePiiRefs(req.chatId, pb.added);
         }
     }
-    const { masked: piiMasked, added } = maskPii(req.message, piiMap);
+    const { masked: piiMasked, added } = maskPii(req.message, piiMap, { maskAddresses: true });
     const userMasked = knownNames.size ? maskKnownNames(piiMasked, knownNames) : piiMasked;
     for (const [k, v] of added) piiMap.set(k, v);
     await repo.savePiiRefs(req.chatId, added);

@@ -27,6 +27,26 @@ const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g;
 const PHONE_RE =
     /(?<![\w@.])(?:\(\+?\d{1,3}\)[\s.-]?(?:\(0\)[\s.-]?)?\d(?:[\s.-]?\d){7,12}|\+\d{1,3}[\s.-]?(?:\(0\)[\s.-]?)?\d(?:[\s.-]?\d){7,13}|(?:84|0)[\s.-]?[3-9](?:[\s.-]?\d){8}|01\d(?:[\s.-]?\d){7,8}|0[689](?:[\s.-]?\d){8}|08(?:[\s.-]?\d){8,11}|[689](?:[\s.-]?\d){7})(?![\w@])/g;
 
+/**
+ * Địa chỉ (TC-G-03, P0 privacy): trước đây chỉ SĐT/email/tên bị che nên địa chỉ nhà đầy đủ tới LLM và nằm
+ * trong lịch sử chat. Chỉ che dạng có DẤU HIỆU RÕ (số nhà + từ khoá đường/phố/street/jalan + tên viết hoa),
+ * không che "đường dài", "12 bạn một lớp". Giới hạn đã biết: tên đường gõ toàn chữ thường không bị bắt.
+ * Cờ `maskAddresses` bật riêng cho luồng chat; các luồng evaluation giữ hành vi cũ.
+ */
+const ADDR_NAME = String.raw`(?:\d+(?:\/\d+)?|\p{Lu}\p{L}*(?:\s+\p{Lu}\p{L}*){0,3})`;
+const ADDR_TAIL = String.raw`(?:\s*,\s*(?:[Pp]hường|[Pp]\.|[Xx]ã|[Qq]uận|[Qq]\.|[Hh]uyện|[Tt]hị xã|[Tt]hành phố|TP\.?|[Tt]ỉnh|Ward|District)\s+${ADDR_NAME})*`;
+const ADDRESS_RE = new RegExp(
+    [
+        // VN: (số) 12(/3A) (,) đường|phố|ngõ|ngách|hẻm|kiệt <Tên>
+        String.raw`(?<![\p{L}\p{N}])(?:[Ss]ố\s+)?\d{1,4}[A-Za-z]?(?:\/\d{1,4}[A-Za-z]?)*\s*,?\s*(?:[Đđ]ường|[Pp]hố|[Nn]gõ|[Nn]gách|[Hh]ẻm|[Kk]iệt)\s+${ADDR_NAME}${ADDR_TAIL}`,
+        // EN/SG/MY: 123 Nguyen Trai Street|Road|Avenue|Lane|Boulevard
+        String.raw`(?<![\p{L}\p{N}])\d{1,4}[A-Za-z]?\s+(?:\p{Lu}\p{L}*\s+){1,4}(?:Street|St|Road|Rd|Avenue|Ave|Lane|Ln|Boulevard|Blvd)\b\.?${ADDR_TAIL}`,
+        // MY: (No.) 12, Jalan|Jln|Lorong|Persiaran <Name>
+        String.raw`(?<![\p{L}\p{N}])(?:No\.?\s*)?\d{1,4}[A-Za-z]?,?\s+(?:Jalan|Jln\.?|Lorong|Persiaran)\s+\p{Lu}\p{L}*(?:\s+\p{Lu}\p{L}*){0,3}${ADDR_TAIL}`,
+    ].join("|"),
+    "gu",
+);
+
 /** Số đứng ngay sau "mã …/ID/code/#" là mã định danh (mã học sinh, mã đơn), không phải SĐT. */
 const ID_BEFORE = /(?:^|[^\p{L}])(?:mã(?:\s+\p{L}+){0,2}|id|code|order|#)\s*[:#.]?\s*$/iu;
 /** Dạng SĐT VN đầy đủ — chấm phân cách kiểu "84.912.345.678" vẫn là SĐT, không phải số tiền. */
@@ -69,21 +89,21 @@ export interface MaskResult {
  * Mask PII trong `text`. `existing` = map ref→value đã có của chat (để tái dùng cùng ref
  * cho cùng số, không đẻ <PHONE_2> khi khách nhắc lại). Không mutate `existing`.
  */
-export function maskPii(text: string, existing: PiiMap = new Map()): MaskResult {
+export function maskPii(text: string, existing: PiiMap = new Map(), opts: { maskAddresses?: boolean } = {}): MaskResult {
     const added: PiiMap = new Map();
     const all: PiiMap = new Map(existing);
-    const counters = { PHONE: 0, EMAIL: 0 };
+    const counters = { PHONE: 0, EMAIL: 0, ADDRESS: 0 };
     for (const [ref] of all) {
-        const m = /^<(PHONE|EMAIL)_(\d+)>$/.exec(ref);
+        const m = /^<(PHONE|EMAIL|ADDRESS)_(\d+)>$/.exec(ref);
         if (m) {
-            const k = m[1] as "PHONE" | "EMAIL";
+            const k = m[1] as "PHONE" | "EMAIL" | "ADDRESS";
             counters[k] = Math.max(counters[k], Number(m[2]));
         }
     }
-    const refFor = (kind: "PHONE" | "EMAIL", value: string): string => {
-        const norm = kind === "PHONE" ? value.replace(/\D/g, "") : value.toLowerCase();
+    const refFor = (kind: "PHONE" | "EMAIL" | "ADDRESS", value: string): string => {
+        const norm = kind === "PHONE" ? value.replace(/\D/g, "") : value.toLowerCase().replace(/\s+/g, " ");
         for (const [ref, v] of all) {
-            const vn = ref.startsWith("<PHONE") ? v.replace(/\D/g, "") : v.toLowerCase();
+            const vn = ref.startsWith("<PHONE") ? v.replace(/\D/g, "") : v.toLowerCase().replace(/\s+/g, " ");
             if (ref.startsWith(`<${kind}`) && vn === norm) return ref;
         }
         counters[kind] += 1;
@@ -94,6 +114,8 @@ export function maskPii(text: string, existing: PiiMap = new Map()): MaskResult 
     };
 
     let out = text.replace(EMAIL_RE, (m) => refFor("EMAIL", m));
+    // Địa chỉ che TRƯỚC SĐT: số nhà "12/3" hay "45" không được phone regex xé ra.
+    if (opts.maskAddresses) out = out.replace(ADDRESS_RE, (m) => refFor("ADDRESS", m.trim()));
     out = out.replace(PHONE_RE, (m, ...rest) => {
         const idx = rest[rest.length - 2] as number;
         const src = rest[rest.length - 1] as string;
@@ -109,7 +131,7 @@ export function maskPii(text: string, existing: PiiMap = new Map()): MaskResult 
  * viết "gọi <PHONE_1>") → xoá, không để khách thấy `<PHONE_1>` thô.
  */
 export function demaskPii(text: string, map: PiiMap): string {
-    return text.replace(/ ?<(?:PHONE|EMAIL|NAME|CHILD)_\d+>/g, (m) => {
+    return text.replace(/ ?<(?:PHONE|EMAIL|ADDRESS|NAME|CHILD)_\d+>/g, (m) => {
         const ref = m.trimStart();
         const v = map.get(ref);
         return v !== undefined ? m.replace(ref, v) : "";
@@ -123,9 +145,10 @@ export function demaskPii(text: string, map: PiiMap): string {
  * và nó lọt vào log/xuất dữ liệu (TC-G-03). Ref không có trong vault bị xoá, giống demaskPii.
  */
 export function demaskPiiNoContact(text: string, map: PiiMap): string {
-    return text.replace(/ ?<(PHONE|EMAIL|NAME|CHILD)_\d+>/g, (m, kind: string) => {
+    return text.replace(/ ?<(PHONE|EMAIL|ADDRESS|NAME|CHILD)_\d+>/g, (m, kind: string) => {
         if (kind === "PHONE") return m.startsWith(" ") ? " [phone]" : "[phone]";
         if (kind === "EMAIL") return m.startsWith(" ") ? " [email]" : "[email]";
+        if (kind === "ADDRESS") return m.startsWith(" ") ? " [address]" : "[address]";
         const ref = m.trimStart();
         const v = map.get(ref);
         return v !== undefined ? m.replace(ref, v) : "";

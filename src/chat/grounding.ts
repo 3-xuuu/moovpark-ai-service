@@ -67,7 +67,7 @@ export function findUngroundedNumbers(reply: string, sources: string[]): string[
     const idx = numberIndex(sources);
     const out: string[] = [];
     const seen = new Set<string>();
-    const text = reply.replace(/<(?:PHONE|EMAIL|NAME|CHILD)_\d+>/g, " ");
+    const text = reply.replace(/<(?:PHONE|EMAIL|ADDRESS|NAME|CHILD)_\d+>/g, " ");
     for (const m of text.match(NUM_TOKEN) ?? []) {
         for (const t of subTokens(m)) {
             const keys = keysOf(t);
