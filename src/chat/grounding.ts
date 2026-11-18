@@ -13,7 +13,7 @@
  *   - giờ   "16:30" / "16:30:00"        → "1630"; khoảng "16:30-17:30" → 2 giờ
  *   - số thường "2.400.000" / "2,400,000" → "2400000" (bỏ dấu phân cách)
  * Không dùng substring: "240.000" nằm trong "2400000" nhưng là số sai. Bỏ số < 3 chữ số (tuổi, thứ,
- * số buổi… quá phổ biến) và ref PII (`<PHONE_1>`).
+ * số buổi… quá phổ biến) và ref PII (`<PHONE_1>`). s
  */
 
 const NUM_TOKEN = /\d+(?:[.,:/\-\s]\d+)*/g;
