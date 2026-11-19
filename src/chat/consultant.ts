@@ -12,6 +12,7 @@ import { beClient } from "../context/be-client.js";
 import { buildConsultantMessages, CONSULTANT_PROMPT_VERSION, CONSULTANT_TOOLS, META_EXTRACT_PROMPT } from "../prompt/builder.js";
 import { MetaStreamFilter, parseMeta, type MetaBlock } from "./meta.js";
 import { findUngroundedNumbers } from "./grounding.js";
+import { searchDocs } from "../kb/index.js";
 import { demaskPii, maskPii, remaskKnown } from "./pii.js";
 import { execTool, TRIAL_TOOL_NAMES, type ToolCtx, type ToolOutcome } from "./tools.js";
 import { parseTrialSlots, pickTrialSession, type TrialSlotView } from "./trial-choice.js";
@@ -58,6 +59,23 @@ const MAX_ROUNDS = 4;
 /** Số tin gần nhất (cả hai phía) xét để biết cuộc trò chuyện đang nói về học thử. */
 const TRIAL_CONTEXT_MESSAGES = 4;
 /** Cuộc trò chuyện đang nói về học thử: tin mới nhất hoặc vài tin trước có nhắc học thử (đa ngữ — TRIAL_RE). */
+/**
+ * TC-G-06: deterministic KB preflight for public chat. Returns a compact <data> block or null.
+ * Kept outside the tool loop so a paraphrased question cannot silently lose grounding.
+ */
+async function prefetchKbHits(rootId: number, question: string): Promise<string | null> {
+    try {
+        const hits = await searchDocs(rootId, question, 3, 0.45);
+        if (hits.length === 0) return null;
+        const body = hits.map((h) =>
+            `- ${h.doc_title}${h.heading ? ` › ${h.heading}` : ""}: ${h.text.replace(/<\/?data[^>]*>/gi, " ")}`,
+        ).join("\n");
+        return `<data type="kb_prefetch">\n${body}\n</data>\nWhen you use a line above, cite its document title and heading in the answer.`;
+    } catch {
+        return null;
+    }
+}
+
 export function trialConversation(userMasked: string, history: { content: string }[]): boolean {
     return TRIAL_RE.test(userMasked) || history.slice(-TRIAL_CONTEXT_MESSAGES).some((h) => TRIAL_RE.test(h.content));
 }
@@ -523,7 +541,13 @@ async function runTurnImpl(req: TurnRequest, signal: AbortSignal, emit: Emit, ho
         : trialData
           ? `${trialData}\n${TRIAL_HINT}`
           : null;
-    const userExtras = [scheduleHint, trialExtras].filter(Boolean).join("\n");
+    // TC-G-06/G-04: Qwen sometimes skips search_docs on a paraphrased KB question and
+    // then says "no information" although the document is INDEXED. Prefetch the same hybrid
+    // search for every public turn and inject the top hits as data; the model still gets the
+    // tool, but grounding no longer depends on it choosing to call it.
+    const kbPrefetch = parentBlock ? null : await prefetchKbHits(
+        tenant.profile.rootTenantId ?? req.partnerId, userMasked);
+    const userExtras = [scheduleHint, trialExtras, kbPrefetch].filter(Boolean).join("\n");
     const messages: LlmMessage[] = buildConsultantMessages({
         tenantLang,
         replyLang,
