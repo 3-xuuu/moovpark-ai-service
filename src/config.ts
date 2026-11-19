@@ -131,6 +131,8 @@ export const config = {
         /** LLM không phản hồi trong ngưỡng này → fallback câu chuẩn (plan §16.5). */
         llmTimeoutMs: 20_000,
         maxMessageChars: 2000,
+        /** TC-G-08: soft-delete live conversations older than this many days. 0 = keep forever. */
+        retentionDays: num("CHAT_RETENTION_DAYS", 0),
         /** Cache tenant block từ BE (plan §5.2). */
         tenantCacheMs: 10 * 60_000,
         /**

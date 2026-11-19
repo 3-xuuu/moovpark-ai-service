@@ -431,6 +431,16 @@ export async function renameChat(partnerId: number, chatId: string, title: strin
     return r.length > 0;
 }
 
+/** TC-G-08: hide live chats older than the configured retention window (soft delete). */
+export async function purgeExpiredChats(days: number): Promise<number> {
+    if (days <= 0) return 0;
+    const r = await db.update(chats).set({ deletedAt: new Date() })
+        .where(and(isNull(chats.deletedAt),
+            dsql`${chats.createdAt} < CURRENT_TIMESTAMP - make_interval(days => ${days})`))
+        .returning({ id: chats.id });
+    return r.length;
+}
+
 /** Soft delete keeps the transcript available to data-protection audits until retention purges it. */
 export async function softDeleteChat(partnerId: number, chatId: string): Promise<boolean> {
     const r = await db.update(chats).set({ deletedAt: new Date() })
