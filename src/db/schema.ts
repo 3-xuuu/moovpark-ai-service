@@ -26,6 +26,10 @@ export const chats = pgTable("chats", {
     rootId: integer("root_id").notNull(),
     customerId: bigint("customer_id", { mode: "number" }).notNull(),
     lang: text("lang"),
+    /** TC-G-08: admin-visible label for the conversation list. */
+    title: text("title"),
+    /** Soft delete; PDPA erase still removes the row and its messages. */
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
     mode: text("mode").notNull().default("live"),
     leadState: jsonb("lead_state").$type<Record<string, unknown>>(),
     leadId: integer("lead_id"),

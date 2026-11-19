@@ -45,10 +45,32 @@ export function registerConversationRoutes(app: FastifyInstance) {
         }
     });
 
-    app.get<{ Params: P; Querystring: { sandbox?: string } }>("/api/conversation/partner/:pid/chats", async (req, reply) => {
+    app.get<{ Params: P; Querystring: { sandbox?: string; page?: string; limit?: string } }>(
+        "/api/conversation/partner/:pid/chats", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         const sandbox = req.query.sandbox === "true";
-        return repo.listChats(Number(req.params.pid), sandbox ? "sandbox" : "live");
+        const mode = sandbox ? "sandbox" : "live";
+        if (req.query.page === undefined && req.query.limit === undefined) {
+            return repo.listChats(Number(req.params.pid), mode);
+        }
+        const page = Math.max(Number(req.query.page ?? 0) || 0, 0);
+        const limit = Math.min(Math.max(Number(req.query.limit ?? 20) || 20, 1), 100);
+        const result = await repo.listChatsPage(Number(req.params.pid), mode, limit, page * limit);
+        return { ...result, page, limit };
+    });
+
+    app.patch<{ Params: P; Body: { title?: string } }>("/api/conversation/partner/:pid/chats/:chatId", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        const title = (req.body?.title ?? "").trim();
+        if (!title || title.length > 160) return reply.code(400).send({ error: "title must be 1..160 characters" });
+        const ok = await repo.renameChat(Number(req.params.pid), req.params.chatId!, title);
+        return ok ? { ok: true, title } : reply.code(404).send({ error: "chat not found" });
+    });
+
+    app.delete<{ Params: P }>("/api/conversation/partner/:pid/chats/:chatId", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        const ok = await repo.softDeleteChat(Number(req.params.pid), req.params.chatId!);
+        return ok ? { deleted: true } : reply.code(404).send({ error: "chat not found" });
     });
 
     app.get<{ Params: P }>("/api/conversation/partner/:pid/chats/:chatId/messages", async (req, reply) => {

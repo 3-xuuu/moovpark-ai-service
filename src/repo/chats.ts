@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, or, sql as dsql } from "drizzle-orm";
+import { and, asc, count, desc, eq, isNull, or, sql as dsql } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { aiCreditEvents, aiCreditReservations, chats, messages, piiVault, tenantSettings, usageDaily } from "../db/schema.js";
 import type { CreditPurpose } from "../llm/credits.js";
@@ -379,20 +379,66 @@ async function publicMessages(chatId: string) {
 }
 
 /** Admin list theo ROOT (gồm chat của mọi zone) — hoặc đúng node nếu caller là zone. */
+function chatScope(partnerId: number, mode: "live" | "sandbox") {
+    return and(or(eq(chats.rootId, partnerId), eq(chats.partnerId, partnerId)),
+        eq(chats.mode, mode), isNull(chats.deletedAt));
+}
+
 export async function listChats(partnerId: number, mode: "live" | "sandbox", limit = 200) {
     return db
         .select({
             chat_id: chats.id,
             partner_id: chats.partnerId,
             customer_id: chats.customerId,
+            title: chats.title,
             last_message: chats.lastMessage,
             updated_at: chats.updatedAt,
             lead_id: chats.leadId,
         })
         .from(chats)
-        .where(and(or(eq(chats.rootId, partnerId), eq(chats.partnerId, partnerId)), eq(chats.mode, mode)))
+        .where(chatScope(partnerId, mode))
         .orderBy(desc(chats.updatedAt))
         .limit(limit);
+}
+
+/** TC-G-08: stable page/limit page of live or sandbox conversations, newest first. */
+export async function listChatsPage(partnerId: number, mode: "live" | "sandbox", limit: number, offset: number) {
+    const rows = await db
+        .select({
+            chat_id: chats.id,
+            partner_id: chats.partnerId,
+            customer_id: chats.customerId,
+            title: chats.title,
+            last_message: chats.lastMessage,
+            updated_at: chats.updatedAt,
+            lead_id: chats.leadId,
+        })
+        .from(chats)
+        .where(chatScope(partnerId, mode))
+        .orderBy(desc(chats.updatedAt))
+        .limit(limit)
+        .offset(offset);
+    const [total] = await db.select({ n: count() }).from(chats).where(chatScope(partnerId, mode));
+    return { items: rows, total: Number(total?.n ?? 0) };
+}
+
+export async function renameChat(partnerId: number, chatId: string, title: string): Promise<boolean> {
+    const r = await db.update(chats).set({ title, updatedAt: new Date() })
+        .where(and(eq(chats.id, chatId),
+            or(eq(chats.rootId, partnerId), eq(chats.partnerId, partnerId)),
+            isNull(chats.deletedAt)))
+        .returning({ id: chats.id });
+    return r.length > 0;
+}
+
+/** Soft delete keeps the transcript available to data-protection audits until retention purges it. */
+export async function softDeleteChat(partnerId: number, chatId: string): Promise<boolean> {
+    const r = await db.update(chats).set({ deletedAt: new Date() })
+        .where(and(eq(chats.id, chatId),
+            or(eq(chats.rootId, partnerId), eq(chats.partnerId, partnerId)),
+            isNull(chats.deletedAt)))
+        .returning({ id: chats.id });
+    return r.length > 0;
 }
 
 /** B7 — quyền xoá (NĐ13/PDPA): xoá mọi chat của customer trong partner. */
