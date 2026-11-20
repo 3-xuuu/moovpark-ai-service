@@ -26,6 +26,20 @@ export function registerSettingsRoutes(app: FastifyInstance) {
         if (!requireServiceKey(req, reply)) return;
         const pid = Number(req.params.pid);
         const b = req.body ?? {};
+        // TC-J-086: reject wrong types instead of silently coercing them to null/true.
+        if (b.tone != null && typeof b.tone !== "string") return reply.code(400).send({ error: "tone must be a string or null" });
+        if (b.extraInstructions != null && typeof b.extraInstructions !== "string") {
+            return reply.code(400).send({ error: "extraInstructions must be a string or null" });
+        }
+        if (b.scarcityEnabled != null && typeof b.scarcityEnabled !== "boolean") {
+            return reply.code(400).send({ error: "scarcityEnabled must be a boolean" });
+        }
+        if (b.trialEnabled != null && typeof b.trialEnabled !== "boolean") {
+            return reply.code(400).send({ error: "trialEnabled must be a boolean" });
+        }
+        if (b.handoffKeywords != null && (!Array.isArray(b.handoffKeywords) || b.handoffKeywords.some((x) => typeof x !== "string"))) {
+            return reply.code(400).send({ error: "handoffKeywords must be an array of strings" });
+        }
         const str = (v: unknown, max: number) => (typeof v === "string" ? v.trim().slice(0, max) || null : null);
         const values = {
             partnerId: pid,
