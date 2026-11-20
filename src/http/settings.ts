@@ -31,6 +31,12 @@ export function registerSettingsRoutes(app: FastifyInstance) {
         if (b.extraInstructions != null && typeof b.extraInstructions !== "string") {
             return reply.code(400).send({ error: "extraInstructions must be a string or null" });
         }
+        if (typeof b.tone === "string" && b.tone.length > 200) {
+            return reply.code(400).send({ error: "tone must be at most 200 characters" });
+        }
+        if (typeof b.extraInstructions === "string" && b.extraInstructions.length > 2000) {
+            return reply.code(400).send({ error: "extraInstructions must be at most 2000 characters" });
+        }
         if (b.scarcityEnabled != null && typeof b.scarcityEnabled !== "boolean") {
             return reply.code(400).send({ error: "scarcityEnabled must be a boolean" });
         }
