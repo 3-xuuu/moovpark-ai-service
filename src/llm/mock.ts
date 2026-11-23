@@ -19,6 +19,30 @@ function abortError(): Error {
     return Object.assign(new Error("Request was aborted."), { name: "AbortError" });
 }
 
+/** Output hợp lệ cho từng loại Activity (ví dụ trang 4–6 hợp đồng Moov App), ở dạng model trả về. */
+const MOCK_ACTIVITIES: Record<string, unknown> = {
+    MCQ: {
+        title: "Chọn màu đúng",
+        question: "What color is a banana?",
+        options: [{ text: "Yellow", correct: true }, { text: "Blue", correct: false }, { text: "Red", correct: false }, { text: "Green", correct: false }],
+        multiple: false,
+        explanation: "Quả chuối màu vàng: yellow.",
+    },
+    FILL_BLANK: {
+        title: "Điền tên màu",
+        text: "A banana is {{1}}. The sky is {{2}}.",
+        blanks: [{ answers: ["yellow"], caseSensitive: false }, { answers: ["blue"], caseSensitive: false }],
+        explanation: "Yellow là màu vàng; blue là màu xanh dương.",
+    },
+    MATCH: {
+        title: "Nối từ với nghĩa",
+        pairs: [{ left: "Yellow", right: "Màu vàng" }, { left: "Blue", right: "Màu xanh dương" }],
+        explanation: "Yellow: màu vàng. Blue: màu xanh dương.",
+    },
+    ORDER: { title: "Sắp xếp thành câu", items: ["The", "sky", "is", "blue."], explanation: "Câu đúng: The sky is blue." },
+    FLASHCARD: { title: "Ôn từ vựng màu sắc", cards: [{ front: "Yellow", back: "Màu vàng" }, { front: "Blue", back: "Màu xanh dương" }] },
+};
+
 function lastUserText(p: StreamParams): string {
     for (let i = p.messages.length - 1; i >= 0; i--) {
         const m = p.messages[i];
@@ -131,6 +155,15 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const raw = /<data type="sales_message_draft_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { evidence?: { code: string }[] };
         visible = JSON.stringify({ message: "Hello {{parent}}, would you like more details about the learning option you asked about? I can help with the next suitable step.", evidence_codes: (input.evidence ?? []).map((item) => item.code) });
+        meta = {};
+    } else if (p.purpose === "activity-generate") {
+        // Tìm trong mọi tin user (lượt thử lại có thêm tin "Previous output invalid" ở cuối). Bỏ system:
+        // prompt có nhắc tên thẻ <data type="activity_input"> nên regex sẽ khớp nhầm.
+        const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        const raw = /<data type="activity_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
+        const input = JSON.parse(raw) as { requested_type?: string; instructions?: string | null };
+        // "[invalid]" trong instructions → output luôn hỏng, để test nhánh 422.
+        visible = input.instructions?.includes("[invalid]") ? "not json" : JSON.stringify(MOCK_ACTIVITIES[input.requested_type ?? ""] ?? {});
         meta = {};
     } else if (p.purpose === "executive-weekly-summary") {
         const raw = /<data type="executive_weekly_summary_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
@@ -296,7 +329,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft"
+    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -309,7 +342,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);

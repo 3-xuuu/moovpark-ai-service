@@ -11,6 +11,7 @@ import { recoverPendingOnBoot } from "./kb/index.js";
 import { registerSettingsRoutes } from "./http/settings.js";
 import { registerEvaluationRoutes } from "./http/evaluation.js";
 import { registerMigrationRoutes } from "./http/migration.js";
+import { registerMoovAppRoutes } from "./http/moov-app.js";
 import { registerUsageRoutes } from "./http/usage.js";
 import { registerSandboxTokenRoutes } from "./http/sandbox-token.js";
 import { registerCreditLedgerRoutes } from "./http/credit-ledger.js";
@@ -57,6 +58,7 @@ export async function buildApp(): Promise<FastifyInstance> {
     registerSettingsRoutes(app);
     registerEvaluationRoutes(app);
     registerMigrationRoutes(app);
+    registerMoovAppRoutes(app);
     registerUsageRoutes(app);
     registerCreditLedgerRoutes(app);
     return app;

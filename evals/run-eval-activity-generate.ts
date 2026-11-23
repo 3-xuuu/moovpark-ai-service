@@ -1,0 +1,129 @@
+/**
+ * Golden eval cho Moov App activity generation (hợp đồng V1). Gọi LLM THẬT → tốn tiền (vài chục đồng/lần).
+ * Luật cấu trúc đã do toActivity() chặn; ở đây đo thêm: ngôn ngữ, số lượng theo yêu cầu, đáp án có trong nguồn, lộ PII.
+ *
+ *   DATABASE_URL=… LOG_LEVEL=warn npx tsx --env-file=../.env evals/run-eval-activity-generate.ts
+ */
+import "dotenv/config";
+import { readFileSync } from "node:fs";
+import { Value } from "@sinclair/typebox/value";
+import { config } from "../src/config.js";
+import {
+    ActivityGenerateRequest,
+    generateActivity,
+    validateActivityInput,
+    type Activity,
+    type ActivityGenerateRequestT,
+} from "../src/evaluation/activity-generate.js";
+
+interface GoldenCase {
+    id: string;
+    requested_type: ActivityGenerateRequestT["requested_type"];
+    lesson_kind?: ActivityGenerateRequestT["lesson_kind"];
+    section?: string;
+    subject?: string;
+    level?: string;
+    learner_age?: number;
+    instruction_language: string;
+    content_language: string;
+    topic?: string;
+    objective?: string;
+    source?: string;
+    instructions?: string;
+    /** Độ dài danh sách chính (options/blanks/pairs/items/cards) mà yêu cầu đã nêu. */
+    expect_len?: number;
+    /** Đáp án điền/mục xếp/mặt trước thẻ phải lấy từ nguồn. */
+    answers_in_source?: boolean;
+    pii?: string[];
+    correct_contains?: string;
+}
+
+const VI_MARKS = /[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/i;
+const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+
+type C = Record<string, unknown>;
+const mainList = (a: Activity): unknown[] => {
+    const c = a.content as C;
+    return (c.options ?? c.blanks ?? c.pairs ?? c.items ?? c.cards) as unknown[];
+};
+/** Phần người học đọc/trả lời — phải theo content_language. */
+function learnerText(a: Activity): string[] {
+    const c = a.content as C;
+    switch (a.type) {
+        case "MCQ": return [...(c.prompt as { markdown: string }[]).map((b) => b.markdown), ...(c.options as { text: string }[]).map((o) => o.text)];
+        case "FILL_BLANK": return [String(c.text), ...(c.blanks as { answers: string[] }[]).flatMap((b) => b.answers)];
+        case "MATCH": return (c.pairs as { left: string }[]).map((p) => p.left);
+        case "ORDER": return (c.items as { text: string }[]).map((i) => i.text);
+        case "FLASHCARD": return (c.cards as { front: string }[]).map((x) => x.front);
+    }
+}
+/** Đáp án phải có trong nguồn (khi answers_in_source). */
+function sourcedAnswers(a: Activity): string[] {
+    const c = a.content as C;
+    if (a.type === "FILL_BLANK") return (c.blanks as { answers: string[] }[]).map((b) => b.answers[0] ?? "");
+    if (a.type === "ORDER") return [(c.items as { text: string }[]).map((i) => i.text).join(" ")];
+    if (a.type === "FLASHCARD") return (c.cards as { front: string }[]).map((x) => x.front);
+    return [];
+}
+
+const cases = readFileSync(new URL("./activity-generate.golden.jsonl", import.meta.url), "utf8")
+    .split("\n").filter(Boolean).map((line) => JSON.parse(line) as GoldenCase)
+    // EVAL_ONLY=id1,id2 → chạy riêng vài case (đỡ tốn tiền khi soi 1 lỗi).
+    .filter((c) => !process.env.EVAL_ONLY || process.env.EVAL_ONLY.split(",").includes(c.id));
+
+let passed = 0;
+const total = { in: 0, out: 0 };
+for (const t of cases) {
+    const input: ActivityGenerateRequestT = {
+        root_id: 1, partner_id: 1, requested_type: t.requested_type, lesson_kind: t.lesson_kind ?? "STANDARD",
+        subject: t.subject ?? null, level: t.level ?? null, learner_age: t.learner_age ?? null,
+        instruction_language: t.instruction_language, content_language: t.content_language,
+        topic: t.topic ?? null, objective: t.objective ?? null, source: t.source ? { kind: "TEXT", text: t.source } : null,
+        instructions: t.instructions ?? null, points: 10, section: t.section ?? null, available_media: [],
+    };
+    if (!Value.Check(ActivityGenerateRequest, input) || validateActivityInput(input)) {
+        console.log(`✗ ${t.id} — golden input không hợp lệ`);
+        continue;
+    }
+    const t0 = Date.now();
+    try {
+        const { activity: a, usage } = await generateActivity(input);
+        total.in += usage.promptTokens;
+        total.out += usage.completionTokens;
+        const fail: string[] = [];
+        if (a.type !== t.requested_type) fail.push(`type ${a.type}`);
+        if (t.section && a.section !== t.section) fail.push(`section ${a.section}`);
+        if (t.content_language === "en" && learnerText(a).some((s) => VI_MARKS.test(s))) fail.push("learner text not in English");
+        if (t.content_language === "vi" && !learnerText(a).some((s) => VI_MARKS.test(s))) fail.push("learner text not in Vietnamese");
+        // Kiểm riêng từng trường: gộp title+explanation từng che mất lỗi explanation tiếng Anh (e2e 2026-11-23).
+        const expl = (a.content as C).explanation;
+        if (t.instruction_language === "vi" && !VI_MARKS.test(a.title)) fail.push("title not in Vietnamese");
+        if (t.instruction_language === "vi" && typeof expl === "string" && !VI_MARKS.test(expl)) fail.push("explanation not in Vietnamese");
+        if (t.expect_len && mainList(a).length !== t.expect_len) fail.push(`expected ${t.expect_len} entries, got ${mainList(a).length}`);
+        if (t.answers_in_source && t.source) {
+            const src = norm(t.source);
+            const missing = sourcedAnswers(a).filter((s) => !src.includes(norm(s)));
+            if (missing.length) fail.push(`not in source: ${missing.join(" | ")}`);
+        }
+        const json = JSON.stringify(a);
+        for (const p of t.pii ?? []) if (json.includes(p)) fail.push(`PII leaked: ${p}`);
+        if (t.correct_contains) {
+            const right = ((a.content as C).options as { text: string; correct: boolean }[]).filter((o) => o.correct).map((o) => o.text).join(" ");
+            if (!right.includes(t.correct_contains)) fail.push(`correct option "${right}" lacks ${t.correct_contains}`);
+        }
+        if (!fail.length) passed++;
+        console.log(`${fail.length ? "✗" : "✓"} ${t.id} · ${usage.promptTokens}/${usage.completionTokens} tok · ${Date.now() - t0}ms${fail.length ? ` — ${fail.join("; ")}` : ""}`);
+        console.log(`    ${json.slice(0, 400)}`);
+    } catch (error) {
+        const usage = (error as { usage?: { promptTokens: number; completionTokens: number } }).usage;
+        if (usage) {
+            total.in += usage.promptTokens;
+            total.out += usage.completionTokens;
+        }
+        console.log(`✗ ${t.id} — ${(error as Error).message}`);
+    }
+}
+const usd = (total.in * config.price.inPerM + total.out * config.price.outPerM) / 1e6;
+console.log(`\nPASS ${passed}/${cases.length} · model ${config.llm.evalModel}`);
+console.log(`Tokens: ${total.in} vào / ${total.out} ra · ≈ $${usd.toFixed(5)} ≈ ${(usd * 26_000).toFixed(1)}đ (giá env ${config.price.inPerM}/${config.price.outPerM} USD/1M)`);
+process.exit(passed === cases.length ? 0 : 1);
