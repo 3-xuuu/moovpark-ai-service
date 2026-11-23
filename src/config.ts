@@ -97,6 +97,8 @@ export const config = {
         executiveSummary: num("CREDITS_EXECUTIVE_SUMMARY", 2),
         /** Nháp tin nhắn chăm sóc lead. */
         salesMessageDraft: num("CREDITS_SALES_MESSAGE_DRAFT", 1),
+        /** Sinh 1 Activity (1 câu/bài tập) cho Moov App Studio. */
+        activityGenerate: num("CREDITS_ACTIVITY_GENERATE", 1),
         /** 1 credit cho mỗi N chunk (≈17 credit/MB với CHUNK_SIZE=1500, OVERLAP=200). */
         kbChunksPerCredit: num("CREDITS_KB_CHUNKS_PER", 50),
         /**

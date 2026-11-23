@@ -32,6 +32,11 @@ const salesDraft = {
     root_id: ROOT, partner_id: BRANCH, lead_id: 3, output_lang: "en", intent: "HOT", channel: "ZALO",
     evidence: [{ code: "INTEREST", text: "Weekend robotics class" }],
 };
+const activity = {
+    root_id: ROOT, partner_id: BRANCH, requested_type: "MCQ", lesson_kind: "STANDARD",
+    instruction_language: "vi", content_language: "en", topic: "Colors",
+    source: { kind: "TEXT", text: "A banana is yellow. The sky is blue." }, points: 10, section: null,
+};
 const mapColumns = {
     partnerId: ROOT, lang: "en",
     // Same shape the backend sends: headers only, no sample rows.
@@ -43,6 +48,7 @@ const cases = [
     { name: "skill mapping", url: "/api/evaluation/skill-mapping", body: skillMapping, purpose: "skill_mapping", credits: 1, partnerId: BRANCH },
     { name: "executive summary", url: "/api/evaluation/executive-weekly-summary", body: executiveSummary, purpose: "executive_summary", credits: 2, partnerId: ROOT },
     { name: "sales message draft", url: "/api/evaluation/sales-message-draft", body: salesDraft, purpose: "sales_message_draft", credits: 1, partnerId: BRANCH },
+    { name: "moov-app activity", url: "/api/moov-app/activities/generate", body: activity, purpose: "activity_generate", credits: 1, partnerId: BRANCH },
 ] as const;
 
 beforeAll(async () => {

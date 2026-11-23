@@ -109,6 +109,15 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   thêm notice); `WS_MAX_CONN_PER_IP` (20); `npm run lint` chạy được (eslint 10). **Cài npm package mới:
   npm bug #4828 có thể xoá binding native theo nền tảng khỏi lockfile** (rolldown/lightningcss) → vitest
   không chạy, `npm ci` trên CI Linux hỏng. Sau khi cài, so lockfile với HEAD, thiếu thì ghép lại rồi `npm ci`.
+- **Moov App — sinh bài tập 2026-11-23 (nhánh `feat/moov-app-activity`)**: `POST /api/moov-app/activities/generate`
+  (`src/http/moov-app.ts`, `src/evaluation/activity-generate.ts`, prompt `activity-generate.system.md`) theo hợp đồng
+  dữ liệu V1 của dev moov-app (`moov-app-ai-input-output.pdf`, 18/11/2026): 1 lần gọi = 1 Activity, đợt 1 có 5 loại
+  MCQ/FILL_BLANK/MATCH/ORDER/FLASHCARD (4 loại còn lại → 400 `ACTIVITY_TYPE_NOT_SUPPORTED`). Thêm vào hợp đồng: input
+  `root_id`/`partner_id` (trừ credit `activity_generate`, mặc định 1), output `meta` cạnh `activity`. Server gán
+  type/points/section/ID + xáo đáp án MCQ; output sai 2 lần → 422 `ACTIVITY_GENERATION_INVALID` (`AiActionError` trong
+  `billing/charged.ts`). Dùng `EVAL_MODEL` (qwen3.7-flash). `npm run eval:activity-generate` 10/10 ×2 live, ≈1,5đ/bài.
+  Test cục bộ cần `AI_SERVICE_KEY=ci-test-key` như CI (không có thì 11 test gate 401 hỏng sẵn).
+  CHƯA: BE moov-app gọi thật; hợp đồng cần dev BE xác nhận phần thêm vào.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`

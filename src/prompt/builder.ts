@@ -45,6 +45,8 @@ export const TEACHER_COACHING_PROMPT = stripComments(load("teacher-coaching.syst
 export const VOICE_NOTES_PROMPT = stripComments(load("voice-notes.system.md"));
 export const EXECUTIVE_WEEKLY_SUMMARY_PROMPT = stripComments(load("executive-weekly-summary.system.md"));
 export const SALES_MESSAGE_DRAFT_PROMPT = stripComments(load("sales-message-draft.system.md"));
+/** Moov App Studio: one Activity per call (data contract V1, 18/11/2026). */
+export const ACTIVITY_GENERATE_PROMPT = stripComments(load("activity-generate.system.md"));
 /** One-time legacy report-template classification (AI Insights A3). */
 export const SKILL_MAPPING_PROMPT = stripComments(load("skill-mapping.system.md"));
 export const META_EXTRACT_PROMPT = stripComments(load("lead_state.extract.md"));

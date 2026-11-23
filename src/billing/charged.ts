@@ -5,6 +5,21 @@ import { costUsd } from "../llm/cost.js";
 import { beClient } from "../context/be-client.js";
 import { logger } from "../logger.js";
 
+/**
+ * Lỗi mang sẵn mã HTTP + body cho client (vd 422 ACTIVITY_GENERATION_INVALID theo hợp đồng Moov App).
+ * Dùng class riêng thay vì đọc `error.status`: lỗi SDK openai cũng có `status` (429/500 của nhà cung cấp),
+ * chuyển thẳng mã đó cho BE sẽ khiến BE tưởng request của mình sai.
+ */
+export class AiActionError extends Error {
+    readonly status: number;
+    readonly body: unknown;
+    constructor(status: number, body: unknown, message: string) {
+        super(message);
+        this.status = status;
+        this.body = body;
+    }
+}
+
 interface ChargedResult {
     model?: string;
     usage?: { promptTokens: number; completionTokens: number };
@@ -82,7 +97,8 @@ export async function runCharged<T extends ChargedResult>(
     } catch (error) {
         await abandonSpend(spend);
         logger.error({ err: (error as Error).message, purpose: opts.purpose }, "charged AI action failed");
-        reply.code(502).send({ error: (error as Error).message });
+        if (error instanceof AiActionError) reply.code(error.status).send(error.body);
+        else reply.code(502).send({ error: (error as Error).message });
         return undefined;
     }
 }
