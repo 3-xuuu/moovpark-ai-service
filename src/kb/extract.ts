@@ -1,14 +1,13 @@
-import { createRequire } from "node:module";
 import mammoth from "mammoth";
+import { extractText as pdfText, getDocumentProxy } from "unpdf";
 
 /**
  * extract — bytes → text thuần theo mime/đuôi file (plan §6.2).
- * PDF: pdf-parse (text layer). PDF scan (không có text) → trả rỗng → FAILED "no text"
+ * PDF: unpdf (pdf.js mới, text layer). PDF scan (không có text) → trả rỗng → FAILED "no text"
  * (OCR bằng Qwen vision để Phase sau). DOCX: mammoth (giữ heading dạng markdown '#').
+ * Bỏ pdf-parse 2026-11-25: pdf.js 2017 bên trong ném "bad XRef entry" với PDF Chrome/LibreOffice
+ * xuất (5/6 file tiếng Việt thử), unpdf đọc đúng cả 5.
  */
-const require = createRequire(import.meta.url);
-// pdf-parse là CJS; import default qua require để tránh lỗi ESM interop.
-const pdfParse = require("pdf-parse") as (buf: Buffer) => Promise<{ text: string; numpages: number }>;
 
 export type Kind = "pdf" | "docx" | "text";
 
@@ -24,8 +23,15 @@ export function detectKind(fileName: string | undefined, mime: string | undefine
 export async function extractText(buf: Buffer, kind: Kind): Promise<string> {
     switch (kind) {
         case "pdf": {
-            const r = await pdfParse(buf);
-            return normalize(r.text);
+            // Uint8Array mới = bản sao: pdf.js có thể chiếm (detach) buffer nó nhận. verbosity 0 → không in cảnh báo pdf.js ra log.
+            // shortcut: pdf.js chạy trên main thread, PDF rất nặng chặn event loop (cả WS chat) vài giây; nhiều file lớn thì chuyển sang worker_threads.
+            const pdf = await getDocumentProxy(new Uint8Array(buf), { verbosity: 0 });
+            try {
+                return normalize((await pdfText(pdf, { mergePages: true })).text);
+            } finally {
+                // pdf.js 5+ bỏ PDFDocumentProxy.destroy(); huỷ loadingTask là giải phóng tài liệu.
+                await pdf.loadingTask.destroy();
+            }
         }
         case "docx": {
             // convertToHtml rồi hạ về text giữ heading dạng "# …" → chunker bắt được ngữ cảnh.
