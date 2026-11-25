@@ -24,7 +24,10 @@ export const SOURCE_MAX_CHARS = 100_000;
 
 export const ActivityGenerateRequest = Type.Object(
     {
-        // Không có root_id/partner_id: tính năng miễn phí, không trừ credit (BE moov-app chốt 2026-11-25).
+        // Tạm ẩn (BE moov-app chốt 2026-11-25): đang miễn phí nên nhận nhưng chưa dùng. Khi thu phí: bắt buộc lại và bọc
+        // route bằng runCharged như bản trừ credit cũ (commit 490256e).
+        root_id: Type.Optional(Type.Integer({ minimum: 1 })),
+        partner_id: Type.Optional(Type.Integer({ minimum: 1 })),
         requested_type: Type.Union([
             Type.Literal("MCQ"), Type.Literal("FILL_BLANK"), Type.Literal("MATCH"), Type.Literal("ORDER"), Type.Literal("FLASHCARD"),
             Type.Literal("CONTENT"), Type.Literal("NUMERIC"), Type.Literal("DIALOGUE"), Type.Literal("WRITING"),
