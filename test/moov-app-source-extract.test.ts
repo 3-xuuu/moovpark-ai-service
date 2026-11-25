@@ -1,0 +1,84 @@
+import { readFileSync } from "node:fs";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+/**
+ * POST /api/moov-app/sources/extract — file → chữ cho source.text. Chạy app thật (buildApp) để test đúng
+ * giới hạn upload 20MB đăng ký trong app.ts. Fixture PDF do Chrome xuất (pdf-parse cũ ném "bad XRef entry").
+ */
+
+let app: Awaited<ReturnType<typeof import("../src/app.js").buildApp>>;
+let url = "";
+const KEY = () => ({ "X-AI-Service-Key": process.env.AI_SERVICE_KEY ?? "" });
+const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
+
+beforeAll(async () => {
+    const { buildApp } = await import("../src/app.js");
+    app = await buildApp();
+    await app.listen({ port: 0, host: "127.0.0.1" });
+    const addr = app.server.address();
+    url = `http://127.0.0.1:${typeof addr === "object" && addr ? addr.port : 0}/api/moov-app/sources/extract`;
+});
+afterAll(async () => {
+    await app?.close();
+});
+
+async function upload(bytes: Uint8Array | string, name: string, type = "") {
+    const fd = new FormData();
+    fd.set("file", new Blob([bytes], { type }), name);
+    const res = await fetch(url, { method: "POST", headers: KEY(), body: fd });
+    return { status: res.status, body: await res.json() };
+}
+
+describe("POST /api/moov-app/sources/extract", () => {
+    it("gate key, không phải multipart → 400", async () => {
+        const fd = new FormData();
+        fd.set("file", new Blob(["x"]), "a.txt");
+        expect((await fetch(url, { method: "POST", body: fd })).status).toBe(401);
+        const json = await fetch(url, { method: "POST", headers: { ...KEY(), "Content-Type": "application/json" }, body: "{}" });
+        expect(json.status).toBe(400);
+        expect((await json.json()).error.code).toBe("INVALID_REQUEST");
+    });
+
+    it("PDF tiếng Việt giữ đủ dấu", async () => {
+        const r = await upload(fixture("vi-text.pdf"), "bai.pdf", "application/pdf");
+        expect(r.status).toBe(200);
+        expect(r.body).toMatchObject({ file_kind: "pdf", truncated: false });
+        for (const word of ["Lục lạp", "sử dụng", "Phượng", "Đặng", "ỹ", "ỵ", "ự", "ụ", "ọ", "ẹ", "ị"]) expect(r.body.text).toContain(word);
+        expect(r.body.total_chars).toBe(r.body.text.length);
+    });
+
+    it("Word .docx giữ heading", async () => {
+        const r = await upload(fixture("bai-giang.docx"), "bai-giang.docx");
+        expect(r.status).toBe(200);
+        expect(r.body.file_kind).toBe("docx");
+        expect(r.body.text).toMatch(/^# Bài 5: Quang hợp ở thực vật/);
+    });
+
+    it("lỗi theo dạng hợp đồng { error: { code, message } }", async () => {
+        const cases: [Uint8Array | string, string, number, string][] = [
+            [fixture("blank.pdf"), "scan.pdf", 422, "FILE_NO_TEXT"],
+            ["not a pdf", "hong.pdf", 422, "FILE_UNREADABLE"],
+            ["PK fake", "bai.docx", 422, "FILE_UNREADABLE"],
+            ["x", "anh.png", 400, "FILE_TYPE_NOT_SUPPORTED"],
+            ["x", "word-cu.doc", 400, "FILE_TYPE_NOT_SUPPORTED"],
+        ];
+        for (const [bytes, name, status, code] of cases) {
+            const r = await upload(bytes, name);
+            expect([name, r.status, r.body.error?.code]).toEqual([name, status, code]);
+            expect(typeof r.body.error.message).toBe("string");
+        }
+    });
+
+    it("chữ dài hơn trần source.text → cắt và báo truncated", async () => {
+        const r = await upload("a".repeat(100_005), "dai.txt", "text/plain");
+        expect(r.status).toBe(200);
+        expect(r.body).toMatchObject({ file_kind: "text", total_chars: 100_005, truncated: true });
+        expect(r.body.text).toHaveLength(100_000);
+    });
+
+    it("file > 20MB → 413", async () => {
+        const r = await upload(new Uint8Array(20 * 1024 * 1024 + 1), "to.pdf");
+        expect(r.status).toBe(413);
+        expect(r.body.error.code).toBe("FILE_TOO_LARGE");
+    });
+});

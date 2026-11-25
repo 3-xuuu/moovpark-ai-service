@@ -19,6 +19,9 @@ import { logger } from "../logger.js";
 
 const Nullable = <T extends TSchema>(schema: T) => Type.Optional(Type.Union([schema, Type.Null()]));
 
+/** Trần source.text (hợp đồng V1). API đọc file cắt chữ theo đúng số này để BE gửi thẳng sang sinh bài được. */
+export const SOURCE_MAX_CHARS = 100_000;
+
 export const ActivityGenerateRequest = Type.Object(
     {
         // Không có trong PDF: AI service cần để trừ credit theo trung tâm như mọi API AI khác.
@@ -36,7 +39,7 @@ export const ActivityGenerateRequest = Type.Object(
         content_language: Type.String({ minLength: 2, maxLength: 10 }),
         topic: Nullable(Type.String({ maxLength: 300 })),
         objective: Nullable(Type.String({ maxLength: 1000 })),
-        source: Nullable(Type.Object({ kind: Type.Literal("TEXT"), text: Type.String({ maxLength: 100_000 }) }, { additionalProperties: false })),
+        source: Nullable(Type.Object({ kind: Type.Literal("TEXT"), text: Type.String({ maxLength: SOURCE_MAX_CHARS }) }, { additionalProperties: false })),
         instructions: Nullable(Type.String({ maxLength: 2000 })),
         points: Nullable(Type.Integer({ minimum: 0, maximum: 1000 })),
         section: Nullable(Type.String({ maxLength: 60 })),

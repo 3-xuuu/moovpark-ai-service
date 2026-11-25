@@ -118,6 +118,11 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   `billing/charged.ts`). Dùng `EVAL_MODEL` (qwen3.7-flash). `npm run eval:activity-generate` 10/10 ×2 live, ≈1,5đ/bài.
   Test cục bộ cần `AI_SERVICE_KEY=ci-test-key` như CI (không có thì 11 test gate 401 hỏng sẵn).
   CHƯA: BE moov-app gọi thật; hợp đồng cần dev BE xác nhận phần thêm vào.
+  **2026-11-25:** `POST /api/moov-app/sources/extract` (multipart 1 file PDF/.docx/.txt/.md → `{text, file_kind, total_chars,
+  truncated}`, cắt ở `SOURCE_MAX_CHARS` 100.000; không gọi AI, không trừ credit). Đọc PDF đổi pdf-parse → `unpdf`
+  (`src/kb/extract.ts`, dùng chung với KB): pdf-parse ném "bad XRef entry" với 5/6 PDF tiếng Việt do Chrome/LibreOffice xuất.
+  Còn sót: PDF LibreOffice + font Noto Sans (WinAnsi) mất dấu nặng chữ "ụ" (pdf.js nào cũng vậy, poppler đọc đúng).
+  CHƯA: OCR PDF scan, .pptx, .doc. Trang test cục bộ ở `../ai-playground` (ngoài repo).
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
