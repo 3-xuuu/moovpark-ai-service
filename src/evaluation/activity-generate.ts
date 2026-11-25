@@ -24,9 +24,7 @@ export const SOURCE_MAX_CHARS = 100_000;
 
 export const ActivityGenerateRequest = Type.Object(
     {
-        // Không có trong PDF: AI service cần để trừ credit theo trung tâm như mọi API AI khác.
-        root_id: Type.Integer({ minimum: 1 }),
-        partner_id: Type.Integer({ minimum: 1 }),
+        // Không có root_id/partner_id: tính năng miễn phí, không trừ credit (BE moov-app chốt 2026-11-25).
         requested_type: Type.Union([
             Type.Literal("MCQ"), Type.Literal("FILL_BLANK"), Type.Literal("MATCH"), Type.Literal("ORDER"), Type.Literal("FLASHCARD"),
             Type.Literal("CONTENT"), Type.Literal("NUMERIC"), Type.Literal("DIALOGUE"), Type.Literal("WRITING"),
@@ -87,7 +85,7 @@ export function validateActivityInput(input: ActivityGenerateRequestT): ApiError
 }
 
 /** Văn bản GV dán vào có thể chứa SĐT/email (bất biến PII, plan §5.4). Cùng cách che với report-draft. */
-function scrub(s: string | null | undefined): string | null {
+export function scrub(s: string | null | undefined): string | null {
     if (!s) return s ?? null;
     return maskPii(s).masked.replace(/<(PHONE|EMAIL)_\d+>/g, (_m, k: string) => (k === "PHONE" ? "[phone]" : "[email]"));
 }

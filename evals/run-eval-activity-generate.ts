@@ -75,7 +75,7 @@ let passed = 0;
 const total = { in: 0, out: 0 };
 for (const t of cases) {
     const input: ActivityGenerateRequestT = {
-        root_id: 1, partner_id: 1, requested_type: t.requested_type, lesson_kind: t.lesson_kind ?? "STANDARD",
+        requested_type: t.requested_type, lesson_kind: t.lesson_kind ?? "STANDARD",
         subject: t.subject ?? null, level: t.level ?? null, learner_age: t.learner_age ?? null,
         instruction_language: t.instruction_language, content_language: t.content_language,
         topic: t.topic ?? null, objective: t.objective ?? null, source: t.source ? { kind: "TEXT", text: t.source } : null,

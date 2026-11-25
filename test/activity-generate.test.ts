@@ -11,9 +11,9 @@ import {
 } from "../src/evaluation/activity-generate.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 
-// Input đúng ví dụ trang 2 hợp đồng Moov App V1, thêm root_id/partner_id để tính credit.
+// Input đúng ví dụ trang 2 hợp đồng Moov App V1 (miễn phí: không root_id/partner_id).
 const base: ActivityGenerateRequestT = {
-    root_id: 12, partner_id: 12, requested_type: "MCQ", lesson_kind: "STANDARD",
+    requested_type: "MCQ", lesson_kind: "STANDARD",
     subject: "ENGLISH", level: "A1", learner_age: 8, instruction_language: "vi", content_language: "en",
     topic: "Colors", objective: "Nhận biết tên màu bằng tiếng Anh.",
     source: { kind: "TEXT", text: "A banana is yellow. The sky is blue." },
@@ -137,9 +137,9 @@ describe("activity input", () => {
 });
 
 describe("POST /api/moov-app/activities/generate", () => {
-    it("gate key, 400 theo hợp đồng, 200 cho đủ 5 loại, 422 không trừ credit", async () => {
+    it("gate key, 400 theo hợp đồng, 200 cho đủ 5 loại, 422; miễn phí nên không hỏi BE về credit", async () => {
         const { beClient } = await import("../src/context/be-client.js");
-        vi.spyOn(beClient, "profile").mockResolvedValue({ partnerId: 12, name: "Test", introduction: null, phone: null, email: null, address: null, lang: "vi", slug: null, subdomain: null, customDomain: null, aiMonthlyCredits: -1 });
+        const profile = vi.spyOn(beClient, "profile");
         const app = Fastify();
         registerMoovAppRoutes(app);
         const url = "/api/moov-app/activities/generate";
@@ -151,6 +151,9 @@ describe("POST /api/moov-app/activities/generate", () => {
         const invalid = await app.inject({ method: "POST", url, headers, payload: noType });
         expect(invalid.statusCode).toBe(400);
         expect(invalid.json().error.code).toBe("INVALID_REQUEST");
+
+        // root_id/partner_id đã bỏ khỏi hợp đồng: BE gửi kèm là trường lạ → 400.
+        expect((await app.inject({ method: "POST", url, headers, payload: { ...base, root_id: 12 } })).statusCode).toBe(400);
 
         const unsupported = await app.inject({ method: "POST", url, headers, payload: ofType("DIALOGUE") });
         expect(unsupported.statusCode).toBe(400);
@@ -165,13 +168,10 @@ describe("POST /api/moov-app/activities/generate", () => {
             expect(body.meta).toMatchObject({ model: "mock" });
         }
 
-        const repo = await import("../src/repo/chats.js");
-        const month = `${new Date().toISOString().slice(0, 7)}-01`;
-        const before = await repo.monthlyCredits(12, month);
         const failed = await app.inject({ method: "POST", url, headers, payload: { ...base, instructions: "[invalid]" } });
         expect(failed.statusCode).toBe(422);
         expect(failed.json()).toEqual({ error: GENERATION_INVALID });
-        expect(await repo.monthlyCredits(12, month)).toBe(before);
+        expect(profile).not.toHaveBeenCalled();
         await app.close();
     });
 });
