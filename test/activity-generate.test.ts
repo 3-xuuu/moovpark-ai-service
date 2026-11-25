@@ -152,8 +152,8 @@ describe("POST /api/moov-app/activities/generate", () => {
         expect(invalid.statusCode).toBe(400);
         expect(invalid.json().error.code).toBe("INVALID_REQUEST");
 
-        // root_id/partner_id đã bỏ khỏi hợp đồng: BE gửi kèm là trường lạ → 400.
-        expect((await app.inject({ method: "POST", url, headers, payload: { ...base, root_id: 12 } })).statusCode).toBe(400);
+        // root_id/partner_id tạm ẩn: không gửi hay có gửi đều chạy, và vẫn không trừ credit.
+        expect((await app.inject({ method: "POST", url, headers, payload: { ...base, root_id: 12, partner_id: 41 } })).statusCode).toBe(200);
 
         const unsupported = await app.inject({ method: "POST", url, headers, payload: ofType("DIALOGUE") });
         expect(unsupported.statusCode).toBe(400);

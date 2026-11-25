@@ -115,7 +115,8 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   MCQ/FILL_BLANK/MATCH/ORDER/FLASHCARD (4 loại còn lại → 400 `ACTIVITY_TYPE_NOT_SUPPORTED`). Thêm vào hợp đồng: output
   `meta` cạnh `activity`. Server gán type/points/section/ID + xáo đáp án MCQ; output sai 2 lần → 422
   `ACTIVITY_GENERATION_INVALID` (`AiActionError` trong `billing/charged.ts`). **Mọi API Moov App MIỄN PHÍ** (BE chốt
-  2026-11-25): không `root_id`/`partner_id`, không runCharged (`runFree` trong `src/http/moov-app.ts`). Dùng `EVAL_MODEL` (qwen3.7-flash). `npm run eval:activity-generate` 10/10 ×2 live, ≈1,5đ/bài.
+  2026-11-25): `root_id`/`partner_id` TẠM ẨN (không bắt buộc, nhận nhưng chưa dùng), không runCharged (`runFree` trong
+  `src/http/moov-app.ts`). Bật thu phí lại: bắt buộc 2 trường + runCharged như commit 490256e. Dùng `EVAL_MODEL` (qwen3.7-flash). `npm run eval:activity-generate` 10/10 ×2 live, ≈1,5đ/bài.
   Test cục bộ cần `AI_SERVICE_KEY=ci-test-key` như CI (không có thì 11 test gate 401 hỏng sẵn).
   CHƯA: BE moov-app gọi thật; hợp đồng cần dev BE xác nhận phần thêm vào.
   **2026-11-25:** `POST /api/moov-app/sources/extract` (multipart 1 file PDF/.docx/.txt/.md → `{text, file_kind, total_chars,
