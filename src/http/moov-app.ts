@@ -1,46 +1,81 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyReply } from "fastify";
+import type { TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { requireServiceKey } from "./auth.js";
 import { ActivityGenerateRequest, generateActivity, SOURCE_MAX_CHARS, validateActivityInput, type ActivityGenerateRequestT } from "../evaluation/activity-generate.js";
-import { runCharged } from "../billing/charged.js";
-import { creditsForActivityGenerate } from "../llm/credits.js";
+import { cachedTranslation, translateActivity, TranslateRequest, type TranslateRequestT } from "../evaluation/translate.js";
+import { AiActionError } from "../billing/charged.js";
 import { config } from "../config.js";
 import { detectKind, extractText } from "../kb/extract.js";
 import { logger } from "../logger.js";
 
 /**
- * POST /api/moov-app/activities/generate — BE moov-app gọi (gate service-key) để AI sinh 1 Activity.
- * Trả `{ activity, meta }`. BE chỉ gửi `activity` sang API lưu bài; lưu/xuất bản là việc của moov-app.
- * Lỗi: 400/422 theo dạng `{ error: { code, message } }` của hợp đồng; 402/503/502 giữ dạng chung của runCharged.
+ * API cho BE moov-app (gate service-key). Mọi tính năng AI của Moov App đang MIỄN PHÍ (BE chốt 2026-11-25):
+ * không root_id/partner_id, không qua runCharged. Lỗi theo dạng hợp đồng `{ error: { code, message } }`, riêng 502 là
+ * `{ error: "..." }`.
  */
+
+function invalidBody(reply: FastifyReply, schema: TSchema, body: unknown) {
+    const first = [...Value.Errors(schema, body)][0];
+    return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: first ? `${first.path || "body"}: ${first.message}` : "Body không hợp lệ." } });
+}
+
+/** Gọi AI không tính credit: quá hạn hoặc BE ngắt kết nối thì huỷ lượt gọi để khỏi tốn token vô ích. */
+async function runFree<T>(reply: FastifyReply, deadlineMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
+    const gone = new AbortController();
+    reply.raw.on("close", () => {
+        if (!reply.raw.writableFinished) gone.abort();
+    });
+    try {
+        return await run(AbortSignal.any([gone.signal, AbortSignal.timeout(deadlineMs)]));
+    } catch (error) {
+        if (error instanceof AiActionError) {
+            reply.code(error.status).send(error.body);
+        } else {
+            logger.error({ err: (error as Error).message, url: reply.request.url }, "moov-app AI call failed");
+            reply.code(502).send({ error: (error as Error).message });
+        }
+        return undefined;
+    }
+}
+
 export function registerMoovAppRoutes(app: FastifyInstance) {
+    /** POST /api/moov-app/activities/generate — sinh 1 Activity. BE chỉ gửi `activity` sang API lưu bài, bỏ `meta`. */
     app.post<{ Body: unknown }>("/api/moov-app/activities/generate", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
-        if (!Value.Check(ActivityGenerateRequest, req.body)) {
-            const first = [...Value.Errors(ActivityGenerateRequest, req.body)][0];
-            return reply.code(400).send({
-                error: { code: "INVALID_REQUEST", message: first ? `${first.path || "body"}: ${first.message}` : "Body không hợp lệ." },
-            });
-        }
+        if (!Value.Check(ActivityGenerateRequest, req.body)) return invalidBody(reply, ActivityGenerateRequest, req.body);
         const input = req.body as ActivityGenerateRequestT;
         const issue = validateActivityInput(input);
         if (issue) return reply.code(400).send({ error: issue });
 
-        const result = await runCharged(
-            reply,
-            {
-                rootId: input.root_id,
-                partnerId: input.partner_id,
-                purpose: "activity_generate",
-                credits: creditsForActivityGenerate(),
-                deadlineMs: config.chat.reportDraftDeadlineMs,
-                shape: { type: input.requested_type },
-            },
-            (signal) => generateActivity(input, signal),
-        );
+        const result = await runFree(reply, config.chat.reportDraftDeadlineMs, (signal) => generateActivity(input, signal));
         if (!result) return;
         return {
             activity: result.activity,
+            meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+        };
+    });
+
+    /**
+     * POST /api/moov-app/activities/translate — bấm 1 nút dịch cả bài tập đã sinh (Việt ↔ Anh). Trả activity cùng cấu
+     * trúc, chỉ chữ được dịch. Bài đã dịch rồi (cùng chữ, cùng ngôn ngữ đích) → trả từ cache, không gọi AI.
+     */
+    app.post<{ Body: unknown }>("/api/moov-app/activities/translate", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(TranslateRequest, req.body)) return invalidBody(reply, TranslateRequest, req.body);
+        const input = req.body as TranslateRequestT;
+        // Trần content 32.000 ký tự theo hợp đồng V1: bài đúng hợp đồng không bao giờ vượt, quá thì chắc chắn gửi nhầm.
+        if (JSON.stringify(input.activity.content).length > 32_000) {
+            return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "activity.content vượt 32.000 ký tự." } });
+        }
+
+        const hit = cachedTranslation(input);
+        if (hit) return { activity: hit.activity, cached: true, meta: { model: hit.model, prompt_tokens: 0, completion_tokens: 0 } };
+        const result = await runFree(reply, config.chat.reportDraftDeadlineMs, (signal) => translateActivity(input, signal));
+        if (!result) return;
+        return {
+            activity: result.activity,
+            cached: false,
             meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
         };
     });

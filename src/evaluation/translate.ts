@@ -1,0 +1,158 @@
+import { Type, type Static } from "@sinclair/typebox";
+import { streamChat, type LlmMessage } from "../llm/gateway.js";
+import { TRANSLATE_PROMPT } from "../prompt/builder.js";
+import { AiActionError } from "../billing/charged.js";
+import { parseJson, scrub, SUPPORTED_TYPES } from "./activity-generate.js";
+
+/**
+ * translate — bấm 1 nút dịch cả bài tập AI đã sinh (Việt ↔ Anh). Miễn phí như mọi tính năng AI của Moov App.
+ *
+ * Model chỉ dịch một MẢNG chữ; server tự lấy chữ ra khỏi activity rồi gắn bản dịch vào đúng chỗ trên bản sao.
+ * Nhờ vậy ID, đáp án đúng/sai, điểm, mediaId và mọi trường BE lưu thêm giữ nguyên, model không thể làm hỏng cấu trúc.
+ */
+export const TranslateRequest = Type.Object(
+    {
+        // Nhận cả trường BE lưu thêm (id, thời gian…): server chỉ đụng vào chữ, phần còn lại trả nguyên.
+        activity: Type.Object(
+            {
+                type: Type.Union(SUPPORTED_TYPES.map((t) => Type.Literal(t))),
+                title: Type.String({ minLength: 1, maxLength: 200 }),
+                content: Type.Record(Type.String(), Type.Unknown()),
+            },
+            { additionalProperties: true },
+        ),
+        target_language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
+    },
+    { additionalProperties: false },
+);
+export type TranslateRequestT = Static<typeof TranslateRequest>;
+type ActivityIn = TranslateRequestT["activity"];
+
+export const TRANSLATION_INVALID = { code: "TRANSLATION_INVALID", message: "Chưa dịch được bài tập này. Vui lòng thử lại." };
+
+const LANGUAGE = { vi: "Vietnamese", en: "English" } as const;
+
+/** Một ô chữ cần dịch: giá trị gốc, trần độ dài theo hợp đồng V1, và cách ghi bản dịch vào bản sao. */
+interface Slot {
+    value: string;
+    max: number;
+    group?: string;
+    set: (s: string) => void;
+}
+
+/** Lấy mọi ô chữ cần dịch theo từng loại bài (đường dẫn trong hợp đồng V1, trang 4–6). */
+function slotsOf(a: ActivityIn): Slot[] {
+    const out: Slot[] = [];
+    const add = (obj: unknown, key: string | number, max: number, group?: string) => {
+        const holder = obj as Record<string | number, unknown> | null;
+        const v = holder?.[key];
+        if (typeof v === "string" && v.trim()) out.push({ value: v, max, group, set: (s) => void (holder![key] = s) });
+    };
+    const each = (list: unknown, fn: (x: Record<string, unknown>) => void) => {
+        if (Array.isArray(list)) for (const x of list) if (x && typeof x === "object") fn(x as Record<string, unknown>);
+    };
+    const c = a.content;
+    add(a, "title", 200);
+    if (a.type === "MCQ") {
+        each(c.prompt, (p) => p.type === "TEXT" && add(p, "markdown", 4000));
+        each(c.options, (o) => add(o, "text", 300, "options"));
+    } else if (a.type === "FILL_BLANK") {
+        add(c, "text", 1000, "fill_text");
+        each(c.blanks, (b) => Array.isArray(b.answers) && b.answers.forEach((_, i) => add(b.answers, i, 100)));
+    } else if (a.type === "MATCH") {
+        each(c.pairs, (p) => {
+            add(p, "left", 300, "left");
+            add(p, "right", 300, "right");
+        });
+    } else if (a.type === "ORDER") {
+        each(c.items, (i) => add(i, "text", 300, "items"));
+    } else {
+        each(c.cards, (k) => {
+            add(k, "front", 300);
+            add(k, "back", 300);
+        });
+    }
+    add(c, "explanation", 1000);
+    return out;
+}
+
+const placeholders = (s: string) => [...s.matchAll(/\{\{\d+\}\}/g)].map((m) => m[0]).sort().join(",");
+
+/** Gắn bản dịch vào bản sao của activity. Sai luật → throw kèm lý do (gửi lại cho model ở lượt thử lại). */
+export function applyTranslations(activity: ActivityIn, translations: unknown): ActivityIn {
+    const copy = structuredClone(activity);
+    const slots = slotsOf(copy);
+    if (!Array.isArray(translations) || translations.length !== slots.length) {
+        throw new Error(`"translations" must have exactly ${slots.length} strings, one per input text, in the same order`);
+    }
+    const seen = new Map<string, Set<string>>();
+    slots.forEach((slot, i) => {
+        const t = translations[i];
+        if (typeof t !== "string" || !t.trim()) throw new Error(`translations[${i}] must be a non-empty string`);
+        const s = t.trim();
+        if (s.length > slot.max) throw new Error(`translations[${i}] exceeds ${slot.max} characters; shorten it`);
+        if (slot.group === "fill_text" && placeholders(s) !== placeholders(slot.value)) {
+            throw new Error(`translations[${i}] must keep every {{n}} placeholder of the original exactly once`);
+        }
+        if (slot.group) {
+            // Hai lựa chọn/cặp/mục khác nhau mà dịch ra trùng chữ → bài hỏng (vd "big", "large" cùng thành "to").
+            // ORDER phân biệt hoa/thường như lúc sinh bài.
+            const key = slot.group === "items" ? s : s.toLowerCase();
+            const group = seen.get(slot.group) ?? new Set<string>();
+            if (group.has(key)) throw new Error(`translations[${i}] duplicates another ${slot.group} entry; keep them distinct`);
+            seen.set(slot.group, group.add(key));
+        }
+        slot.set(s);
+    });
+    return copy;
+}
+
+// Nhiều học sinh bấm dịch cùng một bài → cache theo (ngôn ngữ đích, loại bài, các ô chữ); trúng thì không gọi AI.
+// shortcut: cache trong RAM, mất khi restart và không chia sẻ giữa nhiều instance; chạy nhiều instance thì chuyển sang bảng DB.
+const CACHE_MAX = 5_000;
+const cache = new Map<string, { translations: string[]; model: string }>();
+const keyOf = (input: TranslateRequestT) =>
+    JSON.stringify([input.target_language, input.activity.type, slotsOf(structuredClone(input.activity)).map((s) => s.value)]);
+
+export function cachedTranslation(input: TranslateRequestT) {
+    const hit = cache.get(keyOf(input));
+    return hit && { activity: applyTranslations(input.activity, hit.translations), model: hit.model };
+}
+
+export async function translateActivity(input: TranslateRequestT, signal?: AbortSignal) {
+    const texts = slotsOf(structuredClone(input.activity)).map((s) => s.value);
+    const data = {
+        source_language: LANGUAGE[input.target_language === "vi" ? "en" : "vi"],
+        target_language: LANGUAGE[input.target_language],
+        activity_type: input.activity.type,
+        texts: texts.map((t) => scrub(t)),
+    };
+    const messages: LlmMessage[] = [
+        { role: "system", content: TRANSLATE_PROMPT },
+        { role: "user", content: `<data type="translate_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>` },
+    ];
+    const usage = { promptTokens: 0, completionTokens: 0 };
+    let lastError = "";
+    let lastOutput = "";
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        // Thử lại kèm chính output sai + lý do, giống sinh bài: model sửa đúng chỗ hỏng.
+        const retry: LlmMessage[] = attempt === 1 ? [] : [
+            { role: "assistant", content: lastOutput },
+            { role: "user", content: `That output is invalid: ${lastError}. Fix this problem and return the full corrected JSON object only.` },
+        ];
+        const result = await streamChat({ purpose: "translate", messages: [...messages, ...retry], thinking: false, temperature: 0.2, maxTokens: 4000, jsonMode: true, signal });
+        usage.promptTokens += result.usage.promptTokens;
+        usage.completionTokens += result.usage.completionTokens;
+        try {
+            const translations = (parseJson(result.content) as { translations?: unknown }).translations;
+            const activity = applyTranslations(input.activity, translations);
+            if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
+            cache.set(keyOf(input), { translations: (translations as string[]).map((t) => t.trim()), model: result.model });
+            return { activity, model: result.model, usage };
+        } catch (error) {
+            lastError = (error as Error).message;
+            lastOutput = result.content;
+        }
+    }
+    throw Object.assign(new AiActionError(422, { error: TRANSLATION_INVALID }, `translation invalid: ${lastError}`), { usage });
+}

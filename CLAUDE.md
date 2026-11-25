@@ -112,10 +112,10 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
 - **Moov App — sinh bài tập 2026-11-23 (nhánh `feat/moov-app-activity`)**: `POST /api/moov-app/activities/generate`
   (`src/http/moov-app.ts`, `src/evaluation/activity-generate.ts`, prompt `activity-generate.system.md`) theo hợp đồng
   dữ liệu V1 của dev moov-app (`moov-app-ai-input-output.pdf`, 18/11/2026): 1 lần gọi = 1 Activity, đợt 1 có 5 loại
-  MCQ/FILL_BLANK/MATCH/ORDER/FLASHCARD (4 loại còn lại → 400 `ACTIVITY_TYPE_NOT_SUPPORTED`). Thêm vào hợp đồng: input
-  `root_id`/`partner_id` (trừ credit `activity_generate`, mặc định 1), output `meta` cạnh `activity`. Server gán
-  type/points/section/ID + xáo đáp án MCQ; output sai 2 lần → 422 `ACTIVITY_GENERATION_INVALID` (`AiActionError` trong
-  `billing/charged.ts`). Dùng `EVAL_MODEL` (qwen3.7-flash). `npm run eval:activity-generate` 10/10 ×2 live, ≈1,5đ/bài.
+  MCQ/FILL_BLANK/MATCH/ORDER/FLASHCARD (4 loại còn lại → 400 `ACTIVITY_TYPE_NOT_SUPPORTED`). Thêm vào hợp đồng: output
+  `meta` cạnh `activity`. Server gán type/points/section/ID + xáo đáp án MCQ; output sai 2 lần → 422
+  `ACTIVITY_GENERATION_INVALID` (`AiActionError` trong `billing/charged.ts`). **Mọi API Moov App MIỄN PHÍ** (BE chốt
+  2026-11-25): không `root_id`/`partner_id`, không runCharged (`runFree` trong `src/http/moov-app.ts`). Dùng `EVAL_MODEL` (qwen3.7-flash). `npm run eval:activity-generate` 10/10 ×2 live, ≈1,5đ/bài.
   Test cục bộ cần `AI_SERVICE_KEY=ci-test-key` như CI (không có thì 11 test gate 401 hỏng sẵn).
   CHƯA: BE moov-app gọi thật; hợp đồng cần dev BE xác nhận phần thêm vào.
   **2026-11-25:** `POST /api/moov-app/sources/extract` (multipart 1 file PDF/.docx/.txt/.md → `{text, file_kind, total_chars,
@@ -123,6 +123,10 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   (`src/kb/extract.ts`, dùng chung với KB): pdf-parse ném "bad XRef entry" với 5/6 PDF tiếng Việt do Chrome/LibreOffice xuất.
   Còn sót: PDF LibreOffice + font Noto Sans (WinAnsi) mất dấu nặng chữ "ụ" (pdf.js nào cũng vậy, poppler đọc đúng).
   CHƯA: OCR PDF scan, .pptx, .doc. Trang test cục bộ ở `../ai-playground` (ngoài repo).
+  `POST /api/moov-app/activities/translate` (`src/evaluation/translate.ts`, prompt `translate.system.md`): bấm 1 nút dịch cả
+  Activity Việt ↔ Anh. Model chỉ dịch MẢNG chữ server rút ra; server gắn lại vào bản sao → ID/đáp án/điểm/trường BE lưu thêm
+  giữ nguyên; chặn sai số ô, mất `{{n}}`, lựa chọn/cặp/mục dịch ra trùng nhau, vượt trần độ dài. Bài dạy từ/câu tiếng Anh
+  (cặp/thẻ từ vựng, ORDER từng từ) giữ nguyên từ cần học. Cache RAM theo (ngôn ngữ đích, loại, các ô chữ).
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
