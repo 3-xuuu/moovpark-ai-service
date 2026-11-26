@@ -204,6 +204,15 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
                     })),
                 });
         meta = {};
+    } else if (p.purpose === "hint") {
+        const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        const raw = /<data type="hint_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
+        const input = JSON.parse(raw) as { question?: string; answer_key?: unknown; hint_level?: number };
+        // "[leak]" trong đề → gợi ý chép nguyên đáp án, để test chặn lộ đáp án + 422. Bình thường: câu cố định không có số.
+        visible = JSON.stringify({
+            hint: input.question?.includes("[leak]") ? `Đáp án: ${JSON.stringify(input.answer_key)}` : `Em đọc kỹ lại đề bài nhé (bậc ${"I".repeat(input.hint_level ?? 1)}).`,
+        });
+        meta = {};
     } else if (p.purpose === "executive-weekly-summary") {
         const raw = /<data type="executive_weekly_summary_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { metrics?: { code: string; status: string }[] };
@@ -368,7 +377,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "course-outline"
+    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "course-outline" || p.purpose === "hint"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -381,7 +390,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "course-outline") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "course-outline" && p.purpose !== "hint") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);

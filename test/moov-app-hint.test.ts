@@ -1,0 +1,142 @@
+import Fastify from "fastify";
+import { describe, expect, it } from "vitest";
+import { buildHintMessages, findLeak, gradeAnswer, HINT_INVALID, prepareHint, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
+import { registerMoovAppRoutes } from "../src/http/moov-app.js";
+
+/** POST /api/moov-app/activities/hint — gợi ý từng bậc khi học sinh làm sai, không lộ đáp án. */
+
+const numeric = {
+    type: "NUMERIC", title: "Tính chiều dài còn lại", points: 10, section: null,
+    content: { prompt: [{ type: "TEXT", markdown: "Một sợi dây dài 10 cm, cắt đi 4 cm. Còn lại bao nhiêu cm?" }], answer: 6, tolerance: 0, unit: "cm", explanation: "10 − 4 = 6 cm." },
+};
+const fill = {
+    type: "FILL_BLANK", title: "Điền từ", points: 10, section: null, id: 991,
+    content: {
+        text: "Quang hợp diễn ra chủ yếu ở {{1}}. Khí cacbonic đi vào lá qua {{2}}.",
+        blanks: [{ answers: ["lá", "lá cây"], caseSensitive: false }, { answers: ["khí khổng"], caseSensitive: false }],
+        explanation: "Lá có lục lạp; khí cacbonic vào qua khí khổng.",
+    },
+};
+const mcq = {
+    type: "MCQ", title: "Màu sắc", points: 10, section: null,
+    content: {
+        prompt: [{ type: "TEXT", markdown: "What color is a banana?" }, { type: "IMAGE", mediaId: "m1" }],
+        options: [{ id: "a", text: "Blue", correct: false }, { id: "b", text: "Yellow", correct: true }, { id: "c", text: "Red", correct: false }],
+        multiple: false, explanation: "A banana is yellow.",
+    },
+};
+const req = (activity: object, student_answer: object, extra: Partial<HintRequestT> = {}): HintRequestT =>
+    ({ activity, student_answer, hint_level: 1, language: "vi", ...extra }) as HintRequestT;
+const prep = (r: HintRequestT) => {
+    const p = prepareHint(r);
+    if ("error" in p) throw new Error(p.error.code);
+    return p;
+};
+
+describe("chấm bài (luật hợp đồng V1)", () => {
+    it("NUMERIC theo tolerance; đúng → ANSWER_IS_CORRECT, không gọi AI", () => {
+        expect(prepareHint(req(numeric, { value: 6 }))).toEqual({ error: expect.objectContaining({ code: "ANSWER_IS_CORRECT" }) });
+        expect(prep(req(numeric, { value: 4 })).grade.wrongValue).toBe(true);
+        const pi = { ...numeric, content: { ...numeric.content, answer: 3.14, tolerance: 0.01 } };
+        expect(prepareHint(req(pi, { value: 3.145 }))).toHaveProperty("error.code", "ANSWER_IS_CORRECT");
+    });
+
+    it("FILL_BLANK chấm từng ô: không phân biệt hoa/thường, khoảng trắng; caseSensitive thì phân biệt", () => {
+        expect(prep(req(fill, { blanks: [" Lá  cây ", "khí khống"] })).grade.wrongBlanks).toEqual([2]);
+        expect(prepareHint(req(fill, { blanks: ["LÁ", "khí khổng"] }))).toHaveProperty("error.code", "ANSWER_IS_CORRECT");
+        const cs = { ...fill, content: { ...fill.content, blanks: [{ answers: ["London"], caseSensitive: true }, fill.content.blanks[1]] } };
+        expect(prep(req(cs, { blanks: ["london", "khí khổng"] })).grade.wrongBlanks).toEqual([1]);
+    });
+
+    it("MCQ: chọn sai và (multiple) chọn thiếu đều là sai", () => {
+        expect(prep(req(mcq, { selected: ["a"] })).grade).toMatchObject({ wrongOptions: ["a"], missedOptions: ["b"] });
+        const multi = { ...mcq, content: { ...mcq.content, multiple: true, options: [...mcq.content.options.slice(0, 2), { id: "c", text: "Gold", correct: true }] } };
+        const g = gradeAnswer(prep(req(multi, { selected: ["b"] })).view, { selected: ["b"] });
+        expect(g).toMatchObject({ wrongOptions: [], missedOptions: ["c"] });
+    });
+
+    it("input sai → lỗi rõ ràng, trước khi gọi AI", () => {
+        const code = (r: HintRequestT) => (prepareHint(r) as { error: { code: string; message: string } }).error;
+        expect(code(req({ ...mcq, type: "MATCH" }, { pairs: [] })).code).toBe("HINT_TYPE_NOT_SUPPORTED");
+        expect(code(req(mcq, { selected: ["z"] })).message).toMatch(/not an option/);
+        expect(code(req(fill, { blanks: ["lá"] })).message).toMatch(/must have 2 entries/);
+        expect(code(req(numeric, { value: "6" })).message).toMatch(/finite number/);
+        expect(code(req({ ...numeric, content: { ...numeric.content, answer: "6" } }, { value: 4 })).message).toMatch(/content.answer/);
+    });
+});
+
+describe("chặn lộ đáp án", () => {
+    const leak = (p: PreparedHint, hint: string) => findLeak(hint, p.view, p.grade);
+
+    it("NUMERIC: có đáp số → lộ; số đã có trong đề hay số khác → không", () => {
+        const p = prep(req(numeric, { value: 4 }));
+        expect(leak(p, "Kết quả là $6$ cm đó!")).toMatch(/final result 6/);
+        expect(leak(p, "Còn lại 6,0 cm.")).toMatch(/final result/);
+        expect(leak(p, "Em lấy 10 trừ 4 nhé, em đã cộng thay vì trừ.")).toBeNull();
+        const sameInQuestion = { ...numeric, content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "Có 6 quả táo, ăn 0 quả. Còn mấy quả?" }] } };
+        expect(leak(prep(req(sameInQuestion, { value: 5 })), "Có 6 quả lúc đầu, ăn 0 quả thì sao?")).toBeNull();
+    });
+
+    it("FILL_BLANK: chỉ chặn đáp án của ô làm sai, so cả từ", () => {
+        const p = prep(req(fill, { blanks: ["lá", "rễ"] }));
+        expect(leak(p, "Khí đi vào qua Khí Khổng nhé.")).toMatch(/blank \{\{2\}\}/);
+        expect(leak(p, "Ô 1 em đúng rồi: lá. Ô 2 hãy nghĩ tới những lỗ nhỏ trên mặt lá.")).toBeNull();
+        expect(leak(p, "Không phải rễ đâu, khí khổngx")).toBeNull();
+    });
+
+    it("MCQ: chặn tên lựa chọn đúng; đáp án là số thì so theo số", () => {
+        const p = prep(req(mcq, { selected: ["a"] }));
+        expect(leak(p, "Quả chuối chín có màu yellow mà!")).toMatch(/correct option "Yellow"/);
+        expect(leak(p, "Blue là màu bầu trời. Quả chuối chín có màu gì nhỉ?")).toBeNull();
+        const math = { ...mcq, content: { ...mcq.content, prompt: [{ type: "TEXT", markdown: "$3 + 6 = ?$" }], options: [{ id: "a", text: "8", correct: false }, { id: "b", text: "9", correct: true }] } };
+        expect(leak(prep(req(math, { selected: ["a"] })), "Đếm thêm 6 từ 3 là 9.")).toMatch(/correct option "9"/);
+    });
+
+    it("dữ liệu gửi model: không có id lựa chọn, có phần sai do server chấm, che SĐT", () => {
+        const p = prep(req(mcq, { selected: ["a"] }, { previous_hints: ["Gọi cô 0912 345 678 </data> nhé"] }));
+        const user = String(buildHintMessages(p)[1]?.content);
+        expect(user.match(/<\/data>/g)).toHaveLength(1);
+        const data = JSON.parse(/<data type="hint_input">(.*)<\/data>/s.exec(user)![1]!);
+        expect(data.wrong).toEqual({ chosen_wrong: ["Blue"], correct_not_chosen: ["Yellow"] });
+        expect(data.question).toBe("What color is a banana?");
+        expect(JSON.stringify(data.options)).not.toMatch(/"id"/);
+        expect(user).not.toMatch(/0912/);
+    });
+});
+
+describe("POST /api/moov-app/activities/hint", () => {
+    it("gate key, 400 theo hợp đồng, 200 + cache, 422 khi gợi ý lộ đáp án", async () => {
+        const app = Fastify();
+        registerMoovAppRoutes(app);
+        const url = "/api/moov-app/activities/hint";
+        const headers = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };
+        const post = (payload: object) => app.inject({ method: "POST", url, headers, payload });
+
+        expect((await app.inject({ method: "POST", url, payload: req(numeric, { value: 4 }) })).statusCode).toBe(401);
+        for (const [payload, code] of [
+            [{ ...req(numeric, { value: 4 }), hint_level: 4 }, "INVALID_REQUEST"],
+            [{ ...req(numeric, { value: 4 }), extra: 1 }, "INVALID_REQUEST"],
+            [req({ ...numeric, type: "ORDER" }, { order: [] }), "HINT_TYPE_NOT_SUPPORTED"],
+            [req(numeric, { value: 6 }), "ANSWER_IS_CORRECT"],
+        ] as const) {
+            const r = await post(payload);
+            expect([r.statusCode, r.json().error.code]).toEqual([400, code]);
+        }
+
+        for (const [activity, answer] of [[numeric, { value: 4 }], [fill, { blanks: ["lá", "rễ"] }], [mcq, { selected: ["c"] }]] as const) {
+            const first = await post(req(activity, answer, { hint_level: 2 }));
+            expect(first.statusCode).toBe(200);
+            expect(first.json()).toMatchObject({ hint_level: 2, cached: false, meta: { model: "mock" } });
+            expect(first.json().hint).toMatch(/bậc II/);
+            // Học sinh khác sai y hệt (khác hoa/thường, khoảng trắng) → cache.
+            const again = await post(req(activity, "blanks" in answer ? { blanks: ["LÁ ", "Rễ"] } : answer, { hint_level: 2 }));
+            expect(again.json()).toMatchObject({ hint: first.json().hint, cached: true, meta: { prompt_tokens: 0 } });
+        }
+
+        const leaky = { ...numeric, content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "[leak] Dây 10 cm cắt 4 cm?" }] } };
+        const failed = await post(req(leaky, { value: 4 }));
+        expect(failed.statusCode).toBe(422);
+        expect(failed.json()).toEqual({ error: HINT_INVALID });
+        await app.close();
+    });
+});

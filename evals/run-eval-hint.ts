@@ -1,0 +1,52 @@
+/**
+ * Golden eval cho gợi ý từng bậc (Moov App). Gọi LLM THẬT → tốn tiền (vài đồng/lần).
+ * Chặn lộ đáp án và độ dài đã do code kiểm (lộ 2 lần = 422 = FAIL); ở đây đo thêm ngôn ngữ, rồi in gợi ý để đọc tay
+ * xem có đúng bậc không (bậc 1 nhắc kiến thức, bậc 2 chỉ chỗ sai, bậc 3 dẫn tới sát đáp số).
+ *
+ *   DATABASE_URL=… LLM_MODE=live LOG_LEVEL=warn npx tsx --env-file=../.env evals/run-eval-hint.ts
+ */
+import "dotenv/config";
+import { readFileSync } from "node:fs";
+import { Value } from "@sinclair/typebox/value";
+import { config } from "../src/config.js";
+import { generateHint, HintRequest, prepareHint, type HintRequestT } from "../src/evaluation/hint.js";
+
+const VI_MARKS = /[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/i;
+
+const only = (process.env.EVAL_ONLY ?? "").split(",").filter(Boolean);
+const cases = readFileSync(new URL("./hint.golden.jsonl", import.meta.url), "utf8")
+    .split("\n")
+    .filter((l) => l.trim())
+    .map((l) => JSON.parse(l) as HintRequestT & { id: string })
+    .filter((c) => !only.length || only.includes(c.id));
+
+let passed = 0;
+const total = { in: 0, out: 0 };
+for (const { id, ...input } of cases) {
+    const fails: string[] = [];
+    if (!Value.Check(HintRequest, input)) fails.push("golden case không đúng schema");
+    const p = prepareHint(input);
+    let hint = "";
+    if ("error" in p) fails.push(`input: ${p.error.code}`);
+    else {
+        const t0 = Date.now();
+        try {
+            const r = await generateHint(p);
+            total.in += r.usage.promptTokens;
+            total.out += r.usage.completionTokens;
+            hint = `${r.hint}  (${r.usage.promptTokens}/${r.usage.completionTokens} tok · ${Date.now() - t0}ms)`;
+            if (input.language === "vi" && !VI_MARKS.test(r.hint)) fails.push("không phải tiếng Việt");
+            if (input.language === "en" && VI_MARKS.test(r.hint)) fails.push("lẫn tiếng Việt");
+        } catch (e) {
+            const u = (e as { usage?: { promptTokens: number; completionTokens: number } }).usage;
+            total.in += u?.promptTokens ?? 0;
+            total.out += u?.completionTokens ?? 0;
+            fails.push((e as Error).message);
+        }
+    }
+    if (!fails.length) passed++;
+    console.log(`${fails.length ? "✗" : "✓"} ${id} · bậc ${input.hint_level}${fails.length ? ` · ${fails.join("; ")}` : ""}\n    ${hint}`);
+}
+const usd = (total.in * config.price.inPerM + total.out * config.price.outPerM) / 1e6;
+console.log(`\nPASS ${passed}/${cases.length} · model ${config.llm.evalModel}`);
+console.log(`Tokens: ${total.in} vào / ${total.out} ra · ≈ $${usd.toFixed(5)} ≈ ${(usd * 26_000).toFixed(1)}đ (giá env ${config.price.inPerM}/${config.price.outPerM} USD/1M)`);

@@ -135,6 +135,10 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   2 bước gọi model (khung rồi kế hoạch theo lượt ≤ 40 mục, 5 lượt song song) vì 1 lượt cho dàn bài lớn bị thiếu chương.
   Trần: 30/30/30 theo PlatformSettings, mỗi lần soạn ≤ 60 bài học và ≤ 200 bài tập (`COURSE_OUTLINE_TOO_LARGE`); hạn
   `COURSE_OUTLINE_DEADLINE_MS` 90s (BE phải chờ lâu hơn). Live 4 cỡ: 8–24 giây, 3,7–26đ/dàn bài. Chưa có golden eval riêng.
+  **2026-11-26 — gợi ý từng bước (nhánh `feat/moov-app-hint`)**: `POST /api/moov-app/activities/hint` (`src/evaluation/hint.ts`,
+  prompt `hint.system.md`), tính năng 2 trong bảng 6 tính năng AI. BE chưa có hợp đồng → ai-service tự đề xuất, chờ BE xác nhận.
+  MCQ/FILL_BLANK/NUMERIC; bậc 1–3, không lộ đáp án (`findLeak` kiểm bằng code). Server tự chấm (`gradeAnswer`): bài đã đúng →
+  400 `ANSWER_IS_CORRECT`. Hạn `HINT_DEADLINE_MS` 15s. `npm run eval:hint` 10/10 live, ≈0,8đ/gợi ý. Giới hạn lượt/ví credit = tính năng 6, chưa làm.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
