@@ -88,7 +88,7 @@ export async function createDocument(p: {
     /** Re-upload cùng id → xoá chunk cũ, index lại. */
     docId?: string;
 }): Promise<KbDoc> {
-    const kind = detectKind(p.fileName, p.mime);
+    const kind = detectKind(p.fileName, p.mime, p.bytes);
     if (!kind) throw new Error("unsupported file type (pdf, docx, txt, md)");
     let doc: KbDoc;
     if (p.docId) {

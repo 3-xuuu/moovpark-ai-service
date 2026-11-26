@@ -69,6 +69,24 @@ describe("POST /api/moov-app/sources/extract", () => {
         }
     });
 
+    it("file người dùng thật: .txt UTF-16 / ANSI / Mac (NFD), file Word đổi đuôi", async () => {
+        const vi = "Bài 5: Quang hợp\r\nLá cây có lục lạp.";
+        const utf16le = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(vi, "utf16le")]);
+        const utf16be = Buffer.concat([Buffer.from([0xfe, 0xff]), Buffer.from(vi, "utf16le").swap16()]);
+        // "Bài học" theo bảng mã windows-1258 (dấu thanh là ký tự riêng: 0xCC huyền, 0xF2 nặng).
+        const ansi = Buffer.from([0x42, 0x61, 0xcc, 0x69, 0x20, 0x68, 0x6f, 0xf2, 0x63]);
+        for (const [bytes, name] of [[utf16le, "word-unicode.txt"], [utf16be, "be.txt"], [Buffer.from(vi.normalize("NFD")), "mac.txt"]] as const) {
+            const r = await upload(new Uint8Array(bytes), name);
+            expect([name, r.status, r.body.text]).toEqual([name, 200, "Bài 5: Quang hợp\nLá cây có lục lạp."]);
+        }
+        expect((await upload(new Uint8Array(ansi), "cu.txt")).body.text).toBe("Bài học");
+        for (const name of ["giao-an.pdf", "giao-an-cu.doc", "GIAO AN.DOCX"]) {
+            const r = await upload(fixture("bai-giang.docx"), name);
+            expect([name, r.status, r.body.file_kind]).toEqual([name, 200, "docx"]);
+        }
+        expect((await upload(fixture("vi-text.pdf"), "de-kiem-tra.docx")).body.file_kind).toBe("pdf");
+    });
+
     it("chữ dài hơn trần source.text → cắt và báo truncated", async () => {
         const r = await upload("a".repeat(100_005), "dai.txt", "text/plain");
         expect(r.status).toBe(200);

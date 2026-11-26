@@ -11,7 +11,10 @@ import { extractText as pdfText, getDocumentProxy } from "unpdf";
 
 export type Kind = "pdf" | "docx" | "text";
 
-export function detectKind(fileName: string | undefined, mime: string | undefined): Kind | null {
+export function detectKind(fileName: string | undefined, mime: string | undefined, bytes?: Buffer): Kind | null {
+    // Nội dung thật thắng tên file: giáo viên hay đổi đuôi (file Word đặt tên .doc hay .pdf → trước đây báo "file hỏng").
+    if (bytes?.subarray(0, 5).toString("latin1") === "%PDF-") return "pdf";
+    if (bytes?.subarray(0, 2).toString("latin1") === "PK" && bytes.includes("word/document.xml")) return "docx";
     const ext = (fileName ?? "").toLowerCase().split(".").pop() ?? "";
     const m = (mime ?? "").toLowerCase();
     if (ext === "pdf" || m === "application/pdf") return "pdf";
@@ -39,7 +42,7 @@ export async function extractText(buf: Buffer, kind: Kind): Promise<string> {
             return normalize(htmlToText(r.value));
         }
         case "text":
-            return normalize(buf.toString("utf8"));
+            return normalize(decodeText(buf));
     }
 }
 
@@ -66,8 +69,24 @@ export function htmlToText(html: string): string {
 const CONTROL_CHARS = new RegExp("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]", "g");
 
 /** Gọn whitespace, bỏ ký tự điều khiển, giữ xuống dòng đoạn. */
+/**
+ * .txt người dùng thật: Word/Notepad lưu "Unicode" = UTF-16 có BOM (đọc UTF-8 ra toàn "�"); file "ANSI" tiếng Việt cũ =
+ * windows-1258 (không phải UTF-8 hợp lệ). Còn lại UTF-8, BOM được bỏ.
+ */
+function decodeText(buf: Buffer): string {
+    if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder("utf-16le").decode(buf.subarray(2));
+    if (buf[0] === 0xfe && buf[1] === 0xff) return new TextDecoder("utf-16be").decode(buf.subarray(2));
+    try {
+        return new TextDecoder("utf-8", { fatal: true }).decode(buf);
+    } catch {
+        return new TextDecoder("windows-1258").decode(buf);
+    }
+}
+
 export function normalize(s: string): string {
     return s
+        // File soạn trên Mac / PDF hay để dấu tiếng Việt tách rời (NFD): nhìn giống hệt nhưng so chuỗi với đáp án thì lệch.
+        .normalize("NFC")
         .replace(/\r\n?/g, "\n")
         .replace(CONTROL_CHARS, "")
         .replace(/[ \t]+\n/g, "\n")
