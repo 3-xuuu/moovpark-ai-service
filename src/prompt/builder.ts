@@ -49,6 +49,9 @@ export const SALES_MESSAGE_DRAFT_PROMPT = stripComments(load("sales-message-draf
 export const ACTIVITY_GENERATE_PROMPT = stripComments(load("activity-generate.system.md"));
 /** Moov App: học sinh bấm vào 1 câu để xem nghĩa (Việt ↔ Anh). */
 export const TRANSLATE_PROMPT = stripComments(load("translate.system.md"));
+/** Moov App Studio: dàn bài cả khóa. Bước 1 khung (chương, bài học), bước 2 kế hoạch bài tập từng bài học. */
+export const COURSE_OUTLINE_PROMPT = stripComments(load("course-outline.system.md"));
+export const COURSE_PLAN_PROMPT = stripComments(load("course-outline-plan.system.md"));
 /** One-time legacy report-template classification (AI Insights A3). */
 export const SKILL_MAPPING_PROMPT = stripComments(load("skill-mapping.system.md"));
 export const META_EXTRACT_PROMPT = stripComments(load("lead_state.extract.md"));

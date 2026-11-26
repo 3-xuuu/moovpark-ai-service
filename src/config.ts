@@ -146,6 +146,8 @@ export const config = {
         satisfactionClassificationDeadlineMs: num("SATISFACTION_CLASSIFICATION_DEADLINE_MS", 40_000),
         satisfactionSummaryDeadlineMs: num("SATISFACTION_SUMMARY_DEADLINE_MS", 40_000),
         teacherCoachingDeadlineMs: num("TEACHER_COACHING_DEADLINE_MS", 40_000),
+        /** Dàn bài cả khóa: output dài (tới vài nghìn token) nên cần lâu hơn. BE phải chờ lâu hơn số này (BE chốt 2026-11-25). */
+        courseOutlineDeadlineMs: num("COURSE_OUTLINE_DEADLINE_MS", 90_000),
         profileCacheMs: 5 * 60_000,
     },
     ws: {

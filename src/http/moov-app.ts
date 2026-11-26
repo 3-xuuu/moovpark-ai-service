@@ -3,6 +3,7 @@ import type { TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { requireServiceKey } from "./auth.js";
 import { ActivityGenerateRequest, generateActivity, SOURCE_MAX_CHARS, validateActivityInput, type ActivityGenerateRequestT } from "../evaluation/activity-generate.js";
+import { CourseOutlineRequest, generateOutline, validateOutlineInput, type CourseOutlineRequestT } from "../evaluation/course-outline.js";
 import { cachedTranslation, translateActivity, TranslateRequest, type TranslateRequestT } from "../evaluation/translate.js";
 import { AiActionError } from "../billing/charged.js";
 import { config } from "../config.js";
@@ -76,6 +77,25 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         return {
             activity: result.activity,
             cached: false,
+            meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+        };
+    });
+
+    /**
+     * POST /api/moov-app/courses/outline — "AI tạo cả khóa" bước 1: dàn bài chương → bài học → kế hoạch bài tập.
+     * Giáo viên sửa dàn bài, rồi BE gọi /activities/generate cho từng mục plan.
+     */
+    app.post<{ Body: unknown }>("/api/moov-app/courses/outline", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(CourseOutlineRequest, req.body)) return invalidBody(reply, CourseOutlineRequest, req.body);
+        const input = req.body as CourseOutlineRequestT;
+        const issue = validateOutlineInput(input);
+        if (issue) return reply.code(400).send({ error: issue });
+
+        const result = await runFree(reply, config.chat.courseOutlineDeadlineMs, (signal) => generateOutline(input, signal));
+        if (!result) return;
+        return {
+            outline: result.outline,
             meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
         };
     });
