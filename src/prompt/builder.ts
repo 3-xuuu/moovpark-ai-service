@@ -52,6 +52,8 @@ export const TRANSLATE_PROMPT = stripComments(load("translate.system.md"));
 /** Moov App Studio: dàn bài cả khóa. Bước 1 khung (chương, bài học), bước 2 kế hoạch bài tập từng bài học. */
 export const COURSE_OUTLINE_PROMPT = stripComments(load("course-outline.system.md"));
 export const COURSE_PLAN_PROMPT = stripComments(load("course-outline-plan.system.md"));
+/** Moov App: gợi ý từng bậc khi học sinh làm sai (không lộ đáp án). */
+export const HINT_PROMPT = stripComments(load("hint.system.md"));
 /** One-time legacy report-template classification (AI Insights A3). */
 export const SKILL_MAPPING_PROMPT = stripComments(load("skill-mapping.system.md"));
 export const META_EXTRACT_PROMPT = stripComments(load("lead_state.extract.md"));

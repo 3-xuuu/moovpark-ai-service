@@ -27,6 +27,7 @@
     "eval:executive-weekly-summary": "tsx evals/run-eval-executive-weekly-summary.ts",
     "eval:sales-message-draft": "tsx evals/run-eval-sales-message-draft.ts",
     "eval:activity-generate": "tsx evals/run-eval-activity-generate.ts",
+    "eval:hint": "tsx evals/run-eval-hint.ts",
     "db:migrate": "tsx src/db/migrate.ts"
   },
   "dependencies": {

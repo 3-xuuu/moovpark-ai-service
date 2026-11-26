@@ -4,6 +4,7 @@ import { Value } from "@sinclair/typebox/value";
 import { requireServiceKey } from "./auth.js";
 import { ActivityGenerateRequest, generateActivity, SOURCE_MAX_CHARS, validateActivityInput, type ActivityGenerateRequestT } from "../evaluation/activity-generate.js";
 import { CourseOutlineRequest, generateOutline, validateOutlineInput, type CourseOutlineRequestT } from "../evaluation/course-outline.js";
+import { cachedHint, generateHint, HintRequest, prepareHint, type HintRequestT } from "../evaluation/hint.js";
 import { cachedTranslation, translateActivity, TranslateRequest, type TranslateRequestT } from "../evaluation/translate.js";
 import { AiActionError } from "../billing/charged.js";
 import { config } from "../config.js";
@@ -76,6 +77,29 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         if (!result) return;
         return {
             activity: result.activity,
+            cached: false,
+            meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+        };
+    });
+
+    /**
+     * POST /api/moov-app/activities/hint — học sinh làm sai, bấm "Gợi ý" (bài có hint_enabled) → 1 gợi ý theo bậc 1–3,
+     * không lộ đáp án. Nhiều học sinh sai giống nhau ở cùng câu → trả từ cache, không gọi AI.
+     */
+    app.post<{ Body: unknown }>("/api/moov-app/activities/hint", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(HintRequest, req.body)) return invalidBody(reply, HintRequest, req.body);
+        const prepared = prepareHint(req.body as HintRequestT);
+        if ("error" in prepared) return reply.code(400).send({ error: prepared.error });
+
+        const level = prepared.input.hint_level;
+        const hit = cachedHint(prepared);
+        if (hit) return { hint: hit.hint, hint_level: level, cached: true, meta: { model: hit.model, prompt_tokens: 0, completion_tokens: 0 } };
+        const result = await runFree(reply, config.chat.hintDeadlineMs, (signal) => generateHint(prepared, signal));
+        if (!result) return;
+        return {
+            hint: result.hint,
+            hint_level: level,
             cached: false,
             meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
         };
