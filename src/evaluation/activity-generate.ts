@@ -120,12 +120,12 @@ export function buildActivityMessages(input: ActivityGenerateRequestT): LlmMessa
 
 const MASKED = /\[(phone|email)\]/i;
 
-function obj(v: unknown, field: string): Record<string, unknown> {
+export function obj(v: unknown, field: string): Record<string, unknown> {
     if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`${field} must be an object`);
     return v as Record<string, unknown>;
 }
 
-function str(v: unknown, field: string, max: number): string {
+export function str(v: unknown, field: string, max: number): string {
     if (typeof v !== "string" || !v.trim()) throw new Error(`${field} must be a non-empty string`);
     const s = v.trim();
     if (s.length > max) throw new Error(`${field} exceeds ${max} characters`);
@@ -142,7 +142,7 @@ function list(v: unknown, field: string, min: number, max: number): unknown[] {
  * Mặc định không phân biệt hoa/thường ("Yellow"/"yellow" là cùng một lựa chọn với người học).
  * ORDER thì phân biệt: xếp câu "The cat … the sofa" cần cả "The" lẫn "the" (eval live 2026-11-23).
  */
-function unique(values: string[], field: string, caseSensitive = false): void {
+export function unique(values: string[], field: string, caseSensitive = false): void {
     const key = (s: string) => (caseSensitive ? s : s.toLowerCase()).normalize("NFC").replace(/\s+/g, " ");
     if (new Set(values.map(key)).size !== values.length) throw new Error(`${field} must not repeat`);
 }

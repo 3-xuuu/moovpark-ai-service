@@ -175,6 +175,35 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             ? "not json"
             : JSON.stringify({ translations: (input.texts ?? []).map((t) => `[${input.target_language}] ${t}`) });
         meta = {};
+    } else if (p.purpose === "course-outline") {
+        // 2 bước cùng purpose, phân biệt bằng thẻ data: khung khóa (course_outline_input) / kế hoạch bài tập (course_plan_input).
+        const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        const skeleton = /<data type="course_outline_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
+        const plan = /<data type="course_plan_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
+        const input = JSON.parse(skeleton ?? plan ?? "{}") as {
+            modules?: number; lessons_per_module?: number; activities_per_lesson?: number; activity_types?: string[]; write_for?: number[]; instructions?: string | null;
+        };
+        const seq = (n = 1) => Array.from({ length: n }, (_, i) => i + 1);
+        const types = input.activity_types ?? ["MCQ"];
+        // "[invalid]" trong instructions → output luôn hỏng, để test nhánh 422.
+        visible = input.instructions?.includes("[invalid]")
+            ? "not json"
+            : skeleton
+              ? JSON.stringify({
+                    title: "Khóa học mẫu",
+                    description: "Mô tả khóa học mẫu.",
+                    modules: seq(input.modules).map((m) => ({
+                        title: `Chủ đề ${m}`,
+                        lessons: seq(input.lessons_per_module).map((l) => ({ title: `Bài học ${m}.${l}`, objective: `Mục tiêu bài học ${m}.${l}.` })),
+                    })),
+                })
+              : JSON.stringify({
+                    lessons: (input.write_for ?? []).map((n) => ({
+                        n,
+                        plan: seq(input.activities_per_lesson).map((a, i) => ({ type: types[i % types.length], topic: `Nội dung ${n}.${a}` })),
+                    })),
+                });
+        meta = {};
     } else if (p.purpose === "executive-weekly-summary") {
         const raw = /<data type="executive_weekly_summary_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { metrics?: { code: string; status: string }[] };
@@ -339,7 +368,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate"
+    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "course-outline"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -352,7 +381,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "course-outline") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);

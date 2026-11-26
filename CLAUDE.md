@@ -128,6 +128,13 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   Activity Việt ↔ Anh. Model chỉ dịch MẢNG chữ server rút ra; server gắn lại vào bản sao → ID/đáp án/điểm/trường BE lưu thêm
   giữ nguyên; chặn sai số ô, mất `{{n}}`, lựa chọn/cặp/mục dịch ra trùng nhau, vượt trần độ dài. Bài dạy từ/câu tiếng Anh
   (cặp/thẻ từ vựng, ORDER từng từ) giữ nguyên từ cần học. Cache RAM theo (ngôn ngữ đích, loại, các ô chữ).
+  **2026-11-25 — "AI tạo cả khóa" bước 1 (nhánh `feat/moov-app-course-outline`)**: `POST /api/moov-app/courses/outline`
+  (`src/evaluation/course-outline.ts`, prompt `course-outline.system.md` + `course-outline-plan.system.md`) theo tài liệu BE
+  `AI_COURSE_GENERATION_STRUCTURE.md` §4.4: dàn bài chương → bài học (chỉ STANDARD, chưa EXAM) → kế hoạch bài tập `{type, topic}`.
+  BE cho giáo viên sửa dàn bài rồi gọi `/activities/generate` từng mục (topic = plan.topic, objective = lesson.objective).
+  2 bước gọi model (khung rồi kế hoạch theo lượt ≤ 40 mục, 5 lượt song song) vì 1 lượt cho dàn bài lớn bị thiếu chương.
+  Trần: 30/30/30 theo PlatformSettings, mỗi lần soạn ≤ 60 bài học và ≤ 200 bài tập (`COURSE_OUTLINE_TOO_LARGE`); hạn
+  `COURSE_OUTLINE_DEADLINE_MS` 90s (BE phải chờ lâu hơn). Live 4 cỡ: 8–24 giây, 3,7–26đ/dàn bài. Chưa có golden eval riêng.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
