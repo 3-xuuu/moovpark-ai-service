@@ -2,6 +2,7 @@
  * Golden eval cho gợi ý từng bậc (Moov App). Gọi LLM THẬT → tốn tiền (vài đồng/lần).
  * Chặn lộ đáp án và độ dài đã do code kiểm (lộ 2 lần = 422 = FAIL); ở đây đo thêm ngôn ngữ, rồi in gợi ý để đọc tay
  * xem có đúng bậc không (bậc 1 nhắc kiến thức, bậc 2 chỉ chỗ sai, bậc 3 dẫn tới sát đáp số).
+ * Case `human-*`: học sinh gõ thật (không dấu, gõ nhầm, thừa số 0, "kb"); `expect_any`/`expect_none` là cụm chữ phải có/không được có.
  *
  *   DATABASE_URL=… LLM_MODE=live LOG_LEVEL=warn npx tsx --env-file=../.env evals/run-eval-hint.ts
  */
@@ -17,12 +18,12 @@ const only = (process.env.EVAL_ONLY ?? "").split(",").filter(Boolean);
 const cases = readFileSync(new URL("./hint.golden.jsonl", import.meta.url), "utf8")
     .split("\n")
     .filter((l) => l.trim())
-    .map((l) => JSON.parse(l) as HintRequestT & { id: string })
+    .map((l) => JSON.parse(l) as HintRequestT & { id: string; expect_any?: string[]; expect_none?: string[] })
     .filter((c) => !only.length || only.includes(c.id));
 
 let passed = 0;
 const total = { in: 0, out: 0 };
-for (const { id, ...input } of cases) {
+for (const { id, expect_any, expect_none, ...input } of cases) {
     const fails: string[] = [];
     if (!Value.Check(HintRequest, input)) fails.push("golden case không đúng schema");
     const p = prepareHint(input);
@@ -34,7 +35,10 @@ for (const { id, ...input } of cases) {
             const r = await generateHint(p);
             total.in += r.usage.promptTokens;
             total.out += r.usage.completionTokens;
-            hint = `${r.hint}  (${r.usage.promptTokens}/${r.usage.completionTokens} tok · ${Date.now() - t0}ms)`;
+            hint = `${r.hint}  (${r.model === "template" ? "câu mẫu · " : ""}${r.usage.promptTokens}/${r.usage.completionTokens} tok · ${Date.now() - t0}ms)`;
+            const low = r.hint.toLowerCase();
+            if (expect_any && !expect_any.some((w) => low.includes(w.toLowerCase()))) fails.push(`thiếu một trong: ${expect_any.join(" / ")}`);
+            for (const w of expect_none ?? []) if (low.includes(w.toLowerCase())) fails.push(`không được có "${w}"`);
             if (input.language === "vi" && !VI_MARKS.test(r.hint)) fails.push("không phải tiếng Việt");
             if (input.language === "en" && VI_MARKS.test(r.hint)) fails.push("lẫn tiếng Việt");
         } catch (e) {

@@ -58,7 +58,16 @@ function slotsOf(a: ActivityIn): Slot[] {
         each(c.options, (o) => add(o, "text", 300, "options"));
     } else if (a.type === "FILL_BLANK") {
         add(c, "text", 1000, "fill_text");
-        each(c.blanks, (b) => Array.isArray(b.answers) && b.answers.forEach((_, i) => add(b.answers, i, 100)));
+        let n = 0;
+        each(c.blanks, (b) => {
+            n++;
+            if (!Array.isArray(b.answers)) return;
+            const answers = b.answers as unknown[];
+            // Các đáp án của 1 ô vốn khác nhau thì bản dịch cũng phải khác: "Hà Nội"/"HN" dịch thành "Hanoi"/"Hanoi" làm
+            // học sinh gõ "HN" bị chấm sai (test kiểu người thật 2026-11-26).
+            const distinct = new Set(answers.map((x) => String(x).trim().toLowerCase())).size === answers.length;
+            answers.forEach((_, i) => add(b.answers, i, 100, distinct ? `answer of blank ${n}` : undefined));
+        });
     } else if (a.type === "MATCH") {
         each(c.pairs, (p) => {
             add(p, "left", 300, "left");

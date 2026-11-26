@@ -139,6 +139,10 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   prompt `hint.system.md`), tính năng 2 trong bảng 6 tính năng AI. BE chưa có hợp đồng → ai-service tự đề xuất, chờ BE xác nhận.
   MCQ/FILL_BLANK/NUMERIC; bậc 1–3, không lộ đáp án (`findLeak` kiểm bằng code). Server tự chấm (`gradeAnswer`): bài đã đúng →
   400 `ANSWER_IS_CORRECT`. Hạn `HINT_DEADLINE_MS` 15s. `npm run eval:hint` 10/10 live, ≈0,8đ/gợi ý. Giới hạn lượt/ví credit = tính năng 6, chưa làm.
+  **Test kiểu người thật 2026-11-26** (giáo viên gõ tắt/không dấu, học sinh gõ sai chính tả, file Notepad/Mac/đổi đuôi): gợi ý có
+  `near_miss` + câu mẫu dự phòng (hint-v2), sinh bài theo đúng số lượng gõ tắt (v3), dịch giữ đáp án viết tắt (v2). Đọc file:
+  nhận loại theo nội dung (`%PDF-`, zip có `word/document.xml`) trước đuôi file, `.txt` UTF-16/windows-1258, chuẩn hoá NFC
+  (`src/kb/extract.ts`, dùng chung KB). Eval có case `human-*`. Còn: "15 chỗ trống" mới ra 8–10 ô.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`

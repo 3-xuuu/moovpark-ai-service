@@ -130,6 +130,50 @@ export function gradeAnswer(v: View, a: Answer): { wrongOptions: string[]; misse
 type Grade = ReturnType<typeof gradeAnswer>;
 const isCorrect = (g: Grade) => !g.wrongOptions.length && !g.missedOptions.length && !g.wrongBlanks.length && !g.wrongValue;
 
+// ---- Sai "gần đúng": học sinh gõ thiếu dấu, sai chính tả, thừa số 0… ----
+// Model không tự nhận ra (test kiểu người thật 2026-11-26): "luc lap" → bảo "viết hoa"; 60 thay vì 6 → bịa "em đã nhân 10 với 4".
+
+const stripMarks = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D");
+
+/** Khoảng cách sửa chữ, đảo 2 chữ liền nhau tính 1 lỗi ("tow" ↔ "two": lỗi gõ phím hay gặp nhất). */
+function editDistance(a: string, b: string): number {
+    const d = Array.from({ length: a.length + 1 }, (_, i) => Array.from({ length: b.length + 1 }, (_, j) => (i === 0 ? j : j === 0 ? i : 0)));
+    const at = (i: number, j: number) => d[i]?.[j] ?? 0;
+    for (let i = 1; i <= a.length; i++) {
+        for (let j = 1; j <= b.length; j++) {
+            let v = Math.min(at(i - 1, j) + 1, at(i, j - 1) + 1, at(i - 1, j - 1) + (a[i - 1] === b[j - 1] ? 0 : 1));
+            if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) v = Math.min(v, at(i - 2, j - 2) + 1);
+            d[i]![j] = v;
+        }
+    }
+    return at(a.length, b.length);
+}
+
+export type NearMiss = "capitalization" | "diacritics" | "spelling" | "place_value" | "digit_order" | "sign";
+
+/** Kiểu sai gần đúng của 1 ô FILL_BLANK, hoặc null nếu sai hẳn. */
+export function blankNearMiss(given: string, answers: string[], caseSensitive: boolean): NearMiss | null {
+    const g = norm(given, false);
+    if (!g) return null;
+    const keys = answers.map((a) => norm(a, false));
+    if (caseSensitive && keys.includes(g)) return "capitalization";
+    if (keys.some((a) => stripMarks(a) === stripMarks(g))) return "diacritics";
+    // Sai 1 chữ cái với từ ngắn, 2 chữ cái với từ ≥ 6 ký tự; từ < 3 ký tự thì sai 1 chữ đã là từ khác.
+    if (keys.some((a) => a.length >= 3 && editDistance(stripMarks(a), stripMarks(g)) <= (a.length >= 6 ? 2 : 1))) return "spelling";
+    return null;
+}
+
+/** Kiểu sai gần đúng của NUMERIC: đúng chữ số nhưng sai hàng (thừa/thiếu 0, sai dấu phẩy), đảo chữ số, sai dấu. */
+export function numericNearMiss(value: number, answer: number): NearMiss | null {
+    if (value === 0 || answer === 0) return null;
+    if (value === -answer) return "sign";
+    const ratio = Math.log10(Math.abs(value / answer));
+    if (Math.abs(ratio - Math.round(ratio)) < 1e-9 && Math.round(ratio) !== 0 && Math.sign(value) === Math.sign(answer)) return "place_value";
+    const digits = (n: number) => [...String(Math.abs(n)).replace(".", "")].sort().join("");
+    if (Number.isInteger(value) && Number.isInteger(answer) && digits(value) === digits(answer)) return "digit_order";
+    return null;
+}
+
 // ---- Chặn lộ đáp án ----
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -152,25 +196,63 @@ function mentions(hint: string, target: string | number, visible: string, caseSe
     return t.length >= 2 && hasWord(hint, t, caseSensitive) && !hasWord(visible, t, caseSensitive);
 }
 
-/** Lý do gợi ý bị từ chối (gửi lại model ở lượt thử lại), hoặc null nếu dùng được. */
+/**
+ * Lý do gợi ý bị từ chối (gửi lại model ở lượt thử lại), hoặc null nếu dùng được. Lý do KHÔNG trích đáp án: test thật
+ * 2026-11-26, lý do có chữ "two" → model chép lại đúng chữ "two" ở lượt thử lại.
+ */
 export function findLeak(hint: string, v: View, g: Grade): string | null {
     if (v.type === "MCQ") {
         const visible = `${v.title}\n${v.question}`;
         const named = v.options.find((o) => g.missedOptions.includes(o.id) && mentions(hint, o.text, visible));
-        return named ? `the hint names the correct option "${named.text}"; guide the student without naming it` : null;
+        return named ? "the hint names the correct option; remove it and guide the student without naming it" : null;
     }
     if (v.type === "FILL_BLANK") {
         const visible = `${v.title}\n${v.sentence.replace(/\{\{\d+\}\}/g, " ")}`;
         for (const n of g.wrongBlanks) {
             const b = v.blanks[n - 1];
             const given = b?.answers.find((ans) => mentions(hint, ans, visible, b.caseSensitive));
-            if (given) return `the hint gives away "${given}", the answer of blank {{${n}}}; guide the student without writing it`;
+            if (given) return `the hint writes the answer of blank ${n}; remove that word and point at the slip without writing the word`;
         }
         return null;
     }
     return mentions(hint, v.answer, `${v.title}\n${v.question}`, false, v.tolerance)
-        ? `the hint states the final result ${v.answer}; stop one step before it and let the student finish`
+        ? "the hint states the final result; stop one step before it and let the student finish"
         : null;
+}
+
+/** Kiểu sai gần đúng khi học sinh chỉ sai đúng 1 chỗ (1 ô hoặc đáp số); MCQ không có. */
+function nearMissOf(p: PreparedHint): NearMiss | null {
+    const { view: v, answer: a, grade: g } = p;
+    if (v.type === "NUMERIC" && "value" in a) return numericNearMiss(a.value, v.answer);
+    if (v.type !== "FILL_BLANK" || !("blanks" in a) || g.wrongBlanks.length !== 1) return null;
+    const n = g.wrongBlanks[0] as number;
+    const b = v.blanks[n - 1];
+    return b ? blankNearMiss(a.blanks[n - 1] ?? "", b.answers, b.caseSensitive) : null;
+}
+
+const TEMPLATES: Record<string, Record<NearMiss, string>> = {
+    vi: {
+        diacritics: "Em gần đúng rồi! Từ em điền còn thiếu hoặc sai dấu thanh, em kiểm tra lại dấu nhé.",
+        spelling: "Em gần đúng rồi! Có một vài chữ cái chưa đúng, em kiểm tra lại chính tả nhé.",
+        capitalization: "Em gần đúng rồi! Em kiểm tra lại chữ hoa, chữ thường nhé.",
+        place_value: "Em gần đúng rồi! Các chữ số đã đúng, em kiểm tra lại số chữ số 0 hoặc vị trí dấu phẩy nhé.",
+        digit_order: "Em gần đúng rồi! Các chữ số đã đúng nhưng thứ tự chưa đúng, em kiểm tra lại nhé.",
+        sign: "Em gần đúng rồi! Em kiểm tra lại kết quả mang dấu âm hay dương nhé.",
+    },
+    en: {
+        diacritics: "You're very close! Check the accent marks in your answer.",
+        spelling: "You're very close! A letter or two is off, so check your spelling.",
+        capitalization: "You're very close! Check the capital letters.",
+        place_value: "You're very close! The digits are right; check the zeros or where the decimal point goes.",
+        digit_order: "You're very close! The digits are right but in the wrong order.",
+        sign: "You're very close! Check whether the answer should be positive or negative.",
+    },
+};
+
+/** Câu mẫu cho lỗi gần đúng (chỉ vi/en), dùng khi model 2 lần đều viết lộ đáp án. */
+export function templateHint(p: PreparedHint): string | null {
+    const miss = nearMissOf(p);
+    return miss ? (TEMPLATES[p.input.language]?.[miss] ?? null) : null;
 }
 
 // ---- Chuẩn bị, cache, gọi model ----
@@ -231,13 +313,17 @@ export function buildHintMessages(p: PreparedHint): LlmMessage[] {
                     sentence: scrub(v.sentence),
                     answer_key: v.blanks.map((b, i) => ({ blank: i + 1, answers: b.answers })),
                     student_answer: "blanks" in a ? a.blanks.map((s, i) => ({ blank: i + 1, answer: scrub(s) })) : [],
-                    wrong: { blanks: g.wrongBlanks },
+                    wrong: g.wrongBlanks.map((n) => {
+                        const b = v.blanks[n - 1];
+                        const given = "blanks" in a ? (a.blanks[n - 1] ?? "") : "";
+                        return { blank: n, near_miss: b ? blankNearMiss(given, b.answers, b.caseSensitive) : null };
+                    }),
                 }
               : {
                     question: scrub(v.question || v.title),
                     answer_key: { answer: v.answer, tolerance: v.tolerance, unit: v.unit },
                     student_answer: { value: "value" in a ? a.value : null, unit: v.unit },
-                    wrong: "the value",
+                    wrong: { value: true, near_miss: "value" in a ? numericNearMiss(a.value, v.answer) : null },
                 };
     const data = {
         language: input.language,
@@ -265,15 +351,17 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
     let lastError = "";
     let lastOutput = "";
     for (let attempt = 1; attempt <= 2; attempt++) {
+        // Thử lại KHÔNG kèm gợi ý hỏng: kèm vào thì model chép lại đúng chữ đã lộ (test thật 2026-11-26, case "tow" → "two").
         const retry: LlmMessage[] = attempt === 1 ? [] : [
-            { role: "assistant", content: lastOutput },
-            { role: "user", content: `That hint is invalid: ${lastError}. Write a new hint and return only the JSON object.` },
+            { role: "user", content: `A previous hint was rejected: ${lastError}. Write a different hint and return only the JSON object.` },
         ];
         const result = await streamChat({ purpose: "hint", messages: [...messages, ...retry], thinking: false, temperature: 0.3, maxTokens: 500, jsonMode: true, signal });
         usage.promptTokens += result.usage.promptTokens;
         usage.completionTokens += result.usage.completionTokens;
         try {
             const hint = str(obj(parseJson(result.content), "output").hint, "hint", HINT_MAX_CHARS);
+            // Học sinh không được thấy ô giữ chỗ {{1}} (test thật: gợi ý chép nguyên câu đề có {{1}}).
+            if (/\{\{\d+\}\}/.test(hint)) throw new Error('the hint shows a {{n}} placeholder; call it "the blank" instead');
             const leak = findLeak(hint, p.view, p.grade);
             if (leak) throw new Error(leak);
             if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
@@ -284,6 +372,12 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             lastOutput = result.content;
         }
     }
-    logger.warn({ type: p.view.type, level: p.input.hint_level, reason: lastError, usage }, "hint invalid after retry");
+    logger.warn({ type: p.view.type, level: p.input.hint_level, reason: lastError, usage, output: lastOutput.slice(0, 300) }, "hint invalid after retry");
+    // Học sinh gõ gần đúng là lúc model hay "sửa giúp" nhất (lộ ~3/5 lượt với "tow"): trả câu mẫu an toàn thay vì báo lỗi.
+    const fallback = templateHint(p);
+    if (fallback) {
+        cache.set(p.key, { hint: fallback, model: "template" });
+        return { hint: fallback, model: "template", usage };
+    }
     throw Object.assign(new AiActionError(422, { error: HINT_INVALID }, `hint invalid: ${lastError}`), { usage });
 }

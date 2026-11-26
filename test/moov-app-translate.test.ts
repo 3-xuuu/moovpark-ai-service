@@ -85,6 +85,10 @@ describe("POST /api/moov-app/activities/translate", () => {
         expect(() => applyTranslations(mcq, ok(mcq, 7, { 0: "x".repeat(201) }))).toThrow(/exceeds 200/);
         expect(() => applyTranslations(fill, ok(fill, 5))).not.toThrow();
         expect(() => applyTranslations(fill, ok(fill, 5, { 1: "Quả chuối màu {{1}}. Bầu trời màu xanh." }))).toThrow(/placeholder/);
+        // Các đáp án của 1 ô phải giữ khác nhau ("Hà Nội"/"HN" → "Hanoi"/"Hanoi" làm học sinh gõ "HN" bị chấm sai).
+        const capital = { type: "FILL_BLANK", title: "Điền từ", content: { text: "Thủ đô của VN là {{1}}.", blanks: [{ answers: ["Hà Nội", "HN"] }], explanation: "HN." } } as Activity;
+        expect(() => applyTranslations(capital, ["Fill", "The capital of Vietnam is {{1}}.", "Hanoi", "Hanoi", "HN."])).toThrow(/duplicates another answer of blank 1/);
+        expect(() => applyTranslations(capital, ["Fill", "The capital of Vietnam is {{1}}.", "Hanoi", "HN", "HN."])).not.toThrow();
         // Bản gốc không bị sửa (luôn dịch trên bản sao).
         applyTranslations(mcq, ok(mcq, 7));
         expect(mcq.title).not.toBe("t0");

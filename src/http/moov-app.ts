@@ -142,7 +142,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             if ((e as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE") return fail(413, "FILE_TOO_LARGE", "File lớn hơn 20MB.");
             throw e;
         }
-        const kind = detectKind(file.filename, file.mimetype);
+        const kind = detectKind(file.filename, file.mimetype, bytes);
         if (!kind) return fail(400, "FILE_TYPE_NOT_SUPPORTED", "Chỉ nhận PDF, Word (.docx) hoặc file chữ (.txt, .md).");
         let text: string;
         try {

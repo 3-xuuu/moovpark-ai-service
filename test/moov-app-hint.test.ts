@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
-import { buildHintMessages, findLeak, gradeAnswer, HINT_INVALID, prepareHint, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
+import { blankNearMiss, buildHintMessages, findLeak, gradeAnswer, HINT_INVALID, numericNearMiss, prepareHint, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 
 /** POST /api/moov-app/activities/hint — gợi ý từng bậc khi học sinh làm sai, không lộ đáp án. */
@@ -65,12 +65,43 @@ describe("chấm bài (luật hợp đồng V1)", () => {
     });
 });
 
+describe("sai gần đúng (học sinh gõ thật: thiếu dấu, gõ nhầm, thừa số 0)", () => {
+    it("FILL_BLANK", () => {
+        expect(blankNearMiss("khi khong", ["khí khổng"], false)).toBe("diacritics");
+        expect(blankNearMiss("khí khống", ["khí khổng"], false)).toBe("diacritics");
+        expect(blankNearMiss("la cay", ["lá", "lá cây"], false)).toBe("diacritics");
+        expect(blankNearMiss("tow", ["two", "2"], false)).toBe("spelling");
+        expect(blankNearMiss("khi khongg", ["khí khổng"], false)).toBe("spelling");
+        expect(blankNearMiss("london", ["London"], true)).toBe("capitalization");
+        expect(blankNearMiss("rễ", ["lá"], false)).toBeNull();
+        expect(blankNearMiss("kb", ["khí khổng"], false)).toBeNull();
+        expect(blankNearMiss("", ["lá"], false)).toBeNull();
+    });
+
+    it("NUMERIC", () => {
+        expect(numericNearMiss(60, 6)).toBe("place_value");
+        expect(numericNearMiss(0.6, 6)).toBe("place_value");
+        expect(numericNearMiss(42, 24)).toBe("digit_order");
+        expect(numericNearMiss(-6, 6)).toBe("sign");
+        expect(numericNearMiss(14, 6)).toBeNull();
+        expect(numericNearMiss(-60, 6)).toBeNull();
+    });
+
+    it("gửi kiểu sai gần đúng cho model theo từng ô", () => {
+        const p = prep(req(fill, { blanks: ["la cay", "re"] }));
+        const data = JSON.parse(/<data type="hint_input">(.*)<\/data>/s.exec(String(buildHintMessages(p)[1]?.content))![1]!);
+        expect(data.wrong).toEqual([{ blank: 1, near_miss: "diacritics" }, { blank: 2, near_miss: null }]);
+        const n = JSON.parse(/<data type="hint_input">(.*)<\/data>/s.exec(String(buildHintMessages(prep(req(numeric, { value: 60 })))[1]?.content))![1]!);
+        expect(n.wrong).toEqual({ value: true, near_miss: "place_value" });
+    });
+});
+
 describe("chặn lộ đáp án", () => {
     const leak = (p: PreparedHint, hint: string) => findLeak(hint, p.view, p.grade);
 
     it("NUMERIC: có đáp số → lộ; số đã có trong đề hay số khác → không", () => {
         const p = prep(req(numeric, { value: 4 }));
-        expect(leak(p, "Kết quả là $6$ cm đó!")).toMatch(/final result 6/);
+        expect(leak(p, "Kết quả là $6$ cm đó!")).toMatch(/final result/);
         expect(leak(p, "Còn lại 6,0 cm.")).toMatch(/final result/);
         expect(leak(p, "Em lấy 10 trừ 4 nhé, em đã cộng thay vì trừ.")).toBeNull();
         const sameInQuestion = { ...numeric, content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "Có 6 quả táo, ăn 0 quả. Còn mấy quả?" }] } };
@@ -79,17 +110,17 @@ describe("chặn lộ đáp án", () => {
 
     it("FILL_BLANK: chỉ chặn đáp án của ô làm sai, so cả từ", () => {
         const p = prep(req(fill, { blanks: ["lá", "rễ"] }));
-        expect(leak(p, "Khí đi vào qua Khí Khổng nhé.")).toMatch(/blank \{\{2\}\}/);
+        expect(leak(p, "Khí đi vào qua Khí Khổng nhé.")).toMatch(/answer of blank 2/);
         expect(leak(p, "Ô 1 em đúng rồi: lá. Ô 2 hãy nghĩ tới những lỗ nhỏ trên mặt lá.")).toBeNull();
         expect(leak(p, "Không phải rễ đâu, khí khổngx")).toBeNull();
     });
 
     it("MCQ: chặn tên lựa chọn đúng; đáp án là số thì so theo số", () => {
         const p = prep(req(mcq, { selected: ["a"] }));
-        expect(leak(p, "Quả chuối chín có màu yellow mà!")).toMatch(/correct option "Yellow"/);
+        expect(leak(p, "Quả chuối chín có màu yellow mà!")).toMatch(/correct option/);
         expect(leak(p, "Blue là màu bầu trời. Quả chuối chín có màu gì nhỉ?")).toBeNull();
         const math = { ...mcq, content: { ...mcq.content, prompt: [{ type: "TEXT", markdown: "$3 + 6 = ?$" }], options: [{ id: "a", text: "8", correct: false }, { id: "b", text: "9", correct: true }] } };
-        expect(leak(prep(req(math, { selected: ["a"] })), "Đếm thêm 6 từ 3 là 9.")).toMatch(/correct option "9"/);
+        expect(leak(prep(req(math, { selected: ["a"] })), "Đếm thêm 6 từ 3 là 9.")).toMatch(/correct option/);
     });
 
     it("dữ liệu gửi model: không có id lựa chọn, có phần sai do server chấm, che SĐT", () => {
@@ -132,6 +163,12 @@ describe("POST /api/moov-app/activities/hint", () => {
             const again = await post(req(activity, "blanks" in answer ? { blanks: ["LÁ ", "Rễ"] } : answer, { hint_level: 2 }));
             expect(again.json()).toMatchObject({ hint: first.json().hint, cached: true, meta: { prompt_tokens: 0 } });
         }
+
+        // Model lộ đáp án cả 2 lần nhưng học sinh gõ gần đúng → câu mẫu an toàn thay vì lỗi.
+        const leakyFill = { ...fill, title: "[leak] Điền từ" };
+        const saved = await post(req(leakyFill, { blanks: ["lá", "khi khong"] }));
+        expect(saved.json()).toMatchObject({ hint: expect.stringMatching(/dấu thanh/), meta: { model: "template" } });
+        expect((await post(req(leakyFill, { blanks: ["lá", "khi khong"] }, { language: "en" }))).json().hint).toMatch(/accent marks/);
 
         const leaky = { ...numeric, content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "[leak] Dây 10 cm cắt 4 cm?" }] } };
         const failed = await post(req(leaky, { value: 4 }));
