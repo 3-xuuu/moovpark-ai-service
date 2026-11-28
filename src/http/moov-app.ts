@@ -5,6 +5,16 @@ import { requireServiceKey } from "./auth.js";
 import { ActivityGenerateRequest, generateActivity, SOURCE_MAX_CHARS, validateActivityInput, type ActivityGenerateRequestT } from "../evaluation/activity-generate.js";
 import { CourseOutlineRequest, generateOutline, validateOutlineInput, type CourseOutlineRequestT } from "../evaluation/course-outline.js";
 import { cachedHint, generateHint, HintRequest, prepareHint, type HintRequestT } from "../evaluation/hint.js";
+import {
+    cachedFeedback,
+    generateFeedback,
+    PronunciationFeedbackRequest,
+    PronunciationWarrantRequest,
+    preparePronunciation,
+    requestWarrant,
+    type PronunciationFeedbackRequestT,
+    type PronunciationWarrantRequestT,
+} from "../evaluation/pronunciation.js";
 import { cachedTranslation, translateActivity, TranslateRequest, type TranslateRequestT } from "../evaluation/translate.js";
 import { AiActionError } from "../billing/charged.js";
 import { config } from "../config.js";
@@ -100,6 +110,40 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         return {
             hint: result.hint,
             hint_level: level,
+            cached: false,
+            meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+        };
+    });
+
+    /**
+     * POST /api/moov-app/pronunciation/warrant — vé (warrant) để app gọi máy chấm nói Alibaba bằng SDK. AppSecret ở lại
+     * ai-service; vé dùng 2 giờ, gắn với user_id. Không gọi AI.
+     */
+    app.post<{ Body: unknown }>("/api/moov-app/pronunciation/warrant", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(PronunciationWarrantRequest, req.body)) return invalidBody(reply, PronunciationWarrantRequest, req.body);
+        return runFree(reply, config.chat.pronunciationDeadlineMs, (signal) => requestWarrant(req.body as PronunciationWarrantRequestT, signal));
+    });
+
+    /**
+     * POST /api/moov-app/pronunciation/feedback — app gửi kết quả chấm của Alibaba → lời nhận xét dễ hiểu + các từ cần sửa
+     * (để app tô màu). Nhiều người đọc cùng câu, yếu cùng từ → trả từ cache, không gọi AI.
+     */
+    app.post<{ Body: unknown }>("/api/moov-app/pronunciation/feedback", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(PronunciationFeedbackRequest, req.body)) return invalidBody(reply, PronunciationFeedbackRequest, req.body);
+        const prepared = preparePronunciation(req.body as PronunciationFeedbackRequestT);
+        if ("error" in prepared) return reply.code(400).send({ error: prepared.error });
+
+        // Không nghe thấy gì thì không tô từ nào: lời nhận xét chỉ bảo đọc lại.
+        const focus_words = prepared.heard ? prepared.focus.map((f) => f.word) : [];
+        const hit = cachedFeedback(prepared);
+        if (hit) return { feedback: hit.feedback, focus_words, cached: true, meta: { model: hit.model, prompt_tokens: 0, completion_tokens: 0 } };
+        const result = await runFree(reply, config.chat.pronunciationDeadlineMs, (signal) => generateFeedback(prepared, signal));
+        if (!result) return;
+        return {
+            feedback: result.feedback,
+            focus_words,
             cached: false,
             meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
         };

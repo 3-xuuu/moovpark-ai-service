@@ -123,6 +123,17 @@ export const config = {
 
     piiKey: str("AI_PII_KEY", ""),
 
+    /**
+     * Máy chấm nói Alibaba (智能科教内容生成平台 → 口语评测, chỉ có trên aliyun.com bản Trung Quốc). AppKey/AppSecret lấy
+     * trong console aicontent.console.aliyun.com; KHÔNG phải key DashScope. Tài khoản thử nghiệm phải dùng URL staging
+     * (lỗi 430005): http://trial.cloud.ssapi.cn:8080/auth/authorize.
+     */
+    oralEval: {
+        appKey: str("ORAL_EVAL_APP_KEY", ""),
+        appSecret: str("ORAL_EVAL_APP_SECRET", ""),
+        authUrl: str("ORAL_EVAL_AUTH_URL", "https://api.cloud.ssapi.cn/auth/authorize"),
+    },
+
     chat: {
         /** Số tin lịch sử nạp vào prompt (plan §16.2). */
         historyWindow: 30,
@@ -150,6 +161,8 @@ export const config = {
         courseOutlineDeadlineMs: num("COURSE_OUTLINE_DEADLINE_MS", 90_000),
         /** Gợi ý cho học sinh: em đang chờ trên app nên cắt sớm (bình thường 1–3 giây). */
         hintDeadlineMs: num("HINT_DEADLINE_MS", 15_000),
+        /** Chấm phát âm (xin vé + viết nhận xét): người học đang chờ trên app. */
+        pronunciationDeadlineMs: num("PRONUNCIATION_DEADLINE_MS", 15_000),
         profileCacheMs: 5 * 60_000,
     },
     ws: {
