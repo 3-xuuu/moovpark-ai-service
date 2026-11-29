@@ -230,6 +230,20 @@ function nearMissOf(p: PreparedHint): NearMiss | null {
     return b ? blankNearMiss(a.blanks[n - 1] ?? "", b.answers, b.caseSensitive) : null;
 }
 
+// Tên dấu thanh/dấu chữ, hoặc 1 chữ cái đặt trong ngoặc ('u', "a").
+const NAMED_MARK = /dấu\s+(sắc|huyền|hỏi|ngã|nặng|mũ|móc|trăng)|['"‘’“”]\p{L}['"‘’“”]/iu;
+
+/**
+ * Sai gần đúng về dấu/chính tả: gợi ý không được nói cụ thể dấu nào, chữ nào. Test thật 2026-11-29: đáp án "lục lạp",
+ * học sinh gõ "luc lap" → 2/6 lượt model viết "thêm dấu sắc ở chữ đầu", "có chữ 'u' và 'a'": vừa hé đáp án vừa sai.
+ */
+export function slipProblem(hint: string, p: PreparedHint): string | null {
+    const miss = nearMissOf(p);
+    return (miss === "diacritics" || miss === "spelling") && NAMED_MARK.test(hint)
+        ? "the hint names exact tone marks or letters; only ask the student to check the marks or spelling, without saying which"
+        : null;
+}
+
 const TEMPLATES: Record<string, Record<NearMiss, string>> = {
     vi: {
         diacritics: "Em gần đúng rồi! Từ em điền còn thiếu hoặc sai dấu thanh, em kiểm tra lại dấu nhé.",
@@ -362,7 +376,7 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             const hint = str(obj(parseJson(result.content), "output").hint, "hint", HINT_MAX_CHARS);
             // Học sinh không được thấy ô giữ chỗ {{1}} (test thật: gợi ý chép nguyên câu đề có {{1}}).
             if (/\{\{\d+\}\}/.test(hint)) throw new Error('the hint shows a {{n}} placeholder; call it "the blank" instead');
-            const leak = findLeak(hint, p.view, p.grade);
+            const leak = findLeak(hint, p.view, p.grade) ?? slipProblem(hint, p);
             if (leak) throw new Error(leak);
             if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
             cache.set(p.key, { hint, model: result.model });
