@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
-import { blankNearMiss, buildHintMessages, findLeak, gradeAnswer, HINT_INVALID, numericNearMiss, prepareHint, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
+import { blankNearMiss, buildHintMessages, findLeak, gradeAnswer, HINT_INVALID, numericNearMiss, prepareHint, slipProblem, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 
 /** POST /api/moov-app/activities/hint — gợi ý từng bậc khi học sinh làm sai, không lộ đáp án. */
@@ -93,6 +93,15 @@ describe("sai gần đúng (học sinh gõ thật: thiếu dấu, gõ nhầm, th
         expect(data.wrong).toEqual([{ blank: 1, near_miss: "diacritics" }, { blank: 2, near_miss: null }]);
         const n = JSON.parse(/<data type="hint_input">(.*)<\/data>/s.exec(String(buildHintMessages(prep(req(numeric, { value: 60 })))[1]?.content))![1]!);
         expect(n.wrong).toEqual({ value: true, near_miss: "place_value" });
+    });
+
+    it("sai dấu/chính tả: chặn gợi ý nói cụ thể dấu nào, chữ nào", () => {
+        const p = prep(req(fill, { blanks: ["lá", "khi khong"] }));
+        expect(slipProblem("Từ này cần dấu sắc ở chữ đầu nhé.", p)).toMatch(/tone marks or letters/);
+        expect(slipProblem("Từ đó có chữ 'u' và 'a'.", p)).toMatch(/tone marks or letters/);
+        expect(slipProblem("Em gần đúng rồi, kiểm tra lại dấu thanh nhé!", p)).toBeNull();
+        // Không phải sai gần đúng (sai hẳn) → không áp luật này.
+        expect(slipProblem("Từ này cần dấu sắc.", prep(req(fill, { blanks: ["lá", "rễ"] })))).toBeNull();
     });
 });
 
