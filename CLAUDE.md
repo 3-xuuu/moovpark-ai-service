@@ -150,6 +150,14 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   nhận `result` Alibaba → Qwen viết nhận xét (`src/evaluation/pronunciation.ts`, prompt `pronunciation-feedback.system.md`).
   Mọi độ tuổi: dưới 12 app dùng `en.sent_kid.score`, còn lại `en.sent.score`, `rank: 100`. `npm run eval:pronunciation` 14/14 ×2,
   ≈0,8đ/nhận xét. CHƯA: key thật (chưa gọi Alibaba lần nào, kết quả trong test/eval dựng theo mẫu tài liệu), ngưỡng từ yếu 60 tự đặt.
+  2026-11-30: PR #5 đã vào main nhưng SẾP DỜI tính năng; tài khoản Alibaba quốc tế không kích hoạt được 口语评测 (bản Trung Quốc), và FE
+  app gửi FILE ghi âm lên BE (`/api/student/ai/pronunciation`) → thiết kế SDK + vé không khớp. Mở lại thì làm theo hướng server (vd Azure).
+  **2026-11-30 — test mạnh file thật (nhánh `fix/extract-office-html`)**: 27 file thật (PDF/Word/PowerPoint, phần lớn tiếng Anh) + 19 file
+  lạ. Đọc file thêm .pptx/.xlsx/.html (Studio cho chọn cả 3; zip tự đọc bằng node:zlib, không thêm thư viện); file nhị phân đổi đuôi →
+  FILE_UNREADABLE; deck toàn hình → FILE_NO_TEXT. Sinh bài/dàn bài: luật ngôn ngữ kiểm bằng code (lỗi "mềm": làm lại 1 lần rồi vẫn trả
+  bài), 422 SOURCE_UNSUITABLE / SOURCE_NO_CONTENT, bỏ dòng giấy tờ cá nhân khỏi nguồn (`scrubSource`), đáp án điền từ khớp chính tả tài
+  liệu, số lượng gõ tắt kiểm bằng code. CHANGELOG activity-generate-v4. Prod qua BE: BE TỰ ĐỌC FILE (pptx chạy dù AI service prod chưa
+  đọc pptx); BE giới hạn bấm AI (429 RATE_LIMITED sau 2 lượt liền). Còn: tin bạo lực dạng bản tin model không tự chặn.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
