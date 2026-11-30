@@ -213,6 +213,16 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             hint: input.question?.includes("[leak]") ? `Đáp án: ${JSON.stringify(input.answer_key)}` : `Em đọc kỹ lại đề bài nhé (bậc ${"I".repeat(input.hint_level ?? 1)}).`,
         });
         meta = {};
+    } else if (p.purpose === "pronunciation") {
+        const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        const raw = /<data type="pronunciation_result">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
+        const input = JSON.parse(raw) as { ref_text?: string; language?: string; focus?: { word: string }[] };
+        const word = input.focus?.[0]?.word;
+        // "[invalid]" trong câu mẫu → nhận xét không nhắc từ cần sửa, để test thử lại + câu mẫu dự phòng.
+        const vi = word && !input.ref_text?.includes("[invalid]") ? `Bạn đọc tốt! Thử đọc lại từ "${word}" rõ hơn nhé.` : "Bạn đọc tốt lắm!";
+        const en = word && !input.ref_text?.includes("[invalid]") ? `Good job! Read "${word}" again more clearly.` : "Good job!";
+        visible = JSON.stringify({ feedback: input.language === "en" ? en : vi });
+        meta = {};
     } else if (p.purpose === "executive-weekly-summary") {
         const raw = /<data type="executive_weekly_summary_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { metrics?: { code: string; status: string }[] };
@@ -377,7 +387,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "course-outline" || p.purpose === "hint"
+    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -390,7 +400,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "course-outline" && p.purpose !== "hint") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "course-outline" && p.purpose !== "hint" && p.purpose !== "pronunciation") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);

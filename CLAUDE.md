@@ -143,6 +143,13 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   `near_miss` + câu mẫu dự phòng (hint-v2), sinh bài theo đúng số lượng gõ tắt (v3), dịch giữ đáp án viết tắt (v2). Đọc file:
   nhận loại theo nội dung (`%PDF-`, zip có `word/document.xml`) trước đuôi file, `.txt` UTF-16/windows-1258, chuẩn hoá NFC
   (`src/kb/extract.ts`, dùng chung KB). Eval có case `human-*`. Còn: "15 chỗ trống" mới ra 8–10 ô.
+  **2026-11-28 — chấm phát âm (nhánh `feat/moov-app-pronunciation`)**: tính năng 3. User chốt máy chấm nói Alibaba
+  (智能科教内容生成平台 → 口语评测, chỉ aliyun.com bản Trung Quốc, 0,004 tệ/lượt) vì rẻ hơn Azure ~6 lần. Tài liệu Alibaba
+  không có API server "gửi file nhận điểm" → app gọi Alibaba bằng SDK; `POST /api/moov-app/pronunciation/warrant` cấp vé
+  (AppSecret ở lại server, `ORAL_EVAL_APP_KEY/SECRET`, KHÔNG phải key DashScope), `POST /api/moov-app/pronunciation/feedback`
+  nhận `result` Alibaba → Qwen viết nhận xét (`src/evaluation/pronunciation.ts`, prompt `pronunciation-feedback.system.md`).
+  Mọi độ tuổi: dưới 12 app dùng `en.sent_kid.score`, còn lại `en.sent.score`, `rank: 100`. `npm run eval:pronunciation` 14/14 ×2,
+  ≈0,8đ/nhận xét. CHƯA: key thật (chưa gọi Alibaba lần nào, kết quả trong test/eval dựng theo mẫu tài liệu), ngưỡng từ yếu 60 tự đặt.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
