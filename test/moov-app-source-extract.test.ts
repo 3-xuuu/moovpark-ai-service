@@ -54,6 +54,22 @@ describe("POST /api/moov-app/sources/extract", () => {
         expect(r.body.text).toMatch(/^# Bài 5: Quang hợp ở thực vật/);
     });
 
+    it("PowerPoint, Excel, trang web (Studio cho chọn 3 loại này)", async () => {
+        const ppt = await upload(fixture("lesson-animals.pptx"), "Bai 3 - Animals.PPTX");
+        expect(ppt.body.file_kind).toBe("pptx");
+        // Slide xếp theo số (slide10 sau slide2), chữ nhiều đoạn nối lại, ghi chú giáo viên kèm theo, bỏ số trang trong notes.
+        expect(ppt.body.text).toBe(
+            "## Slide 1\nAnimals & their homes\nA bird lives in a nest.\nGhi chú: Ask students where a bird lives.\n\n## Slide 2\nA fish lives in the sea.\nCon cá sống ở biển.\n\n## Slide 10\nReview: bird, fish, bee",
+        );
+        const xls = await upload(fixture("vocab.xlsx"), "tu-vung.xlsx");
+        expect([xls.body.file_kind, xls.body.text]).toEqual(["xlsx", "## Sheet 1\nWord | Meaning\napple | quả táo & lê | 12\n\n## Sheet 2\nLesson 2"]);
+        const html = await upload(fixture("worksheet.html"), "worksheet.htm");
+        expect(html.body.file_kind).toBe("html");
+        expect(html.body.text).toBe('# Weather words\n\nIt is "sunny" & warm.\n\n- rain\n- snow');
+        // Giáo viên đổi đuôi: nội dung thật thắng tên file.
+        expect((await upload(fixture("lesson-animals.pptx"), "slides.pdf")).body.file_kind).toBe("pptx");
+    });
+
     it("lỗi theo dạng hợp đồng { error: { code, message } }", async () => {
         const cases: [Uint8Array | string, string, number, string][] = [
             [fixture("blank.pdf"), "scan.pdf", 422, "FILE_NO_TEXT"],
