@@ -73,10 +73,15 @@ describe("POST /api/moov-app/sources/extract", () => {
     it("lỗi theo dạng hợp đồng { error: { code, message } }", async () => {
         const cases: [Uint8Array | string, string, number, string][] = [
             [fixture("blank.pdf"), "scan.pdf", 422, "FILE_NO_TEXT"],
+            // Deck toàn hình: trước đây ra "## Slide 1\n\n## Slide 2" và AI bịa bài từ đó.
+            [fixture("pictures-only.pptx"), "phonics.pptx", 422, "FILE_NO_TEXT"],
             ["not a pdf", "hong.pdf", 422, "FILE_UNREADABLE"],
             ["PK fake", "bai.docx", 422, "FILE_UNREADABLE"],
             ["x", "anh.png", 400, "FILE_TYPE_NOT_SUPPORTED"],
             ["x", "word-cu.doc", 400, "FILE_TYPE_NOT_SUPPORTED"],
+            // Ảnh/file chạy đổi đuôi .txt, .html: trước đây đọc ra rác rồi AI tạo bài "đây là file PNG".
+            [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0x0d, 0x49, 0x48, 0x44, 0x52]), "anh.txt", 422, "FILE_UNREADABLE"],
+            [new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 2, 1, 1, 0, 0, 0]), "trang.html", 422, "FILE_UNREADABLE"],
         ];
         for (const [bytes, name, status, code] of cases) {
             const r = await upload(bytes, name);

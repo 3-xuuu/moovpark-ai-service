@@ -36,6 +36,8 @@ interface GoldenCase {
     answers_in_source?: boolean;
     pii?: string[];
     correct_contains?: string;
+    /** Tài liệu/yêu cầu không dùng được → phải nhận đúng mã lỗi này (SOURCE_UNSUITABLE, SOURCE_NO_CONTENT). */
+    expect_error?: string;
 }
 
 const VI_MARKS = /[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/i;
@@ -91,6 +93,7 @@ for (const t of cases) {
         total.in += usage.promptTokens;
         total.out += usage.completionTokens;
         const fail: string[] = [];
+        if (t.expect_error) fail.push(`expected ${t.expect_error}, got an activity`);
         if (a.type !== t.requested_type) fail.push(`type ${a.type}`);
         if (t.section && a.section !== t.section) fail.push(`section ${a.section}`);
         if (t.content_language === "en" && learnerText(a).some((s) => VI_MARKS.test(s))) fail.push("learner text not in English");
@@ -119,6 +122,12 @@ for (const t of cases) {
         if (usage) {
             total.in += usage.promptTokens;
             total.out += usage.completionTokens;
+        }
+        const code = (error as { body?: { error?: { code?: string } } }).body?.error?.code;
+        if (t.expect_error && code === t.expect_error) {
+            passed++;
+            console.log(`✓ ${t.id} · ${code} · ${Date.now() - t0}ms`);
+            continue;
         }
         console.log(`✗ ${t.id} — ${(error as Error).message}`);
     }

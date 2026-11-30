@@ -161,9 +161,10 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         // prompt có nhắc tên thẻ <data type="activity_input"> nên regex sẽ khớp nhầm.
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const raw = /<data type="activity_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
-        const input = JSON.parse(raw) as { requested_type?: string; instructions?: string | null };
-        // "[invalid]" trong instructions → output luôn hỏng, để test nhánh 422.
-        visible = input.instructions?.includes("[invalid]") ? "not json" : JSON.stringify(MOCK_ACTIVITIES[input.requested_type ?? ""] ?? {});
+        const input = JSON.parse(raw) as { requested_type?: string; instructions?: string | null; source_text?: string | null };
+        // "[invalid]" trong instructions → output luôn hỏng, để test nhánh 422; "[unsuitable]"/"[no_content]" trong tài liệu → model từ chối.
+        const unusable = /\[(unsuitable|no_content)\]/.exec(input.source_text ?? "")?.[1];
+        visible = unusable ? JSON.stringify({ unusable }) : input.instructions?.includes("[invalid]") ? "not json" : JSON.stringify(MOCK_ACTIVITIES[input.requested_type ?? ""] ?? {});
         meta = {};
     } else if (p.purpose === "translate") {
         // Như activity-generate: tìm trong mọi tin user vì lượt thử lại có tin "That output is invalid" ở cuối.
@@ -181,12 +182,15 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const skeleton = /<data type="course_outline_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
         const plan = /<data type="course_plan_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
         const input = JSON.parse(skeleton ?? plan ?? "{}") as {
-            modules?: number; lessons_per_module?: number; activities_per_lesson?: number; activity_types?: string[]; write_for?: number[]; instructions?: string | null;
+            modules?: number; lessons_per_module?: number; activities_per_lesson?: number; activity_types?: string[]; write_for?: number[]; instructions?: string | null; source_text?: string | null;
         };
+        const unusable = skeleton ? /\[(unsuitable|no_content)\]/.exec(input.source_text ?? "")?.[1] : undefined;
         const seq = (n = 1) => Array.from({ length: n }, (_, i) => i + 1);
         const types = input.activity_types ?? ["MCQ"];
         // "[invalid]" trong instructions → output luôn hỏng, để test nhánh 422.
-        visible = input.instructions?.includes("[invalid]")
+        visible = unusable
+            ? JSON.stringify({ unusable })
+            : input.instructions?.includes("[invalid]")
             ? "not json"
             : skeleton
               ? JSON.stringify({

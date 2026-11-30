@@ -2,8 +2,11 @@ import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import {
     buildActivityMessages,
+    requestedCount,
     generateActivity,
     GENERATION_INVALID,
+    SOURCE_NO_CONTENT,
+    SOURCE_UNSUITABLE,
     SUPPORTED_TYPES,
     toActivity,
     validateActivityInput,
@@ -45,7 +48,7 @@ describe("activity contract shape (trang 3–6)", () => {
     }
 
     it("points null → null (BE dùng điểm mặc định); EXAM giữ section", () => {
-        const raw = { title: "T", items: ["a", "b"], explanation: "x" };
+        const raw = { title: "Tiêu đề", items: ["a", "b"], explanation: "Giải thích." };
         const a = toActivity(ofType("ORDER", { lesson_kind: "EXAM", section: "Reading", points: null }), raw);
         expect(a).toMatchObject({ points: null, section: "Reading" });
         expect(a.content.items).toEqual([{ id: "w1", text: "a" }, { id: "w2", text: "b" }]);
@@ -53,7 +56,7 @@ describe("activity contract shape (trang 3–6)", () => {
 
     it("MCQ: xáo vị trí đáp án nhưng giữ đúng đáp án, ID đánh lại a..d", () => {
         const raw = {
-            title: "T", question: "What color is a banana?", multiple: false, explanation: "Yellow.",
+            title: "Tiêu đề", question: "What color is a banana?", multiple: false, explanation: "Chuối màu vàng.",
             options: [{ text: "Yellow", correct: true }, { text: "Blue", correct: false }, { text: "Red", correct: false }, { text: "Green", correct: false }],
         };
         const a = toActivity(base, raw, () => 0);
@@ -64,8 +67,8 @@ describe("activity contract shape (trang 3–6)", () => {
     });
 
     it("FILL_BLANK: quên {{2}} và viết thẳng đáp án vào câu (lỗi thật ở eval live) → tự che đúng chỗ", () => {
-        const a = toActivity(ofType("FILL_BLANK"), {
-            title: "T", explanation: "E",
+        const a = toActivity(ofType("FILL_BLANK", { content_language: "vi" }), {
+            title: "Tiêu đề", explanation: "Giải thích.",
             text: "Quang hợp diễn ra chủ yếu ở {{1}}. Trong tế bào, sắc tố Diệp lục giúp hấp thụ năng lượng ánh sáng.",
             blanks: [{ answers: ["lá", "lá cây"] }, { answers: ["diệp lục"] }],
         });
@@ -73,20 +76,84 @@ describe("activity contract shape (trang 3–6)", () => {
     });
 
     it("ORDER: \"The\" và \"the\" là 2 mục khác nhau; trùng y hệt thì từ chối", () => {
-        const a = toActivity(ofType("ORDER"), { title: "T", items: ["The", "cat", "sleeps", "on", "the", "sofa."], explanation: "x" });
+        const a = toActivity(ofType("ORDER"), { title: "Tiêu đề", items: ["The", "cat", "sleeps", "on", "the", "sofa."], explanation: "Giải thích." });
         expect((a.content.items as unknown[]).length).toBe(6);
-        expect(() => toActivity(ofType("ORDER"), { title: "T", items: ["the", "cat", "the"], explanation: "x" })).toThrow(/items must not repeat/);
+        expect(() => toActivity(ofType("ORDER"), { title: "Tiêu đề", items: ["the", "cat", "the"], explanation: "Giải thích." })).toThrow(/items must not repeat/);
+    });
+
+    it("ngôn ngữ và nguồn: tài liệu thật tiếng Anh, giáo viên Việt (test 27 file 2026-11-30)", () => {
+        const three = { source: { kind: "TEXT" as const, text: "A banana is yellow. An apple is red. The sky is blue." } };
+        const fill = (over: Record<string, unknown> = {}) => ({
+            title: "Điền từ màu sắc", explanation: "Câu trong bài: \"A banana is yellow\".", text: "A banana is {{1}}. The sky is {{2}}. An apple is {{3}}.",
+            blanks: [{ answers: ["yellow"] }, { answers: ["blue"] }, { answers: ["red"] }], ...over,
+        });
+        expect(() => toActivity(ofType("FILL_BLANK", three), fill())).not.toThrow();
+        expect(() => toActivity(ofType("FILL_BLANK", three), fill({ title: "Colors" }))).toThrow(/"title" in Vietnamese/);
+        expect(() => toActivity(ofType("FILL_BLANK", three), fill({ explanation: "Because the sky is blue." }))).toThrow(/"explanation" in Vietnamese/);
+        expect(() => toActivity(ofType("FILL_BLANK", three), fill({ text: "Quả chuối màu {{1}}. Bầu trời màu {{2}}. Quả táo màu {{3}}." }))).toThrow(/in English, not in Vietnamese/);
+        // 1/3 ô lấy từ ngoài tài liệu (gõ sai, thêm từ) → làm lại; 0/3 khớp (tài liệu khác ngôn ngữ bài tập) → cho qua.
+        expect(() => toActivity(ofType("FILL_BLANK", three), fill({ blanks: [{ answers: ["yellow"] }, { answers: ["blue"] }, { answers: ["purple"] }] }))).toThrow(/first answer of blank 3 does not appear/);
+        expect(() => toActivity(ofType("FILL_BLANK", { source: { kind: "TEXT", text: "Quả chuối màu vàng. Bầu trời màu xanh." } }), fill())).not.toThrow();
+        // Câu hỏi tiếng Anh trích 1 từ tiếng Việt vẫn được.
+        const mcq = { title: "Từ vựng trái cây", question: "What is the English word for 'quả táo'?", multiple: false, explanation: "Quả táo là apple.", options: [{ text: "apple", correct: true }, { text: "banana", correct: false }] };
+        expect(() => toActivity(base, mcq)).not.toThrow();
+        // Đáp án đầu sai dấu so với tài liệu → làm lại; cách viết khác đứng sau thì được.
+        expect(() => toActivity(ofType("FILL_BLANK", three), fill({ blanks: [{ answers: ["yelow", "yellow"] }, { answers: ["blue"] }, { answers: ["red"] }] }))).toThrow(/first answer of blank 1/);
+        expect(() => toActivity(ofType("FILL_BLANK", three), fill({ blanks: [{ answers: ["yellow", "yelow"] }, { answers: ["blue"] }, { answers: ["red"] }] }))).not.toThrow();
+    });
+
+    it("đáp án chỉ khác tài liệu ở dấu → tự lấy đúng chữ trong tài liệu, không bắt làm lại", () => {
+        const vi = ofType("FILL_BLANK", { content_language: "vi", source: { kind: "TEXT", text: "Khí cacbonic đi vào lá qua khí khổng. Lá có lục lạp." } });
+        const a = toActivity(vi, {
+            title: "Điền từ", explanation: "Giải thích.", text: "{{1}} đi vào lá qua {{2}}. Lá có {{3}}.",
+            blanks: [{ answers: ["khi cacbonic"] }, { answers: ["khi khong", "khí khổng"] }, { answers: ["lục lạp"] }],
+        });
+        expect((a.content.blanks as { answers: string[] }[]).map((x) => x.answers)).toEqual([["khí cacbonic"], ["khí khổng"], ["lục lạp"]]);
+    });
+
+    it("đọc số lượng giáo viên gõ tắt; vượt trần thì lấy trần", () => {
+        expect(requestedCount("FILL_BLANK", "3 cho trong")).toBe(3);
+        expect(requestedCount("FILL_BLANK", "doan van ve mua he 30 chỗ trống")).toBe(20);
+        expect(requestedCount("MCQ", "tạo câu tn 10 đáp án về con vật")).toBe(8);
+        expect(requestedCount("FLASHCARD", "flashcard con vat ~6 the")).toBe(6);
+        expect(requestedCount("MATCH", "5 cap")).toBe(5);
+        expect(requestedCount("MCQ", "tạo 3 câu hỏi")).toBeNull();
+        expect(requestedCount("FLASHCARD", "the 3 animals")).toBeNull();
+        expect(requestedCount("ORDER", null)).toBeNull();
+    });
+
+    it("sai ngôn ngữ 2 lần → vẫn trả bài (không 422); đáp án sai chính tả 2 lần → 422", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (o: object) => ({ content: JSON.stringify(o), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" });
+        const viMcq = { title: "Sơ cứu", question: "Khi bị đứt tay, việc đầu tiên là gì?", multiple: false, explanation: "Rửa sạch vết cắt.", options: [{ text: "Rửa bằng nước sạch", correct: true }, { text: "Bỏ qua vết cắt", correct: false }] };
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue(reply(viMcq) as never);
+        const r = await generateActivity(base);
+        expect(r.activity.title).toBe("Sơ cứu");
+        expect(spy).toHaveBeenCalledTimes(2);
+        spy.mockResolvedValue(reply({ title: "Điền từ", explanation: "Giải thích.", text: "A banana is {{1}}. The sky is {{2}}. It is {{3}}.", blanks: [{ answers: ["yelow"] }, { answers: ["blue"] }, { answers: ["yellow"] }] }) as never);
+        await expect(generateActivity(ofType("FILL_BLANK"))).rejects.toMatchObject({ status: 422, body: { error: GENERATION_INVALID } });
+        spy.mockRestore();
+    });
+
+    it("tài liệu: che giấy tờ cá nhân trước khi gửi AI; câu lệnh cuối nhắc tên ngôn ngữ", () => {
+        const src = "CURRICULUM VITAE - Lan. Address: 12 Tran Hung Dao, Hanoi. Date of birth: 03/04/1995. CCCD: 001195012345. Địa chỉ: 5 Lê Lợi\nSkills: Excel.";
+        const user = String(buildActivityMessages(ofType("MCQ", { source: { kind: "TEXT", text: src } }))[1]?.content);
+        for (const leak of ["Tran Hung Dao", "03/04/1995", "001195012345", "Lê Lợi"]) expect(user).not.toContain(leak);
+        expect(user).not.toMatch(/Address|Date of birth|CCCD|Địa chỉ/);
+        expect(user).toContain("Skills: Excel.");
+        expect(user).toMatch(/learner reads and answers in English, the title and explanation in Vietnamese/);
+        expect(() => toActivity(base, { title: "Đọc hiểu", question: "Where does Lan live? [personal]", multiple: false, explanation: "Giải thích.", options: [{ text: "Hanoi", correct: true }, { text: "Hue", correct: false }] })).toThrow(/removed contact/);
     });
 
     it("ORDER nhận cả dạng [{text}] model hay trả", () => {
-        const a = toActivity(ofType("ORDER"), { title: "T", items: [{ text: "The" }, { text: "sky" }], explanation: "x" });
+        const a = toActivity(ofType("ORDER"), { title: "Tiêu đề", items: [{ text: "The" }, { text: "sky" }], explanation: "Giải thích." });
         expect(a.content.items).toEqual([{ id: "w1", text: "The" }, { id: "w2", text: "sky" }]);
     });
 });
 
 describe("activity output validation", () => {
     const mcq = (over: Record<string, unknown>) => ({
-        title: "T", question: "Q?", multiple: false, explanation: "E",
+        title: "Tiêu đề", question: "Q?", multiple: false, explanation: "Giải thích.",
         options: [{ text: "Yellow", correct: true }, { text: "Blue", correct: false }], ...over,
     });
     const cases: [string, ActivityGenerateRequestT, unknown, RegExp][] = [
@@ -96,14 +163,14 @@ describe("activity output validation", () => {
         ["MCQ lựa chọn trùng (khác hoa/thường)", base, mcq({ options: [{ text: "Yellow", correct: true }, { text: "yellow", correct: false }] }), /must not repeat/],
         ["MCQ chép [phone] đã che", base, mcq({ question: "Gọi [phone] để hỏi?" }), /removed contact/],
         ["title quá 200 ký tự", base, mcq({ title: "x".repeat(201) }), /title exceeds 200/],
-        ["FILL_BLANK {{1}} lặp, thiếu {{2}}", ofType("FILL_BLANK"), { title: "T", text: "{{1}} and {{1}}", blanks: [{ answers: ["a"] }, { answers: ["b"] }], explanation: "E" }, /placeholders \[1, 1\] but blanks has 2/],
-        ["FILL_BLANK số ô lệch blanks", ofType("FILL_BLANK"), { title: "T", text: "{{1}} and {{2}}", blanks: [{ answers: ["a"] }], explanation: "E" }, /exactly once/],
-        ["FILL_BLANK thiếu {{2}} mà đáp án xuất hiện 2 lần → không tự sửa", ofType("FILL_BLANK"), { title: "T", text: "Ở {{1}} có diệp lục. Diệp lục hấp thụ ánh sáng.", blanks: [{ answers: ["lá"] }, { answers: ["diệp lục"] }], explanation: "E" }, /placeholders \[1\] but blanks has 2/],
-        ["FILL_BLANK đáp án quá 100 ký tự", ofType("FILL_BLANK"), { title: "T", text: "{{1}}", blanks: [{ answers: ["x".repeat(101)] }], explanation: "E" }, /exceeds 100/],
-        ["MATCH vế phải trùng", ofType("MATCH"), { title: "T", pairs: [{ left: "A", right: "X" }, { left: "B", right: "x" }], explanation: "E" }, /pairs right must not repeat/],
-        ["ORDER chỉ 1 mục", ofType("ORDER"), { title: "T", items: ["a"], explanation: "E" }, /items must have 2-10/],
-        ["FLASHCARD rỗng", ofType("FLASHCARD"), { title: "T", cards: [] }, /cards must have 1-60/],
-        ["thiếu explanation", ofType("MATCH"), { title: "T", pairs: [{ left: "A", right: "X" }, { left: "B", right: "Y" }] }, /explanation/],
+        ["FILL_BLANK {{1}} lặp, thiếu {{2}}", ofType("FILL_BLANK"), { title: "Tiêu đề", text: "{{1}} and {{1}}", blanks: [{ answers: ["a"] }, { answers: ["b"] }], explanation: "Giải thích." }, /placeholders \[1, 1\] but blanks has 2/],
+        ["FILL_BLANK số ô lệch blanks", ofType("FILL_BLANK"), { title: "Tiêu đề", text: "{{1}} and {{2}}", blanks: [{ answers: ["a"] }], explanation: "Giải thích." }, /exactly once/],
+        ["FILL_BLANK thiếu {{2}} mà đáp án xuất hiện 2 lần → không tự sửa", ofType("FILL_BLANK"), { title: "Tiêu đề", text: "Ở {{1}} có diệp lục. Diệp lục hấp thụ ánh sáng.", blanks: [{ answers: ["lá"] }, { answers: ["diệp lục"] }], explanation: "Giải thích." }, /placeholders \[1\] but blanks has 2/],
+        ["FILL_BLANK đáp án quá 100 ký tự", ofType("FILL_BLANK"), { title: "Tiêu đề", text: "{{1}}", blanks: [{ answers: ["x".repeat(101)] }], explanation: "Giải thích." }, /exceeds 100/],
+        ["MATCH vế phải trùng", ofType("MATCH"), { title: "Tiêu đề", pairs: [{ left: "A", right: "X" }, { left: "B", right: "x" }], explanation: "Giải thích." }, /pairs right must not repeat/],
+        ["ORDER chỉ 1 mục", ofType("ORDER"), { title: "Tiêu đề", items: ["a"], explanation: "Giải thích." }, /items must have 2-10/],
+        ["FLASHCARD rỗng", ofType("FLASHCARD"), { title: "Tiêu đề", cards: [] }, /cards must have 1-60/],
+        ["thiếu explanation", ofType("MATCH"), { title: "Tiêu đề", pairs: [{ left: "A", right: "X" }, { left: "B", right: "Y" }] }, /explanation/],
         ["output không phải object", base, ["x"], /output must be an object/],
     ];
     for (const [name, input, raw, reason] of cases) {
@@ -112,6 +179,15 @@ describe("activity output validation", () => {
 
     it("output hỏng 2 lần → 422 đúng hợp đồng", async () => {
         await expect(generateActivity({ ...base, instructions: "[invalid]" })).rejects.toMatchObject({ status: 422, body: { error: GENERATION_INVALID } });
+    });
+
+    it("tài liệu không phù hợp học sinh / không có gì để dạy → 422 riêng, không thử lại", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        const calls = llm.mock.calls.length;
+        await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "Quảng cáo casino [unsuitable]" } })).rejects.toMatchObject({ status: 422, body: { error: SOURCE_UNSUITABLE } });
+        await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "asdkjh qwe [no_content]" } })).rejects.toMatchObject({ status: 422, body: { error: SOURCE_NO_CONTENT } });
+        expect(llm.mock.calls.length - calls).toBe(2);
     });
 });
 
