@@ -187,7 +187,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             throw e;
         }
         const kind = detectKind(file.filename, file.mimetype, bytes);
-        if (!kind) return fail(400, "FILE_TYPE_NOT_SUPPORTED", "Chỉ nhận PDF, Word (.docx) hoặc file chữ (.txt, .md).");
+        if (!kind) return fail(400, "FILE_TYPE_NOT_SUPPORTED", "Chỉ nhận PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), trang web (.html) hoặc file chữ (.txt, .md, .csv).");
         let text: string;
         try {
             text = await extractText(bytes, kind);

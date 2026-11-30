@@ -18,7 +18,7 @@ import { monthlyKbChunks } from "../repo/chats.js";
 function estimateEmbTokens(chunks: { content: string }[]): number {
     return Math.round(chunks.reduce((n, c) => n + c.content.length, 0) / 3.5);
 }
-import { detectKind, extractText } from "./extract.js";
+import { detectKind, extractText, type Kind } from "./extract.js";
 
 /**
  * kb — ingest + search tài liệu (plan §6). Mọi hàm scope partner_id; GLOBAL = 0.
@@ -89,7 +89,7 @@ export async function createDocument(p: {
     docId?: string;
 }): Promise<KbDoc> {
     const kind = detectKind(p.fileName, p.mime, p.bytes);
-    if (!kind) throw new Error("unsupported file type (pdf, docx, txt, md)");
+    if (!kind) throw new Error("unsupported file type (pdf, docx, pptx, xlsx, html, txt, md)");
     let doc: KbDoc;
     if (p.docId) {
         // Re-upload: KHÔNG xoá chunk cũ / không hạ status ở đây — bản cũ tiếp tục phục vụ search tới khi
@@ -114,7 +114,7 @@ export async function createDocument(p: {
     return doc;
 }
 
-async function indexDocument(docId: string, partnerId: number, title: string, bytes: Buffer, kind: "pdf" | "docx" | "text") {
+async function indexDocument(docId: string, partnerId: number, title: string, bytes: Buffer, kind: Kind) {
     const t0 = Date.now();
     try {
         const text = await extractText(bytes, kind);
