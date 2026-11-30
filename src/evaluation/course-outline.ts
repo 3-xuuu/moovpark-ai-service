@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { COURSE_OUTLINE_PROMPT, COURSE_PLAN_PROMPT } from "../prompt/builder.js";
-import { obj, parseJson, scrub, SOURCE_MAX_CHARS, str, SUPPORTED_TYPES, unique, type ApiError } from "./activity-generate.js";
+import { languageName, obj, parseJson, scrub, scrubSource, SOURCE_MAX_CHARS, str, SUPPORTED_TYPES, throwIfUnusable, unique, VI_MARKS, type ApiError } from "./activity-generate.js";
 
 /**
  * course-outline — "AI tạo cả khóa" bước 1 (tài liệu BE AI_COURSE_GENERATION_STRUCTURE.md §4.4): soạn DÀN BÀI
@@ -90,12 +90,12 @@ function common(input: CourseOutlineRequestT) {
 const dataBlock = (type: string, data: unknown) => `<data type="${type}">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>`;
 
 export function buildOutlineMessages(input: CourseOutlineRequestT): LlmMessage[] {
-    const data = { ...common(input), modules: input.modules, lessons_per_module: input.lessons_per_module, source_text: scrub(input.source?.text) };
+    const data = { ...common(input), modules: input.modules, lessons_per_module: input.lessons_per_module, source_text: scrubSource(input.source?.text) };
     return [
         { role: "system", content: COURSE_OUTLINE_PROMPT },
         {
             role: "user",
-            content: `${dataBlock("course_outline_input", data)}\nWrite the skeleton: exactly ${input.modules} modules with exactly ${input.lessons_per_module} lessons in each. Return only the JSON object.`,
+            content: `${dataBlock("course_outline_input", data)}\nWrite the skeleton in ${languageName(input.instruction_language)}: exactly ${input.modules} modules with exactly ${input.lessons_per_module} lessons in each. Return only the JSON object.`,
         },
     ];
 }
@@ -133,7 +133,20 @@ export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton
         return { title: str(mod.title, `modules[${i}].title`, 200), lessons };
     });
     unique(modules.map((m) => m.title), "modules title");
-    return { title: str(o.title, "title", 200), description: str(o.description, "description", 1000), modules };
+    const title = str(o.title, "title", 200);
+    const description = str(o.description, "description", 1000);
+    // Test 27 file thật 2026-11-30: 9/24 dàn bài từ tài liệu tiếng Anh viết tên khóa/bài học bằng tiếng Anh hoặc tiếng Việt không dấu.
+    if (input.instruction_language === "vi") {
+        const texts = [title, description, ...modules.flatMap((m) => [m.title, ...m.lessons.flatMap((l) => [l.title, l.objective])])];
+        if (texts.filter((t) => !VI_MARKS.test(t)).length > texts.length * 0.2) {
+            // "Mềm" như sinh bài: lượt cuối vẫn trả khung khóa (giáo viên sửa được), không làm hỏng cả dàn bài.
+            throw Object.assign(
+                new Error('write the course title, description, module and lesson titles and objectives in Vietnamese with full tone marks (instruction_language "vi"), even when the source is in English; quote English words only when the lesson teaches them'),
+                { soft: true, value: { title, description, modules } },
+            );
+        }
+    }
+    return { title, description, modules };
 }
 
 /** Bước 2: kế hoạch cho các bài học số `ns` (đánh số 1.. trên toàn khóa). Model thấy cả khung khóa để khỏi lặp chủ đề bài khác. */
@@ -143,7 +156,7 @@ export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skelet
         title: skeleton.title,
         modules: skeleton.modules.map((m) => ({ title: m.title, lessons: m.lessons.map((l) => ({ n: ++n, title: l.title, objective: l.objective })) })),
     };
-    const data = { ...common(input), course, write_for: ns, source_text: scrub(input.source?.text) };
+    const data = { ...common(input), course, write_for: ns, source_text: scrubSource(input.source?.text) };
     return [
         { role: "system", content: COURSE_PLAN_PROMPT },
         {
@@ -196,8 +209,16 @@ async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (ra
         meter.completionTokens += result.usage.completionTokens;
         meter.model = result.model;
         try {
-            return parse(parseJson(result.content));
+            const raw = parseJson(result.content);
+            throwIfUnusable(raw, meter);
+            return parse(raw);
         } catch (error) {
+            if (error instanceof AiActionError) throw error;
+            const softError = error as { soft?: boolean; value?: T };
+            if (attempt === 2 && softError.soft && softError.value) {
+                logger.warn({ reason: (error as Error).message }, "course outline language still off after retry, returned anyway");
+                return softError.value;
+            }
             lastError = (error as Error).message;
             lastOutput = result.content;
         }

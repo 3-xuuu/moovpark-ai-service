@@ -25,8 +25,8 @@ const skeleton = () => ({
     title: "Màu sắc và trái cây",
     description: "Khóa học từ vựng.",
     modules: [
-        { title: "Màu sắc", lessons: [{ title: "Màu cơ bản", objective: "O1." }, { title: "Màu quanh em", objective: "O2." }] },
-        { title: "Trái cây", lessons: [{ title: "Trái cây quen thuộc", objective: "O3." }, { title: "Màu của trái cây", objective: "O4." }] },
+        { title: "Màu sắc", lessons: [{ title: "Màu cơ bản", objective: "Mục tiêu 1." }, { title: "Màu quanh em", objective: "Mục tiêu 2." }] },
+        { title: "Trái cây", lessons: [{ title: "Trái cây quen thuộc", objective: "Mục tiêu 3." }, { title: "Màu của trái cây", objective: "Mục tiêu 4." }] },
     ],
 });
 const entry = (type: string, topic: string) => ({ type, topic });
@@ -46,6 +46,9 @@ describe("bước 1: khung khóa", () => {
         ["2 bài học trùng tên trong 1 chương", (r) => (r.modules[0]!.lessons[1]!.title = "màu cơ bản"), /lessons title must not repeat/],
         ["thiếu mục tiêu", (r) => (r.modules[0]!.lessons[0]!.objective = " "), /objective must be a non-empty string/],
         ["chép [phone] đã che", (r) => (r.description = "Gọi [phone]."), /removed contact/],
+        // Tài liệu tiếng Anh: model hay viết tên khóa/bài học bằng tiếng Anh hoặc tiếng Việt không dấu (9/24 dàn bài test thật).
+        ["tên tiếng Anh", (r) => { r.title = "Colours Course"; r.modules[0]!.title = "Colours"; r.modules[0]!.lessons[0]!.title = "Basic colours"; }, /Vietnamese with full tone marks/],
+        ["tiếng Việt không dấu", (r) => { r.title = "Mau sac"; r.modules[1]!.title = "Trai cay"; r.modules[1]!.lessons[0]!.title = "Trai cay quen thuoc"; }, /Vietnamese with full tone marks/],
     ];
     for (const [name, mutate, reason] of bad) {
         it(`từ chối: ${name}`, () => {
@@ -143,6 +146,8 @@ describe("POST /api/moov-app/courses/outline", () => {
         const failed = await post({ ...base, instructions: "[invalid]" });
         expect(failed.statusCode).toBe(422);
         expect(failed.json()).toEqual({ error: OUTLINE_INVALID });
+        const unsuitable = await post({ ...base, source: { kind: "TEXT", text: "Quảng cáo casino [unsuitable]" } });
+        expect([unsuitable.statusCode, unsuitable.json().error.code]).toEqual([422, "SOURCE_UNSUITABLE"]);
         await app.close();
     });
 });

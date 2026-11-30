@@ -193,7 +193,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             text = await extractText(bytes, kind);
         } catch (e) {
             logger.warn({ err: e, kind, bytes: bytes.length }, "source extract failed");
-            return fail(422, "FILE_UNREADABLE", "Không đọc được file: file hỏng hoặc có mật khẩu.");
+            return fail(422, "FILE_UNREADABLE", "Không đọc được file: file hỏng, có mật khẩu hoặc không phải tài liệu chữ (ví dụ ảnh đổi đuôi).");
         }
         if (!text) return fail(422, "FILE_NO_TEXT", "File không có chữ đọc được, có thể là PDF scan hoặc ảnh. Hiện chưa hỗ trợ đọc chữ trong ảnh.");
         return { text: text.slice(0, SOURCE_MAX_CHARS), file_kind: kind, total_chars: text.length, truncated: text.length > SOURCE_MAX_CHARS };

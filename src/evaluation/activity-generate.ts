@@ -73,6 +73,28 @@ export const GENERATION_INVALID: ApiError = {
     message: "Không tạo được bài tập hợp lệ. Vui lòng bổ sung nội dung nguồn hoặc thử lại.",
 };
 
+/**
+ * Model trả {"unusable": ...} thay cho bài tập khi tài liệu/yêu cầu không phù hợp học sinh hoặc không có gì để dạy.
+ * Test file lạ 2026-11-30: trước đây quảng cáo casino → "đăng ký được thưởng bao nhiêu?", tin đâm chém → câu hỏi về vụ đâm,
+ * chữ vô nghĩa → bịa câu hỏi trái cây không liên quan tài liệu.
+ */
+export const SOURCE_UNSUITABLE: ApiError = {
+    code: "SOURCE_UNSUITABLE",
+    message: "Tài liệu hoặc yêu cầu có nội dung không phù hợp với học sinh (ví dụ cờ bạc, bạo lực, nội dung người lớn). Vui lòng chọn tài liệu khác.",
+};
+export const SOURCE_NO_CONTENT: ApiError = {
+    code: "SOURCE_NO_CONTENT",
+    message: "Tài liệu không có nội dung đọc được để tạo bài tập. Vui lòng chọn tài liệu khác hoặc ghi rõ chủ đề cần tạo.",
+};
+
+/** Output model là {"unusable": "unsuitable" | "no_content"} → ném 422 ngay, không thử lại. */
+export function throwIfUnusable(raw: unknown, usage: object): void {
+    const reason = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as { unusable?: unknown }).unusable : undefined;
+    if (reason !== "unsuitable" && reason !== "no_content") return;
+    const error = reason === "unsuitable" ? SOURCE_UNSUITABLE : SOURCE_NO_CONTENT;
+    throw Object.assign(new AiActionError(422, { error }, `source unusable: ${reason}`), { usage });
+}
+
 /** Luật input không diễn được bằng schema. Chặn trước khi gọi LLM để khỏi tốn tiền. */
 export function validateActivityInput(input: ActivityGenerateRequestT): ApiError | null {
     if (!(SUPPORTED_TYPES as readonly string[]).includes(input.requested_type)) {
@@ -93,6 +115,24 @@ export function scrub(s: string | null | undefined): string | null {
     return maskPii(s).masked.replace(/<(PHONE|EMAIL)_\d+>/g, (_m, k: string) => (k === "PHONE" ? "[phone]" : "[email]"));
 }
 
+// Dòng giấy tờ cá nhân trong CV, đơn từ, hoá đơn: nhãn + giá trị. Test file lạ 2026-11-30: CV người thật → bài hỏi địa chỉ nhà,
+// ngày sinh; che bằng "[personal]" thì model lại hỏi đúng chỗ bị che → bỏ hẳn cả nhãn lẫn giá trị.
+const PERSONAL_FIELD =
+    /(?<![\p{L}])(home address|address|địa chỉ|date of birth|dob|ngày sinh|id card|id number|cccd|cmnd|passport|hộ chiếu|bank account|account number|số tài khoản|stk|phone|tel|điện thoại|sđt|e-?mail)\s*[:：]\s*[^\n.;|]+[.;]?/giu;
+/** Tài liệu nguồn: như scrub, rồi bỏ các dòng giấy tờ cá nhân. Không dùng cho bản dịch (phải giữ nguyên chữ). */
+export function scrubSource(s: string | null | undefined): string | null {
+    return scrub(s)?.replace(PERSONAL_FIELD, "") ?? null;
+}
+
+/** Tên ngôn ngữ tiếng Anh từ mã ISO ("en" → "English") để nhắc model ở câu lệnh cuối. */
+export const languageName = (code: string) => {
+    try {
+        return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
+    } catch {
+        return code;
+    }
+};
+
 export function buildActivityMessages(input: ActivityGenerateRequestT): LlmMessage[] {
     const data = {
         requested_type: input.requested_type,
@@ -105,20 +145,20 @@ export function buildActivityMessages(input: ActivityGenerateRequestT): LlmMessa
         topic: input.topic,
         objective: input.objective,
         instructions: scrub(input.instructions),
-        source_text: scrub(input.source?.text),
+        source_text: scrubSource(input.source?.text),
     };
     return [
         { role: "system", content: ACTIVITY_GENERATE_PROMPT },
         {
             role: "user",
-            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite one ${input.requested_type} activity. Return only the JSON object.`,
+            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite one ${input.requested_type} activity: what the learner reads and answers in ${languageName(input.content_language)}, the title and explanation in ${languageName(input.instruction_language)}. Return only the JSON object.`,
         },
     ];
 }
 
 // ---- Kiểm tra output model, dựng content đúng hợp đồng (trang 4–6, 10) ----
 
-const MASKED = /\[(phone|email)\]/i;
+const MASKED = /\[(phone|email|personal)\]/i;
 
 export function obj(v: unknown, field: string): Record<string, unknown> {
     if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`${field} must be an object`);
@@ -249,20 +289,113 @@ export interface Activity {
 }
 
 /** Output model (đã parse) → Activity đúng hợp đồng. Sai luật → throw kèm lý do (gửi lại cho model ở lượt thử lại). */
+export const VI_MARKS = /[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/i;
+/** Tỉ lệ từ có dấu tiếng Việt trong các đoạn chữ. */
+export const viShare = (texts: string[]) => {
+    const words = texts.join(" ").split(/\s+/).filter(Boolean);
+    return words.filter((w) => VI_MARKS.test(w)).length / Math.max(1, words.length);
+};
+type C = Record<string, unknown>;
+/** Phần người học đọc và trả lời (viết theo content_language). */
+function learnerTexts(type: SupportedType, c: C): string[] {
+    switch (type) {
+        case "MCQ": return [...(c.prompt as { markdown: string }[]).map((b) => b.markdown), ...(c.options as { text: string }[]).map((x) => x.text)];
+        case "FILL_BLANK": return [String(c.text), ...(c.blanks as { answers: string[] }[]).flatMap((b) => b.answers)];
+        case "MATCH": return (c.pairs as { left: string }[]).map((p) => p.left);
+        case "ORDER": return (c.items as { text: string }[]).map((x) => x.text);
+        case "FLASHCARD": return (c.cards as { front: string }[]).map((x) => x.front);
+    }
+}
+const words = (s: string) => ` ${s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+
+const stripMarks = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D");
+/**
+ * Đáp án đầu tiên chỉ khác tài liệu ở dấu ("khi cacbonic" khi tài liệu ghi "khí cacbonic") → lấy đúng chữ trong tài liệu.
+ * Model hay chép theo cách giáo viên gõ không dấu; bắt làm lại thì có lần 2 lượt liền vẫn sai (eval 2026-11-30).
+ */
+function fixBlankSpelling(c: C, source: string) {
+    const src = words(source);
+    const srcWords = source.normalize("NFC").match(/[\p{L}\p{N}]+/gu) ?? [];
+    const bare = srcWords.map((w) => stripMarks(w.toLowerCase()));
+    for (const b of c.blanks as { answers: string[] }[]) {
+        const first = b.answers[0] ?? "";
+        if (src.includes(words(first))) continue;
+        const target = stripMarks(first.normalize("NFC").toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? [];
+        if (!target.length) continue;
+        for (let i = 0; i + target.length <= bare.length; i++) {
+            if (target.every((t, k) => bare[i + k] === t)) {
+                const found = srcWords.slice(i, i + target.length).join(" ");
+                const fixed = first === first.toLowerCase() ? found.toLowerCase() : found;
+                b.answers = [fixed, ...b.answers.slice(1).filter((a) => words(a) !== words(fixed))];
+                break;
+            }
+        }
+    }
+}
+
+// Số lượng giáo viên gõ trong instructions ("3 cho trong", "~6 the", "10 đáp án", "5 cap") và trần theo loại bài.
+const COUNT: Record<SupportedType, { unit: RegExp; max: number; list: string; name: string }> = {
+    MCQ: { unit: /đáp án|dap an|lựa chọn|lua chon|options?|choices?/, max: 8, list: "options", name: "options" },
+    FILL_BLANK: { unit: /chỗ trống|cho trong|ô trống|o trong|ô|blanks?|gaps?/, max: 20, list: "blanks", name: "blanks" },
+    MATCH: { unit: /cặp|cap|pairs?/, max: 10, list: "pairs", name: "pairs" },
+    ORDER: { unit: /mục|muc|bước|buoc|từ|items?|steps?|words?/, max: 10, list: "items", name: "items" },
+    FLASHCARD: { unit: /thẻ|the|cards?|flashcards?/, max: 60, list: "cards", name: "cards" },
+};
+export function requestedCount(type: SupportedType, instructions: string | null | undefined): number | null {
+    const m = new RegExp(`(\\d+)\\s*(?:${COUNT[type].unit.source})(?![\\p{L}])`, "iu").exec((instructions ?? "").normalize("NFC"));
+    return m ? Math.min(Number(m[1]), COUNT[type].max) : null;
+}
+
+/**
+ * Luật ngôn ngữ và nguồn mà model hay bỏ qua với tài liệu thật (test 27 file 2026-11-30, tài liệu tiếng Anh, giáo viên Việt):
+ * 54% title và 40% explanation viết tiếng Anh, 12% bài viết phần học sinh đọc bằng tiếng Việt, đáp án điền từ lấy ngoài tài liệu.
+ */
+function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, title: string, c: C): { message: string; soft: boolean } | null {
+    // Sai ngôn ngữ = "mềm": thử lại 1 lần, vẫn sai thì vẫn trả bài (chặn cứng làm 45/120 lượt test thật thành 422).
+    const soft = (message: string) => ({ message, soft: true });
+    if (input.instruction_language === "vi") {
+        if (!VI_MARKS.test(title)) return soft('write "title" in Vietnamese (instruction_language "vi"), even when the source and the content are in another language');
+        if (typeof c.explanation === "string" && !VI_MARKS.test(c.explanation)) return soft('write "explanation" in Vietnamese (instruction_language "vi"), quoting content-language words when needed');
+    }
+    // Test thật: "3 cho trong" có lúc ra 1–2 ô, "15 chỗ trống" ra 8–10 ô.
+    const asked = requestedCount(type, input.instructions);
+    const got = (c[COUNT[type].list] as unknown[]).length;
+    if (asked && got !== asked) return soft(`the teacher asked for ${asked} ${COUNT[type].name}, you wrote ${got}; write exactly ${asked}`);
+    if (input.content_language !== "vi" && viShare(learnerTexts(type, c)) > 0.3) {
+        return soft(`write what the learner reads and answers (question, options, sentence and blank answers, items, left side of pairs, card fronts) in ${languageName(input.content_language)}, not in Vietnamese; keep only the title and explanation in ${languageName(input.instruction_language)}`);
+    }
+    // Đáp án điền từ phải chép từ tài liệu. Chỉ bắt khi phần lớn ô đã khớp tài liệu: không ô nào khớp thường là tài liệu khác ngôn ngữ bài tập.
+    if (type === "FILL_BLANK" && input.source?.text) {
+        const src = words(input.source.text);
+        // Đáp án đầu tiên là đáp án app hiện cho học sinh: phải đúng chính tả như tài liệu ("khi cacbonic" khi tài liệu ghi "khí cacbonic").
+        const missing = (c.blanks as { answers: string[] }[]).flatMap((b, i) => (src.includes(words(b.answers[0] ?? "")) ? [] : [i + 1]));
+        if (missing.length && missing.length * 2 < (c.blanks as unknown[]).length) {
+            return { message: `the first answer of blank ${missing.join(", ")} does not appear in source_text; the first answer of every blank must be copied exactly from the source (same spelling and tone marks), other spellings may follow it. Keep the same number of blanks and change only those answers`, soft: false };
+        }
+    }
+    return null;
+}
+
 export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: () => number = Math.random): Activity {
     const type = input.requested_type as SupportedType;
     const o = obj(raw, "output");
     const content = BUILDERS[type](o, rng);
     // Seed platform_settings (trang 10). Không chặn cứng theo setting thật — BE vẫn kiểm khi lưu.
     if (JSON.stringify(content).length > 32_000) throw new Error("content exceeds 32000 characters");
-    return {
+    const title = str(o.title, "title", 200);
+    if (type === "FILL_BLANK" && input.source?.text) fixBlankSpelling(content as C, input.source.text);
+    const problem = contentProblem(input, type, title, content as C);
+    const activity: Activity = {
         type,
-        title: str(o.title, "title", 200),
+        title,
         // FLASHCARD không chấm điểm: hợp đồng luôn lưu 0. null = BE dùng điểm mặc định của setting.
         points: type === "FLASHCARD" ? 0 : (input.points ?? null),
         section: input.section ?? null,
         content,
     };
+    // Lỗi "mềm" mang theo bài đã dựng để lượt cuối vẫn trả được.
+    if (problem) throw Object.assign(new Error(problem.message), { soft: problem.soft, activity });
+    return activity;
 }
 
 export function parseJson(text: string): unknown {
@@ -297,8 +430,16 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         usage.promptTokens += result.usage.promptTokens;
         usage.completionTokens += result.usage.completionTokens;
         try {
-            return { activity: toActivity(input, parseJson(result.content)), model: result.model, usage };
+            const raw = parseJson(result.content);
+            throwIfUnusable(raw, usage);
+            return { activity: toActivity(input, raw), model: result.model, usage };
         } catch (error) {
+            if (error instanceof AiActionError) throw error;
+            const softError = error as { soft?: boolean; activity?: Activity };
+            if (attempt === 2 && softError.soft && softError.activity) {
+                logger.warn({ type: input.requested_type, reason: (error as Error).message }, "activity language still off after retry, returned anyway");
+                return { activity: softError.activity, model: result.model, usage };
+            }
             lastError = (error as Error).message;
             lastOutput = result.content;
         }

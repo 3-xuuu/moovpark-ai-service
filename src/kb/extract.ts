@@ -109,8 +109,11 @@ function pptxText(buf: Buffer): string {
         .map(({ n, xml }) => {
             // Notes có ô số trang ("3"): bỏ dòng chỉ có số.
             const note = para(notes.get(n) ?? "").filter((l) => !/^\d+$/.test(l));
-            return [`## Slide ${n}`, ...para(xml), ...(note.length ? ["Ghi chú: " + note.join(" ")] : [])].join("\n");
+            const lines = [...para(xml), ...(note.length ? ["Ghi chú: " + note.join(" ")] : [])];
+            // Slide chỉ có hình: bỏ, không để lại tiêu đề trống (test thật: deck toàn hình ra "## Slide 1…5", AI bịa bài từ đó).
+            return lines.length ? [`## Slide ${n}`, ...lines].join("\n") : "";
         })
+        .filter(Boolean)
         .join("\n\n");
 }
 
@@ -169,6 +172,9 @@ const CONTROL_CHARS = new RegExp("[\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f]", "g");
 function decodeText(buf: Buffer): string {
     if (buf[0] === 0xff && buf[1] === 0xfe) return new TextDecoder("utf-16le").decode(buf.subarray(2));
     if (buf[0] === 0xfe && buf[1] === 0xff) return new TextDecoder("utf-16be").decode(buf.subarray(2));
+    // Ảnh, file chạy… đổi đuôi .txt: file chữ không có byte 0. Test thật 2026-11-30: ảnh PNG đặt tên .txt ra 3.000 ký tự rác,
+    // AI còn tạo câu hỏi "tài liệu này là loại file gì?".
+    if (buf.includes(0)) throw new Error("binary file, not text");
     try {
         return new TextDecoder("utf-8", { fatal: true }).decode(buf);
     } catch {
