@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { HINT_PROMPT } from "../prompt/builder.js";
-import { obj, parseJson, scrub, str, type ApiError } from "./activity-generate.js";
+import { CJK, languageName, obj, parseJson, scrub, str, type ApiError } from "./activity-generate.js";
 
 /**
  * hint — học sinh làm sai, bấm "Gợi ý" → 1 gợi ý theo bậc (1 nhắc kiến thức, 2 chỉ chỗ sai, 3 dẫn từng bước tới sát
@@ -196,6 +196,12 @@ function mentions(hint: string, target: string | number, visible: string, caseSe
     return t.length >= 2 && hasWord(hint, t, caseSensitive) && !hasWord(visible, t, caseSensitive);
 }
 
+/** Gợi ý chớ chen chữ Trung/Nhật/Hàn (Qwen hay làm với câu tiếng Việt); zh/ja/ko thì bỏ qua vì đó là ngôn ngữ đích. */
+export function scriptProblem(hint: string, language: string): string | null {
+    if (["zh", "ja", "ko"].includes(language.toLowerCase().split("-")[0]!)) return null;
+    return CJK.test(hint) ? `the hint contains Chinese, Japanese or Korean characters; write it only in ${languageName(language)}` : null;
+}
+
 /**
  * Lý do gợi ý bị từ chối (gửi lại model ở lượt thử lại), hoặc null nếu dùng được. Lý do KHÔNG trích đáp án: test thật
  * 2026-11-26, lý do có chữ "two" → model chép lại đúng chữ "two" ở lượt thử lại.
@@ -376,6 +382,8 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             const hint = str(obj(parseJson(result.content), "output").hint, "hint", HINT_MAX_CHARS);
             // Học sinh không được thấy ô giữ chỗ {{1}} (test thật: gợi ý chép nguyên câu đề có {{1}}).
             if (/\{\{\d+\}\}/.test(hint)) throw new Error('the hint shows a {{n}} placeholder; call it "the blank" instead');
+            const script = scriptProblem(hint, p.input.language); // Qwen hay chen chữ Trung vào gợi ý tiếng Việt.
+            if (script) throw new Error(script);
             const leak = findLeak(hint, p.view, p.grade) ?? slipProblem(hint, p);
             if (leak) throw new Error(leak);
             if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
