@@ -158,6 +158,12 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   bài), 422 SOURCE_UNSUITABLE / SOURCE_NO_CONTENT, bỏ dòng giấy tờ cá nhân khỏi nguồn (`scrubSource`), đáp án điền từ khớp chính tả tài
   liệu, số lượng gõ tắt kiểm bằng code. CHANGELOG activity-generate-v4. Prod qua BE: BE TỰ ĐỌC FILE (pptx chạy dù AI service prod chưa
   đọc pptx); BE giới hạn bấm AI (429 RATE_LIMITED sau 2 lượt liền). Còn: tin bạo lực dạng bản tin model không tự chặn.
+  **2026-12-01 — hợp đồng V2 đợt 2 (nhánh `feat/activity-types-v2`)**: `moov-app-ai-input-output-v2.pdf` (14 loại). Sinh được 11 loại:
+  thêm CONTENT, NUMERIC, DIALOGUE, WRITING (chỉ EXAM), SPEAKING, PASSAGE + FLASHCARD `phonetic`/`example` (id để moov-app tự suy).
+  CODE_GRID/CODE_TEXT/APP_BUILDER (đợt 3–4) vẫn 400 `ACTIVITY_TYPE_NOT_SUPPORTED`: chờ BE gửi GridRunner.java + cases.json,
+  AppProjects.java + model.ts. Prompt = phần chung + mục `## <TYPE>` (`TYPE_PROMPTS`). NUMERIC kiểm đáp số bằng `evalArithmetic`;
+  PASSAGE có lượt kiểm TFNG (`passage-tfng-check.system.md`). Dịch + dàn bài nhận loại mới (dàn bài mặc định vẫn 5 loại cũ).
+  Golden 41/41 ×2 live.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
