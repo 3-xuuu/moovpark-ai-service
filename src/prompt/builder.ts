@@ -56,6 +56,8 @@ export const COURSE_OUTLINE_PROMPT = stripComments(load("course-outline.system.m
 export const COURSE_PLAN_PROMPT = stripComments(load("course-outline-plan.system.md"));
 /** Moov App: gợi ý từng bậc khi học sinh làm sai (không lộ đáp án). */
 export const HINT_PROMPT = stripComments(load("hint.system.md"));
+/** Moov App: học sinh bấm "Nhờ AI tìm lỗi" ở bài lập trình bằng chữ (CODE_TEXT). */
+export const CODE_DEBUG_PROMPT = stripComments(load("code-debug.system.md"));
 /** Moov App: người học đọc to 1 câu, máy chấm nói Alibaba cho điểm → lời nhận xét dễ hiểu. */
 export const PRONUNCIATION_FEEDBACK_PROMPT = stripComments(load("pronunciation-feedback.system.md"));
 /** One-time legacy report-template classification (AI Insights A3). */

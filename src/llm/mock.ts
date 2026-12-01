@@ -260,6 +260,17 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             hint: input.question?.includes("[leak]") ? `Đáp án: ${JSON.stringify(input.answer_key)}` : `Em đọc kỹ lại đề bài nhé (bậc ${"I".repeat(input.hint_level ?? 1)}).`,
         });
         meta = {};
+    } else if (p.purpose === "code-debug") {
+        const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        const raw = /<data type="code_debug_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
+        const input = JSON.parse(raw) as { code?: string };
+        // "[leak]" trong code → câu trả lời viết hẳn chương trình mới, để test chặn viết code thay học sinh + 422.
+        visible = JSON.stringify(
+            input.code?.includes("[leak]")
+                ? { analysis: "", line: 1, explanation: "Em sửa thành:\n```\nn = int(input())\ntotal = n * (n + 1) // 2\nprint(total)\n```" }
+                : { analysis: "uses an undefined name", line: 2, explanation: "Dòng 2 dùng biến chưa được tạo. Em kiểm tra lại tên biến đã đọc ở dòng 1 nhé." },
+        );
+        meta = {};
     } else if (p.purpose === "pronunciation") {
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const raw = /<data type="pronunciation_result">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
@@ -434,7 +445,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation"
+    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -447,7 +458,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "course-outline" && p.purpose !== "hint" && p.purpose !== "pronunciation") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "course-outline" && p.purpose !== "hint" && p.purpose !== "pronunciation" && p.purpose !== "code-debug") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);
