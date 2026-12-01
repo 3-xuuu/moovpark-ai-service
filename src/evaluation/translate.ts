@@ -51,23 +51,22 @@ function slotsOf(a: ActivityIn): Slot[] {
     const each = (list: unknown, fn: (x: Record<string, unknown>) => void) => {
         if (Array.isArray(list)) for (const x of list) if (x && typeof x === "object") fn(x as Record<string, unknown>);
     };
+    const answersOf = (answers: unknown, group: string) => {
+        if (!Array.isArray(answers)) return;
+        // Các đáp án của 1 ô vốn khác nhau thì bản dịch cũng phải khác: "Hà Nội"/"HN" dịch thành "Hanoi"/"Hanoi" làm
+        // học sinh gõ "HN" bị chấm sai (test kiểu người thật 2026-11-26).
+        const distinct = new Set(answers.map((x) => String(x).trim().toLowerCase())).size === answers.length;
+        answers.forEach((_, i) => add(answers, i, 100, distinct ? group : undefined));
+    };
     const c = a.content;
     add(a, "title", 200);
     if (a.type === "MCQ") {
         each(c.prompt, (p) => p.type === "TEXT" && add(p, "markdown", 4000));
         each(c.options, (o) => add(o, "text", 300, "options"));
     } else if (a.type === "FILL_BLANK") {
-        add(c, "text", 1000, "fill_text");
+        add(c, "text", 1000);
         let n = 0;
-        each(c.blanks, (b) => {
-            n++;
-            if (!Array.isArray(b.answers)) return;
-            const answers = b.answers as unknown[];
-            // Các đáp án của 1 ô vốn khác nhau thì bản dịch cũng phải khác: "Hà Nội"/"HN" dịch thành "Hanoi"/"Hanoi" làm
-            // học sinh gõ "HN" bị chấm sai (test kiểu người thật 2026-11-26).
-            const distinct = new Set(answers.map((x) => String(x).trim().toLowerCase())).size === answers.length;
-            answers.forEach((_, i) => add(b.answers, i, 100, distinct ? `answer of blank ${n}` : undefined));
-        });
+        each(c.blanks, (b) => answersOf(b.answers, `answer of blank ${++n}`));
     } else if (a.type === "MATCH") {
         each(c.pairs, (p) => {
             add(p, "left", 300, "left");
@@ -75,17 +74,40 @@ function slotsOf(a: ActivityIn): Slot[] {
         });
     } else if (a.type === "ORDER") {
         each(c.items, (i) => add(i, "text", 300, "items"));
-    } else {
+    } else if (a.type === "FLASHCARD") {
+        // phonetic và example là chữ của ngôn ngữ đang học (Sổ tay từ vựng): giữ nguyên.
         each(c.cards, (k) => {
             add(k, "front", 300);
             add(k, "back", 300);
         });
+    } else if (a.type === "CONTENT" || a.type === "PASSAGE") {
+        each(c.blocks, (b) => b.type === "TEXT" && add(b, "markdown", 4000));
+        let n = 0;
+        each(c.questions, (q) => {
+            n++;
+            add(q, "prompt", 500);
+            each(q.options, (o) => add(o, "text", 300, `options of question ${n}`));
+            answersOf(q.answers, `answer of question ${n}`);
+        });
+    } else if (a.type === "DIALOGUE") {
+        // partnerName là tên riêng: giữ nguyên.
+        let n = 0;
+        each(c.turns, (t) => {
+            n++;
+            add(t, "text", 300);
+            each(t.options, (o) => add(o, "text", 300, `replies of turn ${n}`));
+        });
+    } else {
+        // NUMERIC, WRITING, SPEAKING. SPEAKING chỉ dịch lời dặn: câu đọc to là bài luyện nói, máy chấm phát âm chấm đúng câu đó.
+        each(c.prompt, (p) => p.type === "TEXT" && add(p, "markdown", 4000));
+        add(c, "unit", 20);
     }
     add(c, "explanation", 1000);
     return out;
 }
 
-const placeholders = (s: string) => [...s.matchAll(/\{\{\d+\}\}/g)].map((m) => m[0]).sort().join(",");
+// Ô trống của FILL_BLANK ({{n}}) và câu điền của PASSAGE (___): bản dịch phải giữ đủ, ở mọi ô chữ.
+const placeholders = (s: string) => [...s.matchAll(/\{\{\d+\}\}|_{3,}/g)].map((m) => (m[0].startsWith("_") ? "___" : m[0])).sort().join(",");
 
 /** Gắn bản dịch vào bản sao của activity. Sai luật → throw kèm lý do (gửi lại cho model ở lượt thử lại). */
 export function applyTranslations(activity: ActivityIn, translations: unknown): ActivityIn {
@@ -100,8 +122,8 @@ export function applyTranslations(activity: ActivityIn, translations: unknown): 
         if (typeof t !== "string" || !t.trim()) throw new Error(`translations[${i}] must be a non-empty string`);
         const s = t.trim();
         if (s.length > slot.max) throw new Error(`translations[${i}] exceeds ${slot.max} characters; shorten it`);
-        if (slot.group === "fill_text" && placeholders(s) !== placeholders(slot.value)) {
-            throw new Error(`translations[${i}] must keep every {{n}} placeholder of the original exactly once`);
+        if (placeholders(s) !== placeholders(slot.value)) {
+            throw new Error(`translations[${i}] must keep every {{n}} placeholder and ___ blank of the original exactly once`);
         }
         if (slot.group) {
             // Hai lựa chọn/cặp/mục khác nhau mà dịch ra trùng chữ → bài hỏng (vd "big", "large" cùng thành "to").

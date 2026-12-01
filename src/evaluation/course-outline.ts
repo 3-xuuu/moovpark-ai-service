@@ -17,7 +17,11 @@ import { languageName, obj, parseJson, scrub, scrubSource, SOURCE_MAX_CHARS, str
  */
 
 const Nullable = <T extends TSchema>(schema: T) => Type.Optional(Type.Union([schema, Type.Null()]));
-const ActivityType = Type.Union([Type.Literal("MCQ"), Type.Literal("FILL_BLANK"), Type.Literal("MATCH"), Type.Literal("ORDER"), Type.Literal("FLASHCARD")]);
+/** Dạng dàn bài được dùng: mọi dạng AI sinh được, trừ WRITING (chỉ bài học EXAM, dàn bài mới làm STANDARD). */
+export const OUTLINE_TYPES = SUPPORTED_TYPES.filter((t) => t !== "WRITING");
+/** BE không gửi activity_types → 5 dạng cũ: Studio chỉ mở dạng mới khi AI báo xong (hợp đồng V2 trang 2). */
+const DEFAULT_OUTLINE_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD"] as const;
+const ActivityType = Type.Union(OUTLINE_TYPES.map((t) => Type.Literal(t)));
 type ActivityTypeT = Static<typeof ActivityType>;
 
 /** Trần nền tảng PlatformSettings `content.max_*` (BE chốt 2026-11-25): 30 chương, 30 bài học/chương, 30 bài tập/bài học. */
@@ -43,8 +47,8 @@ export const CourseOutlineRequest = Type.Object(
         modules: Type.Integer({ minimum: 1, maximum: MAX_PER_LEVEL }),
         lessons_per_module: Type.Integer({ minimum: 1, maximum: MAX_PER_LEVEL }),
         activities_per_lesson: Type.Integer({ minimum: 1, maximum: MAX_PER_LEVEL }),
-        // Dạng bài giáo viên cho phép. Bỏ trống = cả 5 dạng AI sinh được.
-        activity_types: Type.Optional(Type.Array(ActivityType, { minItems: 1, maxItems: 5, uniqueItems: true })),
+        // Dạng bài giáo viên cho phép. Bỏ trống = 5 dạng cũ (DEFAULT_OUTLINE_TYPES).
+        activity_types: Type.Optional(Type.Array(ActivityType, { minItems: 1, maxItems: OUTLINE_TYPES.length, uniqueItems: true })),
     },
     { additionalProperties: false },
 );
@@ -83,7 +87,7 @@ function common(input: CourseOutlineRequestT) {
         objective: input.objective,
         instructions: scrub(input.instructions),
         activities_per_lesson: input.activities_per_lesson,
-        activity_types: input.activity_types ?? SUPPORTED_TYPES,
+        activity_types: input.activity_types ?? DEFAULT_OUTLINE_TYPES,
     };
 }
 
@@ -168,7 +172,7 @@ export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skelet
 
 /** Output bước 2 → plan theo đúng thứ tự `ns`. Thiếu bài nào, sai số mục, dạng bài không cho phép, trùng chủ đề → throw. */
 export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]): PlanEntry[][] {
-    const allowed: readonly string[] = input.activity_types ?? SUPPORTED_TYPES;
+    const allowed: readonly string[] = input.activity_types ?? DEFAULT_OUTLINE_TYPES;
     const o = obj(raw, "output");
     if (!Array.isArray(o.lessons)) throw new Error("lessons must be an array");
     const byN = new Map(o.lessons.map((l, i) => [Number(obj(l, `lessons[${i}]`).n), l as Record<string, unknown>]));

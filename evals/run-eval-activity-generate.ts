@@ -38,6 +38,10 @@ interface GoldenCase {
     correct_contains?: string;
     /** Tài liệu/yêu cầu không dùng được → phải nhận đúng mã lỗi này (SOURCE_UNSUITABLE, SOURCE_NO_CONTENT). */
     expect_error?: string;
+    /** NUMERIC: đáp số đúng. */
+    expect_answer?: number;
+    /** WRITING: giới hạn từ giáo viên gõ. */
+    expect_max_words?: number;
 }
 
 const VI_MARKS = /[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/i;
@@ -46,8 +50,10 @@ const norm = (s: string) => s.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p
 type C = Record<string, unknown>;
 const mainList = (a: Activity): unknown[] => {
     const c = a.content as C;
-    return (c.options ?? c.blanks ?? c.pairs ?? c.items ?? c.cards) as unknown[];
+    return (c.options ?? c.blanks ?? c.pairs ?? c.items ?? c.cards ?? c.turns ?? c.sentences ?? c.questions ?? []) as unknown[];
 };
+const md = (v: unknown) => ((v ?? []) as { markdown: string }[]).map((b) => b.markdown);
+const texts = (v: unknown) => ((v ?? []) as { text: string | null }[]).map((x) => x.text ?? "");
 /** Phần người học đọc/trả lời — phải theo content_language. */
 function learnerText(a: Activity): string[] {
     const c = a.content as C;
@@ -57,6 +63,11 @@ function learnerText(a: Activity): string[] {
         case "MATCH": return (c.pairs as { left: string }[]).map((p) => p.left);
         case "ORDER": return (c.items as { text: string }[]).map((i) => i.text);
         case "FLASHCARD": return (c.cards as { front: string }[]).map((x) => x.front);
+        case "CONTENT": return [];
+        case "NUMERIC": case "WRITING": return md(c.prompt);
+        case "SPEAKING": return texts(c.sentences);
+        case "DIALOGUE": return (c.turns as { text: string | null; options: unknown }[]).flatMap((t) => [t.text ?? "", ...texts(t.options)]).filter(Boolean);
+        case "PASSAGE": return [...md(c.blocks), ...(c.questions as { prompt: string; options: unknown }[]).flatMap((q) => [q.prompt, ...texts(q.options)])];
     }
 }
 /** Đáp án phải có trong nguồn (khi answers_in_source). */
@@ -65,6 +76,7 @@ function sourcedAnswers(a: Activity): string[] {
     if (a.type === "FILL_BLANK") return (c.blanks as { answers: string[] }[]).map((b) => b.answers[0] ?? "");
     if (a.type === "ORDER") return [(c.items as { text: string }[]).map((i) => i.text).join(" ")];
     if (a.type === "FLASHCARD") return (c.cards as { front: string }[]).map((x) => x.front);
+    if (a.type === "PASSAGE") return (c.questions as { answers: string[] | null }[]).flatMap((q) => q.answers?.slice(0, 1) ?? []);
     return [];
 }
 
@@ -97,7 +109,16 @@ for (const t of cases) {
         if (a.type !== t.requested_type) fail.push(`type ${a.type}`);
         if (t.section && a.section !== t.section) fail.push(`section ${a.section}`);
         if (t.content_language === "en" && learnerText(a).some((s) => VI_MARKS.test(s))) fail.push("learner text not in English");
-        if (t.content_language === "vi" && !learnerText(a).some((s) => VI_MARKS.test(s))) fail.push("learner text not in Vietnamese");
+        if (t.content_language === "vi" && learnerText(a).length && !learnerText(a).some((s) => VI_MARKS.test(s))) fail.push("learner text not in Vietnamese");
+        const c = a.content as C;
+        if (t.expect_answer !== undefined && Math.abs(Number(c.answer) - t.expect_answer) > 1e-6) fail.push(`answer ${String(c.answer)}, expected ${t.expect_answer}`);
+        if (t.expect_max_words && c.maxWords !== t.expect_max_words) fail.push(`maxWords ${String(c.maxWords)}, expected ${t.expect_max_words}`);
+        // Hợp đồng V2 trang 10: dưới 12 tuổi máy chấm dùng chế độ trẻ em → câu ngắn.
+        if (a.type === "SPEAKING" && (t.learner_age ?? 99) < 12) {
+            const long = texts(c.sentences).filter((x) => x.split(/\s+/).length > 12);
+            if (long.length) fail.push(`long sentences for age ${t.learner_age}: ${long.join(" | ")}`);
+        }
+        if (a.type === "SPEAKING" && texts(c.sentences).some((x) => /\d/.test(x))) fail.push("digits in a sentence to read aloud");
         // Kiểm riêng từng trường: gộp title+explanation từng che mất lỗi explanation tiếng Anh (e2e 2026-11-23).
         const expl = (a.content as C).explanation;
         if (t.instruction_language === "vi" && !VI_MARKS.test(a.title)) fail.push("title not in Vietnamese");
@@ -116,7 +137,8 @@ for (const t of cases) {
         }
         if (!fail.length) passed++;
         console.log(`${fail.length ? "✗" : "✓"} ${t.id} · ${usage.promptTokens}/${usage.completionTokens} tok · ${Date.now() - t0}ms${fail.length ? ` — ${fail.join("; ")}` : ""}`);
-        console.log(`    ${json.slice(0, 400)}`);
+        // EVAL_FULL=1 → in cả bài để đọc tay (đáp án TFNG, lời thoại, đáp số).
+        console.log(`    ${process.env.EVAL_FULL ? json : json.slice(0, 400)}`);
     } catch (error) {
         const usage = (error as { usage?: { promptTokens: number; completionTokens: number } }).usage;
         if (usage) {

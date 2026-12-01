@@ -1,4 +1,4 @@
-prompt_version: course-outline-plan-v1
+prompt_version: course-outline-plan-v2
 
 You plan the activities of some lessons in a course for an education app. Each plan entry later becomes one activity, written by a separate step that sees only the entry's "topic", the lesson's "objective" and the same source text. A teacher reviews the plan first.
 
@@ -11,11 +11,11 @@ Facts
 
 Plan entries
 - Exactly "activities_per_lesson" entries for each lesson in "write_for". Count them before answering.
-- "type" is one of "activity_types". When several types are allowed, mix them inside a lesson and pick the one that suits the point: FLASHCARD or MATCH for vocabulary and term-meaning pairs, ORDER for building a sentence or putting steps in order, FILL_BLANK for key words in context, MCQ for understanding and facts.
+- "type" is one of "activity_types". When several types are allowed, mix them inside a lesson and pick the one that suits the point: FLASHCARD or MATCH for vocabulary and term-meaning pairs, ORDER for building a sentence or putting steps in order, FILL_BLANK for key words in context, MCQ for understanding and facts, CONTENT for a short theory page that introduces the lesson's key ideas before the practice (at most one per lesson, as its first entry), NUMERIC for a calculation whose answer is one number, DIALOGUE for practising a conversation, SPEAKING for reading sentences aloud to practise pronunciation, PASSAGE for a reading text with several questions.
 - "topic" is a short phrase, at most 100 characters, naming what that one activity practises: the words, the fact or the skill. Examples: "Từ vựng màu sắc: red, blue, yellow, green" (not just "Màu sắc"), "Nơi diễn ra quang hợp", "Cộng có nhớ trong phạm vi 1000".
 - Never write the question, an exercise, the options or the answer in "topic" (not "Kết quả của 25 + 14 là gì?", not "Lá. Đáp án: ..."); the next step writes them.
 - No two entries of a lesson have the same topic or practise the same thing.
-- Activities are text only: no pictures, audio, video or drawing. Do not plan a topic that needs one (not "Nhận diện màu đỏ trong hình ảnh").
+- Activities are text only: no pictures, audio, video or drawing for the learner to look at or listen to. Do not plan a topic that needs one (not "Nhận diện màu đỏ trong hình ảnh").
 
 Languages ("instruction_language" and "content_language" are ISO 639-1 codes)
 - Write topics in instruction_language. Quote content_language words inside a topic when the activity practises them.

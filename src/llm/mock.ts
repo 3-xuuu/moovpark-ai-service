@@ -40,7 +40,42 @@ const MOCK_ACTIVITIES: Record<string, unknown> = {
         explanation: "Yellow: màu vàng. Blue: màu xanh dương.",
     },
     ORDER: { title: "Sắp xếp thành câu", items: ["The", "sky", "is", "blue."], explanation: "Câu đúng: The sky is blue." },
-    FLASHCARD: { title: "Ôn từ vựng màu sắc", cards: [{ front: "Yellow", back: "Màu vàng" }, { front: "Blue", back: "Màu xanh dương" }] },
+    FLASHCARD: {
+        title: "Ôn từ vựng màu sắc",
+        cards: [
+            { front: "Yellow", back: "Màu vàng", phonetic: "/ˈjel.əʊ/", example: "A banana is yellow." },
+            { front: "Blue", back: "Màu xanh dương", phonetic: "/bluː/", example: "The sky is blue." },
+        ],
+    },
+    CONTENT: { title: "Màu sắc cơ bản", blocks: ["## Colors\n- **Yellow**: màu vàng\n- **Blue**: màu xanh dương"] },
+    NUMERIC: {
+        title: "Tính chiều dài còn lại",
+        question: "A rope is 10 cm long. 4 cm is cut off. How many centimetres are left?",
+        answer: 6, answer_expression: "10 - 4", tolerance: 0, unit: "cm",
+        explanation: "Lấy 10 − 4 = 6, vậy còn lại 6 cm.",
+    },
+    DIALOGUE: {
+        title: "Hỏi màu yêu thích",
+        partnerName: "Anna",
+        turns: [
+            { speaker: "PARTNER", text: "What is your favorite color?" },
+            { speaker: "STUDENT", options: [{ text: "My favorite color is blue.", correct: true }, { text: "I am seven years old.", correct: false }] },
+            { speaker: "PARTNER", text: "Nice! I like yellow." },
+        ],
+        explanation: "Câu hỏi về màu yêu thích cần được trả lời bằng tên màu.",
+    },
+    WRITING: { title: "Viết về màu yêu thích", task: "Write 3 sentences about your favorite color.", maxWords: 50 },
+    SPEAKING: { title: "Đọc to câu về màu sắc", instruction: "Đọc to từng câu, rõ ràng, không vội.", sentences: ["The sky is blue.", "A banana is yellow."] },
+    PASSAGE: {
+        title: "Đọc đoạn văn về màu sắc",
+        passage: "Tom likes blue. His sister Mia likes yellow because it is the color of the sun.",
+        questions: [
+            { kind: "MCQ", prompt: "Which color does Mia like?", options: [{ text: "Yellow", correct: true }, { text: "Blue", correct: false }, { text: "Red", correct: false }], multiple: false },
+            { kind: "TFNG", prompt: "Tom likes yellow.", answer: "FALSE" },
+            { kind: "FILL", prompt: "Tom's favorite color is ___.", answers: ["blue"], caseSensitive: false },
+        ],
+        explanation: "Mia thích màu vàng (yellow); Tom thích màu xanh dương (blue).",
+    },
 };
 
 function lastUserText(p: StreamParams): string {
@@ -160,11 +195,19 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         // Tìm trong mọi tin user (lượt thử lại có thêm tin "Previous output invalid" ở cuối). Bỏ system:
         // prompt có nhắc tên thẻ <data type="activity_input"> nên regex sẽ khớp nhầm.
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        const check = /<data type="tfng_check_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
         const raw = /<data type="activity_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { requested_type?: string; instructions?: string | null; source_text?: string | null };
         // "[invalid]" trong instructions → output luôn hỏng, để test nhánh 422; "[unsuitable]"/"[no_content]" trong tài liệu → model từ chối.
         const unusable = /\[(unsuitable|no_content)\]/.exec(input.source_text ?? "")?.[1];
-        visible = unusable ? JSON.stringify({ unusable }) : input.instructions?.includes("[invalid]") ? "not json" : JSON.stringify(MOCK_ACTIVITIES[input.requested_type ?? ""] ?? {});
+        const activity = MOCK_ACTIVITIES[input.requested_type ?? ""] ?? {};
+        // "[tfng-dispute]" trong instructions → câu TFNG thứ 2 thành câu bài đọc không nói tới; bước kiểm trả NOT_GIVEN cho câu có "[ng]".
+        const disputed = input.requested_type === "PASSAGE" && input.instructions?.includes("[tfng-dispute]")
+            ? { ...activity, questions: (activity as { questions: { prompt: string }[] }).questions.map((q, i) => (i === 1 ? { ...q, prompt: `${q.prompt} [ng]` } : q)) }
+            : activity;
+        visible = check
+            ? JSON.stringify({ answers: (JSON.parse(check) as { statements: { id: string; statement: string }[] }).statements.map((s) => ({ id: s.id, evidence: "", answer: s.statement.includes("[ng]") ? "NOT_GIVEN" : "FALSE" })) })
+            : unusable ? JSON.stringify({ unusable }) : input.instructions?.includes("[invalid]") ? "not json" : JSON.stringify(disputed);
         meta = {};
     } else if (p.purpose === "translate") {
         // Như activity-generate: tìm trong mọi tin user vì lượt thử lại có tin "That output is invalid" ở cuối.

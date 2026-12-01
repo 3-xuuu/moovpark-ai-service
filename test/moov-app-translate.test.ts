@@ -22,7 +22,7 @@ describe("POST /api/moov-app/activities/translate", () => {
     const url = "/api/moov-app/activities/translate";
     const headers = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };
 
-    it("dịch đủ 5 loại, giữ nguyên cấu trúc và trường BE lưu thêm; bài lặp lại lấy từ cache", async () => {
+    it("dịch đủ 11 loại, giữ nguyên cấu trúc và trường BE lưu thêm; bài lặp lại lấy từ cache", async () => {
         const app = Fastify();
         registerMoovAppRoutes(app);
         const gateway = await import("../src/llm/gateway.js");
@@ -39,6 +39,12 @@ describe("POST /api/moov-app/activities/translate", () => {
             expect(body.activity).toMatchObject({ id: 991, createdAt: "2026-11-25", type, points: activity.points });
             expect(body.activity.title).toBe(`[Vietnamese] ${activity.title}`);
             if (type === "FILL_BLANK") expect(body.activity.content.text).toContain("{{1}}");
+            // Không dịch: câu đọc to (máy chấm phát âm chấm đúng câu đó), tên nhân vật, phiên âm/câu ví dụ, đáp án TFNG.
+            const c = body.activity.content;
+            if (type === "SPEAKING") expect(c.sentences).toEqual(activity.content.sentences);
+            if (type === "DIALOGUE") expect(c.partnerName).toBe("Anna");
+            if (type === "FLASHCARD") expect(c.cards[0]).toMatchObject({ phonetic: "/ˈjel.əʊ/", example: "A banana is yellow." });
+            if (type === "PASSAGE") expect([c.questions[1].answer, c.questions[2].prompt]).toEqual(["FALSE", "[Vietnamese] Tom's favorite color is ___."]);
         }
         const calls = llm.mock.calls.length;
         // Cùng bài (cùng thứ tự đáp án), BE gửi kèm id khác → vẫn trúng cache, id lấy theo request.
@@ -60,7 +66,7 @@ describe("POST /api/moov-app/activities/translate", () => {
             { activity: mcq, target_language: "fr" },
             { activity: mcq },
             { target_language: "vi" },
-            { activity: { ...mcq, type: "DIALOGUE" }, target_language: "vi" },
+            { activity: { ...mcq, type: "CODE_TEXT" }, target_language: "vi" },
             { activity: mcq, target_language: "vi", root_id: 1 },
             { activity: { ...mcq, content: { ...mcq.content, explanation: "x".repeat(32_001) } }, target_language: "vi" },
         ]) {
@@ -85,6 +91,13 @@ describe("POST /api/moov-app/activities/translate", () => {
         expect(() => applyTranslations(mcq, ok(mcq, 7, { 0: "x".repeat(201) }))).toThrow(/exceeds 200/);
         expect(() => applyTranslations(fill, ok(fill, 5))).not.toThrow();
         expect(() => applyTranslations(fill, ok(fill, 5, { 1: "Quả chuối màu {{1}}. Bầu trời màu xanh." }))).toThrow(/placeholder/);
+        // Câu điền của PASSAGE: mất ___ thì học sinh không biết điền vào đâu.
+        const passage = {
+            type: "PASSAGE", title: "Đọc hiểu",
+            content: { blocks: [{ type: "TEXT", markdown: "Tom thích màu xanh." }], questions: [{ id: "q1", kind: "FILL", prompt: "Tom thích màu ___.", options: null, multiple: false, answer: null, answers: ["xanh"], caseSensitive: false }], explanation: "Bài đọc." },
+        } as Activity;
+        expect(() => applyTranslations(passage, ["Reading", "Tom likes blue.", "Tom likes the color.", "blue", "Text."])).toThrow(/___ blank/);
+        expect(() => applyTranslations(passage, ["Reading", "Tom likes blue.", "Tom likes ____.", "blue", "Text."])).not.toThrow();
         // Các đáp án của 1 ô phải giữ khác nhau ("Hà Nội"/"HN" → "Hanoi"/"Hanoi" làm học sinh gõ "HN" bị chấm sai).
         const capital = { type: "FILL_BLANK", title: "Điền từ", content: { text: "Thủ đô của VN là {{1}}.", blanks: [{ answers: ["Hà Nội", "HN"] }], explanation: "HN." } } as Activity;
         expect(() => applyTranslations(capital, ["Fill", "The capital of Vietnam is {{1}}.", "Hanoi", "Hanoi", "HN."])).toThrow(/duplicates another answer of blank 1/);

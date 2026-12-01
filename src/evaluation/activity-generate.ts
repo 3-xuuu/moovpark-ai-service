@@ -1,23 +1,27 @@
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { maskPii } from "../chat/pii.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
-import { ACTIVITY_GENERATE_PROMPT } from "../prompt/builder.js";
+import { ACTIVITY_GENERATE_PROMPT, TFNG_CHECK_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 
 /**
- * activity-generate — sinh 1 Activity cho Moov App Studio theo hợp đồng dữ liệu V1
- * (moov-app-ai-input-output.pdf, 18/11/2026). BE moov-app lưu `activity` thẳng vào
- * POST /api/admin/courses/{courseId}/lessons/{lessonId}/activities.
+ * activity-generate — sinh 1 Activity cho Moov App Studio theo hợp đồng dữ liệu V2
+ * (moov-app-ai-input-output-v2.pdf, 30/11/2026). Giáo viên duyệt bản nháp ở Studio rồi BE lưu
+ * qua POST /api/admin/courses/{courseId}/lessons/{lessonId}/activities/batch.
  *
  * Model chỉ viết nội dung. type/points/section/ID do server gán theo input: BE dựa vào các trường này
  * để lưu và chấm bài, không được tin model. `content` dựng lại từ đúng các trường hợp đồng cho phép
  * (moov-app từ chối trường lạ trong content).
  *
- * Đợt 1: 5 loại chỉ có chữ, kiểm tra tự động được. CONTENT/NUMERIC/DIALOGUE/WRITING → 400.
+ * Đợt 1–2: 11 loại chỉ có chữ. CODE_GRID/CODE_TEXT/APP_BUILDER (đợt 3–4, phải chạy lời giải mẫu) → 400.
  */
 
 const Nullable = <T extends TSchema>(schema: T) => Type.Optional(Type.Union([schema, Type.Null()]));
+
+export const SUPPORTED_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD", "CONTENT", "NUMERIC", "DIALOGUE", "WRITING", "SPEAKING", "PASSAGE"] as const;
+type SupportedType = (typeof SUPPORTED_TYPES)[number];
+const ALL_TYPES = [...SUPPORTED_TYPES, "CODE_GRID", "CODE_TEXT", "APP_BUILDER"] as const;
 
 /** Trần source.text (hợp đồng V1). API đọc file cắt chữ theo đúng số này để BE gửi thẳng sang sinh bài được. */
 export const SOURCE_MAX_CHARS = 100_000;
@@ -28,10 +32,8 @@ export const ActivityGenerateRequest = Type.Object(
         // route bằng runCharged như bản trừ credit cũ (commit 490256e).
         root_id: Type.Optional(Type.Integer({ minimum: 1 })),
         partner_id: Type.Optional(Type.Integer({ minimum: 1 })),
-        requested_type: Type.Union([
-            Type.Literal("MCQ"), Type.Literal("FILL_BLANK"), Type.Literal("MATCH"), Type.Literal("ORDER"), Type.Literal("FLASHCARD"),
-            Type.Literal("CONTENT"), Type.Literal("NUMERIC"), Type.Literal("DIALOGUE"), Type.Literal("WRITING"),
-        ]),
+        // Nhận đủ 14 loại để loại chưa làm trả ACTIVITY_TYPE_NOT_SUPPORTED, không phải INVALID_REQUEST.
+        requested_type: Type.Union(ALL_TYPES.map((t) => Type.Literal(t))),
         lesson_kind: Type.Union([Type.Literal("STANDARD"), Type.Literal("EXAM")]),
         subject: Nullable(Type.String({ maxLength: 60 })),
         level: Nullable(Type.String({ maxLength: 40 })),
@@ -58,9 +60,6 @@ export const ActivityGenerateRequest = Type.Object(
     { additionalProperties: false },
 );
 export type ActivityGenerateRequestT = Static<typeof ActivityGenerateRequest>;
-
-export const SUPPORTED_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD"] as const;
-type SupportedType = (typeof SUPPORTED_TYPES)[number];
 
 export interface ApiError {
     code: string;
@@ -103,6 +102,9 @@ export function validateActivityInput(input: ActivityGenerateRequestT): ApiError
     if (input.lesson_kind === "STANDARD" && input.section != null) {
         return { code: "INVALID_REQUEST", message: "section phải là null khi lesson_kind là STANDARD." };
     }
+    if (input.requested_type === "WRITING" && input.lesson_kind !== "EXAM") {
+        return { code: "INVALID_REQUEST", message: "WRITING chỉ dùng trong bài học EXAM." };
+    }
     if (![input.topic, input.instructions, input.source?.text].some((s) => s?.trim())) {
         return { code: "INVALID_REQUEST", message: "Cần ít nhất một trong topic, instructions hoặc source.text." };
     }
@@ -133,6 +135,18 @@ export const languageName = (code: string) => {
     }
 };
 
+// Prompt = phần chung + mục "## <TYPE>" của đúng loại được yêu cầu: model chỉ thấy khuôn 1 loại, khỏi lẫn trường giữa 11 loại.
+const [PROMPT_COMMON = "", ...PROMPT_SECTIONS] = ACTIVITY_GENERATE_PROMPT.split(/^(?=## [A-Z_]+$)/m);
+export const TYPE_PROMPTS = new Map(PROMPT_SECTIONS.map((s) => [s.slice(3, s.indexOf("\n")).trim(), s.trim()]));
+
+/** Phần nào viết theo ngôn ngữ nào, nhắc ở câu lệnh cuối (model hay quên luật ngôn ngữ nằm giữa prompt dài). */
+function languageLine(type: string, content: string, instruction: string): string {
+    if (type === "CONTENT") return `the title and the explanations in ${instruction}, the words and examples being learned in ${content}`;
+    if (type === "SPEAKING") return `the sentences in ${content}, the title and the instruction in ${instruction}`;
+    if (type === "WRITING") return `the task in ${content}, the title in ${instruction}`;
+    return `what the learner reads and answers in ${content}, the title and explanation in ${instruction}`;
+}
+
 export function buildActivityMessages(input: ActivityGenerateRequestT): LlmMessage[] {
     const data = {
         requested_type: input.requested_type,
@@ -147,11 +161,12 @@ export function buildActivityMessages(input: ActivityGenerateRequestT): LlmMessa
         instructions: scrub(input.instructions),
         source_text: scrubSource(input.source?.text),
     };
+    const languages = languageLine(input.requested_type, languageName(input.content_language), languageName(input.instruction_language));
     return [
-        { role: "system", content: ACTIVITY_GENERATE_PROMPT },
+        { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}` },
         {
             role: "user",
-            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite one ${input.requested_type} activity: what the learner reads and answers in ${languageName(input.content_language)}, the title and explanation in ${languageName(input.instruction_language)}. Return only the JSON object.`,
+            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite one ${input.requested_type} activity: ${languages}. Return only the JSON object.`,
         },
     ];
 }
@@ -196,24 +211,107 @@ function shuffle<T>(xs: T[], rng: () => number): T[] {
     return a;
 }
 
+const optionalStr = (v: unknown, field: string, max: number) => (v == null || (typeof v === "string" && !v.trim()) ? null : str(v, field, max));
+
+/** Lựa chọn của MCQ, lượt STUDENT trong DIALOGUE, câu MCQ trong PASSAGE: kiểm luật đáp án đúng, xáo, đánh ID a, b, c… */
+function choices(v: unknown, field: string, min: number, max: number, multiple: boolean, rng: () => number) {
+    const options = list(v, field, min, max).map((x, i) => {
+        const opt = obj(x, `${field}[${i}]`);
+        return { text: str(opt.text, `${field}[${i}].text`, 300), correct: opt.correct === true };
+    });
+    unique(options.map((x) => x.text), `${field} text`);
+    const correct = options.filter((x) => x.correct).length;
+    if (multiple ? correct < 1 : correct !== 1) {
+        throw new Error(multiple ? `${field}: multiple=true needs at least one correct option` : `${field}: multiple=false needs exactly one correct option`);
+    }
+    // Model hay dồn đáp án đúng vào lựa chọn đầu; hợp đồng không nói app xáo → xáo trước khi đánh ID.
+    return shuffle(options, rng).map((x, i) => ({ id: "abcdefgh"[i] as string, text: x.text, correct: x.correct }));
+}
+
+const BLOCK_MAX = 4000;
+/** Markdown (chuỗi, mảng chuỗi hoặc mảng {markdown}) → khối TEXT ≤ 4000 ký tự; phần dài hơn tự tách theo đoạn văn. */
+function textBlocks(v: unknown, field: string, max: number): { type: "TEXT"; markdown: string }[] {
+    const parts = (Array.isArray(v) ? v : [v]).map((x, i) =>
+        str(x && typeof x === "object" ? (x as { markdown?: unknown }).markdown : x, `${field}[${i}]`, SOURCE_MAX_CHARS),
+    );
+    const blocks: string[] = [];
+    for (const part of parts) {
+        let current = "";
+        for (const paragraph of part.split(/\n\s*\n/)) {
+            if (paragraph.length > BLOCK_MAX) throw new Error(`${field} has a paragraph over ${BLOCK_MAX} characters; split it into shorter paragraphs`);
+            if (current && current.length + 2 + paragraph.length > BLOCK_MAX) {
+                blocks.push(current);
+                current = "";
+            }
+            current = current ? `${current}\n\n${paragraph}` : paragraph;
+        }
+        blocks.push(current);
+    }
+    if (!blocks.length || blocks.length > max) throw new Error(`${field} must have 1-${max} blocks of at most ${BLOCK_MAX} characters`);
+    return blocks.map((markdown) => ({ type: "TEXT", markdown }));
+}
+
+/**
+ * Tính biểu thức model ghi kèm đáp số NUMERIC: số, + - * / ^ ( ), sqrt(), pi (nhận cả × ÷ : ** π). Sai cú pháp → throw.
+ * Model flash hay lập phép tính đúng nhưng tính sai kết quả; đáp số sai thì học sinh làm đúng bị chấm sai.
+ */
+export function evalArithmetic(expression: string): number {
+    const tokens =
+        expression.replace(/\*\*/g, "^").replace(/[×·]/g, "*").replace(/[÷:]/g, "/").replace(/−/g, "-").replace(/π/g, "pi")
+            .replace(/(\d)\s*x\s*(?=\d)/gi, "$1*")
+            .match(/\d+(?:\.\d+)?|[a-z]+|\S/gi) ?? [];
+    let i = 0;
+    const next = (t: string) => (tokens[i]?.toLowerCase() === t ? (i++, true) : false);
+    const sum = (): number => {
+        let v = product();
+        for (;;) {
+            if (next("+")) v += product();
+            else if (next("-")) v -= product();
+            else return v;
+        }
+    };
+    const product = (): number => {
+        let v = unary();
+        for (;;) {
+            if (next("*")) v *= unary();
+            else if (next("/")) v /= unary();
+            else return v;
+        }
+    };
+    const unary = (): number => (next("-") ? -unary() : next("+") ? unary() : power());
+    const power = (): number => {
+        const base = primary();
+        return next("^") ? base ** unary() : base;
+    };
+    const primary = (): number => {
+        if (next("pi")) return Math.PI;
+        const sqrt = next("sqrt");
+        if (next("(")) {
+            const v = sum();
+            if (!next(")")) throw new Error("is missing a closing parenthesis");
+            return sqrt ? Math.sqrt(v) : v;
+        }
+        const t = tokens[i++];
+        if (!sqrt && t && /^\d/.test(t)) return Number(t);
+        throw new Error(t ? `has an unexpected "${t}"` : "ends too early");
+    };
+    const value = sum();
+    if (i < tokens.length) throw new Error(`has an unexpected "${tokens[i]}"`);
+    if (!Number.isFinite(value)) throw new Error("is not a finite number");
+    return value;
+}
+
+// Máy chấm phát âm chấm theo đúng câu mẫu: URL, công thức, ký hiệu, emoji không đọc to được (hợp đồng V2 trang 10).
+const UNREADABLE = /https?:\/\/|www\.|\p{Extended_Pictographic}|[=+*/\\^<>{}[\]$#@_|~%]/u;
+
 type Builder = (o: Record<string, unknown>, rng: () => number) => Record<string, unknown>;
 
 const BUILDERS: Record<SupportedType, Builder> = {
     MCQ(o, rng) {
-        const options = list(o.options, "options", 2, 8).map((x, i) => {
-            const opt = obj(x, `options[${i}]`);
-            return { text: str(opt.text, `options[${i}].text`, 300), correct: opt.correct === true };
-        });
-        unique(options.map((x) => x.text), "options text");
         const multiple = o.multiple === true;
-        const correct = options.filter((x) => x.correct).length;
-        if (multiple ? correct < 1 : correct !== 1) {
-            throw new Error(multiple ? "multiple=true needs at least one correct option" : "multiple=false needs exactly one correct option");
-        }
         return {
             prompt: [{ type: "TEXT", markdown: str(o.question, "question", 4000) }],
-            // Model hay dồn đáp án đúng vào lựa chọn đầu; hợp đồng không nói app xáo MCQ → xáo trước khi đánh ID.
-            options: shuffle(options, rng).map((x, i) => ({ id: "abcdefgh"[i], text: x.text, correct: x.correct })),
+            options: choices(o.options, "options", 2, 8, multiple, rng),
             multiple,
             explanation: str(o.explanation, "explanation", 1000),
         };
@@ -274,9 +372,120 @@ const BUILDERS: Record<SupportedType, Builder> = {
     FLASHCARD(o) {
         const cards = list(o.cards, "cards", 1, 60).map((x, i) => {
             const c = obj(x, `cards[${i}]`);
-            return { front: str(c.front, `cards[${i}].front`, 300), back: str(c.back, `cards[${i}].back`, 300), imageMediaId: null, audioMediaId: null };
+            // V2: phiên âm + câu ví dụ hiện trong Sổ tay từ vựng. `id` để trống: moov-app tự suy từ mặt trước như thẻ giáo viên tự tạo.
+            const phonetic = optionalStr(c.phonetic, `cards[${i}].phonetic`, 100);
+            const example = optionalStr(c.example, `cards[${i}].example`, 500);
+            return {
+                front: str(c.front, `cards[${i}].front`, 300),
+                back: str(c.back, `cards[${i}].back`, 300),
+                ...(phonetic && { phonetic }),
+                ...(example && { example }),
+                imageMediaId: null,
+                audioMediaId: null,
+            };
         });
+        unique(cards.map((c) => c.front), "cards front");
         return { cards };
+    },
+    CONTENT(o) {
+        return { blocks: textBlocks(o.blocks, "blocks", 30) };
+    },
+    NUMERIC(o) {
+        const answer = typeof o.answer === "string" && /^\s*-?\d+(\.\d+)?\s*$/.test(o.answer) ? Number(o.answer) : o.answer;
+        if (typeof answer !== "number" || !Number.isFinite(answer)) throw new Error('answer must be a JSON number without unit (put the unit in "unit")');
+        const tolerance = o.tolerance ?? 0;
+        if (typeof tolerance !== "number" || !Number.isFinite(tolerance) || tolerance < 0) throw new Error("tolerance must be a number >= 0");
+        const expression = str(o.answer_expression, "answer_expression", 300);
+        let computed: number;
+        try {
+            computed = evalArithmetic(expression);
+        } catch (error) {
+            throw new Error(`answer_expression "${expression}" ${(error as Error).message}; write it with numbers, + - * / ^ ( ), sqrt() and pi only`, { cause: error });
+        }
+        // Đáp số được làm tròn tới số chữ số nó ghi (6 ↔ 5,9 thì sai; 28,27 ↔ 28,274 thì đúng) hoặc tới sai số đề cho.
+        const decimals = (String(answer).split(".")[1] ?? "").length;
+        if (Math.abs(computed - answer) > Math.max(tolerance, 0.5 * 10 ** -decimals) + 1e-9 * Math.max(1, Math.abs(answer))) {
+            throw new Error(`answer_expression "${expression}" equals ${+computed.toPrecision(12)}, but answer is ${answer}; redo the calculation step by step and make answer, answer_expression and explanation agree`);
+        }
+        return {
+            prompt: [{ type: "TEXT", markdown: str(o.question, "question", 4000) }],
+            answer,
+            tolerance,
+            unit: optionalStr(o.unit, "unit", 20),
+            explanation: str(o.explanation, "explanation", 1000),
+        };
+    },
+    DIALOGUE(o, rng) {
+        const partnerName = str(o.partnerName, "partnerName", 100);
+        let previous: { speaker: string; correct?: string } | null = null;
+        const turns = list(o.turns, "turns", 2, 20).map((x, i) => {
+            const t = obj(x, `turns[${i}]`);
+            if (t.speaker === "PARTNER") {
+                const text = str(t.text, `turns[${i}].text`, 300);
+                const said = previous?.correct;
+                // Hợp đồng V2 trang 9: lời PARTNER không nhắc lại câu đúng của lượt trước. Câu đáp 1–2 từ ("Blue.") thì chỉ bắt khi trùng hẳn.
+                if (said && (words(text) === words(said) || (said.split(/\s+/).length >= 3 && words(text).includes(words(said))))) {
+                    throw new Error(`turns[${i}] (PARTNER) repeats the correct reply of the STUDENT turn before it; react to that reply without repeating it`);
+                }
+                previous = { speaker: "PARTNER" };
+                return { id: `t${i + 1}`, speaker: "PARTNER", text, audioMediaId: null, options: [] as unknown[] };
+            }
+            if (t.speaker !== "STUDENT") throw new Error(`turns[${i}].speaker must be PARTNER or STUDENT`);
+            if (previous?.speaker === "STUDENT") throw new Error(`turns[${i - 1}] and turns[${i}] are both STUDENT; put a PARTNER turn between them`);
+            const options = choices(t.options, `turns[${i}].options`, 2, 4, false, rng);
+            previous = { speaker: "STUDENT", correct: options.find((x) => x.correct)?.text };
+            return { id: `t${i + 1}`, speaker: "STUDENT", text: null, audioMediaId: null, options: options as unknown[] };
+        });
+        if (!turns.some((t) => t.speaker === "STUDENT")) throw new Error("turns need at least one STUDENT turn");
+        return { partnerName, turns, explanation: str(o.explanation, "explanation", 1000) };
+    },
+    WRITING(o) {
+        const maxWords = o.maxWords ?? null;
+        if (maxWords !== null && !(Number.isInteger(maxWords) && (maxWords as number) >= 1 && (maxWords as number) <= 2000)) {
+            throw new Error("maxWords must be an integer 1-2000 or null");
+        }
+        return { prompt: [{ type: "TEXT", markdown: str(o.task, "task", 4000) }], maxWords };
+    },
+    SPEAKING(o) {
+        const sentences = list(o.sentences, "sentences", 1, 20).map((x, i) => {
+            const text = str(x && typeof x === "object" ? (x as { text?: unknown }).text : x, `sentences[${i}]`, 200);
+            if (UNREADABLE.test(text)) throw new Error(`sentences[${i}] has a URL, math, symbol or emoji that cannot be read aloud; use plain words`);
+            return text;
+        });
+        unique(sentences, "sentences");
+        const instruction = optionalStr(o.instruction, "instruction", 4000);
+        return {
+            prompt: instruction ? [{ type: "TEXT", markdown: instruction }] : null,
+            sentences: sentences.map((text, i) => ({ id: `s${i + 1}`, text, audioMediaId: null })),
+        };
+    },
+    PASSAGE(o, rng) {
+        const blocks = textBlocks(o.passage, "passage", 30);
+        const questions = list(o.questions, "questions", 1, 15).map((x, i) => {
+            const q = obj(x, `questions[${i}]`);
+            const f = `questions[${i}]`;
+            // Hợp đồng V2 trang 11: câu con có đủ trường, trường không thuộc dạng của nó để null/false.
+            const out = { id: `q${i + 1}`, kind: q.kind, prompt: str(q.prompt, `${f}.prompt`, 500), options: null as unknown[] | null, multiple: false, answer: null as string | null, answers: null as string[] | null, caseSensitive: false };
+            if (q.kind === "MCQ") {
+                out.multiple = q.multiple === true;
+                out.options = choices(q.options, `${f}.options`, 2, 6, out.multiple, rng);
+            } else if (q.kind === "TFNG") {
+                const answer = String(q.answer ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+                if (answer !== "TRUE" && answer !== "FALSE" && answer !== "NOT_GIVEN") throw new Error(`${f}.answer must be TRUE, FALSE or NOT_GIVEN`);
+                out.answer = answer;
+            } else if (q.kind === "FILL") {
+                out.answers = list(q.answers, `${f}.answers`, 1, 10).map((a, j) => str(a, `${f}.answers[${j}]`, 100));
+                out.caseSensitive = q.caseSensitive === true;
+            } else {
+                throw new Error(`${f}.kind must be MCQ, TFNG or FILL`);
+            }
+            return out;
+        });
+        // Đáp án điền phải chép từ bài đọc: học sinh chỉ có bài đọc để tìm.
+        const passage = words(blocks.map((b) => b.markdown).join("\n"));
+        const missing = questions.filter((q) => q.answers && !passage.includes(words(q.answers[0] ?? ""))).map((q) => q.id);
+        if (missing.length) throw new Error(`the first answer of FILL question ${missing.join(", ")} is not in the passage; copy it exactly from the passage`);
+        return { blocks, questions, explanation: str(o.explanation, "explanation", 1000) };
     },
 };
 
@@ -298,12 +507,23 @@ export const viShare = (texts: string[]) => {
 type C = Record<string, unknown>;
 /** Phần người học đọc và trả lời (viết theo content_language). */
 function learnerTexts(type: SupportedType, c: C): string[] {
+    const markdown = (v: unknown) => ((v ?? []) as { markdown: string }[]).map((b) => b.markdown);
+    const texts = (v: unknown) => ((v ?? []) as { text: string | null }[]).map((x) => x.text ?? "");
     switch (type) {
-        case "MCQ": return [...(c.prompt as { markdown: string }[]).map((b) => b.markdown), ...(c.options as { text: string }[]).map((x) => x.text)];
+        case "MCQ": return [...markdown(c.prompt), ...texts(c.options)];
         case "FILL_BLANK": return [String(c.text), ...(c.blanks as { answers: string[] }[]).flatMap((b) => b.answers)];
         case "MATCH": return (c.pairs as { left: string }[]).map((p) => p.left);
-        case "ORDER": return (c.items as { text: string }[]).map((x) => x.text);
+        case "ORDER": return texts(c.items);
         case "FLASHCARD": return (c.cards as { front: string }[]).map((x) => x.front);
+        // Trang lý thuyết cố ý trộn: giải thích theo instruction_language, ví dụ theo content_language.
+        case "CONTENT": return [];
+        case "NUMERIC": case "WRITING": return markdown(c.prompt);
+        case "SPEAKING": return texts(c.sentences);
+        case "DIALOGUE": return (c.turns as { text: string | null; options: unknown }[]).flatMap((t) => [t.text ?? "", ...texts(t.options)]);
+        case "PASSAGE": return [
+            ...markdown(c.blocks),
+            ...(c.questions as { prompt: string; options: unknown; answers: string[] | null }[]).flatMap((q) => [q.prompt, ...texts(q.options), ...(q.answers ?? [])]),
+        ];
     }
 }
 const words = (s: string) => ` ${s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
@@ -334,16 +554,23 @@ function fixBlankSpelling(c: C, source: string) {
 }
 
 // Số lượng giáo viên gõ trong instructions ("3 cho trong", "~6 the", "10 đáp án", "5 cap") và trần theo loại bài.
-const COUNT: Record<SupportedType, { unit: RegExp; max: number; list: string; name: string }> = {
+// sum: PASSAGE "5 câu trắc nghiệm + 3 câu điền từ" = 8 câu con; loại khác lấy số đầu tiên.
+const COUNT: Partial<Record<SupportedType, { unit: RegExp; max: number; list: string; name: string; sum?: boolean }>> = {
     MCQ: { unit: /đáp án|dap an|lựa chọn|lua chon|options?|choices?/, max: 8, list: "options", name: "options" },
     FILL_BLANK: { unit: /chỗ trống|cho trong|ô trống|o trong|ô|blanks?|gaps?/, max: 20, list: "blanks", name: "blanks" },
     MATCH: { unit: /cặp|cap|pairs?/, max: 10, list: "pairs", name: "pairs" },
     ORDER: { unit: /mục|muc|bước|buoc|từ|items?|steps?|words?/, max: 10, list: "items", name: "items" },
     FLASHCARD: { unit: /thẻ|the|cards?|flashcards?/, max: 60, list: "cards", name: "cards" },
+    DIALOGUE: { unit: /lượt|luot|turns?/, max: 20, list: "turns", name: "turns" },
+    SPEAKING: { unit: /câu|cau|sentences?/, max: 20, list: "sentences", name: "sentences" },
+    PASSAGE: { unit: /câu hỏi|cau hoi|câu|cau|questions?/, max: 15, list: "questions", name: "questions", sum: true },
 };
 export function requestedCount(type: SupportedType, instructions: string | null | undefined): number | null {
-    const m = new RegExp(`(\\d+)\\s*(?:${COUNT[type].unit.source})(?![\\p{L}])`, "iu").exec((instructions ?? "").normalize("NFC"));
-    return m ? Math.min(Number(m[1]), COUNT[type].max) : null;
+    const spec = COUNT[type];
+    if (!spec) return null;
+    const found = [...(instructions ?? "").normalize("NFC").matchAll(new RegExp(`(\\d+)\\s*(?:${spec.unit.source})(?![\\p{L}])`, "giu"))].map((m) => Number(m[1]));
+    if (!found.length) return null;
+    return Math.min(spec.sum ? found.reduce((a, b) => a + b, 0) : (found[0] as number), spec.max);
 }
 
 /**
@@ -359,10 +586,16 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     }
     // Test thật: "3 cho trong" có lúc ra 1–2 ô, "15 chỗ trống" ra 8–10 ô.
     const asked = requestedCount(type, input.instructions);
-    const got = (c[COUNT[type].list] as unknown[]).length;
-    if (asked && got !== asked) return soft(`the teacher asked for ${asked} ${COUNT[type].name}, you wrote ${got}; write exactly ${asked}`);
+    const spec = COUNT[type];
+    const got = spec ? (c[spec.list] as unknown[]).length : 0;
+    if (spec && asked && got !== asked) return soft(`the teacher asked for ${asked} ${spec.name}, you wrote ${got}; write exactly ${asked}`);
+    // Bộ TFNG kiểu IELTS luôn có đủ 3 đáp án; model gần như không bao giờ tự viết câu NOT_GIVEN dù giáo viên gõ "khong co thong tin" (test file thật 2026-12-01).
+    const tfng = type === "PASSAGE" ? (c.questions as { kind: string; answer: string | null }[]).filter((q) => q.kind === "TFNG").map((q) => q.answer) : [];
+    if (tfng.length >= 3 && new Set(tfng).size < 3) {
+        return soft(`with ${tfng.length} TFNG questions use each of TRUE, FALSE and NOT_GIVEN at least once (you used ${[...new Set(tfng)].join(", ")}); rewrite one or two statements so their answer is the missing one, NOT_GIVEN meaning the passage does not say whether it is true`);
+    }
     if (input.content_language !== "vi" && viShare(learnerTexts(type, c)) > 0.3) {
-        return soft(`write what the learner reads and answers (question, options, sentence and blank answers, items, left side of pairs, card fronts) in ${languageName(input.content_language)}, not in Vietnamese; keep only the title and explanation in ${languageName(input.instruction_language)}`);
+        return soft(`write what the learner reads and answers in ${languageName(input.content_language)}, not in Vietnamese; keep only the title, the explanation and instructions to the learner in ${languageName(input.instruction_language)}`);
     }
     // Đáp án điền từ phải chép từ tài liệu. Chỉ bắt khi phần lớn ô đã khớp tài liệu: không ô nào khớp thường là tài liệu khác ngôn ngữ bài tập.
     if (type === "FILL_BLANK" && input.source?.text) {
@@ -384,12 +617,15 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     if (JSON.stringify(content).length > 32_000) throw new Error("content exceeds 32000 characters");
     const title = str(o.title, "title", 200);
     if (type === "FILL_BLANK" && input.source?.text) fixBlankSpelling(content as C, input.source.text);
+    // Giáo viên gõ "80 từ" mà model vẫn đặt giới hạn 100 dù prompt dặn (eval 2026-12-01) → lấy đúng số giáo viên gõ.
+    const wordLimit = type === "WRITING" ? /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu.exec((input.instructions ?? "").normalize("NFC")) : null;
+    if (wordLimit && Number(wordLimit[1]) >= 1) content.maxWords = Math.min(Number(wordLimit[1]), 2000);
     const problem = contentProblem(input, type, title, content as C);
     const activity: Activity = {
         type,
         title,
-        // FLASHCARD không chấm điểm: hợp đồng luôn lưu 0. null = BE dùng điểm mặc định của setting.
-        points: type === "FLASHCARD" ? 0 : (input.points ?? null),
+        // Loại không chấm tự động: hợp đồng V2 luôn lưu 0. null = BE dùng điểm mặc định của setting.
+        points: type === "CONTENT" || type === "FLASHCARD" || type === "WRITING" ? 0 : (input.points ?? null),
         section: input.section ?? null,
         content,
     };
@@ -407,6 +643,47 @@ export function parseJson(text: string): unknown {
  * Gọi model, thử lại 1 lần kèm lý do nếu output sai luật; vẫn sai → 422 theo hợp đồng.
  * Lỗi gọi LLM (mạng, timeout, hết hạn) ném thẳng ra để runCharged trả 502 và không trừ credit.
  */
+/**
+ * PASSAGE: một lượt model thứ hai tự trả lời các câu TFNG chỉ từ bài đọc (không thấy đáp án), trả id các câu lệch đáp án đã viết.
+ * Eval 2026-12-01: model ghi TRUE cho câu bài đọc không nói tới ("Honeybees are primarily responsible for pollinating…").
+ * Output kiểm tra hỏng → coi như không lệch (không chặn bài vì lỗi của bước kiểm).
+ */
+async function disputedTfng(activity: Activity, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal) {
+    const c = activity.content as { blocks: { markdown: string }[]; questions: { id: string; kind: string; prompt: string; answer: string | null }[] };
+    const tfng = c.questions.filter((q) => q.kind === "TFNG");
+    type Disputed = { id: string; statement: string; answer: string | null; checker: string; evidence: string };
+    if (!tfng.length) return [] as Disputed[];
+    const data = { passage: c.blocks.map((b) => b.markdown).join("\n\n"), statements: tfng.map((q) => ({ id: q.id, statement: q.prompt })) };
+    const result = await streamChat({
+        purpose: "activity-generate",
+        messages: [
+            { role: "system", content: TFNG_CHECK_PROMPT },
+            { role: "user", content: `<data type="tfng_check_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>` },
+        ],
+        thinking: false,
+        temperature: 0,
+        maxTokens: 3000,
+        jsonMode: true,
+        signal,
+    });
+    usage.promptTokens += result.usage.promptTokens;
+    usage.completionTokens += result.usage.completionTokens;
+    let answers: unknown;
+    try {
+        answers = (parseJson(result.content) as { answers?: unknown }).answers;
+    } catch {
+        return [] as Disputed[];
+    }
+    const got = new Map((Array.isArray(answers) ? answers : []).map((a: { id?: unknown; answer?: unknown; evidence?: unknown }) => [
+        String(a?.id),
+        { checker: String(a?.answer ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_"), evidence: String(a?.evidence ?? "") },
+    ]));
+    return tfng.flatMap((q): Disputed[] => {
+        const check = got.get(q.id);
+        return check && check.checker !== q.answer ? [{ id: q.id, statement: q.prompt, answer: q.answer, ...check }] : [];
+    });
+}
+
 export async function generateActivity(input: ActivityGenerateRequestT, signal?: AbortSignal) {
     const messages = buildActivityMessages(input);
     const usage = { promptTokens: 0, completionTokens: 0 };
@@ -423,26 +700,42 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
             messages: [...messages, ...retry],
             thinking: false,
             temperature: 0.4,
-            maxTokens: 3000,
+            // PASSAGE chép cả bài đọc + tới 15 câu con, FLASHCARD tới 60 thẻ kèm phiên âm và câu ví dụ: có thể vượt 3000 token.
+            maxTokens: 6000,
             jsonMode: true,
             signal,
         });
         usage.promptTokens += result.usage.promptTokens;
         usage.completionTokens += result.usage.completionTokens;
+        let activity: Activity;
         try {
             const raw = parseJson(result.content);
             throwIfUnusable(raw, usage);
-            return { activity: toActivity(input, raw), model: result.model, usage };
+            activity = toActivity(input, raw);
         } catch (error) {
             if (error instanceof AiActionError) throw error;
             const softError = error as { soft?: boolean; activity?: Activity };
-            if (attempt === 2 && softError.soft && softError.activity) {
-                logger.warn({ type: input.requested_type, reason: (error as Error).message }, "activity language still off after retry, returned anyway");
-                return { activity: softError.activity, model: result.model, usage };
+            if (!(attempt === 2 && softError.soft && softError.activity)) {
+                lastError = (error as Error).message;
+                lastOutput = result.content;
+                continue;
             }
-            lastError = (error as Error).message;
-            lastOutput = result.content;
+            logger.warn({ type: input.requested_type, reason: (error as Error).message }, "activity language still off after retry, returned anyway");
+            activity = softError.activity;
         }
+        const disputes = activity.type === "PASSAGE" ? await disputedTfng(activity, usage, signal) : [];
+        const disputed = disputes.map((d) => d.id);
+        if (disputed.length) {
+            lastError = `a careful reader gets a different answer for TFNG question ${disputed.join(", ")}; rewrite each of these statements so the passage clearly gives its answer (FALSE only when the passage states the opposite, NOT_GIVEN when it does not say), or fix the answer`;
+            lastOutput = result.content;
+            if (attempt === 1) continue;
+            // Lần 2 vẫn lệch: bỏ câu đó (đáp án sai là lỗi nặng nhất, hợp đồng V2 trang 2); bỏ hết thì 422.
+            const questions = (activity.content.questions as { id: string }[]).filter((q) => !disputed.includes(q.id));
+            if (!questions.length) break;
+            logger.warn({ disputes }, "PASSAGE TFNG answers still disputed after retry, questions dropped");
+            activity = { ...activity, content: { ...activity.content, questions } };
+        }
+        return { activity, model: result.model, usage };
     }
     // Ghi một đoạn output hỏng để biết model sai kiểu gì khi sửa prompt (nội dung đã che SĐT/email từ input).
     logger.warn({ type: input.requested_type, reason: lastError, usage, output: lastOutput.slice(0, 500) }, "activity generation invalid after retry");
