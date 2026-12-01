@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import {
     buildActivityMessages,
+    evalArithmetic,
     requestedCount,
     generateActivity,
     GENERATION_INVALID,
@@ -9,6 +10,7 @@ import {
     SOURCE_UNSUITABLE,
     SUPPORTED_TYPES,
     toActivity,
+    TYPE_PROMPTS,
     validateActivityInput,
     type ActivityGenerateRequestT,
 } from "../src/evaluation/activity-generate.js";
@@ -32,15 +34,25 @@ const CONTENT_KEYS: Record<(typeof SUPPORTED_TYPES)[number], string[]> = {
     MATCH: ["explanation", "pairs"],
     ORDER: ["explanation", "items"],
     FLASHCARD: ["cards"],
+    CONTENT: ["blocks"],
+    NUMERIC: ["answer", "explanation", "prompt", "tolerance", "unit"],
+    DIALOGUE: ["explanation", "partnerName", "turns"],
+    WRITING: ["maxWords", "prompt"],
+    SPEAKING: ["prompt", "sentences"],
+    PASSAGE: ["blocks", "explanation", "questions"],
 };
+// WRITING chỉ dùng trong bài học EXAM.
+const forType = (type: (typeof SUPPORTED_TYPES)[number]) => ofType(type, type === "WRITING" ? { lesson_kind: "EXAM", section: "Writing" } : {});
 
 describe("activity contract shape (trang 3–6)", () => {
     for (const type of SUPPORTED_TYPES) {
         it(`${type}: server gán type/points/section/ID, content chỉ có trường hợp đồng`, async () => {
-            const { activity } = await generateActivity(ofType(type));
+            const { activity } = await generateActivity(forType(type));
             expect(activity.type).toBe(type);
-            expect(activity.section).toBeNull();
-            expect(activity.points).toBe(type === "FLASHCARD" ? 0 : 10);
+            expect(activity.section).toBe(type === "WRITING" ? "Writing" : null);
+            // Loại không chấm tự động luôn 0 điểm (hợp đồng V2 trang 4).
+            expect(activity.points).toBe(["CONTENT", "FLASHCARD", "WRITING"].includes(type) ? 0 : 10);
+            expect(JSON.stringify(activity.content)).not.toMatch(/MediaId":"/);
             expect(Object.keys(activity.content).sort()).toEqual(CONTENT_KEYS[type]);
             const ids = JSON.stringify(activity.content).match(/"id":"([^"]*)"/g) ?? [];
             for (const id of ids) expect(id.slice(6, -1)).toMatch(ID);
@@ -156,6 +168,14 @@ describe("activity output validation", () => {
         title: "Tiêu đề", question: "Q?", multiple: false, explanation: "Giải thích.",
         options: [{ text: "Yellow", correct: true }, { text: "Blue", correct: false }], ...over,
     });
+    const numeric = (over: Record<string, unknown>) => ({
+        title: "Tiêu đề", question: "A rope is 10 cm long. 4 cm is cut off. How many cm are left?",
+        answer: 6, answer_expression: "10 - 4", tolerance: 0, unit: "cm", explanation: "Lấy 10 − 4 = 6.", ...over,
+    });
+    const partner = (text: string) => ({ speaker: "PARTNER", text });
+    const student = (right: string) => ({ speaker: "STUDENT", options: [{ text: right, correct: true }, { text: "I am seven.", correct: false }] });
+    const dialogue = (turns: unknown[]) => ({ title: "Tiêu đề", partnerName: "Anna", turns, explanation: "Giải thích." });
+    const passage = (questions: unknown[]) => ({ title: "Tiêu đề", passage: "Tom likes blue.", questions, explanation: "Giải thích." });
     const cases: [string, ActivityGenerateRequestT, unknown, RegExp][] = [
         ["MCQ 2 đáp án đúng khi multiple=false", base, mcq({ options: [{ text: "A", correct: true }, { text: "B", correct: true }] }), /exactly one correct/],
         ["MCQ multiple=true mà không có đáp án đúng", base, mcq({ multiple: true, options: [{ text: "A" }, { text: "B" }] }), /at least one correct/],
@@ -172,6 +192,28 @@ describe("activity output validation", () => {
         ["FLASHCARD rỗng", ofType("FLASHCARD"), { title: "Tiêu đề", cards: [] }, /cards must have 1-60/],
         ["thiếu explanation", ofType("MATCH"), { title: "Tiêu đề", pairs: [{ left: "A", right: "X" }, { left: "B", right: "Y" }] }, /explanation/],
         ["output không phải object", base, ["x"], /output must be an object/],
+        // Hợp đồng V2 (đợt 2)
+        ["FLASHCARD mặt trước trùng", ofType("FLASHCARD"), { title: "Tiêu đề", cards: [{ front: "Blue", back: "Xanh" }, { front: "blue", back: "Lam" }] }, /cards front must not repeat/],
+        ["FLASHCARD phiên âm quá 100 ký tự", ofType("FLASHCARD"), { title: "Tiêu đề", cards: [{ front: "Blue", back: "Xanh", phonetic: "x".repeat(101) }] }, /phonetic exceeds 100/],
+        ["CONTENT không có khối", ofType("CONTENT"), { title: "Tiêu đề", blocks: [] }, /blocks must have 1-30/],
+        ["CONTENT đoạn văn quá 4000 ký tự", ofType("CONTENT"), { title: "Tiêu đề", blocks: ["x".repeat(4001)] }, /paragraph over 4000/],
+        ["NUMERIC đáp số kèm đơn vị", ofType("NUMERIC"), numeric({ answer: "6 cm" }), /answer must be a JSON number/],
+        ["NUMERIC tính sai (10 − 4 = 7)", ofType("NUMERIC"), numeric({ answer: 7 }), /equals 6, but answer is 7/],
+        ["NUMERIC biểu thức có chữ", ofType("NUMERIC"), numeric({ answer_expression: "10 - x" }), /unexpected "x"/],
+        ["NUMERIC tolerance âm", ofType("NUMERIC"), numeric({ tolerance: -1 }), /tolerance must be a number >= 0/],
+        ["DIALOGUE 2 lượt STUDENT liền nhau", ofType("DIALOGUE"), dialogue([partner("Hi!"), student("Hello!"), student("Bye!")]), /both STUDENT/],
+        ["DIALOGUE không có lượt STUDENT", ofType("DIALOGUE"), dialogue([partner("Hi!"), partner("How are you?")]), /at least one STUDENT/],
+        ["DIALOGUE 2 câu đúng", ofType("DIALOGUE"), dialogue([partner("Hi!"), { speaker: "STUDENT", options: [{ text: "Hello!", correct: true }, { text: "Hi there!", correct: true }] }]), /exactly one correct/],
+        ["DIALOGUE PARTNER nhắc lại câu đúng", ofType("DIALOGUE"), dialogue([partner("What do you want?"), student("I want a burger."), partner("I want a burger. OK!")]), /repeats the correct reply/],
+        ["DIALOGUE speaker lạ", ofType("DIALOGUE"), dialogue([partner("Hi!"), { speaker: "TEACHER", text: "x" }]), /PARTNER or STUDENT/],
+        ["WRITING maxWords 0", ofType("WRITING"), { title: "Tiêu đề", task: "Write.", maxWords: 0 }, /maxWords must be an integer 1-2000/],
+        ["SPEAKING có URL", ofType("SPEAKING"), { title: "Tiêu đề", sentences: ["Visit https://moov.app today."] }, /cannot be read aloud/],
+        ["SPEAKING có emoji", ofType("SPEAKING"), { title: "Tiêu đề", sentences: ["I love cats 🐱."] }, /cannot be read aloud/],
+        ["SPEAKING câu trùng", ofType("SPEAKING"), { title: "Tiêu đề", sentences: ["The sky is blue.", "the sky is blue."] }, /sentences must not repeat/],
+        ["PASSAGE TFNG đáp án lạ", ofType("PASSAGE"), passage([{ kind: "TFNG", prompt: "Tom likes blue.", answer: "YES" }]), /TRUE, FALSE or NOT_GIVEN/],
+        ["PASSAGE câu điền đáp án không có trong bài đọc", ofType("PASSAGE"), passage([{ kind: "FILL", prompt: "Tom likes ___.", answers: ["green"] }]), /FILL question q1 is not in the passage/],
+        ["PASSAGE câu MCQ 7 lựa chọn", ofType("PASSAGE"), passage([{ kind: "MCQ", prompt: "Q?", options: "abcdefg".split("").map((t, i) => ({ text: t, correct: i === 0 })) }]), /options must have 2-6/],
+        ["PASSAGE dạng câu lạ", ofType("PASSAGE"), passage([{ kind: "ESSAY", prompt: "Q?" }]), /MCQ, TFNG or FILL/],
     ];
     for (const [name, input, raw, reason] of cases) {
         it(`từ chối: ${name}`, () => expect(() => toActivity(input, raw)).toThrow(reason));
@@ -191,9 +233,123 @@ describe("activity output validation", () => {
     });
 });
 
+describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", () => {
+    it("tính lại biểu thức đáp số NUMERIC", () => {
+        expect(evalArithmetic("10 - 4")).toBe(6);
+        expect(evalArithmetic("(25 + 15) / 2")).toBe(20);
+        expect(evalArithmetic("2^3^2")).toBe(512);
+        expect(evalArithmetic("-2^2")).toBe(-4);
+        expect(evalArithmetic("sqrt(16) * 3 x 2")).toBe(24);
+        expect(evalArithmetic("12 : 3 × 2 − 1")).toBe(7);
+        expect(evalArithmetic("pi * 3**2")).toBeCloseTo(28.2743, 4);
+        for (const bad of ["2 +", "2(3)", "1,000", "sqrt 4", "10 / 0", "(1 + 2"]) expect(() => evalArithmetic(bad)).toThrow();
+    });
+
+    it("NUMERIC: đáp số làm tròn theo đề vẫn khớp biểu thức; đáp số dạng chuỗi số được nhận", () => {
+        const raw = { title: "Diện tích hình tròn", question: "Round to 2 decimal places.", answer: 28.27, answer_expression: "pi * 3^2", tolerance: 0.005, unit: "cm²", explanation: "Diện tích = π × 3² ≈ 28,27." };
+        expect(toActivity(ofType("NUMERIC"), raw).content).toMatchObject({ answer: 28.27, tolerance: 0.005, unit: "cm²" });
+        expect(toActivity(ofType("NUMERIC"), { ...raw, answer: "28.27", tolerance: undefined }).content).toMatchObject({ answer: 28.27, tolerance: 0 });
+        expect(toActivity(ofType("NUMERIC"), { ...raw, unit: null }).content.unit).toBeNull();
+    });
+
+    it("FLASHCARD: phiên âm và câu ví dụ có thì giữ, trống thì bỏ; id để moov-app tự suy", () => {
+        const { cards } = toActivity(ofType("FLASHCARD"), {
+            title: "Thẻ từ", cards: [{ front: "Blue", back: "Màu xanh", phonetic: "/bluː/", example: "The sky is blue." }, { front: "Red", back: "Màu đỏ", phonetic: null, example: " " }],
+        }).content as { cards: Record<string, unknown>[] };
+        expect(cards[0]).toEqual({ front: "Blue", back: "Màu xanh", phonetic: "/bluː/", example: "The sky is blue.", imageMediaId: null, audioMediaId: null });
+        expect(cards[1]).toEqual({ front: "Red", back: "Màu đỏ", imageMediaId: null, audioMediaId: null });
+    });
+
+    it("DIALOGUE: ID lượt t1.., lựa chọn a.., PARTNER options rỗng; nhắc lại câu đáp 1–2 từ thì được", () => {
+        const raw = {
+            title: "Hỏi màu", partnerName: "Anna", explanation: "Giải thích.",
+            turns: [{ speaker: "PARTNER", text: "Which color?" }, { speaker: "STUDENT", options: [{ text: "Blue.", correct: true }, { text: "Seven.", correct: false }] }, { speaker: "PARTNER", text: "Blue? Nice!" }],
+        };
+        const { turns } = toActivity(ofType("DIALOGUE"), raw, () => 0).content as { turns: Record<string, unknown>[] };
+        expect(turns.map((t) => t.id)).toEqual(["t1", "t2", "t3"]);
+        expect(turns[0]).toEqual({ id: "t1", speaker: "PARTNER", text: "Which color?", audioMediaId: null, options: [] });
+        expect(turns[1]).toMatchObject({ speaker: "STUDENT", text: null, audioMediaId: null });
+        expect((turns[1]?.options as { id: string; correct: boolean }[]).map((o) => o.id).sort()).toEqual(["a", "b"]);
+    });
+
+    it("PASSAGE: bài đọc dài tách khối ≤ 4000 ký tự; câu con đủ trường, trường khác dạng để null/false", () => {
+        const paragraph = "Tom likes blue and walks to school every day. ".repeat(40).trim();
+        const raw = {
+            title: "Đọc hiểu", explanation: "Giải thích.",
+            passage: [paragraph, paragraph, paragraph].join("\n\n"),
+            questions: [
+                { kind: "TFNG", prompt: "Tom likes red.", answer: "not given" },
+                { kind: "FILL", prompt: "Tom likes ___.", answers: ["blue"] },
+                { kind: "MCQ", prompt: "What does Tom like?", options: [{ text: "Blue", correct: true }, { text: "Red", correct: false }] },
+            ],
+        };
+        const c = toActivity(ofType("PASSAGE", { instructions: null }), raw).content as { blocks: { markdown: string }[]; questions: Record<string, unknown>[] };
+        expect(c.blocks.length).toBe(2);
+        expect(c.blocks.every((b) => b.markdown.length <= 4000)).toBe(true);
+        expect(c.questions[0]).toEqual({ id: "q1", kind: "TFNG", prompt: "Tom likes red.", options: null, multiple: false, answer: "NOT_GIVEN", answers: null, caseSensitive: false });
+        expect(c.questions[1]).toMatchObject({ id: "q2", kind: "FILL", options: null, answer: null, answers: ["blue"], caseSensitive: false });
+        expect(c.questions[2]).toMatchObject({ id: "q3", kind: "MCQ", multiple: false, answer: null, answers: null });
+    });
+
+    it("PASSAGE: bước kiểm tự trả lời câu TFNG; lệch đáp án → làm lại 1 lần, vẫn lệch → bỏ câu đó", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        let calls = llm.mock.calls.length;
+        const ok = await generateActivity(ofType("PASSAGE", { instructions: null }));
+        expect((ok.activity.content.questions as unknown[]).length).toBe(3);
+        expect(llm.mock.calls.length - calls).toBe(2); // sinh bài + kiểm TFNG
+        calls = llm.mock.calls.length;
+        const { activity } = await generateActivity(ofType("PASSAGE", { instructions: "[tfng-dispute]" }));
+        expect((activity.content.questions as { id: string }[]).map((q) => q.id)).toEqual(["q1", "q3"]);
+        expect(llm.mock.calls.length - calls).toBe(4);
+        const retry = llm.mock.calls.at(-2)?.[0].messages.at(-1)?.content;
+        expect(String(retry)).toMatch(/different answer for TFNG question q2/);
+    });
+
+    it("WRITING: giáo viên gõ số từ thì lấy đúng số đó làm maxWords", () => {
+        const raw = { title: "Viết về gia đình", task: "Write about your family in about 80 words.", maxWords: 100 };
+        const exam = { lesson_kind: "EXAM" as const, section: "Writing" };
+        expect(toActivity(ofType("WRITING", { ...exam, instructions: "viet doan van 80 tu ve gia dinh" }), raw).content.maxWords).toBe(80);
+        expect(toActivity(ofType("WRITING", { ...exam, instructions: "Viết đoạn văn về gia đình" }), raw).content.maxWords).toBe(100);
+    });
+
+    it("PASSAGE ≥ 3 câu TFNG mà thiếu NOT_GIVEN → lỗi mềm (làm lại 1 lần, vẫn thiếu thì vẫn trả bài)", () => {
+        const tf = (answer: string) => ({ kind: "TFNG", prompt: `Tom likes ${answer}.`, answer });
+        const raw = { title: "Đọc hiểu", passage: "Tom likes blue.", explanation: "Giải thích.", questions: [tf("TRUE"), tf("FALSE"), tf("FALSE")] };
+        const input = ofType("PASSAGE", { instructions: null });
+        expect(() => toActivity(input, raw)).toThrow(/use each of TRUE, FALSE and NOT_GIVEN at least once \(you used TRUE, FALSE\)/);
+        expect(() => toActivity(input, { ...raw, questions: [tf("TRUE"), tf("FALSE"), tf("NOT_GIVEN")] })).not.toThrow();
+        expect(() => toActivity(input, { ...raw, questions: [tf("TRUE"), tf("FALSE")] })).not.toThrow();
+    });
+
+    it("SPEAKING không có lời dặn → prompt null; câu đánh ID s1..", () => {
+        const c = toActivity(ofType("SPEAKING", { instructions: null }), { title: "Đọc to", instruction: null, sentences: ["I like cats.", "Dogs can run."] }).content;
+        expect(c).toEqual({ prompt: null, sentences: [{ id: "s1", text: "I like cats.", audioMediaId: null }, { id: "s2", text: "Dogs can run.", audioMediaId: null }] });
+    });
+
+    it("đếm số lượng gõ tắt của dạng mới; PASSAGE cộng các loại câu", () => {
+        expect(requestedCount("PASSAGE", "bai doc hieu 5 cau trac nghiem + 3 cau dien tu")).toBe(8);
+        expect(requestedCount("PASSAGE", "20 câu hỏi TFNG")).toBe(15);
+        expect(requestedCount("SPEAKING", "5 cau doc to ve dong vat")).toBe(5);
+        expect(requestedCount("DIALOGUE", "hoi thoai goi mon 6 luot")).toBe(6);
+        expect(requestedCount("NUMERIC", "3 cau")).toBeNull();
+    });
+
+    it("prompt chỉ gửi mục của đúng loại được yêu cầu; câu lệnh cuối nói phần nào viết ngôn ngữ nào", () => {
+        for (const type of SUPPORTED_TYPES) expect(TYPE_PROMPTS.get(type), type).toMatch(new RegExp(`^## ${type}\\n`));
+        const [system, user] = buildActivityMessages(ofType("PASSAGE"));
+        expect(String(system?.content)).toContain("## PASSAGE");
+        expect(String(system?.content)).not.toMatch(/## (MCQ|DIALOGUE|NUMERIC)\n/);
+        expect(String(user?.content)).toMatch(/Write one PASSAGE activity: what the learner reads and answers in English, the title and explanation in Vietnamese/);
+        expect(String(buildActivityMessages(ofType("SPEAKING"))[1]?.content)).toMatch(/the sentences in English, the title and the instruction in Vietnamese/);
+    });
+});
+
 describe("activity input", () => {
     it("chặn loại chưa hỗ trợ, section sai, thiếu nguồn — trước khi gọi LLM", () => {
-        expect(validateActivityInput(ofType("CONTENT"))?.code).toBe("ACTIVITY_TYPE_NOT_SUPPORTED");
+        expect(validateActivityInput(ofType("CODE_TEXT"))?.code).toBe("ACTIVITY_TYPE_NOT_SUPPORTED");
+        expect(validateActivityInput(ofType("WRITING"))?.message).toMatch(/WRITING chỉ dùng trong bài học EXAM/);
+        expect(validateActivityInput(ofType("WRITING", { lesson_kind: "EXAM", section: "Writing" }))).toBeNull();
         expect(validateActivityInput({ ...base, section: "Reading" })?.code).toBe("INVALID_REQUEST");
         expect(validateActivityInput({ ...base, topic: " ", instructions: null, source: null })?.code).toBe("INVALID_REQUEST");
         expect(validateActivityInput({ ...base, lesson_kind: "EXAM", section: "Reading" })).toBeNull();
@@ -213,7 +369,7 @@ describe("activity input", () => {
 });
 
 describe("POST /api/moov-app/activities/generate", () => {
-    it("gate key, 400 theo hợp đồng, 200 cho đủ 5 loại, 422; miễn phí nên không hỏi BE về credit", async () => {
+    it("gate key, 400 theo hợp đồng, 200 cho đủ 11 loại, 422; miễn phí nên không hỏi BE về credit", async () => {
         const { beClient } = await import("../src/context/be-client.js");
         const profile = vi.spyOn(beClient, "profile");
         const app = Fastify();
@@ -231,12 +387,12 @@ describe("POST /api/moov-app/activities/generate", () => {
         // root_id/partner_id tạm ẩn: không gửi hay có gửi đều chạy, và vẫn không trừ credit.
         expect((await app.inject({ method: "POST", url, headers, payload: { ...base, root_id: 12, partner_id: 41 } })).statusCode).toBe(200);
 
-        const unsupported = await app.inject({ method: "POST", url, headers, payload: ofType("DIALOGUE") });
+        const unsupported = await app.inject({ method: "POST", url, headers, payload: ofType("CODE_GRID") });
         expect(unsupported.statusCode).toBe(400);
         expect(unsupported.json().error.code).toBe("ACTIVITY_TYPE_NOT_SUPPORTED");
 
         for (const type of SUPPORTED_TYPES) {
-            const ok = await app.inject({ method: "POST", url, headers, payload: ofType(type) });
+            const ok = await app.inject({ method: "POST", url, headers, payload: forType(type) });
             expect(ok.statusCode).toBe(200);
             const body = ok.json();
             expect(Object.keys(body).sort()).toEqual(["activity", "meta"]);

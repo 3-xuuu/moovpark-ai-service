@@ -45,8 +45,10 @@ export const TEACHER_COACHING_PROMPT = stripComments(load("teacher-coaching.syst
 export const VOICE_NOTES_PROMPT = stripComments(load("voice-notes.system.md"));
 export const EXECUTIVE_WEEKLY_SUMMARY_PROMPT = stripComments(load("executive-weekly-summary.system.md"));
 export const SALES_MESSAGE_DRAFT_PROMPT = stripComments(load("sales-message-draft.system.md"));
-/** Moov App Studio: one Activity per call (data contract V1, 18/11/2026). */
+/** Moov App Studio: one Activity per call (data contract V2, 30/11/2026). */
 export const ACTIVITY_GENERATE_PROMPT = stripComments(load("activity-generate.system.md"));
+/** PASSAGE: lượt thứ hai tự trả lời câu TFNG từ bài đọc (không thấy đáp án) để bắt đáp án sai. */
+export const TFNG_CHECK_PROMPT = stripComments(load("passage-tfng-check.system.md"));
 /** Moov App: học sinh bấm vào 1 câu để xem nghĩa (Việt ↔ Anh). */
 export const TRANSLATE_PROMPT = stripComments(load("translate.system.md"));
 /** Moov App Studio: dàn bài cả khóa. Bước 1 khung (chương, bài học), bước 2 kế hoạch bài tập từng bài học. */
