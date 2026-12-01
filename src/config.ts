@@ -128,6 +128,11 @@ export const config = {
      * trong console aicontent.console.aliyun.com; KHÔNG phải key DashScope. Tài khoản thử nghiệm phải dùng URL staging
      * (lỗi 430005): http://trial.cloud.ssapi.cn:8080/auth/authorize.
      */
+    /** Container chạy code AI viết cho CODE_TEXT (docker-compose `code-runner`). "inline" = chạy trong tiến trình, chỉ dùng cho test. */
+    codeRunner: {
+        url: str("CODE_RUNNER_URL", "http://code-runner:8091"),
+    },
+
     oralEval: {
         appKey: str("ORAL_EVAL_APP_KEY", ""),
         appSecret: str("ORAL_EVAL_APP_SECRET", ""),

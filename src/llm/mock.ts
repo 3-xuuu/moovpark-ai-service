@@ -68,6 +68,17 @@ const MOCK_ACTIVITIES: Record<string, unknown> = {
     SPEAKING: { title: "Đọc to câu về màu sắc", instruction: "Đọc to từng câu, rõ ràng, không vội.", sentences: ["The sky is blue.", "A banana is yellow."] },
     // Ví dụ trang 12, 14 hợp đồng V2: server tự tìm lời giải (lặp 3 lần đi tới, nhặt xu, đi tới) và mốc 4 khối.
     CODE_GRID: { title: "Robot nhặt xu rồi về đích", task: "Đưa robot nhặt đồng xu rồi tới lá cờ. Dùng ít khối nhất có thể.", rows: [">..o*"], allowedBlocks: ["FORWARD", "PICK", "REPEAT"], maxBlocks: 6 },
+    // Ví dụ trang 13 hợp đồng V2 (lời giải mẫu đúng cả 3 test).
+    CODE_TEXT: {
+        title: "Tổng từ 1 đến n",
+        task: "Read an integer n (1 ≤ n ≤ 1000) and print 1 + 2 + ... + n.",
+        language: "PYTHON",
+        starterCode: "n = int(input())\n# viết code của em ở đây\n",
+        timeLimitSeconds: 2,
+        tests: [{ input: "3", expected: "6", hidden: false }, { input: "10", expected: "55", hidden: false }, { input: "1000", expected: "500500", hidden: true }],
+        sampleSolution: "n = int(input())\nprint(n * (n + 1) // 2)\n",
+        explanation: "Tổng 1..n bằng n(n+1)/2.",
+    },
     APP_BUILDER: {
         title: "App đếm số lần bấm",
         task: "Làm app có một nút. Bấm nút thì dòng chữ đổi thành \"đã bấm\".",
@@ -212,7 +223,9 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const unusable = /\[(unsuitable|no_content)\]/.exec(input.source_text ?? "")?.[1];
         const activity = MOCK_ACTIVITIES[input.requested_type ?? ""] ?? {};
         // "[tfng-dispute]" trong instructions → câu TFNG thứ 2 thành câu bài đọc không nói tới; bước kiểm trả NOT_GIVEN cho câu có "[ng]".
-        const disputed = input.requested_type === "PASSAGE" && input.instructions?.includes("[tfng-dispute]")
+        // "[wrong-solution]" → lời giải mẫu tính sai (in n thay vì tổng), để test chạy thật lời giải + 422.
+        const wrong = input.requested_type === "CODE_TEXT" && input.instructions?.includes("[wrong-solution]");
+        const disputed = wrong ? { ...activity, sampleSolution: "n = int(input())\nprint(n)\n" } : input.requested_type === "PASSAGE" && input.instructions?.includes("[tfng-dispute]")
             ? { ...activity, questions: (activity as { questions: { prompt: string }[] }).questions.map((q, i) => (i === 1 ? { ...q, prompt: `${q.prompt} [ng]` } : q)) }
             : activity;
         visible = check

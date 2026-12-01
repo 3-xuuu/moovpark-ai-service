@@ -42,6 +42,7 @@ const CONTENT_KEYS: Record<(typeof SUPPORTED_TYPES)[number], string[]> = {
     PASSAGE: ["blocks", "explanation", "questions"],
     CODE_GRID: ["allowedBlocks", "explanation", "maxBlocks", "prompt", "rows", "sampleSolution", "starBlocks"],
     APP_BUILDER: ["audioMediaIds", "blocks", "design", "explanation", "imageMediaIds", "prompt", "rubric"],
+    CODE_TEXT: ["explanation", "language", "prompt", "sampleSolution", "starterCode", "tests", "timeLimitSeconds"],
 };
 // WRITING chỉ dùng trong bài học EXAM.
 const forType = (type: (typeof SUPPORTED_TYPES)[number]) => ofType(type, type === "WRITING" ? { lesson_kind: "EXAM", section: "Writing" } : {});
@@ -407,10 +408,9 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
 
 describe("activity input", () => {
     it("chặn loại chưa hỗ trợ, section sai, thiếu nguồn — trước khi gọi LLM", () => {
-        expect(validateActivityInput(ofType("CODE_TEXT"))?.code).toBe("ACTIVITY_TYPE_NOT_SUPPORTED");
         expect(validateActivityInput(ofType("WRITING"))?.message).toMatch(/WRITING chỉ dùng trong bài học EXAM/);
         expect(validateActivityInput(ofType("WRITING", { lesson_kind: "EXAM", section: "Writing" }))).toBeNull();
-        for (const type of ["CODE_GRID", "APP_BUILDER"] as const) {
+        for (const type of ["CODE_GRID", "APP_BUILDER", "CODE_TEXT"] as const) {
             expect(validateActivityInput(ofType(type, { lesson_kind: "EXAM", section: "Coding" }))?.message).toMatch(/chỉ dùng trong bài học STANDARD/);
             expect(validateActivityInput(ofType(type))).toBeNull();
         }
@@ -433,7 +433,7 @@ describe("activity input", () => {
 });
 
 describe("POST /api/moov-app/activities/generate", () => {
-    it("gate key, 400 theo hợp đồng, 200 cho đủ 13 loại, 422; miễn phí nên không hỏi BE về credit", async () => {
+    it("gate key, 400 theo hợp đồng, 200 cho đủ 14 loại, 422; miễn phí nên không hỏi BE về credit", async () => {
         const { beClient } = await import("../src/context/be-client.js");
         const profile = vi.spyOn(beClient, "profile");
         const app = Fastify();
@@ -451,9 +451,10 @@ describe("POST /api/moov-app/activities/generate", () => {
         // root_id/partner_id tạm ẩn: không gửi hay có gửi đều chạy, và vẫn không trừ credit.
         expect((await app.inject({ method: "POST", url, headers, payload: { ...base, root_id: 12, partner_id: 41 } })).statusCode).toBe(200);
 
-        const unsupported = await app.inject({ method: "POST", url, headers, payload: ofType("CODE_TEXT") });
-        expect(unsupported.statusCode).toBe(400);
-        expect(unsupported.json().error.code).toBe("ACTIVITY_TYPE_NOT_SUPPORTED");
+        // Đủ 14 loại của hợp đồng V2: loại không có trong hợp đồng → 400 INVALID_REQUEST.
+        const unknown = await app.inject({ method: "POST", url, headers, payload: { ...base, requested_type: "ESSAY" } });
+        expect(unknown.statusCode).toBe(400);
+        expect(unknown.json().error.code).toBe("INVALID_REQUEST");
 
         for (const type of SUPPORTED_TYPES) {
             const ok = await app.inject({ method: "POST", url, headers, payload: forType(type) });

@@ -22,7 +22,7 @@ describe("POST /api/moov-app/activities/translate", () => {
     const url = "/api/moov-app/activities/translate";
     const headers = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };
 
-    it("dịch đủ 11 loại, giữ nguyên cấu trúc và trường BE lưu thêm; bài lặp lại lấy từ cache", async () => {
+    it("dịch đủ 14 loại, giữ nguyên cấu trúc và trường BE lưu thêm; bài lặp lại lấy từ cache", async () => {
         const app = Fastify();
         registerMoovAppRoutes(app);
         const gateway = await import("../src/llm/gateway.js");
@@ -66,7 +66,7 @@ describe("POST /api/moov-app/activities/translate", () => {
             { activity: mcq, target_language: "fr" },
             { activity: mcq },
             { target_language: "vi" },
-            { activity: { ...mcq, type: "CODE_TEXT" }, target_language: "vi" },
+            { activity: { ...mcq, type: "ESSAY" }, target_language: "vi" },
             { activity: mcq, target_language: "vi", root_id: 1 },
             { activity: { ...mcq, content: { ...mcq.content, explanation: "x".repeat(32_001) } }, target_language: "vi" },
         ]) {
