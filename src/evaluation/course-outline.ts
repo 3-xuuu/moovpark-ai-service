@@ -165,7 +165,8 @@ export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skelet
         { role: "system", content: COURSE_PLAN_PROMPT },
         {
             role: "user",
-            content: `${dataBlock("course_plan_input", data)}\nPlan lessons ${ns.join(", ")}: exactly ${input.activities_per_lesson} entries each. Return only the JSON object.`,
+            // Nhắc lại các dạng được dùng ở câu lệnh cuối: gợi ý dạng trong prompt nêu cả 10 dạng, model hay chọn dạng không được phép (live 2026-12-01: 2/5 lượt 422).
+            content: `${dataBlock("course_plan_input", data)}\nPlan lessons ${ns.join(", ")}: exactly ${input.activities_per_lesson} entries each, every "type" one of ${(input.activity_types ?? DEFAULT_OUTLINE_TYPES).join(", ")}. Return only the JSON object.`,
         },
     ];
 }
@@ -182,7 +183,7 @@ export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]
         const plan = exactly(lesson.plan, input.activities_per_lesson, `lesson ${n} plan`).map((a, k) => {
             const entry = obj(a, `lesson ${n} plan[${k}]`);
             if (typeof entry.type !== "string" || !allowed.includes(entry.type)) {
-                throw new Error(`lesson ${n} plan[${k}].type must be one of ${allowed.join(", ")}`);
+                throw new Error(`lesson ${n} plan[${k}].type ${JSON.stringify(entry.type)} is not allowed; use only ${allowed.join(", ")}`);
             }
             // topic đi thẳng vào `topic` của /activities/generate (trần 300) → cùng trần.
             return { type: entry.type as ActivityTypeT, topic: str(entry.topic, `lesson ${n} plan[${k}].topic`, 300) };
