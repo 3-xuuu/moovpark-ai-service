@@ -602,6 +602,8 @@ export interface Activity {
 export const VI_MARKS = /[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/i;
 // Qwen thỉnh thoảng chen chữ Trung/Nhật/Hàn vào câu tiếng Việt → chặn chung cho mọi output.
 export const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+/** Mã ngôn ngữ là tiếng Trung/Nhật/Hàn (kể cả "zh-TW"): chữ CJK là ngôn ngữ đích, không coi là lỗi. */
+export const isCjkLanguage = (code: string) => ["zh", "ja", "ko"].includes(code.toLowerCase().split("-")[0]!);
 /** Tỉ lệ từ có dấu tiếng Việt trong các đoạn chữ. */
 export const viShare = (texts: string[]) => {
     const words = texts.join(" ").split(/\s+/).filter(Boolean);
@@ -684,6 +686,13 @@ export function requestedCount(type: SupportedType, instructions: string | null 
 function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, title: string, c: C): { message: string; soft: boolean } | null {
     // Sai ngôn ngữ = "mềm": thử lại 1 lần, vẫn sai thì vẫn trả bài (chặn cứng làm 45/120 lượt test thật thành 422).
     const soft = (message: string) => ({ message, soft: true });
+    // Qwen thỉnh thoảng chen chữ Trung/Nhật/Hàn vào bài không phải ngôn ngữ đó → chặn trước luật title tiếng Việt.
+    if (!isCjkLanguage(input.instruction_language) && (CJK.test(title) || (typeof c.explanation === "string" && CJK.test(c.explanation)))) {
+        return soft(`write the title and explanation only in ${languageName(input.instruction_language)}, without Chinese, Japanese or Korean characters`);
+    }
+    if (!isCjkLanguage(input.content_language) && learnerTexts(type, c).some((t) => CJK.test(t))) {
+        return soft(`write what the learner reads only in ${languageName(input.content_language)}, without Chinese, Japanese or Korean characters`);
+    }
     if (input.instruction_language === "vi") {
         if (!VI_MARKS.test(title)) return soft('write "title" in Vietnamese (instruction_language "vi"), even when the source and the content are in another language');
         if (typeof c.explanation === "string" && !VI_MARKS.test(c.explanation)) return soft('write "explanation" in Vietnamese (instruction_language "vi"), quoting content-language words when needed');

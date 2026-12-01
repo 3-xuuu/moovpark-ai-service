@@ -383,6 +383,20 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(() => toActivity(ofType("SPEAKING", { instructions: null }), { title: "Đọc to", instruction: null, sentences: ["Astronauts walked on the Moon in 1969."] })).toThrow(expect.objectContaining({ soft: true, message: expect.stringMatching(/every number in the sentences as words/) }));
     });
 
+    it("chữ Trung/Nhật/Hàn lọt vào bài không phải ngôn ngữ đó → lỗi mềm (Qwen hay chen chữ Trung)", () => {
+        const cjkMcq = (over: Record<string, unknown>) => ({
+            title: "Tiêu đề", question: "Q?", multiple: false, explanation: "Giải thích.",
+            options: [{ text: "Yellow", correct: true }, { text: "Blue", correct: false }], ...over,
+        });
+        expect(() => toActivity(base, cjkMcq({ explanation: "重置的意思是重新开始。" }))).toThrow(expect.objectContaining({ soft: true, message: expect.stringMatching(/without Chinese/) }));
+        expect(() => toActivity(base, cjkMcq({ question: "重置是什么意思？" }))).toThrow(expect.objectContaining({ soft: true, message: expect.stringMatching(/what the learner reads/) }));
+        try {
+            toActivity(ofType("MCQ", { instruction_language: "zh", content_language: "zh" }), cjkMcq({ question: "重置是什么意思？" }));
+        } catch (error) {
+            expect((error as Error).message).not.toMatch(/Chinese, Japanese or Korean/);
+        }
+    });
+
     it("SPEAKING không có lời dặn → prompt null; câu đánh ID s1..", () => {
         const c = toActivity(ofType("SPEAKING", { instructions: null }), { title: "Đọc to", instruction: null, sentences: ["I like cats.", "Dogs can run."] }).content;
         expect(c).toEqual({ prompt: null, sentences: [{ id: "s1", text: "I like cats.", audioMediaId: null }, { id: "s2", text: "Dogs can run.", audioMediaId: null }] });
