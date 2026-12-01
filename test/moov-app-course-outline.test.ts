@@ -72,7 +72,7 @@ describe("bước 2: kế hoạch bài tập", () => {
     const bad: [string, (r: ReturnType<typeof plans>) => void, RegExp][] = [
         ["thiếu 1 bài học", (r) => r.lessons.pop(), /no entry with n=2/],
         ["thiếu mục plan", (r) => r.lessons[0]!.plan.pop(), /lesson 1 plan must have exactly 3/],
-        ["dạng bài ngoài danh sách", (r) => (r.lessons[0]!.plan[0]!.type = "WRITING"), /type must be one of/],
+        ["dạng bài ngoài danh sách", (r) => (r.lessons[0]!.plan[0]!.type = "WRITING"), /type "WRITING" is not allowed; use only/],
         ["2 mục cùng chủ đề trong 1 bài học", (r) => (r.lessons[1]!.plan[1]!.topic = "A2"), /lesson 2 plan topic must not repeat/],
         ["topic quá 300 ký tự", (r) => (r.lessons[0]!.plan[0]!.topic = "x".repeat(301)), /exceeds 300/],
     ];
@@ -85,7 +85,7 @@ describe("bước 2: kế hoạch bài tập", () => {
     }
 
     it("activity_types giới hạn dạng bài model được chọn", () => {
-        expect(() => toPlans({ ...base, activity_types: ["MCQ", "FLASHCARD"] }, plans([1]), [1])).toThrow(/must be one of MCQ, FLASHCARD/);
+        expect(() => toPlans({ ...base, activity_types: ["MCQ", "FLASHCARD"] }, plans([1]), [1])).toThrow(/is not allowed; use only MCQ, FLASHCARD/);
     });
 
     it("model thấy cả khung khóa (đánh số n) và biết viết cho bài nào", () => {
