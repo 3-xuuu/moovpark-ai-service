@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
-import { blankNearMiss, buildHintMessages, findLeak, gradeAnswer, HINT_INVALID, numericNearMiss, prepareHint, slipProblem, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
+import { blankNearMiss, buildHintMessages, findLeak, gradeAnswer, HINT_INVALID, numericNearMiss, prepareHint, scriptProblem, slipProblem, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 
 /** POST /api/moov-app/activities/hint — gợi ý từng bậc khi học sinh làm sai, không lộ đáp án. */
@@ -102,6 +102,14 @@ describe("sai gần đúng (học sinh gõ thật: thiếu dấu, gõ nhầm, th
         expect(slipProblem("Em gần đúng rồi, kiểm tra lại dấu thanh nhé!", p)).toBeNull();
         // Không phải sai gần đúng (sai hẳn) → không áp luật này.
         expect(slipProblem("Từ này cần dấu sắc.", prep(req(fill, { blanks: ["lá", "rễ"] })))).toBeNull();
+    });
+
+    it("gợi ý chớ chen chữ Trung/Nhật/Hàn, trừ khi ngôn ngữ đích là zh/ja/ko", () => {
+        expect(scriptProblem("Em kiểm tra lại biến bị重置 nhé.", "vi")).toMatch(/Vietnamese/);
+        expect(scriptProblem("Em kiểm tra lại biến bị重置 nhé.", "en")).toMatch(/English/);
+        expect(scriptProblem("Em kiểm tra lại biến bị重置 nhé.", "zh")).toBeNull();
+        expect(scriptProblem("Em kiểm tra lại biến bị重置 nhé.", "zh-TW")).toBeNull();
+        expect(scriptProblem("Em đọc kỹ lại đề bài nhé.", "vi")).toBeNull();
     });
 });
 

@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { CODE_DEBUG_PROMPT } from "../prompt/builder.js";
-import { parseJson, scrub, VI_MARKS, type ApiError } from "./activity-generate.js";
+import { parseJson, scrub, VI_MARKS, CJK, type ApiError } from "./activity-generate.js";
 
 /**
  * code-debug — học sinh làm bài lập trình bằng chữ (CODE_TEXT) bị lỗi hoặc ra sai, bấm "Nhờ AI tìm lỗi" → giải thích chỗ sai
@@ -83,7 +83,7 @@ export function readReply(raw: unknown, input: CodeDebugRequestT): { explanation
     if (!explanation) throw new Error('"explanation" must be a non-empty string');
     if (explanation.length > EXPLANATION_MAX) throw new Error(`"explanation" exceeds ${EXPLANATION_MAX} characters; shorten it to 2-4 sentences`);
     // Qwen thỉnh thoảng chen chữ Trung vào câu tiếng Việt (eval 2026-12-01: "bị重置 về 0").
-    if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(explanation)) {
+    if (CJK.test(explanation)) {
         throw new Error('"explanation" contains Chinese, Japanese or Korean characters; write it only in Vietnamese');
     }
     const fresh = freshCodeLines(explanation, input.code);

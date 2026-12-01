@@ -600,6 +600,8 @@ export interface Activity {
 
 /** Output model (đã parse) → Activity đúng hợp đồng. Sai luật → throw kèm lý do (gửi lại cho model ở lượt thử lại). */
 export const VI_MARKS = /[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/i;
+// Qwen thỉnh thoảng chen chữ Trung/Nhật/Hàn vào câu tiếng Việt → chặn chung cho mọi output.
+export const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
 /** Tỉ lệ từ có dấu tiếng Việt trong các đoạn chữ. */
 export const viShare = (texts: string[]) => {
     const words = texts.join(" ").split(/\s+/).filter(Boolean);
