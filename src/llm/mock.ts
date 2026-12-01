@@ -66,6 +66,16 @@ const MOCK_ACTIVITIES: Record<string, unknown> = {
     },
     WRITING: { title: "Viết về màu yêu thích", task: "Write 3 sentences about your favorite color.", maxWords: 50 },
     SPEAKING: { title: "Đọc to câu về màu sắc", instruction: "Đọc to từng câu, rõ ràng, không vội.", sentences: ["The sky is blue.", "A banana is yellow."] },
+    // Ví dụ trang 12, 14 hợp đồng V2: server tự tìm lời giải (lặp 3 lần đi tới, nhặt xu, đi tới) và mốc 4 khối.
+    CODE_GRID: { title: "Robot nhặt xu rồi về đích", task: "Đưa robot nhặt đồng xu rồi tới lá cờ. Dùng ít khối nhất có thể.", rows: [">..o*"], allowedBlocks: ["FORWARD", "PICK", "REPEAT"], maxBlocks: 6 },
+    APP_BUILDER: {
+        title: "App đếm số lần bấm",
+        task: "Làm app có một nút. Bấm nút thì dòng chữ đổi thành \"đã bấm\".",
+        design: { components: [{ id: "Button1", type: "Button", parent: null, props: { Text: "Bấm" } }, { id: "Label1", type: "Label", parent: null, props: { Text: "0" } }] },
+        rubric: { requiredComponents: [], requiredEvents: ["Button.Click"], minBlocks: 2 },
+        solutionBlocks: [{ type: "event", component: "Button1", event: "Click", body: [{ type: "set_prop", component: "Label1", prop: "Text", value: { type: "text", value: "đã bấm" } }] }],
+        explanation: "Thêm khối \"khi Button1 được bấm\" và trong đó đặt Label1.Text thành \"đã bấm\".",
+    },
     PASSAGE: {
         title: "Đọc đoạn văn về màu sắc",
         passage: "Tom likes blue. His sister Mia likes yellow because it is the color of the sun.",
