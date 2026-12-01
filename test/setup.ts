@@ -8,6 +8,8 @@ import postgres from "postgres";
 import { runMigrations } from "../src/db/migrate.js";
 
 process.env.LLM_MODE = "mock";
+// CODE_TEXT chạy lời giải mẫu ngay trong tiến trình test (Pyodide/QuickJS), không cần container code-runner.
+process.env.CODE_RUNNER_URL = "inline";
 process.env.LOG_LEVEL = process.env.LOG_LEVEL ?? "warn";
 process.env.NODE_ENV = "test";
 process.env.WS_MSG_PER_MIN_PER_IP = "10000"; // contract test bắn từ 1 IP loopback

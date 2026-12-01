@@ -171,7 +171,11 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   **2026-12-01 — CODE_GRID + APP_BUILDER (nhánh `feat/code-grid-app-builder`)**: `src/evaluation/code-grid.ts` chép GridRunner/GridPrograms
   của moov-app (test chạy 28 ca mẫu BE ở `test/fixtures/grid-cases.json`; BE đổi luật thì chép lại), lời giải mẫu do server tìm
   (`solveGrid`), lưới model vẽ không giải được thì `repairGrid` sửa ít nhất. `src/evaluation/app-builder.ts` chép luật kiểm màn hình của
-  AppProjects; rubric chỉ đòi thành phần học sinh tự thêm. CODE_TEXT chưa làm (cần container chạy code riêng).
+  AppProjects; rubric chỉ đòi thành phần học sinh tự thêm.
+  **CODE_TEXT + container `code-runner`**: `src/evaluation/code-text.ts` chạy lời giải mẫu trên mọi test qua `src/runner/server.ts` (container
+  riêng trong docker-compose, mạng `code-sandbox` internal, env rỗng, read-only, nobody); engine = Pyodide 0.29.3 + QuickJS 0.32.0 như
+  trình duyệt moov-app (`src/runner/engines.ts`). Test đặt `CODE_RUNNER_URL=inline` (chạy trong tiến trình, KHÔNG cách ly — không dùng ở
+  prod). Đổi engine/phiên bản thì phải khớp moov-app. Đủ 14 loại của hợp đồng V2.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`

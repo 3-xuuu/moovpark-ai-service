@@ -1,6 +1,7 @@
 # Prod VPS — compose project riêng (~/moovpark-ai), join network `moovpark_default` của
 # project BE để gọi `http://moovpark-backend:8080` nội bộ (không qua Caddy/internet).
-# RAM VM 4G: PG 800m + BE 2000m → ai-db 400m + ai-service 400m (plan §11).
+# RAM VM 4G: PG 800m + BE 2000m → ai-db 400m + ai-service 400m (plan §11) + code-runner trần 320m (rảnh ~40m, chỉ
+# lên ~200m vài giây mỗi lần kiểm lời giải bài CODE_TEXT).
 # Image: `build: .` để build tại VM (chưa có CI); khi CI push Docker Hub thì `docker compose pull` đè.
 services:
   ai-db:
@@ -71,8 +72,46 @@ services:
       AI_SERVICE_KEY: ${APP_AI_SERVICE_KEY}
       AI_PII_KEY: ${AI_PII_KEY}
       CORS_ORIGINS: ${AI_CORS_ORIGINS:-*}
+      CODE_RUNNER_URL: http://code-runner:8091
+    networks:
+      - default
+      - code-sandbox
     mem_limit: 400m
     stop_grace_period: 20s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Chạy code AI viết cho bài CODE_TEXT (chủ dự án chốt 2026-12-01). Cùng image, lệnh khác. Chỉ ở mạng nội bộ code-sandbox
+  # (không internet, không tới được ai-db hay BE), không có biến môi trường bí mật, ổ đĩa chỉ đọc, user nobody.
+  code-runner:
+    image: ${DOCKERHUB_USERNAME:-tandat883}/moovpark-ai-service:latest
+    container_name: moovpark-code-runner
+    restart: unless-stopped
+    command: ["node", "dist/runner/server.js"]
+    user: "65534:65534"
+    read_only: true
+    tmpfs:
+      - /tmp:size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+    cpus: 1
+    mem_limit: 320m
+    environment:
+      NODE_ENV: production
+      PORT: 8091
+    networks:
+      - code-sandbox
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8091/healthz"]
+      interval: 30s
+      timeout: 5s
+      start_period: 10s
     logging:
       driver: json-file
       options:
@@ -83,6 +122,8 @@ networks:
   default:
     name: moovpark_default
     external: true
+  code-sandbox:
+    internal: true
 
 volumes:
   ai-db-data:

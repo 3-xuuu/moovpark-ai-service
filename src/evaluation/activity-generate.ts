@@ -5,6 +5,7 @@ import { ACTIVITY_GENERATE_PROMPT, TFNG_CHECK_PROMPT } from "../prompt/builder.j
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
+import { codeTextProblem } from "./code-text.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
 
 /**
@@ -16,15 +17,16 @@ import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProg
  * để lưu và chấm bài, không được tin model. `content` dựng lại từ đúng các trường hợp đồng cho phép
  * (moov-app từ chối trường lạ trong content).
  *
- * Đợt 1–3: 13 loại. CODE_GRID có lời giải mẫu do server tự tìm (code-grid.ts); APP_BUILDER kiểm như AppProjects (app-builder.ts).
- * CODE_TEXT (phải chạy lời giải mẫu trong container riêng) → 400 tới khi xong.
+ * Đủ 14 loại. CODE_GRID có lời giải mẫu do server tự tìm (code-grid.ts); APP_BUILDER kiểm như AppProjects (app-builder.ts);
+ * CODE_TEXT chạy lời giải mẫu trên mọi test trong container code-runner riêng (code-text.ts) trước khi trả.
  */
 
 const Nullable = <T extends TSchema>(schema: T) => Type.Optional(Type.Union([schema, Type.Null()]));
 
-export const SUPPORTED_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD", "CONTENT", "NUMERIC", "DIALOGUE", "WRITING", "SPEAKING", "PASSAGE", "CODE_GRID", "APP_BUILDER"] as const;
+export const SUPPORTED_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD", "CONTENT", "NUMERIC", "DIALOGUE", "WRITING", "SPEAKING", "PASSAGE", "CODE_GRID", "APP_BUILDER", "CODE_TEXT"] as const;
 type SupportedType = (typeof SUPPORTED_TYPES)[number];
-const ALL_TYPES = [...SUPPORTED_TYPES, "CODE_TEXT"] as const;
+// Đủ 14 loại của hợp đồng V2; loại nào chưa làm thì để ngoài SUPPORTED_TYPES (trả ACTIVITY_TYPE_NOT_SUPPORTED).
+const ALL_TYPES = SUPPORTED_TYPES;
 
 /** Trần source.text (hợp đồng V1). API đọc file cắt chữ theo đúng số này để BE gửi thẳng sang sinh bài được. */
 export const SOURCE_MAX_CHARS = 100_000;
@@ -150,6 +152,7 @@ function languageLine(type: string, content: string, instruction: string): strin
     if (type === "CONTENT") return `the title and the explanations in ${instruction}, the words and examples being learned in ${content}`;
     if (type === "SPEAKING") return `the sentences in ${content}, the title and the instruction in ${instruction}`;
     if (type === "WRITING" || type === "CODE_GRID") return `the task in ${content}, the title in ${instruction}`;
+    if (type === "CODE_TEXT" || type === "APP_BUILDER") return `the task in ${content}, the title and explanation in ${instruction}`;
     return `what the learner reads and answers in ${content}, the title and explanation in ${instruction}`;
 }
 
@@ -540,6 +543,34 @@ const BUILDERS: Record<SupportedType, Builder> = {
             explanation: describeProgram(sampleSolution, input.instruction_language),
         };
     },
+    CODE_TEXT(o) {
+        if (o.language !== "PYTHON" && o.language !== "JAVASCRIPT") throw new Error('language must be "PYTHON" or "JAVASCRIPT"');
+        // Code giữ nguyên khoảng trắng (thụt lề là cú pháp), không trim như chữ thường.
+        const code = (v: unknown, field: string, empty: boolean) => {
+            if (typeof v !== "string" || (!empty && !v.trim())) throw new Error(`${field} must be ${empty ? "a string" : "a non-empty string"}`);
+            if (v.length > 20_000) throw new Error(`${field} exceeds 20000 characters`);
+            return v;
+        };
+        const timeLimitSeconds = o.timeLimitSeconds ?? 2;
+        if (!Number.isInteger(timeLimitSeconds) || (timeLimitSeconds as number) < 1 || (timeLimitSeconds as number) > 10) throw new Error("timeLimitSeconds must be an integer 1-10");
+        const tests = list(o.tests, "tests", 1, 20).map((x, i) => {
+            const t = obj(x, `tests[${i}]`);
+            if (typeof t.input !== "string" || t.input.length > 2_000) throw new Error(`tests[${i}].input must be text up to 2000 characters (may be empty)`);
+            if (typeof t.expected !== "string" || !t.expected.trim() || t.expected.length > 2_000) throw new Error(`tests[${i}].expected must be non-empty text up to 2000 characters`);
+            return { id: `t${i + 1}`, input: t.input, expected: t.expected, hidden: t.hidden === true };
+        });
+        if (tests.every((t) => t.hidden)) throw new Error('at least one test must be visible ("hidden": false)');
+        unique(tests.map((t) => t.input.trim()), "tests input", true);
+        return {
+            prompt: [{ type: "TEXT", markdown: str(o.task, "task", 4000) }],
+            language: o.language,
+            starterCode: code(o.starterCode ?? "", "starterCode", true),
+            timeLimitSeconds,
+            tests,
+            sampleSolution: code(o.sampleSolution, "sampleSolution", false),
+            explanation: str(o.explanation, "explanation", 1000),
+        };
+    },
     APP_BUILDER(o) {
         const components = checkDesign(obj(o.design, "design").components);
         const rubric = checkRubric(o.rubric, components);
@@ -587,7 +618,7 @@ function learnerTexts(type: SupportedType, c: C): string[] {
         case "FLASHCARD": return (c.cards as { front: string }[]).map((x) => x.front);
         // Trang lý thuyết cố ý trộn: giải thích theo instruction_language, ví dụ theo content_language.
         case "CONTENT": return [];
-        case "NUMERIC": case "WRITING": case "CODE_GRID": case "APP_BUILDER": return markdown(c.prompt);
+        case "NUMERIC": case "WRITING": case "CODE_GRID": case "APP_BUILDER": case "CODE_TEXT": return markdown(c.prompt);
         case "SPEAKING": return texts(c.sentences);
         case "DIALOGUE": return (c.turns as { text: string | null; options: unknown }[]).flatMap((t) => [t.text ?? "", ...texts(t.options)]);
         case "PASSAGE": return [
@@ -634,6 +665,7 @@ const COUNT: Partial<Record<SupportedType, { unit: RegExp; max: number; list: st
     DIALOGUE: { unit: /lượt|luot|turns?/, max: 20, list: "turns", name: "turns" },
     SPEAKING: { unit: /câu|cau|sentences?/, max: 20, list: "sentences", name: "sentences" },
     PASSAGE: { unit: /câu hỏi|cau hoi|câu|cau|questions?/, max: 15, list: "questions", name: "questions", sum: true },
+    CODE_TEXT: { unit: /bộ test|bo test|tests?/, max: 20, list: "tests", name: "tests" },
 };
 export function requestedCount(type: SupportedType, instructions: string | null | undefined): number | null {
     const spec = COUNT[type];
@@ -688,7 +720,8 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     const o = obj(raw, "output");
     const content = BUILDERS[type](o, rng, input);
     // Seed platform_settings (trang 10). Không chặn cứng theo setting thật — BE vẫn kiểm khi lưu.
-    if (JSON.stringify(content).length > 32_000) throw new Error("content exceeds 32000 characters");
+    const sizeLimit = type === "CODE_TEXT" ? 110_000 : 32_000;
+    if (JSON.stringify(content).length > sizeLimit) throw new Error(`content exceeds ${sizeLimit} characters`);
     const title = str(o.title, "title", 200);
     if (type === "FILL_BLANK" && input.source?.text) fixBlankSpelling(content as C, input.source.text);
     // Giáo viên gõ "80 từ" mà model vẫn đặt giới hạn 100 dù prompt dặn (eval 2026-12-01) → lấy đúng số giáo viên gõ.
@@ -796,6 +829,13 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
             }
             logger.warn({ type: input.requested_type, reason: (error as Error).message }, "activity language still off after retry, returned anyway");
             activity = softError.activity;
+        }
+        // CODE_TEXT: chạy thật lời giải mẫu trên mọi test (hợp đồng V2: trả bài có lời giải sai là lỗi nặng nhất).
+        const codeIssue = activity.type === "CODE_TEXT" ? await codeTextProblem(activity.content as unknown as Parameters<typeof codeTextProblem>[0], signal) : null;
+        if (codeIssue) {
+            lastError = codeIssue;
+            lastOutput = result.content;
+            continue;
         }
         const disputes = activity.type === "PASSAGE" ? await disputedTfng(activity, usage, signal) : [];
         const disputed = disputes.map((d) => d.id);
