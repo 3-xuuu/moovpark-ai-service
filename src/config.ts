@@ -161,6 +161,8 @@ export const config = {
         courseOutlineDeadlineMs: num("COURSE_OUTLINE_DEADLINE_MS", 90_000),
         /** Gợi ý cho học sinh: em đang chờ trên app nên cắt sớm (bình thường 1–3 giây). */
         hintDeadlineMs: num("HINT_DEADLINE_MS", 15_000),
+        // moov-app chờ 20 giây (hợp đồng code/debug) → tự dừng sớm hơn.
+        codeDebugDeadlineMs: num("CODE_DEBUG_DEADLINE_MS", 15_000),
         /** Chấm phát âm (xin vé + viết nhận xét): người học đang chờ trên app. */
         pronunciationDeadlineMs: num("PRONUNCIATION_DEADLINE_MS", 15_000),
         profileCacheMs: 5 * 60_000,

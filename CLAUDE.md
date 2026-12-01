@@ -164,6 +164,10 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   AppProjects.java + model.ts. Prompt = phần chung + mục `## <TYPE>` (`TYPE_PROMPTS`). NUMERIC kiểm đáp số bằng `evalArithmetic`;
   PASSAGE có lượt kiểm TFNG (`passage-tfng-check.system.md`). Dịch + dàn bài nhận loại mới (dàn bài mặc định vẫn 5 loại cũ).
   Golden 41/41 ×2 live.
+  **2026-12-01 — "Nhờ AI tìm lỗi" (nhánh `feat/code-debug`)**: `POST /api/moov-app/code/debug` (`src/evaluation/code-debug.ts`, prompt
+  `code-debug.system.md`) theo hợp đồng BE (`AI_CODE_DEBUG_HOP_DONG.md`): `{language, code, error, task, failedTests}` → `{explanation, line}`.
+  Không có lời giải mẫu trong request; moov-app tự chặn lộ lời giải (CodeLeaks), ai-service chặn trước việc viết từ 2 dòng code mới.
+  Không ghi code học sinh vào log. Hạn `CODE_DEBUG_DEADLINE_MS` 15s (moov-app chờ 20s). `npm run eval:code-debug` 16/16 ×2, ≈ 1đ/lượt.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`

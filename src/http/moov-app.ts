@@ -5,6 +5,7 @@ import { requireServiceKey } from "./auth.js";
 import { ActivityGenerateRequest, generateActivity, SOURCE_MAX_CHARS, validateActivityInput, type ActivityGenerateRequestT } from "../evaluation/activity-generate.js";
 import { CourseOutlineRequest, generateOutline, validateOutlineInput, type CourseOutlineRequestT } from "../evaluation/course-outline.js";
 import { cachedHint, generateHint, HintRequest, prepareHint, type HintRequestT } from "../evaluation/hint.js";
+import { CodeDebugRequest, debugCode, type CodeDebugRequestT } from "../evaluation/code-debug.js";
 import {
     cachedFeedback,
     generateFeedback,
@@ -111,6 +112,22 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             hint: result.hint,
             hint_level: level,
             cached: false,
+            meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+        };
+    });
+
+    /**
+     * POST /api/moov-app/code/debug — học sinh bấm "Nhờ AI tìm lỗi" ở bài CODE_TEXT → giải thích chỗ sai + số dòng, không viết
+     * lời giải. Hợp đồng do BE viết (AI_CODE_DEBUG_HOP_DONG.md): moov-app chỉ đọc `explanation`, `line`; `meta` bị bỏ qua.
+     */
+    app.post<{ Body: unknown }>("/api/moov-app/code/debug", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(CodeDebugRequest, req.body)) return invalidBody(reply, CodeDebugRequest, req.body);
+        const result = await runFree(reply, config.chat.codeDebugDeadlineMs, (signal) => debugCode(req.body as CodeDebugRequestT, signal));
+        if (!result) return;
+        return {
+            explanation: result.explanation,
+            line: result.line,
             meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
         };
     });
