@@ -4,6 +4,8 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { ACTIVITY_GENERATE_PROMPT, TFNG_CHECK_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
+import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
+import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
 
 /**
  * activity-generate — sinh 1 Activity cho Moov App Studio theo hợp đồng dữ liệu V2
@@ -14,14 +16,15 @@ import { logger } from "../logger.js";
  * để lưu và chấm bài, không được tin model. `content` dựng lại từ đúng các trường hợp đồng cho phép
  * (moov-app từ chối trường lạ trong content).
  *
- * Đợt 1–2: 11 loại chỉ có chữ. CODE_GRID/CODE_TEXT/APP_BUILDER (đợt 3–4, phải chạy lời giải mẫu) → 400.
+ * Đợt 1–3: 13 loại. CODE_GRID có lời giải mẫu do server tự tìm (code-grid.ts); APP_BUILDER kiểm như AppProjects (app-builder.ts).
+ * CODE_TEXT (phải chạy lời giải mẫu trong container riêng) → 400 tới khi xong.
  */
 
 const Nullable = <T extends TSchema>(schema: T) => Type.Optional(Type.Union([schema, Type.Null()]));
 
-export const SUPPORTED_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD", "CONTENT", "NUMERIC", "DIALOGUE", "WRITING", "SPEAKING", "PASSAGE"] as const;
+export const SUPPORTED_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD", "CONTENT", "NUMERIC", "DIALOGUE", "WRITING", "SPEAKING", "PASSAGE", "CODE_GRID", "APP_BUILDER"] as const;
 type SupportedType = (typeof SUPPORTED_TYPES)[number];
-const ALL_TYPES = [...SUPPORTED_TYPES, "CODE_GRID", "CODE_TEXT", "APP_BUILDER"] as const;
+const ALL_TYPES = [...SUPPORTED_TYPES, "CODE_TEXT"] as const;
 
 /** Trần source.text (hợp đồng V1). API đọc file cắt chữ theo đúng số này để BE gửi thẳng sang sinh bài được. */
 export const SOURCE_MAX_CHARS = 100_000;
@@ -105,6 +108,9 @@ export function validateActivityInput(input: ActivityGenerateRequestT): ApiError
     if (input.requested_type === "WRITING" && input.lesson_kind !== "EXAM") {
         return { code: "INVALID_REQUEST", message: "WRITING chỉ dùng trong bài học EXAM." };
     }
+    if (input.requested_type.startsWith("CODE_") || input.requested_type === "APP_BUILDER") {
+        if (input.lesson_kind !== "STANDARD") return { code: "INVALID_REQUEST", message: `${input.requested_type} chỉ dùng trong bài học STANDARD.` };
+    }
     if (![input.topic, input.instructions, input.source?.text].some((s) => s?.trim())) {
         return { code: "INVALID_REQUEST", message: "Cần ít nhất một trong topic, instructions hoặc source.text." };
     }
@@ -143,7 +149,7 @@ export const TYPE_PROMPTS = new Map(PROMPT_SECTIONS.map((s) => [s.slice(3, s.ind
 function languageLine(type: string, content: string, instruction: string): string {
     if (type === "CONTENT") return `the title and the explanations in ${instruction}, the words and examples being learned in ${content}`;
     if (type === "SPEAKING") return `the sentences in ${content}, the title and the instruction in ${instruction}`;
-    if (type === "WRITING") return `the task in ${content}, the title in ${instruction}`;
+    if (type === "WRITING" || type === "CODE_GRID") return `the task in ${content}, the title in ${instruction}`;
     return `what the learner reads and answers in ${content}, the title and explanation in ${instruction}`;
 }
 
@@ -198,7 +204,8 @@ function list(v: unknown, field: string, min: number, max: number): unknown[] {
  * ORDER thì phân biệt: xếp câu "The cat … the sofa" cần cả "The" lẫn "the" (eval live 2026-11-23).
  */
 export function unique(values: string[], field: string, caseSensitive = false): void {
-    const key = (s: string) => (caseSensitive ? s : s.toLowerCase()).normalize("NFC").replace(/\s+/g, " ");
+    // NFKC như moov-app (ActivityCodec): "x²" và "x2", chữ full-width là trùng.
+    const key = (s: string) => (caseSensitive ? s : s.toLowerCase()).normalize("NFKC").replace(/\s+/g, " ");
     if (new Set(values.map(key)).size !== values.length) throw new Error(`${field} must not repeat`);
 }
 
@@ -304,7 +311,7 @@ export function evalArithmetic(expression: string): number {
 // Máy chấm phát âm chấm theo đúng câu mẫu: URL, công thức, ký hiệu, emoji không đọc to được (hợp đồng V2 trang 10).
 const UNREADABLE = /https?:\/\/|www\.|\p{Extended_Pictographic}|[=+*/\\^<>{}[\]$#@_|~%]/u;
 
-type Builder = (o: Record<string, unknown>, rng: () => number) => Record<string, unknown>;
+type Builder = (o: Record<string, unknown>, rng: () => number, input: ActivityGenerateRequestT) => Record<string, unknown>;
 
 const BUILDERS: Record<SupportedType, Builder> = {
     MCQ(o, rng) {
@@ -487,6 +494,69 @@ const BUILDERS: Record<SupportedType, Builder> = {
         if (missing.length) throw new Error(`the first answer of FILL question ${missing.join(", ")} is not in the passage; copy it exactly from the passage`);
         return { blocks, questions, explanation: str(o.explanation, "explanation", 1000) };
     },
+    CODE_GRID(o, _rng, input) {
+        let rows = checkRows(o.rows);
+        if (coinsIn(rows) > 6) throw new Error("use at most 6 coins (o)");
+        const asked = list(o.allowedBlocks, "allowedBlocks", 1, 8);
+        if (asked.some((b) => !ALL_BLOCKS.includes(b as BlockType)) || new Set(asked).size !== asked.length) {
+            throw new Error(`allowedBlocks must list different blocks from ${ALL_BLOCKS.join(", ")}`);
+        }
+        let allowed = new Set(asked as string[]);
+        // Lời giải do server tìm, không lấy của model: model rất kém đếm ô trên lưới, mà lời giải sai thì moov-app từ chối lúc lưu.
+        let moves = solveGrid(rows, allowed);
+        if (!moves) {
+            const fixed = repairGrid(rows, allowed);
+            logger.info({ removed: fixed.removed, added: [...fixed.allowed].filter((b) => !allowed.has(b)) }, "code grid repaired");
+            rows = fixed.rows;
+            allowed = fixed.allowed;
+            moves = solveGrid(rows, allowed)!;
+        }
+        // Số xu giáo viên gõ ("nhat 3 xu") → server đặt đúng số đó trên đường đi, không bắt model vẽ lại.
+        const askedCoins = /(\d+)\s*(?:đồng xu|dong xu|xu|coins?)(?![\p{L}])/iu.exec((input.instructions ?? "").normalize("NFC"));
+        const wanted = askedCoins ? Math.min(Number(askedCoins[1]), 6) : null;
+        if (wanted !== null && coinsIn(rows) !== wanted) {
+            rows = setCoins(rows, moves, wanted);
+            if (wanted > 0) allowed.add("PICK");
+            moves = solveGrid(rows, allowed)!;
+        }
+        const sampleSolution = toProgram(moves, allowed.has("REPEAT"));
+        const starBlocks = countBlocks(sampleSolution);
+        if (starBlocks > MAX_BLOCKS) throw new Error(`the solution needs ${starBlocks} blocks, more than ${MAX_BLOCKS}; use a smaller grid or allow REPEAT`);
+        const maxBlocks = o.maxBlocks == null ? Math.min(MAX_BLOCKS, starBlocks + 3) : o.maxBlocks;
+        if (!Number.isInteger(maxBlocks) || (maxBlocks as number) > MAX_BLOCKS) throw new Error(`maxBlocks must be an integer up to ${MAX_BLOCKS}`);
+        if ((maxBlocks as number) < starBlocks) {
+            throw new Error(`the shortest solution needs ${starBlocks} blocks but maxBlocks is ${maxBlocks}; make the path shorter or more repetitive, or raise maxBlocks`);
+        }
+        checkProgram(sampleSolution, allowed, maxBlocks as number);
+        const run = runGrid(rows, starBlocks, sampleSolution);
+        if (!run.reached || run.coins !== run.coinsTotal) throw new Error("internal: sample solution does not solve the grid");
+        return {
+            prompt: [{ type: "TEXT", markdown: str(o.task, "task", 4000) }],
+            rows,
+            allowedBlocks: ALL_BLOCKS.filter((b) => allowed.has(b)),
+            maxBlocks,
+            starBlocks,
+            sampleSolution,
+            explanation: describeProgram(sampleSolution, input.instruction_language),
+        };
+    },
+    APP_BUILDER(o) {
+        const components = checkDesign(obj(o.design, "design").components);
+        const rubric = checkRubric(o.rubric, components);
+        const solved = countAppBlocks(o.solutionBlocks);
+        if (solved < 1) throw new Error("solutionBlocks must hold the blocks of the finished app (event handlers and their statements)");
+        // minBlocks không vượt số khối lời giải mẫu của chính model (đếm như AppProjects): học sinh không phải thêm khối thừa cho đủ điểm.
+        rubric.minBlocks = Math.min(rubric.minBlocks, solved);
+        return {
+            prompt: [{ type: "TEXT", markdown: str(o.task, "task", 4000) }],
+            design: { components },
+            blocks: [],
+            rubric,
+            imageMediaIds: [],
+            audioMediaIds: [],
+            explanation: str(o.explanation, "explanation", 1000),
+        };
+    },
 };
 
 export interface Activity {
@@ -517,7 +587,7 @@ function learnerTexts(type: SupportedType, c: C): string[] {
         case "FLASHCARD": return (c.cards as { front: string }[]).map((x) => x.front);
         // Trang lý thuyết cố ý trộn: giải thích theo instruction_language, ví dụ theo content_language.
         case "CONTENT": return [];
-        case "NUMERIC": case "WRITING": return markdown(c.prompt);
+        case "NUMERIC": case "WRITING": case "CODE_GRID": case "APP_BUILDER": return markdown(c.prompt);
         case "SPEAKING": return texts(c.sentences);
         case "DIALOGUE": return (c.turns as { text: string | null; options: unknown }[]).flatMap((t) => [t.text ?? "", ...texts(t.options)]);
         case "PASSAGE": return [
@@ -590,6 +660,10 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const got = spec ? (c[spec.list] as unknown[]).length : 0;
     if (spec && asked && got !== asked) return soft(`the teacher asked for ${asked} ${spec.name}, you wrote ${got}; write exactly ${asked}`);
     // Bộ TFNG kiểu IELTS luôn có đủ 3 đáp án; model gần như không bao giờ tự viết câu NOT_GIVEN dù giáo viên gõ "khong co thong tin" (test file thật 2026-12-01).
+    // Máy chấm phát âm đọc "1969" không chắc ra "nineteen sixty-nine": số phải viết bằng chữ (eval 2026-12-01 lọt 1/3 lần chỉ nhờ prompt).
+    if (type === "SPEAKING" && (c.sentences as { text: string }[]).some((x) => /\d/.test(x.text))) {
+        return soft("write every number in the sentences as words (for example \"nineteen sixty-nine\", not \"1969\")");
+    }
     const tfng = type === "PASSAGE" ? (c.questions as { kind: string; answer: string | null }[]).filter((q) => q.kind === "TFNG").map((q) => q.answer) : [];
     if (tfng.length >= 3 && new Set(tfng).size < 3) {
         return soft(`with ${tfng.length} TFNG questions use each of TRUE, FALSE and NOT_GIVEN at least once (you used ${[...new Set(tfng)].join(", ")}); rewrite one or two statements so their answer is the missing one, NOT_GIVEN meaning the passage does not say whether it is true`);
@@ -612,7 +686,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
 export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: () => number = Math.random): Activity {
     const type = input.requested_type as SupportedType;
     const o = obj(raw, "output");
-    const content = BUILDERS[type](o, rng);
+    const content = BUILDERS[type](o, rng, input);
     // Seed platform_settings (trang 10). Không chặn cứng theo setting thật — BE vẫn kiểm khi lưu.
     if (JSON.stringify(content).length > 32_000) throw new Error("content exceeds 32000 characters");
     const title = str(o.title, "title", 200);

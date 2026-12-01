@@ -168,6 +168,10 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   `code-debug.system.md`) theo hợp đồng BE (`AI_CODE_DEBUG_HOP_DONG.md`): `{language, code, error, task, failedTests}` → `{explanation, line}`.
   Không có lời giải mẫu trong request; moov-app tự chặn lộ lời giải (CodeLeaks), ai-service chặn trước việc viết từ 2 dòng code mới.
   Không ghi code học sinh vào log. Hạn `CODE_DEBUG_DEADLINE_MS` 15s (moov-app chờ 20s). `npm run eval:code-debug` 16/16 ×2, ≈ 1đ/lượt.
+  **2026-12-01 — CODE_GRID + APP_BUILDER (nhánh `feat/code-grid-app-builder`)**: `src/evaluation/code-grid.ts` chép GridRunner/GridPrograms
+  của moov-app (test chạy 28 ca mẫu BE ở `test/fixtures/grid-cases.json`; BE đổi luật thì chép lại), lời giải mẫu do server tìm
+  (`solveGrid`), lưới model vẽ không giải được thì `repairGrid` sửa ít nhất. `src/evaluation/app-builder.ts` chép luật kiểm màn hình của
+  AppProjects; rubric chỉ đòi thành phần học sinh tự thêm. CODE_TEXT chưa làm (cần container chạy code riêng).
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`

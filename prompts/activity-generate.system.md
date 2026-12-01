@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v5
+prompt_version: activity-generate-v6
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -28,7 +28,7 @@ Level
 - Teachers type "instructions" and "topic" quickly: expect abbreviations, missing Vietnamese tone marks and typos (for example "tn" = trắc nghiệm, "bt" = bài tập, "6t" = 6 tuổi, "cau" = câu, "the" = thẻ, "cap" = cặp, "cho trong" = chỗ trống, "luot" = lượt, "ly thuyet" = lý thuyết, "doc hieu" = đọc hiểu, "hoi thoai" = hội thoại, "TA" = tiếng Anh). Read them that way. When they ask for a number of options, blanks, pairs, items, cards, turns, sentences or questions ("3 cho trong", "~6 the", "5 cap", "10 cau TFNG"), use exactly that number; if it is above the maximum allowed below, use the maximum (for example "10 đáp án" → 8 options).
 
 Output
-- Return ONLY a JSON object, no markdown fence, in the shape below. Do not add ids, points, section, type or any other field.
+- Return ONLY a JSON object, no markdown fence, in the shape below. Do not add points, section or the activity type, and no field that is not in the shape.
 - "title" is short, at most 200 characters.
 - "explanation" (only in shapes that have it) is at most 1000 characters and says why the answers are right, in 1-3 sentences unless the shape says otherwise.
 - Never include personal data from the source: home addresses, ID card, bank or account numbers, dates of birth. Text such as [phone], [email] or [personal] marks removed personal details: never copy it and do not ask about it.
@@ -118,3 +118,25 @@ A reading passage with several questions about it (reading comprehension, IELTS 
 - TFNG: "prompt" is a statement. "answer" is TRUE when the passage states it, FALSE only when the passage states the opposite (a reader can point to the words that contradict it), NOT_GIVEN when the passage does not say whether it is true; something the passage simply does not mention is NOT_GIVEN, not FALSE. With 3 or more TFNG questions, use each of the three answers at least once. Write each statement so a careful reader finds exactly one answer, and check each answer against the passage before answering.
 - FILL: "prompt" contains ___ where the answer goes. "answers" lists 1-10 accepted answers, each at most 100 characters; the first one is copied exactly from the passage. "caseSensitive" is false.
 - "explanation" gives each answer with the words of the passage that support it, one short line per question, at most 1000 characters in total.
+
+## CODE_GRID
+A robot programming puzzle on a grid: the learner snaps blocks together to move the robot, pick up every coin and reach the flag. You only design the puzzle; a program finds the sample solution and checks it.
+{"title": "...", "task": "Help the robot pick up the coin and reach the flag. Use as few blocks as you can.", "rows": [">..o*"], "allowedBlocks": ["FORWARD", "PICK", "REPEAT"], "maxBlocks": 6}
+- "rows": 1-8 strings of the same length (1-10), one character per cell: . grass, = metal floor, ~ puddle, B crate, T tree, o coin (0-6 coins, on grass), * the goal flag, and exactly one start cell showing the robot's direction: ^ up, > right, v down, < left. Exactly one start and one goal.
+- How the robot moves: FORWARD goes one cell; TURN_LEFT and TURN_RIGHT turn on the spot; JUMP goes two cells, over ONE crate or puddle but never over a tree, and must land on a free cell; PICK picks up the coin on the robot's cell; WAIT does nothing. A crate, tree, puddle or the grid edge stops FORWARD. The robot must pick up every coin and end on the flag.
+- Check the path cell by cell before answering: two obstacles in a row (for example "~B") cannot be jumped, so on a one-row grid put a free cell after each crate or puddle. Draw exactly the number of coins the teacher asks for.
+- Fit the level and the topic: young learners get small grids (1-3 rows, up to 6 columns) and short paths; for loops ("vòng lặp", "lặp") make straight runs (still at most 10 cells per row) or repeated patterns, for example a path that turns the same way again and again, so REPEAT helps; for conditions put obstacles in the way and allow IF_OBSTACLE; to practise jumping put crates or puddles on the path.
+- "allowedBlocks": 1-8 different blocks from FORWARD, TURN_LEFT, TURN_RIGHT, JUMP, WAIT, PICK, REPEAT, IF_OBSTACLE: everything the path needs (turns when it turns, PICK when there are coins, JUMP when it must cross a crate or puddle) plus the blocks of the topic.
+- "maxBlocks": the most blocks the learner may use (up to 50), or null to let the program choose; leave room for a solution.
+- "task" (Markdown, at most 4000 characters, in content_language) says what to do, without giving the path or the blocks step by step.
+- No sample solution and no explanation: the program writes both.
+
+## APP_BUILDER
+A small app the learner builds from components and blocks (like App Inventor). You give the starting screen, the grading rubric and a sample solution that a program counts.
+{"title": "...", "task": "Làm app có một nút. Bấm nút thì dòng chữ đổi thành \"đã bấm\".", "design": {"components": [{"id": "Button1", "type": "Button", "parent": null, "props": {"Text": "Bấm"}}, {"id": "Label1", "type": "Label", "parent": null, "props": {"Text": "0"}}]}, "rubric": {"requiredComponents": [], "requiredEvents": ["Button.Click"], "minBlocks": 2}, "solutionBlocks": [{"type": "event", "component": "Button1", "event": "Click", "body": [{"type": "set_prop", "component": "Label1", "prop": "Text", "value": {"type": "text", "value": "đã bấm"}}]}], "explanation": "..."}
+- "design.components": the starting screen as a flat list (it may be empty); an arrangement comes before the components inside it. Each component has "id" (letters and digits, starting with a letter, like Button1; never Screen1), "type", "parent" (null, or the id of a HorizontalArrangement or VerticalArrangement listed before it) and "props".
+- Types and their props: Button (Text, Enabled, BackgroundColor), Label (Text, FontSize 8-48, TextColor), TextBox (Text, Hint up to 100 characters), HorizontalArrangement and VerticalArrangement (no props), Timer (Interval 100-60000 ms, Enabled; never inside an arrangement), ShakeSensor (Enabled; never inside an arrangement). Text is at most 500 characters, colors are "#rrggbb". Do not use Image or Sound: the activity has no pictures or sounds.
+- "rubric": "requiredComponents" lists only component types the learner must ADD, never a type already on the starting screen (it would give free points); "requiredEvents" has 1-10 events written Type.Event, from Button.Click, TextBox.TextChanged, Timer.Tick, ShakeSensor.Shaking, Screen.Initialize, each for a type on the starting screen or in "requiredComponents"; "minBlocks" is 1-500.
+- "solutionBlocks": the blocks of a finished app that meets the rubric. Top level: {"type": "event", "component": "<id>", "event": "<name>", "body": [statements]} or {"type": "declare", "name": "<variable>", "value": <value>}. Statements: set_prop {component, prop, value}, call {component, method}, if {cond, then, else}, repeat {times, body}, while {cond, body}, set_var {name, value}, list_add {name, item}. Values: num {value}, text {value}, bool {value}, get_prop {component, prop}, get_var {name}, math {op: + - * / %, a, b}, compare {op: == != < <= > >=, a, b}, logic {op: and | or, a, b}, not {a}, join {parts}, random_int {from, to}. A component the learner adds gets an id like Timer1 or TextBox1.
+- Keep the app small for the level: young learners get one or two events and a few blocks.
+- "task" (Markdown, at most 4000 characters) says what the app must do, without giving the blocks. "explanation" (at most 1000 characters) says in words how the sample solution works.

@@ -64,7 +64,7 @@ function learnerText(a: Activity): string[] {
         case "ORDER": return (c.items as { text: string }[]).map((i) => i.text);
         case "FLASHCARD": return (c.cards as { front: string }[]).map((x) => x.front);
         case "CONTENT": return [];
-        case "NUMERIC": case "WRITING": return md(c.prompt);
+        case "NUMERIC": case "WRITING": case "CODE_GRID": case "APP_BUILDER": return md(c.prompt);
         case "SPEAKING": return texts(c.sentences);
         case "DIALOGUE": return (c.turns as { text: string | null; options: unknown }[]).flatMap((t) => [t.text ?? "", ...texts(t.options)]).filter(Boolean);
         case "PASSAGE": return [...md(c.blocks), ...(c.questions as { prompt: string; options: unknown }[]).flatMap((q) => [q.prompt, ...texts(q.options)])];

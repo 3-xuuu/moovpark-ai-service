@@ -40,6 +40,8 @@ const CONTENT_KEYS: Record<(typeof SUPPORTED_TYPES)[number], string[]> = {
     WRITING: ["maxWords", "prompt"],
     SPEAKING: ["prompt", "sentences"],
     PASSAGE: ["blocks", "explanation", "questions"],
+    CODE_GRID: ["allowedBlocks", "explanation", "maxBlocks", "prompt", "rows", "sampleSolution", "starBlocks"],
+    APP_BUILDER: ["audioMediaIds", "blocks", "design", "explanation", "imageMediaIds", "prompt", "rubric"],
 };
 // WRITING chỉ dùng trong bài học EXAM.
 const forType = (type: (typeof SUPPORTED_TYPES)[number]) => ofType(type, type === "WRITING" ? { lesson_kind: "EXAM", section: "Writing" } : {});
@@ -54,7 +56,8 @@ describe("activity contract shape (trang 3–6)", () => {
             expect(activity.points).toBe(["CONTENT", "FLASHCARD", "WRITING"].includes(type) ? 0 : 10);
             expect(JSON.stringify(activity.content)).not.toMatch(/MediaId":"/);
             expect(Object.keys(activity.content).sort()).toEqual(CONTENT_KEYS[type]);
-            const ids = JSON.stringify(activity.content).match(/"id":"([^"]*)"/g) ?? [];
+            // Id thành phần Xưởng App theo luật riêng của AppProjects (Button1), không phải [a-z0-9].
+            const ids = type === "APP_BUILDER" ? [] : (JSON.stringify(activity.content).match(/"id":"([^"]*)"/g) ?? []);
             for (const id of ids) expect(id.slice(6, -1)).toMatch(ID);
         });
     }
@@ -176,6 +179,14 @@ describe("activity output validation", () => {
     const student = (right: string) => ({ speaker: "STUDENT", options: [{ text: right, correct: true }, { text: "I am seven.", correct: false }] });
     const dialogue = (turns: unknown[]) => ({ title: "Tiêu đề", partnerName: "Anna", turns, explanation: "Giải thích." });
     const passage = (questions: unknown[]) => ({ title: "Tiêu đề", passage: "Tom likes blue.", questions, explanation: "Giải thích." });
+    const grid = (over: Record<string, unknown>) => ({ title: "Tiêu đề", task: "Go to the flag.", rows: [">..o*"], allowedBlocks: ["FORWARD", "PICK", "REPEAT"], maxBlocks: 6, ...over });
+    const app = (over: Record<string, unknown>) => ({
+        title: "Tiêu đề", task: "Make an app.", explanation: "Giải thích.",
+        design: { components: [{ id: "Button1", type: "Button", parent: null, props: { Text: "Bấm" } }] },
+        rubric: { requiredComponents: [], requiredEvents: ["Button.Click"], minBlocks: 2 },
+        solutionBlocks: [{ type: "event", component: "Button1", event: "Click", body: [] }],
+        ...over,
+    });
     const cases: [string, ActivityGenerateRequestT, unknown, RegExp][] = [
         ["MCQ 2 đáp án đúng khi multiple=false", base, mcq({ options: [{ text: "A", correct: true }, { text: "B", correct: true }] }), /exactly one correct/],
         ["MCQ multiple=true mà không có đáp án đúng", base, mcq({ multiple: true, options: [{ text: "A" }, { text: "B" }] }), /at least one correct/],
@@ -214,6 +225,16 @@ describe("activity output validation", () => {
         ["PASSAGE câu điền đáp án không có trong bài đọc", ofType("PASSAGE"), passage([{ kind: "FILL", prompt: "Tom likes ___.", answers: ["green"] }]), /FILL question q1 is not in the passage/],
         ["PASSAGE câu MCQ 7 lựa chọn", ofType("PASSAGE"), passage([{ kind: "MCQ", prompt: "Q?", options: "abcdefg".split("").map((t, i) => ({ text: t, correct: i === 0 })) }]), /options must have 2-6/],
         ["PASSAGE dạng câu lạ", ofType("PASSAGE"), passage([{ kind: "ESSAY", prompt: "Q?" }]), /MCQ, TFNG or FILL/],
+        // Đợt 3–4
+        ["CODE_GRID 2 ô xuất phát", ofType("CODE_GRID"), grid({ rows: [">.*<"] }), /exactly one start/],
+        ["CODE_GRID maxBlocks nhỏ hơn lời giải", ofType("CODE_GRID"), grid({ maxBlocks: 3 }), /needs 4 blocks but maxBlocks is 3/],
+        ["CODE_GRID khối lạ", ofType("CODE_GRID"), grid({ allowedBlocks: ["FORWARD", "FLY"] }), /allowedBlocks must list/],
+        ["APP_BUILDER rubric đòi thành phần có sẵn", ofType("APP_BUILDER"), app({ rubric: { requiredComponents: ["Button"], requiredEvents: ["Button.Click"], minBlocks: 2 } }), /already on the starting screen/],
+        ["APP_BUILDER dùng ảnh", ofType("APP_BUILDER"), app({ design: { components: [{ id: "Image1", type: "Image", parent: null, props: {} }] } }), /no pictures or sounds/],
+        ["APP_BUILDER sự kiện của loại không có", ofType("APP_BUILDER"), app({ rubric: { requiredComponents: [], requiredEvents: ["Timer.Tick"], minBlocks: 2 } }), /needs a Timer/],
+        ["APP_BUILDER thuộc tính sai khoảng", ofType("APP_BUILDER"), app({ design: { components: [{ id: "Label1", type: "Label", parent: null, props: { FontSize: 99 } }] } }), /FontSize must be an integer 8-48/],
+        ["APP_BUILDER Timer trong khối xếp", ofType("APP_BUILDER"), app({ design: { components: [{ id: "Row1", type: "HorizontalArrangement", parent: null, props: {} }, { id: "Timer1", type: "Timer", parent: "Row1", props: {} }] } }), /must stay at the root/],
+        ["APP_BUILDER thiếu lời giải mẫu", ofType("APP_BUILDER"), app({ solutionBlocks: [] }), /solutionBlocks must hold/],
     ];
     for (const [name, input, raw, reason] of cases) {
         it(`từ chối: ${name}`, () => expect(() => toActivity(input, raw)).toThrow(reason));
@@ -322,6 +343,45 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(() => toActivity(input, { ...raw, questions: [tf("TRUE"), tf("FALSE")] })).not.toThrow();
     });
 
+    it("CODE_GRID ra đúng ví dụ trang 12 hợp đồng: lời giải server tự tìm, mốc 3 sao = số khối lời giải, lời giải bằng chữ", () => {
+        const raw = { title: "Robot nhặt xu", task: "Đưa robot nhặt đồng xu rồi tới lá cờ.", rows: [">..o*"], allowedBlocks: ["REPEAT", "FORWARD", "PICK"], maxBlocks: 6 };
+        expect(toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi" }), raw).content).toEqual({
+            prompt: [{ type: "TEXT", markdown: "Đưa robot nhặt đồng xu rồi tới lá cờ." }],
+            rows: [">..o*"],
+            allowedBlocks: ["FORWARD", "PICK", "REPEAT"],
+            maxBlocks: 6,
+            starBlocks: 4,
+            sampleSolution: [{ id: "b1", type: "REPEAT", times: 3, body: [{ id: "b2", type: "FORWARD" }] }, { id: "b3", type: "PICK" }, { id: "b4", type: "FORWARD" }],
+            explanation: "Lời giải mẫu (4 khối): lặp 3 lần (đi tới), nhặt xu, đi tới.",
+        });
+        // Lưới không giải được → server sửa ít nhất: "~B" bỏ vũng nước, vẫn nhảy qua thùng; xu mà không cho PICK → thêm PICK.
+        const fixed = toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi" }), { ...raw, rows: [">..o~B*"], allowedBlocks: ["FORWARD", "JUMP"], maxBlocks: null }).content;
+        expect(fixed).toMatchObject({ rows: [">..o.B*"], allowedBlocks: ["FORWARD", "JUMP", "PICK"] });
+        expect(fixed.explanation).toBe("Lời giải mẫu (6 khối): đi tới, đi tới, đi tới, nhặt xu, đi tới, nhảy.");
+        // Giáo viên xin "3 xu" mà lưới có 1 xu → server thêm 2 xu lên đường đi rồi tìm lại lời giải.
+        const three = toActivity(ofType("CODE_GRID", { instructions: "bai robot nhat 3 xu", content_language: "vi" }), raw).content;
+        expect(three).toMatchObject({ rows: [">ooo*"], sampleSolution: [{ type: "REPEAT", times: 3, body: [{ type: "FORWARD" }, { type: "PICK" }] }, { type: "FORWARD" }] });
+        // Không ghi maxBlocks → mốc 3 sao + 3.
+        expect(toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi" }), { ...raw, maxBlocks: null }).content.maxBlocks).toBe(7);
+    });
+
+    it("APP_BUILDER: minBlocks không vượt số khối lời giải mẫu (đếm như AppProjects), không có khối và media", () => {
+        const raw = {
+            title: "App bấm nút", task: "Bấm nút thì chữ đổi.", explanation: "Giải thích.",
+            design: { components: [{ id: "Button1", type: "Button", parent: null, props: { Text: "Bấm", BackgroundColor: "#2563EB" } }, { id: "Label1", type: "Label", parent: null, props: {} }] },
+            rubric: { requiredComponents: ["TextBox"], requiredEvents: ["Button.Click", "TextBox.TextChanged"], minBlocks: 40 },
+            solutionBlocks: [{ type: "event", component: "Button1", event: "Click", body: [{ type: "set_prop", component: "Label1", prop: "Text", value: { type: "join", parts: [{ type: "text", value: "Chào " }, { type: "get_prop", component: "TextBox1", prop: "Text" }] } }] }],
+        };
+        const c = toActivity(ofType("APP_BUILDER", { instructions: null, content_language: "vi" }), raw).content as { rubric: unknown; design: { components: unknown[] }; blocks: unknown; imageMediaIds: unknown; audioMediaIds: unknown };
+        expect(c.rubric).toEqual({ requiredComponents: ["TextBox"], requiredEvents: ["Button.Click", "TextBox.TextChanged"], minBlocks: 5 });
+        expect(c.design.components[0]).toEqual({ id: "Button1", type: "Button", parent: null, props: { Text: "Bấm", BackgroundColor: "#2563eb" } });
+        expect([c.blocks, c.imageMediaIds, c.audioMediaIds]).toEqual([[], [], []]);
+    });
+
+    it("SPEAKING có chữ số → lỗi mềm: viết số bằng chữ", () => {
+        expect(() => toActivity(ofType("SPEAKING", { instructions: null }), { title: "Đọc to", instruction: null, sentences: ["Astronauts walked on the Moon in 1969."] })).toThrow(expect.objectContaining({ soft: true, message: expect.stringMatching(/every number in the sentences as words/) }));
+    });
+
     it("SPEAKING không có lời dặn → prompt null; câu đánh ID s1..", () => {
         const c = toActivity(ofType("SPEAKING", { instructions: null }), { title: "Đọc to", instruction: null, sentences: ["I like cats.", "Dogs can run."] }).content;
         expect(c).toEqual({ prompt: null, sentences: [{ id: "s1", text: "I like cats.", audioMediaId: null }, { id: "s2", text: "Dogs can run.", audioMediaId: null }] });
@@ -350,6 +410,10 @@ describe("activity input", () => {
         expect(validateActivityInput(ofType("CODE_TEXT"))?.code).toBe("ACTIVITY_TYPE_NOT_SUPPORTED");
         expect(validateActivityInput(ofType("WRITING"))?.message).toMatch(/WRITING chỉ dùng trong bài học EXAM/);
         expect(validateActivityInput(ofType("WRITING", { lesson_kind: "EXAM", section: "Writing" }))).toBeNull();
+        for (const type of ["CODE_GRID", "APP_BUILDER"] as const) {
+            expect(validateActivityInput(ofType(type, { lesson_kind: "EXAM", section: "Coding" }))?.message).toMatch(/chỉ dùng trong bài học STANDARD/);
+            expect(validateActivityInput(ofType(type))).toBeNull();
+        }
         expect(validateActivityInput({ ...base, section: "Reading" })?.code).toBe("INVALID_REQUEST");
         expect(validateActivityInput({ ...base, topic: " ", instructions: null, source: null })?.code).toBe("INVALID_REQUEST");
         expect(validateActivityInput({ ...base, lesson_kind: "EXAM", section: "Reading" })).toBeNull();
@@ -369,7 +433,7 @@ describe("activity input", () => {
 });
 
 describe("POST /api/moov-app/activities/generate", () => {
-    it("gate key, 400 theo hợp đồng, 200 cho đủ 11 loại, 422; miễn phí nên không hỏi BE về credit", async () => {
+    it("gate key, 400 theo hợp đồng, 200 cho đủ 13 loại, 422; miễn phí nên không hỏi BE về credit", async () => {
         const { beClient } = await import("../src/context/be-client.js");
         const profile = vi.spyOn(beClient, "profile");
         const app = Fastify();
@@ -387,7 +451,7 @@ describe("POST /api/moov-app/activities/generate", () => {
         // root_id/partner_id tạm ẩn: không gửi hay có gửi đều chạy, và vẫn không trừ credit.
         expect((await app.inject({ method: "POST", url, headers, payload: { ...base, root_id: 12, partner_id: 41 } })).statusCode).toBe(200);
 
-        const unsupported = await app.inject({ method: "POST", url, headers, payload: ofType("CODE_GRID") });
+        const unsupported = await app.inject({ method: "POST", url, headers, payload: ofType("CODE_TEXT") });
         expect(unsupported.statusCode).toBe(400);
         expect(unsupported.json().error.code).toBe("ACTIVITY_TYPE_NOT_SUPPORTED");
 
