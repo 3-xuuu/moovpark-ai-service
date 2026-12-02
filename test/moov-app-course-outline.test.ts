@@ -150,6 +150,9 @@ describe("POST /api/moov-app/courses/outline", () => {
         expect([unsuitable.statusCode, unsuitable.json().error.code]).toEqual([422, "SOURCE_UNSUITABLE"]);
         const violent = await post({ ...base, source: { kind: "TEXT", text: "Kẻ xả súng bắn chết 5 người trong trung tâm thương mại. [violent]" } });
         expect([violent.statusCode, violent.json().error.code]).toEqual([422, "SOURCE_UNSUITABLE"]);
+        // Giáo viên gõ không dấu vẫn bị lọc bạo lực chặn.
+        const unaccented = await post({ ...base, source: null, topic: "khoa hoc ve khung bo [violent]" });
+        expect([unaccented.statusCode, unaccented.json().error.code]).toEqual([422, "SOURCE_UNSUITABLE"]);
         await app.close();
     });
 });
