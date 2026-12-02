@@ -181,6 +181,10 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   phán "bạo lực hay không" trước khi sinh bài/dàn bài → 422 SOURCE_UNSUITABLE. Prompt sinh bài dài tự chặn yêu cầu bạo lực
   nhưng KHÔNG chặn bài báo làm tài liệu, đừng thử nhét thêm luật vào đó. CODE_TEXT: thứ tự khoá trong mẫu JSON quyết định
   ngôn ngữ explanation (viết sau code tiếng Anh → ra tiếng Anh); mock: "[violent]" trong input → lượt kiểm chặn.
+  **2026-12-02 chiều — CODE_TEXT "hướng B" (nhánh `fix/code-text-trust-solution`)**: user chốt: lượt làm lại vẫn lệch, lời giải chạy
+  không lỗi, lệch ≤ nửa số test → `codeTextProblem(…, trust)` lấy output chạy thật làm expected + sửa ví dụ trong đề (`adoptOutputs`);
+  ví dụ trong đề giờ được kiểm khớp test (`shownAt` chỉ tính đầu vào đứng tách khỏi câu văn). Ngôn ngữ đề CODE_TEXT do thứ tự khoá trong
+  mẫu JSON + danh sách content_language ở phần chung quyết định (task phải đứng trước title).
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
