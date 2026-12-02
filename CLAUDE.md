@@ -185,6 +185,10 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   không lỗi, lệch ≤ nửa số test → `codeTextProblem(…, trust)` lấy output chạy thật làm expected + sửa ví dụ trong đề (`adoptOutputs`);
   ví dụ trong đề giờ được kiểm khớp test (`shownAt` chỉ tính đầu vào đứng tách khỏi câu văn). Ngôn ngữ đề CODE_TEXT do thứ tự khoá trong
   mẫu JSON + danh sách content_language ở phần chung quyết định (task phải đứng trước title).
+  **2026-12-02 tối — đọc ví dụ trong đề theo nhãn (nhánh `oc/small-checks`, opencode viết + 2 model review chéo)**: `parseExamples` trong
+  `code-text.ts` đọc cặp nhãn Input/Output (cùng dòng, backtick, khối code kể cả ở dòng sau nhãn, các dòng sau). Báo sai chỉ khi đầu vào
+  trùng nguyên vẹn đầu vào test và output KHÁC HẲN (so dễ dãi: dấu chấm, backtick, giải thích sau giá trị, output nhiều dòng đọc thiếu đều
+  coi là đúng); lượt cuối thay đúng ô output. Dò chữ tự do kiểu cũ (shownAt/tokenAt) bị review bắt ~10 kiểu báo nhầm → đừng quay lại.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
