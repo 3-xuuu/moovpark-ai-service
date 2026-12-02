@@ -888,7 +888,7 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
             activity = softError.activity;
         }
         // CODE_TEXT: chạy thật lời giải mẫu trên mọi test (hợp đồng V2: trả bài có lời giải sai là lỗi nặng nhất).
-        const codeIssue = activity.type === "CODE_TEXT" ? await codeTextProblem(activity.content as unknown as Parameters<typeof codeTextProblem>[0], signal) : null;
+        const codeIssue = activity.type === "CODE_TEXT" ? await codeTextProblem(activity.content as unknown as Parameters<typeof codeTextProblem>[0], signal, attempt === 2) : null;
         if (codeIssue) {
             lastError = codeIssue;
             lastOutput = result.content;
