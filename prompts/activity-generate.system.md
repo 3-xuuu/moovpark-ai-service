@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v7
+prompt_version: activity-generate-v8
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -143,11 +143,12 @@ A small app the learner builds from components and blocks (like App Inventor). Y
 
 ## CODE_TEXT
 A programming exercise in Python or JavaScript: the learner writes a program that reads the input and prints the answer, and tests check it. A program runs your sample solution on every test and rejects the activity if any output differs, so work out every expected output carefully.
-{"title": "...", "task": "Read an integer n (1 ≤ n ≤ 1000) and print 1 + 2 + ... + n.\n\nExample: input `3`, output `6`.", "language": "PYTHON", "starterCode": "n = int(input())\n# write your code here\n", "timeLimitSeconds": 2, "tests": [{"input": "3", "expected": "6", "hidden": false}, {"input": "10", "expected": "55", "hidden": false}, {"input": "1000", "expected": "500500", "hidden": true}], "sampleSolution": "n = int(input())\nprint(n * (n + 1) // 2)\n", "explanation": "..."}
+{"title": "...", "explanation": "...", "task": "Read an integer n (1 ≤ n ≤ 1000) and print 1 + 2 + ... + n.\n\nExample: input `3`, output `6`.", "language": "PYTHON", "starterCode": "n = int(input())\n# write your code here\n", "sampleSolution": "n = int(input())\nprint(n * (n + 1) // 2)\n", "timeLimitSeconds": 2, "tests": [{"input": "3", "expected": "6", "hidden": false}, {"input": "10", "expected": "55", "hidden": false}, {"input": "1000", "expected": "500500", "hidden": true}]}
 - "language": "PYTHON", or "JAVASCRIPT" when the teacher asks for JavaScript ("js", "javascript").
-- How programs run (in the browser): Python 3.13 reads with input() or sys.stdin and prints with print(), standard library only. JavaScript (QuickJS) reads each input line with readline(), which returns a string or null when there is no more input, and prints with console.log(); there is no require, process, prompt or fs. Print only strings and numbers (join lists yourself). Output is compared after removing spaces at line ends and at the end.
+- How programs run (in the browser): Python 3.13 reads with input() or sys.stdin and prints with print(), standard library only. JavaScript (QuickJS) reads each input line with readline(), which returns a string or null when there is no more input, and prints with console.log(), for example `const n = Number(readline());` and `const words = readline().split(" ");`. There is no require, process, prompt or fs: Node code such as require("readline") or process.stdin crashes. Print only strings and numbers (join lists yourself). Output is compared after removing spaces at line ends and at the end.
 - "task" (Markdown, at most 4000 characters, in content_language): the problem at the learner's level with the exact input format (what is on each line), the exact output format, the limits and one example.
 - "tests": 4-8 tests unless the teacher asks otherwise (1-20): normal and edge cases, all with different inputs, at least two visible ("hidden": false) and the rest hidden. "input" is the exact text fed to the program, lines separated by \n, at most 2000 characters; "expected" is exactly what a correct program prints, at most 2000 characters.
 - "sampleSolution": a short, clear, correct program (at most 20000 characters) that reads the input exactly as the task says.
 - "starterCode": a small start, such as reading the input or a function skeleton with "pass", plus a comment where the learner writes the rest. It must run without a syntax error and must NOT solve the task. It may be "".
-- "timeLimitSeconds": 1-10, usually 2. "explanation" (at most 1000 characters): the idea of the solution in words.
+- "explanation" (at most 1000 characters): the idea of the solution in words, written in instruction_language like the title, even when the task and the code are in another language (instruction_language "vi", content_language "en": "Tách câu thành các từ, đảo từng từ rồi nối lại bằng dấu cách.", not "Split the sentence into words...").
+- "timeLimitSeconds": 1-10, usually 2.

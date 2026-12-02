@@ -283,6 +283,12 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             hint: input.question?.includes("[leak]") ? `Đáp án: ${JSON.stringify(input.answer_key)}` : `Em đọc kỹ lại đề bài nhé (bậc ${"I".repeat(input.hint_level ?? 1)}).`,
         });
         meta = {};
+    } else if (p.purpose === "source-check") {
+        // "[violent]" ở bất kỳ ô nào → lượt kiểm nói tài liệu không phù hợp; còn lại cho qua.
+        const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        const raw = /<data type="source_check_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "";
+        visible = JSON.stringify({ reason: "mock", verdict: raw.includes("[violent]") ? "unsuitable" : "ok" });
+        meta = {};
     } else if (p.purpose === "code-debug") {
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const raw = /<data type="code_debug_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
@@ -468,7 +474,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug"
+    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "source-check"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.

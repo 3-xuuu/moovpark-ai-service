@@ -176,6 +176,11 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   riêng trong docker-compose, mạng `code-sandbox` internal, env rỗng, read-only, nobody); engine = Pyodide 0.29.3 + QuickJS 0.32.0 như
   trình duyệt moov-app (`src/runner/engines.ts`). Test đặt `CODE_RUNNER_URL=inline` (chạy trong tiến trình, KHÔNG cách ly — không dùng ở
   prod). Đổi engine/phiên bản thì phải khớp moov-app. Đủ 14 loại của hợp đồng V2.
+  **2026-12-02 — chặn tin bạo lực + CODE_TEXT lệch ngôn ngữ (nhánh `fix/violence-and-code-language`)**: `screenSource` trong
+  `activity-generate.ts` (prompt `source-safety.system.md`, purpose `source-check`): có từ khoá bạo lực thì 1 lượt model riêng
+  phán "bạo lực hay không" trước khi sinh bài/dàn bài → 422 SOURCE_UNSUITABLE. Prompt sinh bài dài tự chặn yêu cầu bạo lực
+  nhưng KHÔNG chặn bài báo làm tài liệu, đừng thử nhét thêm luật vào đó. CODE_TEXT: thứ tự khoá trong mẫu JSON quyết định
+  ngôn ngữ explanation (viết sau code tiếng Anh → ra tiếng Anh); mock: "[violent]" trong input → lượt kiểm chặn.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
