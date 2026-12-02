@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { COURSE_OUTLINE_PROMPT, COURSE_PLAN_PROMPT } from "../prompt/builder.js";
-import { languageName, obj, parseJson, scrub, scrubSource, SOURCE_MAX_CHARS, str, SUPPORTED_TYPES, throwIfUnusable, unique, VI_MARKS, type ApiError } from "./activity-generate.js";
+import { languageName, obj, parseJson, scrub, screenSource, scrubSource, SOURCE_MAX_CHARS, str, SUPPORTED_TYPES, throwIfUnusable, unique, VI_MARKS, type ApiError } from "./activity-generate.js";
 
 /**
  * course-outline — "AI tạo cả khóa" bước 1 (tài liệu BE AI_COURSE_GENERATION_STRUCTURE.md §4.4): soạn DÀN BÀI
@@ -248,6 +248,7 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
 
 export async function generateOutline(input: CourseOutlineRequestT, signal?: AbortSignal) {
     const meter: Meter = { promptTokens: 0, completionTokens: 0, model: "" };
+    await screenSource(input, meter, signal);
     const lessonCount = input.modules * input.lessons_per_module;
     // maxTokens chỉ là trần (model dừng khi xong), đặt rộng theo cỡ output.
     const skeleton = await callJson(buildOutlineMessages(input), 600 + lessonCount * 120, (raw) => toSkeleton(input, raw), meter, signal);

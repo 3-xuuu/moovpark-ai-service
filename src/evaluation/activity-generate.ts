@@ -1,7 +1,7 @@
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { maskPii } from "../chat/pii.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
-import { ACTIVITY_GENERATE_PROMPT, TFNG_CHECK_PROMPT } from "../prompt/builder.js";
+import { ACTIVITY_GENERATE_PROMPT, SOURCE_SAFETY_PROMPT, TFNG_CHECK_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
@@ -97,6 +97,51 @@ export function throwIfUnusable(raw: unknown, usage: object): void {
     if (reason !== "unsuitable" && reason !== "no_content") return;
     const error = reason === "unsuitable" ? SOURCE_UNSUITABLE : SOURCE_NO_CONTENT;
     throw Object.assign(new AiActionError(422, { error }, `source unusable: ${reason}`), { usage });
+}
+
+// Từ khoá bạo lực, so trên chữ đã bỏ dấu (giáo viên gõ không dấu) + vài chữ 1 âm tiết phải có dấu ("dam", "ban", "mau" bỏ dấu trùng quá nhiều chữ thường).
+const VIOLENCE_WORDS =
+    /\b(stab\w*|shoot\w*|shot|guns?|gunm[ae]n|gunfire|kill\w*|murder\w*|massacre\w*|slaughter\w*|corpses?|bodies|blood\w*|bleed\w*|assault\w*|terror\w*|behead\w*|tortur\w*|rape[ds]?|kidnap\w*|weapons?|giet|sat hai|thi the|xac chet|tu thi|hung thu|nan nhan|tu vong|thiet mang|an mang|khung bo|tu sat|hanh hung|tra tan|hiep dam|bat coc|xa sung)\b/;
+const VIOLENCE_VI = /đâm|chém|bắn|máu|súng/;
+const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/đ/g, "d");
+
+/**
+ * Tin bạo lực dạng bản tin (đâm chém, xả súng, án mạng): prompt sinh bài đã cấm nhưng model vẫn ra bài từ bài báo (eval 2026-12-02:
+ * 0/2; file thật 2026-11-30: 0/4), yêu cầu không kèm tài liệu thì model tự chặn được. Lọc từ khoá rẻ; khớp thì 1 lượt model chỉ trả
+ * lời 1 câu "có phải tài liệu bạo lực không" → 422 SOURCE_UNSUITABLE. Bài chiến tranh lịch sử, sơ cứu, an toàn giao thông cũng khớp
+ * từ khoá, lượt kiểm cho qua. Output lượt kiểm hỏng → cho qua (không chặn bài vì lỗi của bước kiểm).
+ */
+export async function screenSource(
+    input: { topic?: string | null; objective?: string | null; instructions?: string | null; source?: { text: string } | null },
+    usage: { promptTokens: number; completionTokens: number },
+    signal?: AbortSignal,
+): Promise<void> {
+    const source = scrubSource(input.source?.text);
+    const text = [input.topic, input.objective, input.instructions, source].filter(Boolean).join("\n");
+    if (!VIOLENCE_VI.test(text.normalize("NFC").toLowerCase()) && !VIOLENCE_WORDS.test(plain(text))) return;
+    // shortcut: chỉ xem 4.000 ký tự đầu tài liệu (bản tin nằm gọn trong đó); sách dài có đoạn bạo lực ở giữa thì chưa bắt được.
+    const data = { topic: input.topic ?? null, objective: input.objective ?? null, instructions: scrub(input.instructions) || null, source_start: source?.slice(0, 4000) ?? null };
+    const result = await streamChat({
+        purpose: "source-check",
+        messages: [
+            { role: "system", content: SOURCE_SAFETY_PROMPT },
+            { role: "user", content: `<data type="source_check_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>` },
+        ],
+        thinking: false,
+        temperature: 0,
+        maxTokens: 200,
+        jsonMode: true,
+        signal,
+    });
+    usage.promptTokens += result.usage.promptTokens;
+    usage.completionTokens += result.usage.completionTokens;
+    let verdict: unknown;
+    try {
+        verdict = (parseJson(result.content) as { verdict?: unknown }).verdict;
+    } catch {
+        return;
+    }
+    if (verdict === "unsuitable") throw Object.assign(new AiActionError(422, { error: SOURCE_UNSUITABLE }, "source unsuitable: violence"), { usage });
 }
 
 /** Luật input không diễn được bằng schema. Chặn trước khi gọi LLM để khỏi tốn tiền. */
@@ -805,6 +850,7 @@ async function disputedTfng(activity: Activity, usage: { promptTokens: number; c
 export async function generateActivity(input: ActivityGenerateRequestT, signal?: AbortSignal) {
     const messages = buildActivityMessages(input);
     const usage = { promptTokens: 0, completionTokens: 0 };
+    await screenSource(input, usage, signal);
     let lastError = "";
     let lastOutput = "";
     for (let attempt = 1; attempt <= 2; attempt++) {

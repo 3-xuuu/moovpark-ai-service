@@ -253,6 +253,27 @@ describe("activity output validation", () => {
         await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "asdkjh qwe [no_content]" } })).rejects.toMatchObject({ status: 422, body: { error: SOURCE_NO_CONTENT } });
         expect(llm.mock.calls.length - calls).toBe(2);
     });
+
+    it("tin bạo lực: có từ khoá mới gọi lượt kiểm; lượt kiểm chặn → 422 trước khi sinh bài, cho qua → sinh bài như thường", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        const purposes = (from: number) => llm.mock.calls.slice(from).map(([p]) => p.purpose);
+        let from = llm.mock.calls.length;
+        await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "Hung thủ dùng dao đâm nạn nhân tử vong tại chỗ. [violent]" } }))
+            .rejects.toMatchObject({ status: 422, body: { error: SOURCE_UNSUITABLE } });
+        expect(purposes(from)).toEqual(["source-check"]);
+        // Giáo viên gõ không dấu cũng khớp từ khoá.
+        from = llm.mock.calls.length;
+        await expect(generateActivity({ ...base, source: null, topic: "vu giet nguoi [violent]" })).rejects.toMatchObject({ status: 422 });
+        expect(purposes(from)).toEqual(["source-check"]);
+        from = llm.mock.calls.length;
+        await generateActivity({ ...base, source: { kind: "TEXT", text: "World War II ended in 1945. Millions of people were killed." } });
+        expect(purposes(from)).toEqual(["source-check", "activity-generate"]);
+        // Không có từ khoá (cả "bạn", "màu", "dao động" bỏ dấu) → không tốn lượt kiểm.
+        from = llm.mock.calls.length;
+        await generateActivity({ ...base, source: { kind: "TEXT", text: "Bạn Lan thích màu xanh. Con lắc dao động đều." } });
+        expect(purposes(from)).toEqual(["activity-generate"]);
+    });
 });
 
 describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", () => {

@@ -93,7 +93,7 @@ function openai(): OpenAI {
 
 function defaultModel(p: StreamParams): string {
     if (p.model) return p.model;
-    return p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug"
+    return p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "source-check"
         ? config.llm.evalModel
         : config.llm.chatModel;
 }

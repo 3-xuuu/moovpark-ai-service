@@ -148,6 +148,8 @@ describe("POST /api/moov-app/courses/outline", () => {
         expect(failed.json()).toEqual({ error: OUTLINE_INVALID });
         const unsuitable = await post({ ...base, source: { kind: "TEXT", text: "Quảng cáo casino [unsuitable]" } });
         expect([unsuitable.statusCode, unsuitable.json().error.code]).toEqual([422, "SOURCE_UNSUITABLE"]);
+        const violent = await post({ ...base, source: { kind: "TEXT", text: "Kẻ xả súng bắn chết 5 người trong trung tâm thương mại. [violent]" } });
+        expect([violent.statusCode, violent.json().error.code]).toEqual([422, "SOURCE_UNSUITABLE"]);
         await app.close();
     });
 });

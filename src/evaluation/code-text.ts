@@ -71,16 +71,26 @@ export async function codeTextProblem(content: CodeTextContent, signal?: AbortSi
         { language: content.language, timeLimitMs: content.timeLimitSeconds * 1000, programs: starter ? [content.sampleSolution, starter] : [content.sampleSolution], inputs: content.tests.map((t) => t.input) },
         signal,
     );
-    const failing = content.tests.flatMap((t, i) => {
+    // Tách 2 kiểu hỏng: lời giải chạy lỗi → sửa code; in khác expected → thường là model tính nhẩm sai expected ("hello" → "omehl",
+    // eval 2026-12-02), bảo model đối chiếu đề từng test rồi chép đúng output nếu chương trình đúng thay vì tính nhẩm lại từ đầu.
+    const crashed: string[] = [];
+    const differs: string[] = [];
+    content.tests.forEach((t, i) => {
         const r = results[0]?.[i];
-        if (!r) return [`${t.id} did not run because an earlier test timed out`];
-        if (r.timedOut) return [`${t.id} (input ${show(t.input)}) ran longer than ${content.timeLimitSeconds} s`];
-        if (r.error) return [`${t.id} (input ${show(t.input)}) raised ${show(lastLine(r.error))}`];
-        if (normalizeOutput(r.output) !== normalizeOutput(t.expected)) return [`${t.id} (input ${show(t.input)}) expected ${show(t.expected)} but printed ${show(r.output)}`];
-        return [];
+        if (!r) crashed.push(`${t.id} did not run because an earlier test timed out`);
+        else if (r.timedOut) crashed.push(`${t.id} (input ${show(t.input)}) ran longer than ${content.timeLimitSeconds} s`);
+        else if (r.error) crashed.push(`${t.id} (input ${show(t.input)}) raised ${show(lastLine(r.error))}`);
+        else if (normalizeOutput(r.output) !== normalizeOutput(t.expected)) differs.push(`${t.id} (input ${show(t.input)}) expected ${show(t.expected)} but printed ${show(r.output)}`);
     });
-    if (failing.length) {
-        return `the sample solution must pass every test when run, but ${failing.slice(0, 3).join("; ")}. Recompute the expected outputs from the task, fix the sample solution, and keep both consistent with the input format in the task`;
+    if (crashed.length) {
+        // Model quen viết JS kiểu Node (require("readline"), process.stdin) dù prompt đã nói không có.
+        const node = content.language === "JAVASCRIPT" && crashed.some((x) => /require|process|module|fs\b/.test(x)) ? " JavaScript here has no require, process or fs: read each input line with readline() and print with console.log()." : "";
+        return `the sample solution must run on every test, but ${crashed.slice(0, 3).join("; ")}. Fix the sample solution.${node}`;
+    }
+    if (differs.length) {
+        // shortcut: bài đảo chuỗi vẫn 422 khoảng 1/2 lượt (model tính nhẩm sai cả ở lượt làm lại, nói mạnh hơn cũng không đỡ, eval 2026-12-02);
+        // muốn hết thì lấy output lời giải mẫu làm expected, đổi lại mất lớp kiểm chéo lời giải — cần user chốt.
+        return `the sample solution must pass every test, but ${differs.slice(0, 3).join("; ")}. For each of these tests follow the task step by step on its input: if the program is right, set "expected" to exactly what it printed (and fix the task example if it shows that input); if the program is wrong, fix it`;
     }
     if (starter) {
         const runs = results[1] ?? [];

@@ -39,6 +39,9 @@ describe("chạy lời giải mẫu", () => {
     it("sai đáp số, lỗi khi chạy, mã khởi đầu đã giải sẵn hay lỗi cú pháp → lý do cụ thể cho model sửa", async () => {
         expect(await codeTextProblem(content({ tests: [{ id: "t1", input: "3", expected: "7" }] }))).toMatch(/t1 \(input "3"\) expected "7" but printed "6\\n"/);
         expect(await codeTextProblem(content({ sampleSolution: "n = int(input())\nprint(m)\n" }))).toMatch(/raised "NameError: name 'm' is not defined"/);
+        // JS kiểu Node → nhắc dùng readline() (eval 2026-12-02: model dùng require 2 lượt liền).
+        const node = content({ language: "JAVASCRIPT", starterCode: "", sampleSolution: "const rl = require('readline');\n" });
+        expect(await codeTextProblem(node)).toMatch(/read each input line with readline\(\)/);
         expect(await codeTextProblem(content({ starterCode: "n = int(input())\nprint(n * (n + 1) // 2)\n" }))).toMatch(/starterCode already solves every test/);
         expect(await codeTextProblem(content({ starterCode: "def tong(n):\n    # viết code ở đây\n" }))).toMatch(/starterCode does not run: "IndentationError/);
     });
