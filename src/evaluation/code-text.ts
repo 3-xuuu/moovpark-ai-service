@@ -64,57 +64,114 @@ interface CodeTextContent {
 const show = (s: string) => JSON.stringify(s.length > 120 ? `${s.slice(0, 120)}…` : s);
 const lastLine = (error: string) => error.trim().split("\n").pop() ?? error;
 
-const LETTER = /[\p{L}\p{N}]/u;
-/** Vị trí `word` đứng riêng (không dính chữ/số hai bên) trong text[from..to], hoặc -1. */
-function tokenAt(text: string, word: string, from: number, to: number): number {
-    for (let k = text.indexOf(word, from); k >= 0 && k <= to; k = text.indexOf(word, k + 1)) {
-        if (!LETTER.test(text[k - 1] ?? "") && !LETTER.test(text[k + word.length] ?? "")) return k;
-    }
-    return -1;
+interface ParsedExample {
+    input: string;
+    output: ParsedValue | null;
 }
-/**
- * Mọi chỗ đề chép đầu vào `input` LÀM VÍ DỤ: đứng riêng ("10" không khớp trong "1000"), và đứng tách khỏi câu văn — đầu dòng hay sau
- * ":", trong `…`/"…" hay ngoặc, cuối dòng hay trước dấu câu. Chữ "single" trong "a single line", "1000" trong "n ≤ 1000" không phải ví dụ.
- */
-function shownAt(text: string, input: string): number[] {
-    const out: number[] = [];
-    for (let k = tokenAt(text, input, 0, text.length); k >= 0; k = tokenAt(text, input, k + 1, text.length)) {
-        const before = text.slice(Math.max(0, k - 20), k).replace(/[ \t]+$/, "");
-        const after = text.slice(k + input.length, k + input.length + 20).replace(/^[ \t]+/, "");
-        if ((before === "" || /[\n`"'“(:]$/.test(before)) && (after === "" || /^[\n`"'”),.]/.test(after))) out.push(k);
-    }
-    return out;
-}
-const NEAR = 300;
 
-/**
- * Ghi kết quả chạy thật vào `expected` của các test lệch, và sửa output trong ví dụ của đề nếu đề chép đầu vào của test đó
- * (tìm output cũ đứng riêng trong 300 ký tự sau đầu vào). Đề có chép đầu vào mà không tìm được output cũ → false, không sửa gì:
- * thà 422 còn hơn trả đề có ví dụ sai.
- */
-function adoptOutputs(content: CodeTextContent, fixes: { i: number; output: string }[]): boolean {
-    const blocks = (content.prompt ?? []).filter((b): b is { markdown: string } => typeof b.markdown === "string");
-    const edits = new Map<string, { b: { markdown: string }; k: number; old: string; output: string }>();
-    for (const { i, output } of fixes) {
-        const needle = content.tests[i]!.input.trim();
-        const old = normalizeOutput(content.tests[i]!.expected);
-        if (!needle) continue;
-        let shown = false;
-        let found = false;
-        blocks.forEach((b, n) => {
-            for (const p of shownAt(b.markdown, needle)) {
-                shown = true;
-                const k = old ? tokenAt(b.markdown, old, p + needle.length, p + needle.length + NEAR) : -1;
-                if (k >= 0 && !found) {
-                    edits.set(`${n}:${k}`, { b, k, old, output });
-                    found = true;
-                }
-            }
-        });
-        if (shown && !found) return false;
+interface Label { kind: "input" | "output"; start: number; end: number }
+interface ParsedValue { value: string; start: number; end: number; replaceEnd: number; sameLine: boolean; period: number | null }
+
+const LABEL_WORDS = /(?<![\p{L}\p{N}])(?<open>[*_]{0,2})(?<word>inputs?|đầu\s+vào|outputs?|đầu\s+ra|kết\s+quả)(?:[ \t]*\d+)?(?<close>[*_]{0,2})[ \t]*(?::[ \t]*|(?=`))/giu;
+const STOP_WORD = /^(?:input|inputs|output|outputs|đầu vào|đầu ra|kết quả|example|ví dụ|explanation|giải thích|note|constraints|giới hạn)(?![\p{L}\p{N}])/iu;
+
+function labelsIn(text: string): Label[] {
+    const labels: Label[] = [];
+    for (const match of text.matchAll(LABEL_WORDS)) {
+        const start = match.index!;
+        const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+        const prefix = text.slice(lineStart, start).trim();
+        const inlinePrefix = /^(?:[*_]*)(?:example|ví dụ)[*_]*(?:[ \t]*\d+)?[ \t]*:[ \t]*$/iu.test(prefix);
+        const separated = /[,;→][ \t]*$/u.test(prefix);
+        if (prefix && !inlinePrefix && !separated) continue;
+        const word = match.groups!.word!.toLocaleLowerCase("en");
+        labels.push({ kind: /^(?:inputs?|đầu\s+vào)$/u.test(word) ? "input" : "output", start, end: start + match[0].length });
     }
-    // Sửa từ cuối khối lên để vị trí các chỗ sửa trước chưa bị xê dịch.
-    for (const e of [...edits.values()].sort((x, y) => y.k - x.k)) e.b.markdown = e.b.markdown.slice(0, e.k) + e.output + e.b.markdown.slice(e.k + e.old.length);
+    return labels;
+}
+
+function trimSpan(text: string, start: number, end: number): { value: string; start: number; end: number } {
+    while (start < end && /[ \t*_]/u.test(text[start]!)) start++;
+    while (end > start && /[ \t*_]/u.test(text[end - 1]!)) end--;
+    return { value: text.slice(start, end), start, end };
+}
+
+function readFence(text: string, start: number): ParsedValue | null | undefined {
+    const opening = /^(?:`{3,}|~{3,})/.exec(text.slice(start));
+    if (!opening) return undefined;
+    const fence = opening[0];
+    const openingEnd = text.indexOf("\n", start);
+    if (openingEnd < 0) return null;
+    const close = new RegExp(`(?:^|\\n)[ \\t]*${fence[0]}{${fence.length},}[ \\t]*(?:\\n|$)`, "gu");
+    close.lastIndex = openingEnd + 1;
+    const match = close.exec(text);
+    if (!match) return null;
+    const valueStart = openingEnd + 1;
+    let end = match.index;
+    while (end > valueStart && text[end - 1] === "\n") end--;
+    return { value: text.slice(valueStart, end), start: valueStart, end, replaceEnd: end, sameLine: false, period: null };
+}
+
+function readValue(text: string, label: Label, followingLabels: Label[]): ParsedValue | null {
+    let start = label.end;
+    while (start < text.length && /[ \t*_]/u.test(text[start]!)) start++;
+    if (text[start] === "\n" || start === text.length) {
+        if (text[start] === "\n") start++;
+        let fenceStart = start;
+        while (/[ \t]/u.test(text[fenceStart] ?? "")) fenceStart++;
+        const fenced = readFence(text, fenceStart);
+        if (fenced !== undefined) return fenced;
+        const lineStart = start;
+        let end = start;
+        while (end < text.length) {
+            const nextLine = text.indexOf("\n", end);
+            const lineEnd = nextLine < 0 ? text.length : nextLine;
+            const line = text.slice(end, lineEnd);
+            const stripped = line.trim().replace(/^[*_#-]+\s*/u, "");
+            if (!line.trim() || /^[ \t]*(?:```|~~~|[)\]}])/u.test(line) || STOP_WORD.test(stripped)) break;
+            end = nextLine < 0 ? text.length : nextLine + 1;
+        }
+        while (end > lineStart && text[end - 1] === "\n") end--;
+        return { value: text.slice(lineStart, end), start: lineStart, end, replaceEnd: end, sameLine: false, period: null };
+    }
+    const fenced = readFence(text, start);
+    if (fenced !== undefined) return fenced;
+    if (text[start] === "`" && text[start + 1] !== "`") {
+        const close = text.indexOf("`", start + 1);
+        if (close >= 0 && text[close + 1] !== "`") return { value: text.slice(start + 1, close), start: start + 1, end: close, replaceEnd: close, sameLine: true, period: null };
+    }
+    const lineEnd = text.indexOf("\n", start);
+    let end = lineEnd < 0 ? text.length : lineEnd;
+    for (const following of followingLabels) {
+        if (following.start < start || following.start >= end) continue;
+        const separator = /[,;→][ \t]*$/u.exec(text.slice(start, following.start));
+        if (separator) end = start + separator.index;
+    }
+    const span = trimSpan(text, start, end);
+    const dot = label.kind === "output" ? text.lastIndexOf(".", end - 1) : -1;
+    if (dot >= span.start && !text.slice(dot + 1, end).trim()) {
+        const core = trimSpan(text, span.start, dot);
+        return { value: `${core.value}.`, start: core.start, end: span.end, replaceEnd: core.end, sameLine: true, period: dot };
+    }
+    return { ...span, replaceEnd: span.end, sameLine: true, period: null };
+}
+
+/** Chỉ ghép dữ liệu nằm sau nhãn cấu trúc để văn xuôi và giới hạn không thành ví dụ. */
+function parseExamples(text: string): ParsedExample[] {
+    const labels = labelsIn(text);
+    const inputs = labels.filter((label) => label.kind === "input");
+    return inputs.map((input, index) => {
+        const nextInput = inputs[index + 1]?.start ?? text.length;
+        const value = readValue(text, input, labels);
+        if (!value) return { input: "", output: null };
+        const outputLabel = labels.find((label) => label.kind === "output" && label.start >= value.end && label.start < nextInput);
+        const output = outputLabel ? readValue(text, outputLabel, labels) : null;
+        return { input: value?.value ?? "", output: output?.value ? output : null };
+    });
+}
+
+/** Chỉ cập nhật expected; việc sửa ví dụ dùng span đã được parse riêng. */
+function adoptOutputs(content: CodeTextContent, fixes: { i: number; output: string }[]): boolean {
     for (const { i, output } of fixes) content.tests[i]!.expected = output;
     return true;
 }
@@ -161,17 +218,61 @@ export async function codeTextProblem(content: CodeTextContent, signal?: AbortSi
         // Chỉ ghi id + số test, không ghi nội dung (đề do giáo viên/AI viết, không cần trong log).
         logger.warn({ tests: differs.map(({ i }) => content.tests[i]!.id), total: content.tests.length }, "CODE_TEXT expected outputs taken from the sample solution");
     }
-    // Ví dụ trong đề không được kiểm ở đâu khác: AI viết test đúng nhưng ví dụ sai ("python coding" → "nhtyp gnidoc", eval 2026-12-02, 1/5 bài).
-    // shortcut: bỏ qua đầu vào 1 ký tự (dễ trùng chữ khác trong đề).
-    const task = (content.prompt ?? []).map((b) => b.markdown ?? "").join("\n");
-    const wrong = content.tests.find((t) => {
-        const input = t.input.trim();
-        const want = normalizeOutput(t.expected);
-        const at = input.length >= 2 && want ? shownAt(task, input) : [];
-        return at.length > 0 && !at.some((p) => tokenAt(task, want, p + input.length, p + input.length + NEAR) >= 0);
+    const blocks = (content.prompt ?? []).map((b) => b.markdown ?? "");
+    const offsets: number[] = [];
+    let task = "";
+    blocks.forEach((block, i) => {
+        if (i) task += "\n";
+        offsets[i] = task.length;
+        task += block;
     });
-    if (wrong) {
-        return `the example in the task uses the input of test ${wrong.id} (${show(wrong.input)}) but does not show its output ${show(normalizeOutput(wrong.expected))}, which is what the sample solution prints; copy the example from a visible test exactly, input and output`;
+    const wrong: { i: number; output: ParsedValue; expected: string }[] = [];
+    for (const example of parseExamples(task)) {
+        if (!example.output || !normalizeOutput(example.output.value)) continue;
+        const input = normalizeOutput(example.input);
+        for (let i = 0; i < content.tests.length; i++) {
+            const test = content.tests[i]!;
+            const expected = normalizeOutput(test.expected);
+            if (!test.input.trim() || !expected || input !== normalizeOutput(test.input)) continue;
+            const actual = normalizeOutput(example.output.value);
+            const withoutPeriod = actual.endsWith(".") ? actual.slice(0, -1) : actual;
+            const withoutBackticks = actual.replace(/^`+|`+$/g, "");
+            const nextCharacter = Array.from(actual.slice(expected.length))[0] ?? "";
+            if (actual !== expected && withoutPeriod !== expected && withoutBackticks !== expected
+                && !(actual.startsWith(expected) && !/[\p{L}\p{N}]/u.test(nextCharacter))
+                && !expected.startsWith(`${actual}\n`)) {
+                wrong.push({ i, output: example.output, expected });
+            }
+        }
+    }
+    if (wrong.length && !trust) {
+        const first = wrong[0]!;
+        const test = content.tests[first.i]!;
+        return `in "task", the example with input ${show(normalizeOutput(test.input))} shows the output ${show(normalizeOutput(first.output.value))} but the sample solution prints ${show(first.expected)}; change that example's output to exactly ${show(first.expected)}`;
+    }
+    if (wrong.length) {
+        const edits = new Map<string, { block: number; start: number; end: number; value: string; id: string }>();
+        for (const item of wrong) {
+            const block = offsets.findIndex((start, i) => item.output.start >= start && item.output.end <= start + blocks[i]!.length);
+            if (block < 0) continue;
+            const base = offsets[block]!;
+            const test = content.tests[item.i]!;
+            const end = item.output.sameLine && item.output.period !== null ? item.output.replaceEnd : item.output.end;
+            edits.set(`${block}:${item.output.start}:${end}`, {
+                block, start: item.output.start - base, end: end - base,
+                value: item.output.period !== null && item.expected.endsWith(".") ? item.expected.slice(0, -1) : item.expected, id: test.id,
+            });
+        }
+        const corrected = new Set<string>();
+        for (const edit of [...edits.values()].sort((a, b) => b.start - a.start)) {
+            const markdown = blocks[edit.block]!;
+            blocks[edit.block] = markdown.slice(0, edit.start) + edit.value + markdown.slice(edit.end);
+            corrected.add(edit.id);
+        }
+        blocks.forEach((markdown, i) => {
+            if (content.prompt?.[i]) content.prompt[i]!.markdown = markdown;
+        });
+        if (corrected.size) logger.warn({ tests: [...corrected], total: content.tests.length }, "CODE_TEXT task example outputs corrected from the sample solution");
     }
     if (starter) {
         const runs = results[1] ?? [];
