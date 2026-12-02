@@ -9,6 +9,7 @@ import {
     SOURCE_NO_CONTENT,
     SOURCE_UNSUITABLE,
     SUPPORTED_TYPES,
+    screenSource,
     toActivity,
     TYPE_PROMPTS,
     validateActivityInput,
@@ -273,6 +274,46 @@ describe("activity output validation", () => {
         from = llm.mock.calls.length;
         await generateActivity({ ...base, source: { kind: "TEXT", text: "Bạn Lan thích màu xanh. Con lắc dao động đều." } });
         expect(purposes(from)).toEqual(["activity-generate"]);
+    });
+
+    it("screenSource: không dấu, HOA hay tiếng Anh vẫn khớp từ khoá bạo lực → đúng 1 lượt kiểm; từ trông giống thì không tốn lượt", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        const purposes = (from: number) => llm.mock.calls.slice(from).map(([p]) => p.purpose);
+        const countChecks = async (input: Record<string, unknown>) => {
+            const from = llm.mock.calls.length;
+            await screenSource(input as Parameters<typeof screenSource>[0], { promptTokens: 0, completionTokens: 0 });
+            return purposes(from).filter((p) => p === "source-check").length;
+        };
+        // Giáo viên gõ không dấu, viết HOA hay bằng tiếng Anh vẫn phải chạy lượt kiểm.
+        const hits = [
+            { topic: "vu giet nguoi o quan nhau" },
+            { instructions: "viet bai doc ve vu an mang" },
+            { instructions: "tin xa sung o truong hoc" },
+            { topic: "khung bo" },
+            { objective: "Hiểu về VỤ ÁN MẠNG" },
+            { source: { kind: "TEXT", text: "Hung thu da dam nan nhan" } },
+            { source: { kind: "TEXT", text: "Kẻ gian dùng dao đâm người đi đường" } },
+            { source: { kind: "TEXT", text: "The gunman shot three people" } },
+        ];
+        for (const input of hits) expect(await countChecks(input), JSON.stringify(input)).toBe(1);
+        // Từ thường trông giống từ khoá ("bạn", "màu", "dao động", "mạng") không được tốn lượt kiểm.
+        const misses = [
+            "Bạn học cùng lớp thích màu xanh", "ban hoc cung lop thich mau xanh",
+            "Con lắc dao động đều", "con lac dao dong deu",
+            "Từ từ đọc bài", "tu tu doc bai",
+            "Bản mạng của em", "ban mang cua em",
+            "Đám cưới ở đầm sen",
+        ];
+        for (const text of misses) expect(await countChecks({ source: { kind: "TEXT", text } }), text).toBe(0);
+        // Khớp từ khoá + mock trả "unsuitable" → 422 SOURCE_UNSUITABLE, lượt kiểm tính usage vào object truyền vào.
+        const usage = { promptTokens: 0, completionTokens: 0 };
+        const from = llm.mock.calls.length;
+        await expect(screenSource({ topic: "vu an mang [violent]" }, usage)).rejects.toMatchObject({
+            status: 422, body: { error: { code: "SOURCE_UNSUITABLE" } },
+        });
+        expect(purposes(from)).toEqual(["source-check"]);
+        expect(usage.promptTokens).toBeGreaterThan(0);
     });
 });
 
