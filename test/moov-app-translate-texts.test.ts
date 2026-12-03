@@ -91,6 +91,35 @@ describe("POST /api/moov-app/texts/translate", () => {
         await app.close();
     });
 
+    it("tên có SĐT hay email: model chỉ thấy bản che, bản dịch được khôi phục số thật (không lưu [phone] vào tên bài)", async () => {
+        const { app, llm, post } = await setup();
+        llm.mockClear();
+        const res = await post({ target_language: "en", texts: [{ key: "l1", text: "Hotline 0912345678" }, { key: "l2", text: "Gửi bài tới a.b@example.com" }] });
+        expect(res.statusCode).toBe(200);
+        expect(res.json().translations).toEqual([
+            { key: "l1", text: "[English] Hotline 0912345678" },
+            { key: "l2", text: "[English] Gửi bài tới a.b@example.com" },
+        ]);
+        // Số thật không bao giờ tới model.
+        const sent = JSON.stringify(llm.mock.calls.map((c) => c[0]));
+        expect(sent).not.toContain("0912345678");
+        expect(sent).not.toContain("a.b@example.com");
+        expect(sent).toContain("[phone]");
+        await app.close();
+    });
+
+    it("một ô hỏng không làm hỏng cả lô: ô dịch được vẫn trả, ô hỏng nằm trong skipped", async () => {
+        const { app, post } = await setup();
+        // Mock luôn thêm "[English] " nên ô có trần 5 không bao giờ vừa; ô kia vẫn dịch được.
+        const res = await post({ target_language: "en", texts: [{ key: "short", text: "Hi", max: 5 }, { key: "ok", text: "Bài học riêng 77" }] });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({ translations: [{ key: "ok", text: "[English] Bài học riêng 77" }], skipped: ["short"] });
+        // Ô hỏng không vào cache: hỏi lại vẫn skipped, ô tốt lấy từ cache.
+        const again = await post({ target_language: "en", texts: [{ key: "short", text: "Hi", max: 5 }, { key: "ok", text: "Bài học riêng 77" }] });
+        expect(again.json()).toMatchObject({ translations: [{ key: "ok" }], skipped: ["short"] });
+        await app.close();
+    });
+
     it("kiểm bản dịch: đủ số, không rỗng, trong trần, giữ [phone] và [email]", () => {
         const sources = [{ text: "Bài 1", max: 200 }, { text: "Gọi [phone]", max: 200 }];
         expect(checkTranslations(sources, ["Lesson 1", " Call [phone] "])).toEqual(["Lesson 1", "Call [phone]"]);

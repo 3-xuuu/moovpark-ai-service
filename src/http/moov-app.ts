@@ -96,7 +96,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
 
     /**
      * POST /api/moov-app/texts/translate — dịch chữ RỜI của khóa (tên khóa, mô tả, tên chương, tên bài học) khi thêm ngôn ngữ cho khóa. Mỗi ô có `key` (BE tự đặt, vd id chương) và trần
-     * độ dài; trả `translations: [{key, text}]` đủ và đúng thứ tự. Ô đã dịch rồi (cùng chữ, cùng ngôn ngữ đích) lấy từ cache, không gọi AI.
+     * độ dài; trả `translations: [{key, text}]` theo thứ tự của request, CHỈ gồm ô dịch được (ô hỏng nằm trong `skipped`). Ô đã dịch rồi (cùng chữ, cùng ngôn ngữ đích) lấy từ cache, không gọi AI.
      */
     app.post<{ Body: unknown }>("/api/moov-app/texts/translate", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
@@ -108,6 +108,8 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         if (!result) return;
         return {
             translations: result.translations,
+            // Ô không dịch được (hỏng 2 lần): vắng trong `translations`, BE để trống cho giáo viên tự nhập.
+            skipped: result.skipped,
             cached: result.calls === 0,
             meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
         };
