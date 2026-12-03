@@ -128,6 +128,10 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   Activity Việt ↔ Anh. Model chỉ dịch MẢNG chữ server rút ra; server gắn lại vào bản sao → ID/đáp án/điểm/trường BE lưu thêm
   giữ nguyên; chặn sai số ô, mất `{{n}}`, lựa chọn/cặp/mục dịch ra trùng nhau, vượt trần độ dài. Bài dạy từ/câu tiếng Anh
   (cặp/thẻ từ vựng, ORDER từng từ) giữ nguyên từ cần học. Cache RAM theo (ngôn ngữ đích, loại, các ô chữ).
+  **2026-12-03:** `POST /api/moov-app/texts/translate` (`src/evaluation/translate-texts.ts`, prompt `translate-texts.system.md`,
+  `translate-texts-v1`): dịch chữ rời `{source_language, target_language, texts:[{key,text,max}]}` → `{texts:[{key,text}]}` cho
+  tên khoá, mô tả, tên chương, tên bài học (moov-app nút "AI dịch tên"). Dùng lại purpose `translate`; cache RAM theo từng chữ,
+  chia lô; chặn thiếu/thừa key, rỗng, vượt `max`. Test DB-less: `test/moov-app-translate-texts.test.ts`.
   **2026-11-25 — "AI tạo cả khóa" bước 1 (nhánh `feat/moov-app-course-outline`)**: `POST /api/moov-app/courses/outline`
   (`src/evaluation/course-outline.ts`, prompt `course-outline.system.md` + `course-outline-plan.system.md`) theo tài liệu BE
   `AI_COURSE_GENERATION_STRUCTURE.md` §4.4: dàn bài chương → bài học (chỉ STANDARD, chưa EXAM) → kế hoạch bài tập `{type, topic}`.

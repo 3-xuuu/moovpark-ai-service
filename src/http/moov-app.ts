@@ -17,6 +17,7 @@ import {
     type PronunciationWarrantRequestT,
 } from "../evaluation/pronunciation.js";
 import { cachedTranslation, translateActivity, TranslateRequest, type TranslateRequestT } from "../evaluation/translate.js";
+import { translateTexts, TranslateTextsRequest, validateTextsInput, type TranslateTextsRequestT } from "../evaluation/translate-texts.js";
 import { AiActionError } from "../billing/charged.js";
 import { config } from "../config.js";
 import { detectKind, extractText } from "../kb/extract.js";
@@ -89,6 +90,25 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         return {
             activity: result.activity,
             cached: false,
+            meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+        };
+    });
+
+    /**
+     * POST /api/moov-app/texts/translate — dịch chữ RỜI của khóa (tên khóa, mô tả, tên chương, tên bài học) khi thêm ngôn ngữ cho khóa. Mỗi ô có `key` (BE tự đặt, vd id chương) và trần
+     * độ dài; trả `translations: [{key, text}]` đủ và đúng thứ tự. Ô đã dịch rồi (cùng chữ, cùng ngôn ngữ đích) lấy từ cache, không gọi AI.
+     */
+    app.post<{ Body: unknown }>("/api/moov-app/texts/translate", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(TranslateTextsRequest, req.body)) return invalidBody(reply, TranslateTextsRequest, req.body);
+        const input = req.body as TranslateTextsRequestT;
+        const issue = validateTextsInput(input);
+        if (issue) return reply.code(400).send({ error: issue });
+        const result = await runFree(reply, config.chat.reportDraftDeadlineMs, (signal) => translateTexts(input, signal));
+        if (!result) return;
+        return {
+            translations: result.translations,
+            cached: result.calls === 0,
             meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
         };
     });

@@ -53,6 +53,8 @@ export const TFNG_CHECK_PROMPT = stripComments(load("passage-tfng-check.system.m
 export const SOURCE_SAFETY_PROMPT = stripComments(load("source-safety.system.md"));
 /** Moov App: học sinh bấm vào 1 câu để xem nghĩa (Việt ↔ Anh). */
 export const TRANSLATE_PROMPT = stripComments(load("translate.system.md"));
+/** Moov App Studio: dịch chữ rời của khóa (tên khóa, mô tả, tên chương, tên bài học) khi thêm ngôn ngữ cho khóa. */
+export const TRANSLATE_TEXTS_PROMPT = stripComments(load("translate-texts.system.md"));
 /** Moov App Studio: dàn bài cả khóa. Bước 1 khung (chương, bài học), bước 2 kế hoạch bài tập từng bài học. */
 export const COURSE_OUTLINE_PROMPT = stripComments(load("course-outline.system.md"));
 export const COURSE_PLAN_PROMPT = stripComments(load("course-outline-plan.system.md"));
