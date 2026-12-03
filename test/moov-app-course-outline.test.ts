@@ -4,6 +4,7 @@ import {
     buildOutlineMessages,
     buildPlanMessages,
     OUTLINE_INVALID,
+    planChunks,
     toPlans,
     toSkeleton,
     validateOutlineInput,
@@ -96,6 +97,60 @@ describe("bước 2: kế hoạch bài tập", () => {
     });
 });
 
+describe("quy mô từng chương (module_sizes)", () => {
+    const sized: CourseOutlineRequestT = { ...base, modules: undefined, lessons_per_module: undefined, activities_per_lesson: undefined, module_sizes: [{ lessons: 1, activities_per_lesson: 2 }, { lessons: 3, activities_per_lesson: 4 }] };
+    const sizedSkeleton = () => ({
+        title: "Màu sắc và trái cây",
+        description: "Khóa học từ vựng.",
+        modules: [
+            { title: "Màu sắc", lessons: [{ title: "Màu cơ bản", objective: "Mục tiêu 1." }] },
+            { title: "Trái cây", lessons: [{ title: "Trái cây quen thuộc", objective: "Mục tiêu 2." }, { title: "Màu của trái cây", objective: "Mục tiêu 3." }, { title: "Chợ trái cây", objective: "Mục tiêu 4." }] },
+        ],
+    });
+
+    it("khung khóa đúng số bài học của từng chương", () => {
+        expect(toSkeleton(sized, sizedSkeleton()).modules.map((m) => m.lessons.length)).toEqual([1, 3]);
+        const short = sizedSkeleton();
+        short.modules[1]!.lessons.pop();
+        expect(() => toSkeleton(sized, short)).toThrow(/modules\[1\]\.lessons must have exactly 3 entries, got 2/);
+    });
+
+    it("prompt nêu số bài học từng chương; bước 2 nêu số bài tập từng bài học", () => {
+        const [, user] = buildOutlineMessages(sized);
+        expect(String(user?.content)).toContain("the lessons in each module, in order: 1, 3");
+        expect(String(user?.content)).toContain('"module_sizes":[{"lessons":1,"activities_per_lesson":2},{"lessons":3,"activities_per_lesson":4}]');
+        const [, plan] = buildPlanMessages(sized, toSkeleton(sized, sizedSkeleton()), [1, 2]);
+        const data = JSON.parse(/<data type="course_plan_input">(.*)<\/data>/s.exec(String(plan?.content))![1]!);
+        expect(data.course.modules.flatMap((m: { lessons: { activities: number }[] }) => m.lessons.map((l) => l.activities))).toEqual([2, 4, 4, 4]);
+        expect(data.activities_per_lesson).toBeUndefined();
+        expect(String(plan?.content)).toContain("lesson 1: 2, lesson 2: 4");
+    });
+
+    it("bước 2 kiểm số mục theo từng bài học", () => {
+        const two = [entry("MCQ", "a"), entry("MATCH", "b")];
+        const four = [...two, entry("ORDER", "c"), entry("FLASHCARD", "d")];
+        expect(toPlans(sized, { lessons: [{ n: 1, plan: two }, { n: 2, plan: four }] }, [1, 2]).map((p) => p.length)).toEqual([2, 4]);
+        expect(() => toPlans(sized, { lessons: [{ n: 1, plan: two }, { n: 2, plan: two }] }, [1, 2])).toThrow(/lesson 2 plan must have exactly 4/);
+    });
+
+    it("chia lượt bước 2 theo tổng mục, tối đa 40 mục mỗi lượt", () => {
+        expect(planChunks([3, 3, 3])).toEqual([[1, 2, 3]]);
+        expect(planChunks([30, 30, 5, 5])).toEqual([[1], [2, 3, 4]]);
+        expect(planChunks([20, 20, 1])).toEqual([[1, 2], [3]]);
+    });
+
+    it("input: cần module_sizes hoặc đủ ba trường quy mô đều; trần tính theo tổng", () => {
+        expect(validateOutlineInput(sized)).toBeNull();
+        expect(validateOutlineInput({ ...sized, modules: 2 })).toBeNull();
+        expect(validateOutlineInput({ ...sized, modules: 3 })?.code).toBe("INVALID_REQUEST");
+        expect(validateOutlineInput({ ...base, activities_per_lesson: undefined })?.code).toBe("INVALID_REQUEST");
+        // 6 + 54 = 60 bài học được; 61 thì quá. 10×20 = 200 bài tập được; 201 thì quá.
+        expect(validateOutlineInput({ ...sized, module_sizes: [{ lessons: 30, activities_per_lesson: 1 }, { lessons: 30, activities_per_lesson: 1 }] })).toBeNull();
+        expect(validateOutlineInput({ ...sized, module_sizes: [{ lessons: 30, activities_per_lesson: 1 }, { lessons: 30, activities_per_lesson: 1 }, { lessons: 1, activities_per_lesson: 1 }] })?.code).toBe("COURSE_OUTLINE_TOO_LARGE");
+        expect(validateOutlineInput({ ...sized, module_sizes: [{ lessons: 10, activities_per_lesson: 20 }, { lessons: 1, activities_per_lesson: 1 }] })?.code).toBe("COURSE_OUTLINE_TOO_LARGE");
+    });
+});
+
 describe("input", () => {
     it("cần nguồn; quá trần 1 lần soạn → COURSE_OUTLINE_TOO_LARGE", () => {
         expect(validateOutlineInput({ ...base, topic: " ", instructions: null, source: null })?.code).toBe("INVALID_REQUEST");
@@ -128,6 +183,13 @@ describe("POST /api/moov-app/courses/outline", () => {
             expect(r.json().error.code).toBe("INVALID_REQUEST");
         }
         expect((await post({ ...base, modules: 30, lessons_per_module: 30, activities_per_lesson: 30 })).json().error.code).toBe("COURSE_OUTLINE_TOO_LARGE");
+
+        // Từng chương: 1 bài học × 2 mục, rồi 3 bài học × 4 mục.
+        const sizedOk = await post({ ...base, modules: undefined, lessons_per_module: undefined, activities_per_lesson: undefined, module_sizes: [{ lessons: 1, activities_per_lesson: 2 }, { lessons: 3, activities_per_lesson: 4 }] });
+        expect(sizedOk.statusCode).toBe(200);
+        const sizedModules = sizedOk.json().outline.modules as { lessons: { plan: unknown[] }[] }[];
+        expect(sizedModules.map((x) => x.lessons.map((y) => y.plan.length))).toEqual([[2], [4, 4, 4]]);
+        expect((await post({ ...base, module_sizes: [{ lessons: 1, activities_per_lesson: 31 }] })).statusCode).toBe(400);
 
         // 2×3 bài học × 30 mục → bước 2 chạy 6 lượt (mỗi lượt ≤ 40 mục).
         for (const [m, l, a] of [[3, 2, 4], [2, 3, 30]] as const) {

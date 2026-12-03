@@ -248,8 +248,12 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const skeleton = /<data type="course_outline_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
         const plan = /<data type="course_plan_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
         const input = JSON.parse(skeleton ?? plan ?? "{}") as {
-            modules?: number; lessons_per_module?: number; activities_per_lesson?: number; activity_types?: string[]; write_for?: number[]; instructions?: string | null; source_text?: string | null;
+            modules?: number; lessons_per_module?: number; activities_per_lesson?: number; module_sizes?: { lessons: number }[]; activity_types?: string[]; write_for?: number[];
+            instructions?: string | null; source_text?: string | null; course?: { modules: { lessons: { n: number; activities?: number }[] }[] };
         };
+        // Quy mô từng chương: số bài học theo module_sizes, số bài tập theo `activities` của từng bài học.
+        const lessonsOf = (m: number) => input.module_sizes?.[m - 1]?.lessons ?? input.lessons_per_module;
+        const perLesson = new Map((input.course?.modules ?? []).flatMap((m) => m.lessons).map((l) => [l.n, l.activities]));
         const unusable = skeleton ? /\[(unsuitable|no_content)\]/.exec(input.source_text ?? "")?.[1] : undefined;
         const seq = (n = 1) => Array.from({ length: n }, (_, i) => i + 1);
         const types = input.activity_types ?? ["MCQ"];
@@ -262,15 +266,15 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
               ? JSON.stringify({
                     title: "Khóa học mẫu",
                     description: "Mô tả khóa học mẫu.",
-                    modules: seq(input.modules).map((m) => ({
+                    modules: seq(input.module_sizes?.length ?? input.modules).map((m) => ({
                         title: `Chủ đề ${m}`,
-                        lessons: seq(input.lessons_per_module).map((l) => ({ title: `Bài học ${m}.${l}`, objective: `Mục tiêu bài học ${m}.${l}.` })),
+                        lessons: seq(lessonsOf(m)).map((l) => ({ title: `Bài học ${m}.${l}`, objective: `Mục tiêu bài học ${m}.${l}.` })),
                     })),
                 })
               : JSON.stringify({
                     lessons: (input.write_for ?? []).map((n) => ({
                         n,
-                        plan: seq(input.activities_per_lesson).map((a, i) => ({ type: types[i % types.length], topic: `Nội dung ${n}.${a}` })),
+                        plan: seq(perLesson.get(n) ?? input.activities_per_lesson).map((a, i) => ({ type: types[i % types.length], topic: `Nội dung ${n}.${a}` })),
                     })),
                 });
         meta = {};

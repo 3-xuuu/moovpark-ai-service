@@ -130,7 +130,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   (cặp/thẻ từ vựng, ORDER từng từ) giữ nguyên từ cần học. Cache RAM theo (ngôn ngữ đích, loại, các ô chữ).
   **2026-12-03:** `POST /api/moov-app/texts/translate` (`src/evaluation/translate-texts.ts`, prompt `translate-texts.system.md`,
   `translate-texts-v1`): dịch chữ rời `{source_language, target_language, texts:[{key,text,max}]}` → `{translations:[{key,text}], skipped:[key], cached, meta}` cho
-  tên khoá, mô tả, tên chương, tên bài học (moov-app nút "AI dịch tên"). Dùng lại purpose `translate`; cache RAM theo từng chữ,
+  tên khoá, mô tả, tên chương, tên bài học (moov-app gọi trong job dịch khoá, 3/12 bỏ nút "AI dịch tên" riêng). Dùng lại purpose `translate`; cache RAM theo từng chữ,
   chia lô 40 ô. Lỗi theo TỪNG ô (rỗng, vượt `max`, mất `[phone]`/`[email]`): làm lại riêng các ô đó 1 lần, vẫn hỏng thì ô vắng khỏi
   `translations` và nằm trong `skipped`; chỉ 422 khi không ô nào dịch được. SĐT/email che trước khi gọi model rồi khôi phục vào bản dịch.
   Test DB-less: `test/moov-app-translate-texts.test.ts`.
@@ -141,6 +141,8 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   2 bước gọi model (khung rồi kế hoạch theo lượt ≤ 40 mục, 5 lượt song song) vì 1 lượt cho dàn bài lớn bị thiếu chương.
   Trần: 30/30/30 theo PlatformSettings, mỗi lần soạn ≤ 60 bài học và ≤ 200 bài tập (`COURSE_OUTLINE_TOO_LARGE`); hạn
   `COURSE_OUTLINE_DEADLINE_MS` 90s (BE phải chờ lâu hơn). Live 4 cỡ: 8–24 giây, 3,7–26đ/dàn bài. Chưa có golden eval riêng.
+  **2026-12-03:** quy mô từng chương: request nhận `module_sizes: [{lessons, activities_per_lesson}]` thay ba số đều
+  (ba số cũ vẫn nhận; moov-app chỉ gửi `module_sizes` khi các chương khác cỡ). Kiểm đúng số bài học từng chương, số bài tập từng bài học.
   **2026-11-26 — gợi ý từng bước (nhánh `feat/moov-app-hint`)**: `POST /api/moov-app/activities/hint` (`src/evaluation/hint.ts`,
   prompt `hint.system.md`), tính năng 2 trong bảng 6 tính năng AI. BE chưa có hợp đồng → ai-service tự đề xuất, chờ BE xác nhận.
   MCQ/FILL_BLANK/NUMERIC; bậc 1–3, không lộ đáp án (`findLeak` kiểm bằng code). Server tự chấm (`gradeAnswer`): bài đã đúng →

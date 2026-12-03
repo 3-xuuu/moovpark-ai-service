@@ -44,9 +44,19 @@ export const CourseOutlineRequest = Type.Object(
         objective: Nullable(Type.String({ maxLength: 1000 })),
         source: Nullable(Type.Object({ kind: Type.Literal("TEXT"), text: Type.String({ maxLength: SOURCE_MAX_CHARS }) }, { additionalProperties: false })),
         instructions: Nullable(Type.String({ maxLength: 2000 })),
-        modules: Type.Integer({ minimum: 1, maximum: MAX_PER_LEVEL }),
-        lessons_per_module: Type.Integer({ minimum: 1, maximum: MAX_PER_LEVEL }),
-        activities_per_lesson: Type.Integer({ minimum: 1, maximum: MAX_PER_LEVEL }),
+        // Quy mô đều: cả ba trường. Quy mô từng chương: `module_sizes` (một mục mỗi chương, theo thứ tự), ba trường kia bỏ trống.
+        modules: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_PER_LEVEL })),
+        lessons_per_module: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_PER_LEVEL })),
+        activities_per_lesson: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_PER_LEVEL })),
+        module_sizes: Type.Optional(
+            Type.Array(
+                Type.Object(
+                    { lessons: Type.Integer({ minimum: 1, maximum: MAX_PER_LEVEL }), activities_per_lesson: Type.Integer({ minimum: 1, maximum: MAX_PER_LEVEL }) },
+                    { additionalProperties: false },
+                ),
+                { minItems: 1, maxItems: MAX_PER_LEVEL },
+            ),
+        ),
         // Dạng bài giáo viên cho phép. Bỏ trống = 5 dạng cũ (DEFAULT_OUTLINE_TYPES).
         activity_types: Type.Optional(Type.Array(ActivityType, { minItems: 1, maxItems: OUTLINE_TYPES.length, uniqueItems: true })),
     },
@@ -59,13 +69,38 @@ export const OUTLINE_INVALID: ApiError = {
     message: "Không tạo được dàn bài hợp lệ. Vui lòng bổ sung nội dung nguồn hoặc thử lại.",
 };
 
+type ModuleSize = { lessons: number; activities: number };
+
+/** Quy mô từng chương: `module_sizes` nếu có, không thì quy mô đều. Gọi sau `validateOutlineInput` (đã chắc có một trong hai). */
+export function moduleSizes(input: CourseOutlineRequestT): ModuleSize[] {
+    if (input.module_sizes) return input.module_sizes.map((m) => ({ lessons: m.lessons, activities: m.activities_per_lesson }));
+    return Array.from({ length: input.modules ?? 0 }, () => ({ lessons: input.lessons_per_module ?? 0, activities: input.activities_per_lesson ?? 0 }));
+}
+
+/** Số bài tập của từng bài học, theo thứ tự trên toàn khóa (bài học n ở vị trí n - 1). */
+function lessonActivities(input: CourseOutlineRequestT): number[] {
+    return moduleSizes(input).flatMap((m) => Array.from({ length: m.lessons }, () => m.activities));
+}
+
+/** Mọi chương cùng số bài học và cùng số bài tập mỗi bài học: prompt giữ dạng cũ (`lessons_per_module`, `activities_per_lesson`). */
+function uniform(input: CourseOutlineRequestT): ModuleSize | null {
+    const sizes = moduleSizes(input);
+    const first = sizes[0]!;
+    return sizes.every((m) => m.lessons === first.lessons && m.activities === first.activities) ? first : null;
+}
+
 /** Luật input không diễn được bằng schema. Chặn trước khi gọi LLM để khỏi tốn tiền. */
 export function validateOutlineInput(input: CourseOutlineRequestT): ApiError | null {
     if (![input.topic, input.instructions, input.source?.text].some((s) => s?.trim())) {
         return { code: "INVALID_REQUEST", message: "Cần ít nhất một trong topic, instructions hoặc source.text." };
     }
-    const lessons = input.modules * input.lessons_per_module;
-    const activities = lessons * input.activities_per_lesson;
+    const evenSize = input.modules !== undefined && input.lessons_per_module !== undefined && input.activities_per_lesson !== undefined;
+    if (input.module_sizes ? input.modules !== undefined && input.modules !== input.module_sizes.length : !evenSize) {
+        return { code: "INVALID_REQUEST", message: "Cần module_sizes, hoặc đủ modules, lessons_per_module và activities_per_lesson." };
+    }
+    const sizes = moduleSizes(input);
+    const lessons = sizes.reduce((sum, m) => sum + m.lessons, 0);
+    const activities = sizes.reduce((sum, m) => sum + m.lessons * m.activities, 0);
     if (lessons > OUTLINE_MAX_LESSONS || activities > OUTLINE_MAX_ACTIVITIES) {
         return {
             code: "COURSE_OUTLINE_TOO_LARGE",
@@ -86,7 +121,6 @@ function common(input: CourseOutlineRequestT) {
         topic: input.topic,
         objective: input.objective,
         instructions: scrub(input.instructions),
-        activities_per_lesson: input.activities_per_lesson,
         activity_types: input.activity_types ?? DEFAULT_OUTLINE_TYPES,
     };
 }
@@ -94,13 +128,19 @@ function common(input: CourseOutlineRequestT) {
 const dataBlock = (type: string, data: unknown) => `<data type="${type}">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>`;
 
 export function buildOutlineMessages(input: CourseOutlineRequestT): LlmMessage[] {
-    const data = { ...common(input), modules: input.modules, lessons_per_module: input.lessons_per_module, source_text: scrubSource(input.source?.text) };
+    const sizes = moduleSizes(input);
+    const even = uniform(input);
+    // Quy mô đều giữ dạng cũ; từng chương thì `module_sizes` (bài học và bài tập mỗi bài học của từng chương, theo thứ tự).
+    const scale = even
+        ? { modules: sizes.length, lessons_per_module: even.lessons, activities_per_lesson: even.activities }
+        : { modules: sizes.length, module_sizes: sizes.map((m) => ({ lessons: m.lessons, activities_per_lesson: m.activities })) };
+    const data = { ...common(input), ...scale, source_text: scrubSource(input.source?.text) };
+    const counts = even
+        ? `exactly ${sizes.length} modules with exactly ${even.lessons} lessons in each`
+        : `exactly ${sizes.length} modules; the lessons in each module, in order: ${sizes.map((m) => m.lessons).join(", ")}`;
     return [
         { role: "system", content: COURSE_OUTLINE_PROMPT },
-        {
-            role: "user",
-            content: `${dataBlock("course_outline_input", data)}\nWrite the skeleton in ${languageName(input.instruction_language)}: exactly ${input.modules} modules with exactly ${input.lessons_per_module} lessons in each. Return only the JSON object.`,
-        },
+        { role: "user", content: `${dataBlock("course_outline_input", data)}\nWrite the skeleton in ${languageName(input.instruction_language)}: ${counts}. Return only the JSON object.` },
     ];
 }
 
@@ -127,9 +167,10 @@ function exactly(v: unknown, n: number, field: string): unknown[] {
 /** Bước 1: output model → khung khóa đúng số chương/bài học. Sai luật → throw kèm lý do (gửi lại model ở lượt thử lại). */
 export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton {
     const o = obj(raw, "output");
-    const modules = exactly(o.modules, input.modules, "modules").map((m, i) => {
+    const sizes = moduleSizes(input);
+    const modules = exactly(o.modules, sizes.length, "modules").map((m, i) => {
         const mod = obj(m, `modules[${i}]`);
-        const lessons = exactly(mod.lessons, input.lessons_per_module, `modules[${i}].lessons`).map((l, j) => {
+        const lessons = exactly(mod.lessons, sizes[i]!.lessons, `modules[${i}].lessons`).map((l, j) => {
             const lesson = obj(l, `modules[${i}].lessons[${j}]`);
             return { title: str(lesson.title, `modules[${i}].lessons[${j}].title`, 200), objective: str(lesson.objective, `modules[${i}].lessons[${j}].objective`, 1000) };
         });
@@ -155,18 +196,28 @@ export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton
 
 /** Bước 2: kế hoạch cho các bài học số `ns` (đánh số 1.. trên toàn khóa). Model thấy cả khung khóa để khỏi lặp chủ đề bài khác. */
 export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skeleton, ns: number[]): LlmMessage[] {
+    const even = uniform(input);
+    const counts = lessonActivities(input);
     let n = 0;
+    // Quy mô từng chương: mỗi bài học mang số bài tập của nó (`activities`); quy mô đều giữ `activities_per_lesson` chung như cũ.
     const course = {
         title: skeleton.title,
-        modules: skeleton.modules.map((m) => ({ title: m.title, lessons: m.lessons.map((l) => ({ n: ++n, title: l.title, objective: l.objective })) })),
+        modules: skeleton.modules.map((m) => ({
+            title: m.title,
+            lessons: m.lessons.map((l) => {
+                n++;
+                return even ? { n, title: l.title, objective: l.objective } : { n, title: l.title, objective: l.objective, activities: counts[n - 1] };
+            }),
+        })),
     };
-    const data = { ...common(input), course, write_for: ns, source_text: scrubSource(input.source?.text) };
+    const data = { ...common(input), ...(even ? { activities_per_lesson: even.activities } : {}), course, write_for: ns, source_text: scrubSource(input.source?.text) };
+    const entries = even ? `exactly ${even.activities} entries each` : `exactly this many entries each: ${ns.map((x) => `lesson ${x}: ${counts[x - 1]}`).join(", ")}`;
     return [
         { role: "system", content: COURSE_PLAN_PROMPT },
         {
             role: "user",
             // Nhắc lại các dạng được dùng ở câu lệnh cuối: gợi ý dạng trong prompt nêu cả 10 dạng, model hay chọn dạng không được phép (live 2026-12-01: 2/5 lượt 422).
-            content: `${dataBlock("course_plan_input", data)}\nPlan lessons ${ns.join(", ")}: exactly ${input.activities_per_lesson} entries each, every "type" one of ${(input.activity_types ?? DEFAULT_OUTLINE_TYPES).join(", ")}. Return only the JSON object.`,
+            content: `${dataBlock("course_plan_input", data)}\nPlan lessons ${ns.join(", ")}: ${entries}, every "type" one of ${(input.activity_types ?? DEFAULT_OUTLINE_TYPES).join(", ")}. Return only the JSON object.`,
         },
     ];
 }
@@ -174,13 +225,14 @@ export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skelet
 /** Output bước 2 → plan theo đúng thứ tự `ns`. Thiếu bài nào, sai số mục, dạng bài không cho phép, trùng chủ đề → throw. */
 export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]): PlanEntry[][] {
     const allowed: readonly string[] = input.activity_types ?? DEFAULT_OUTLINE_TYPES;
+    const counts = lessonActivities(input);
     const o = obj(raw, "output");
     if (!Array.isArray(o.lessons)) throw new Error("lessons must be an array");
     const byN = new Map(o.lessons.map((l, i) => [Number(obj(l, `lessons[${i}]`).n), l as Record<string, unknown>]));
     return ns.map((n) => {
         const lesson = byN.get(n);
         if (!lesson) throw new Error(`lessons has no entry with n=${n}; write one entry for each of ${ns.join(", ")}`);
-        const plan = exactly(lesson.plan, input.activities_per_lesson, `lesson ${n} plan`).map((a, k) => {
+        const plan = exactly(lesson.plan, counts[n - 1]!, `lesson ${n} plan`).map((a, k) => {
             const entry = obj(a, `lesson ${n} plan[${k}]`);
             if (typeof entry.type !== "string" || !allowed.includes(entry.type)) {
                 throw new Error(`lesson ${n} plan[${k}].type ${JSON.stringify(entry.type)} is not allowed; use only ${allowed.join(", ")}`);
@@ -246,23 +298,39 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
     return out;
 }
 
+/** Chia các bài học (đánh số 1..) thành lượt bước 2, mỗi lượt tối đa PLAN_ENTRIES_PER_CALL mục (bài học nhiều hơn trần thì một mình một lượt), giữ thứ tự. */
+export function planChunks(counts: number[]): number[][] {
+    const chunks: number[][] = [];
+    let current: number[] = [];
+    let entries = 0;
+    counts.forEach((count, i) => {
+        if (current.length > 0 && entries + count > PLAN_ENTRIES_PER_CALL) {
+            chunks.push(current);
+            current = [];
+            entries = 0;
+        }
+        current.push(i + 1);
+        entries += count;
+    });
+    if (current.length > 0) chunks.push(current);
+    return chunks;
+}
+
 export async function generateOutline(input: CourseOutlineRequestT, signal?: AbortSignal) {
     const meter: Meter = { promptTokens: 0, completionTokens: 0, model: "" };
     await screenSource(input, meter, signal);
-    const lessonCount = input.modules * input.lessons_per_module;
+    const counts = lessonActivities(input);
     // maxTokens chỉ là trần (model dừng khi xong), đặt rộng theo cỡ output.
-    const skeleton = await callJson(buildOutlineMessages(input), 600 + lessonCount * 120, (raw) => toSkeleton(input, raw), meter, signal);
+    const skeleton = await callJson(buildOutlineMessages(input), 600 + counts.length * 120, (raw) => toSkeleton(input, raw), meter, signal);
 
-    const perCall = Math.max(1, Math.floor(PLAN_ENTRIES_PER_CALL / input.activities_per_lesson));
-    const chunks: number[][] = [];
-    for (let n = 1; n <= lessonCount; n += perCall) chunks.push(Array.from({ length: Math.min(perCall, lessonCount - n + 1) }, (_, i) => n + i));
+    const chunks = planChunks(counts);
     // Một lượt hỏng hẳn thì cả dàn bài hỏng → huỷ các lượt còn lại cho khỏi tốn token.
     const stop = new AbortController();
     const both = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
     let plans: PlanEntry[][][];
     try {
         plans = await mapLimit(chunks, PLAN_CONCURRENCY, (ns) =>
-            callJson(buildPlanMessages(input, skeleton, ns), 300 + ns.length * input.activities_per_lesson * 60, (raw) => toPlans(input, raw, ns), meter, both),
+            callJson(buildPlanMessages(input, skeleton, ns), 300 + ns.reduce((sum, x) => sum + counts[x - 1]!, 0) * 60, (raw) => toPlans(input, raw, ns), meter, both),
         );
     } catch (error) {
         stop.abort();
