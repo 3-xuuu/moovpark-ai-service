@@ -91,9 +91,14 @@ function openai(): OpenAI {
     return client;
 }
 
-function defaultModel(p: StreamParams): string {
+/** Purpose Moov App dùng model riêng moovAppModel (rẻ, tách khỏi MoovPark) — thêm purpose mới của app phải vào đây. */
+const MOOV_APP_PURPOSES = new Set(["activity-generate", "translate", "course-outline", "hint", "pronunciation", "code-debug", "source-check"]);
+
+/** Xuất để test routing model (test/llm-model-routing.test.ts). */
+export function defaultModel(p: Pick<StreamParams, "purpose" | "model">): string {
     if (p.model) return p.model;
-    return p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "source-check"
+    if (MOOV_APP_PURPOSES.has(p.purpose)) return config.llm.moovAppModel;
+    return p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft"
         ? config.llm.evalModel
         : config.llm.chatModel;
 }
@@ -214,7 +219,7 @@ async function openaiCompatStream(model: string, p: StreamParams): Promise<Strea
         content,
         toolCalls: [...toolAcc.values()],
         usage,
-        costUsd: costUsd(usage),
+        costUsd: costUsd(usage, model),
         latencyMs: Date.now() - t0,
         ttftMs: ttft,
         model,

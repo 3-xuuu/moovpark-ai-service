@@ -52,7 +52,8 @@ for (const { id, expect_line, expect_any, expect_none, solution, ...input } of c
     if (!fails.length) passed++;
     console.log(`${fails.length ? "✗" : "✓"} ${id}${fails.length ? ` — ${fails.join("; ")}` : ""}\n    ${shown}`);
 }
-const usd = (total.in * config.price.inPerM + total.out * config.price.outPerM) / 1e6;
-console.log(`\nPASS ${passed}/${cases.length} · model ${config.llm.evalModel}`);
+// Moov App dùng bảng giá riêng (config.moovAppPrice), không phải giá MoovPark.
+const usd = (total.in * config.moovAppPrice.inPerM + total.out * config.moovAppPrice.outPerM) / 1e6;
+console.log(`\nPASS ${passed}/${cases.length} · model ${config.llm.moovAppModel}`);
 console.log(`Tokens: ${total.in} vào / ${total.out} ra · ≈ $${usd.toFixed(5)} ≈ ${(usd * 26_000).toFixed(1)}đ`);
 process.exit(passed === cases.length ? 0 : 1);

@@ -25,6 +25,10 @@ function num(name: string, def: number): number {
 export type LlmMode = "live" | "mock";
 export type LlmProvider = "dashscope" | "openai" | "anthropic";
 
+// Giá gốc PRICE_* — nhấc lên vì config không tham chiếu được chính nó lúc khởi tạo (default của moovAppPrice).
+const priceInPerM = num("PRICE_IN_PER_M", 0.03);
+const priceOutPerM = num("PRICE_OUT_PER_M", 0.13);
+
 export const config = {
     port: num("PORT", 8090),
     logLevel: str("LOG_LEVEL", "info"),
@@ -45,6 +49,8 @@ export const config = {
         chatModel: str("CHAT_MODEL", "qwen3.7-flash"),
         /** Model cho evaluation (nháp báo cáo) — mặc định = CHAT_MODEL. */
         evalModel: str("EVAL_MODEL", str("CHAT_MODEL", "qwen3.7-flash")),
+        /** Model riêng cho các tính năng Moov App (activity/hint/pronunciation/code-debug…) — mặc định = EVAL_MODEL. */
+        moovAppModel: str("MOOV_APP_MODEL", str("EVAL_MODEL", str("CHAT_MODEL", "qwen3.7-flash"))),
         fallbackModel: str("LLM_FALLBACK_MODEL", ""),
     },
     /** Embedding luôn qua endpoint OpenAI-compatible (DashScope/OpenAI/Gemini/Voyage đều có). Mặc định dùng chung LLM_*. */
@@ -56,9 +62,9 @@ export const config = {
         dimensions: 1024,
     },
     price: {
-        inPerM: num("PRICE_IN_PER_M", 0.03),
+        inPerM: priceInPerM,
         cachedPerM: num("PRICE_CACHED_PER_M", 0.003),
-        outPerM: num("PRICE_OUT_PER_M", 0.13),
+        outPerM: priceOutPerM,
         /**
          * Giá embedding — KB index. Trước đây KHÔNG được đo ở đâu cả (costUsd chỉ nhận
          * prompt/cached/completion), nên chi phí ingest KB là điểm mù duy nhất của hệ
@@ -66,6 +72,12 @@ export const config = {
          * → đo lại rồi chỉnh env, và chỉnh `CREDITS_KB_CHUNKS_PER` nếu lệch xa.
          */
         embPerM: num("PRICE_EMB_PER_M", 0.02),
+    },
+
+    /** Bảng giá riêng cho Moov App model — tách khỏi price để MoovPark không bị đổi giá khi Moov App đổi model. */
+    moovAppPrice: {
+        inPerM: num("MOOV_APP_PRICE_IN_PER_M", priceInPerM),
+        outPerM: num("MOOV_APP_PRICE_OUT_PER_M", priceOutPerM),
     },
 
     /**
