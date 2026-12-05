@@ -48,6 +48,8 @@ services:
       LLM_BASE_URL: ${LLM_BASE_URL:-${DASHSCOPE_BASE_URL:-https://dashscope-intl.aliyuncs.com/compatible-mode/v1}}
       CHAT_MODEL: ${CHAT_MODEL:-qwen3.7-flash}
       EVAL_MODEL: ${EVAL_MODEL:-${CHAT_MODEL:-qwen3.7-flash}}
+      # Moov App dùng model riêng (2026-12-05: qwen3.8-flash, golden 62/62). Quay về: đặt MOOV_APP_MODEL=qwen3.7-flash trong .env server.
+      MOOV_APP_MODEL: ${MOOV_APP_MODEL:-qwen3.8-flash}
       LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
       EMB_BASE_URL: ${EMB_BASE_URL:-}
       EMB_API_KEY: ${EMB_API_KEY:-}
@@ -56,6 +58,8 @@ services:
       PRICE_CACHED_PER_M: ${PRICE_CACHED_PER_M:-0.003}
       PRICE_OUT_PER_M: ${PRICE_OUT_PER_M:-0.13}
       PRICE_EMB_PER_M: ${PRICE_EMB_PER_M:-0.02}
+      MOOV_APP_PRICE_IN_PER_M: ${MOOV_APP_PRICE_IN_PER_M:-0.15}
+      MOOV_APP_PRICE_OUT_PER_M: ${MOOV_APP_PRICE_OUT_PER_M:-0.47}
       # Rate card credit — cam kết với khách, xem AI_ADDON_PRICING_PLAN §2.
       CREDITS_CHAT_BASE: ${CREDITS_CHAT_BASE:-1}
       CREDITS_TOOL_LOOP_THRESHOLD: ${CREDITS_TOOL_LOOP_THRESHOLD:-3}

@@ -8,12 +8,15 @@ export interface Usage {
 }
 
 /** USD cho 1 lượt — theo bảng giá env (plan §16.7). cached tính giá riêng, phần còn lại giá thường. */
-export function costUsd(u: Usage): number {
+export function costUsd(u: Usage, model?: string): number {
+    // Moov App có bảng giá riêng; model trùng chat/eval thì không tách (env chưa set vẫn tính đúng).
+    const moovApp =
+        model === config.llm.moovAppModel && model !== config.llm.chatModel && model !== config.llm.evalModel;
+    const inPerM = moovApp ? config.moovAppPrice.inPerM : config.price.inPerM;
+    const outPerM = moovApp ? config.moovAppPrice.outPerM : config.price.outPerM;
+    // shortcut: qwen3.8 không công bố giá cache theo tỷ lệ chuẩn với giá input → cached tính theo giá input của bảng moovApp.
+    const cachedPerM = moovApp ? inPerM : config.price.cachedPerM;
     const fresh = Math.max(0, u.promptTokens - u.cachedTokens);
-    const usd =
-        (fresh * config.price.inPerM +
-            u.cachedTokens * config.price.cachedPerM +
-            u.completionTokens * config.price.outPerM) /
-        1_000_000;
+    const usd = (fresh * inPerM + u.cachedTokens * cachedPerM + u.completionTokens * outPerM) / 1_000_000;
     return Math.round(usd * 1e6) / 1e6;
 }

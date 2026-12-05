@@ -198,6 +198,8 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   trùng nguyên vẹn đầu vào test và output KHÁC HẲN (so dễ dãi: dấu chấm, backtick, giải thích sau giá trị, output nhiều dòng đọc thiếu đều
   coi là đúng); lượt cuối thay đúng ô output. Dò chữ tự do kiểu cũ (shownAt/tokenAt) bị review bắt ~10 kiểu báo nhầm → đừng quay lại.
 
+  **2026-12-05 — Moov App lên qwen3.8-flash (nhánh `feat/moov-app-qwen38`)**: `MOOV_APP_MODEL` riêng cho 7 purpose Moov App (`MOOV_APP_PURPOSES` trong gateway), MoovPark giữ `CHAT_MODEL`/`EVAL_MODEL` 3.7; `costUsd(usage, model)` dùng `moovAppPrice` cho model này. Bảng giá bán (kim cương 100đ, credit 1.000đ) ở `../pricing-build/build.py`. Quay về 3.7: `MOOV_APP_MODEL=qwen3.7-flash` trong `.env` server.
+
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
   (plan §4). 2 app FE (web, family-web) parse đúng shape này. Thêm field = OK, đổi/xoá = KHÔNG.
