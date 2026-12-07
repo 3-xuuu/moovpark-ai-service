@@ -256,6 +256,12 @@ export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skelet
     ];
 }
 
+// ORDER cho thứ chỉ được liệt kê, không có thứ tự đúng (báo cáo BE 07/12: menu, nhóm lệnh, công cụ vẽ, "Cách 1/Cách 2").
+// Prompt giảm nhưng vẫn lọt (đo 07/12: 1/2 dàn bài Scratch "xếp các nhóm lệnh theo thứ tự trên thanh danh mục"). Có chữ "bước"… là quy trình thật, giữ.
+const LIST_TOPIC = /menu|nhóm lệnh|công cụ|khu vực|biểu tượng|các cách|\d+\s+cách|categor(?:y|ies)|tools|icons/iu;
+const STEP_TOPIC = /bước|thao tác|quy trình|trình tự thực hiện|diễn biến|giai đoạn|steps?|process|procedure|stages?/iu;
+const isListOrder = (topic: string) => LIST_TOPIC.test(topic) && !STEP_TOPIC.test(topic);
+
 /** Output bước 2 → plan theo đúng thứ tự `ns`. Thiếu bài nào, sai số mục, dạng bài không cho phép, trùng chủ đề → throw. */
 export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]): PlanEntry[][] {
     const teacher = teacherTypes(input);
@@ -274,18 +280,18 @@ export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]
                 throw new Error(`lesson ${n} plan[${k}].type ${JSON.stringify(entry.type)} is not allowed; use only ${teacher.join(", ")}`);
             }
             // Dạng giáo viên cho nhưng không hợp phần mềm của khóa → đổi, không bắt làm lại. Giáo viên chỉ chọn dạng lập trình thì `allowed` giữ nguyên, không đổi.
-            const type = allowed.includes(entry.type)
-                ? entry.type
-                : (allowed.includes("MCQ") ? "MCQ" : allowed.find((t) => !["CODE_TEXT", "CODE_GRID", "APP_BUILDER"].includes(t)) ?? allowed[0]!);
-            if (type !== entry.type) replacements++;
             // topic đi thẳng vào `topic` của /activities/generate (trần 300) → cùng trần.
-            return { type: type as ActivityTypeT, topic: str(entry.topic, `lesson ${n} plan[${k}].topic`, 300) };
+            const topic = str(entry.topic, `lesson ${n} plan[${k}].topic`, 300);
+            const fallback = allowed.includes("MCQ") ? "MCQ" : allowed.find((t) => !["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "ORDER"].includes(t));
+            const type = !allowed.includes(entry.type) ? (fallback ?? allowed[0]!) : entry.type === "ORDER" && isListOrder(topic) && fallback ? fallback : entry.type;
+            if (type !== entry.type) replacements++;
+            return { type: type as ActivityTypeT, topic };
         });
         // Hai mục cùng chủ đề trong 1 bài học = hai bài tập hỏi cùng một ý.
         unique(plan.map((p) => p.topic), `lesson ${n} plan topic`);
         return plan;
     });
-    if (replacements) logger.warn({ replacements }, "course outline replaced coding types unsuitable for source software");
+    if (replacements) logger.warn({ replacements }, "course outline replaced types unsuitable for the course (coding software or ORDER on a plain list)");
     return result;
 }
 
