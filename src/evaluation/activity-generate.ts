@@ -57,6 +57,21 @@ export const SOURCE_REF = new RegExp(
     "iu",
 );
 
+const LEAD_REF_NOUN_VI = String.raw`(?:bài\s+học|tài\s+liệu|đoạn\s+văn|đoạn\s+trích|văn\s+bản|giáo\s+trình|bài\s+đọc|sách|bài\s+\d+(?:\.\d+)*|phần\s+\d+(?:\.\d+)*)`;
+const LEAD_REF_NOUN_EN = String.raw`(?:lesson|text|document|source|excerpt|reading|book)`;
+const LEAD_REF_VI = String.raw`(?:theo|dựa\s+(?:vào|theo|trên)|căn\s+cứ\s+(?:vào|theo))\s+(?:nội\s+dung\s+)?${LEAD_REF_NOUN_VI}(?!\s+(?:trên|sau|dưới(?:\s+đây)?|này|above|below|this)(?![\p{L}\p{N}]))(?:\s+(?:đã|vừa)\s+học)?`;
+const LEAD_REF_EN = String.raw`(?:according\s+to\s+the|as\s+(?:stated|mentioned|explained|described)\s+in\s+the|based\s+on\s+the)\s+${LEAD_REF_NOUN_EN}(?!\s+(?:trên|sau|dưới(?:\s+đây)?|này|above|below|this)(?![\p{L}\p{N}]))`;
+const LEAD_REF = new RegExp(String.raw`(^[\t ]*|[.!?:]\s+|\n[\t ]*(?:(?:[-*]|\d+\.)[\t ]+)?)(?:${LEAD_REF_VI}|${LEAD_REF_EN}),[\t ]*([\s\S]?)`, "gimu");
+
+/** Xóa cụm dẫn nguồn ở đầu câu vì prompt vẫn để model lặp lại và xóa rẻ hơn gọi lại. */
+export function stripLeadRef(s: string): string {
+    const text = s.normalize("NFC");
+    const stripped = text.replace(LEAD_REF, (_match, prefix: string, next: string) => {
+        return `${prefix}${next && /\p{L}/u.test(next) ? next.toUpperCase() : next}`;
+    });
+    return stripped === text ? s : stripped;
+}
+
 export const ActivityGenerateRequest = Type.Object(
     {
         // Tạm ẩn (BE moov-app chốt 2026-11-25): đang miễn phí nên nhận nhưng chưa dùng. Khi thu phí: bắt buộc lại và bọc
@@ -807,6 +822,15 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     const type = input.requested_type as SupportedType;
     const o = obj(raw, "output");
     const content = BUILDERS[type](o, rng, input);
+    // Prompt chưa ngăn được cụm này; xóa trực tiếp rẻ hơn gọi model thử lại.
+    if (type !== "PASSAGE") {
+        if (typeof content.explanation === "string") content.explanation = stripLeadRef(content.explanation);
+        const fields = ["MCQ", "NUMERIC", "WRITING", "CODE_GRID", "APP_BUILDER", "CODE_TEXT"].includes(type) ? ["prompt"] : type === "CONTENT" ? ["blocks"] : [];
+        for (const field of fields) {
+            for (const block of content[field] as { markdown: string }[]) block.markdown = stripLeadRef(block.markdown);
+        }
+        if (type === "FILL_BLANK" && typeof content.text === "string") content.text = stripLeadRef(content.text);
+    }
     // Seed platform_settings (trang 10). Không chặn cứng theo setting thật — BE vẫn kiểm khi lưu.
     const sizeLimit = type === "CODE_TEXT" ? 110_000 : 32_000;
     if (JSON.stringify(content).length > sizeLimit) throw new Error(`content exceeds ${sizeLimit} characters`);

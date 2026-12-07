@@ -11,6 +11,7 @@ import {
     SOURCE_UNSUITABLE,
     SUPPORTED_TYPES,
     screenSource,
+    stripLeadRef,
     toActivity,
     TYPE_PROMPTS,
     validateActivityInput,
@@ -118,6 +119,30 @@ describe("uploaded source references", () => {
     });
 });
 
+describe("strip leading source attributions", () => {
+    it.each([
+        ["Theo bài học, khi mở Scratch 3.0, giao diện gồm bốn khu vực.", "Khi mở Scratch 3.0, giao diện gồm bốn khu vực."],
+        ["Theo tài liệu, bé chạm vào khối loa.", "Bé chạm vào khối loa."],
+        ["Dựa vào nội dung bài học, đáp án đúng là C.", "Đáp án đúng là C."],
+        ["Đúng. Theo đoạn trích, giá trị x tăng lên.", "Đúng. Giá trị x tăng lên."],
+        ["Theo bài 6, em chọn Connect.", "Em chọn Connect."],
+        ["Theo phần 1.1, giao diện có bốn khu vực.", "Giao diện có bốn khu vực."],
+        ["## Ý chính\n- Theo giáo trình, sân khấu là nơi nhân vật hoạt động.", "## Ý chính\n- Sân khấu là nơi nhân vật hoạt động."],
+        ["According to the lesson, the stage is where sprites move.", "The stage is where sprites move."],
+        ["As mentioned in the text, loops repeat code.", "Loops repeat code."],
+        ["Theo bài học, {{1}} là nhóm lệnh màu xanh.", "{{1}} là nhóm lệnh màu xanh."],
+    ])("strips %s", (input, expected) => expect(stripLeadRef(input)).toBe(expected));
+
+    it.each([
+        "Theo đoạn văn trên, bạn Nam đi đâu?",
+        "Theo bài học thì em cần làm gì?",
+        "Em làm theo bài học, rồi thử lại.",
+        "According to the passage above, where does Tom live?",
+        "Theo em, khối nào phát âm thanh?",
+        "Theo thứ tự, em chọn Connect rồi AI Companion.",
+    ])("leaves %s unchanged", (input) => expect(stripLeadRef(input)).toBe(input));
+});
+
 describe("activity contract shape (trang 3–6)", () => {
     for (const type of SUPPORTED_TYPES) {
         it(`${type}: server gán type/points/section/ID, content chỉ có trường hợp đồng`, async () => {
@@ -160,6 +185,25 @@ describe("activity contract shape (trang 3–6)", () => {
             blanks: [{ answers: ["lá", "lá cây"] }, { answers: ["diệp lục"] }],
         });
         expect(a.content.text).toBe("Quang hợp diễn ra chủ yếu ở {{1}}. Trong tế bào, sắc tố {{2}} giúp hấp thụ năng lượng ánh sáng.");
+    });
+
+    it("xóa cụm dẫn nguồn ở explanation/text, nhưng giữ câu hỏi PASSAGE và placeholder", () => {
+        const mcq = toActivity(base, {
+            title: "Tiêu đề", question: "Q?", multiple: false, explanation: "Theo bài học, bé dùng khối ẩn.",
+            options: [{ text: "A", correct: true }, { text: "B", correct: false }],
+        });
+        expect(mcq.content.explanation).toBe("Bé dùng khối ẩn.");
+
+        const passage = toActivity(ofType("PASSAGE", { content_language: "vi", instructions: null }), {
+            title: "Đọc hiểu", passage: "Nam đi học.", explanation: "Giải thích.",
+            questions: [{ kind: "TFNG", prompt: "Theo đoạn văn, Nam đi học?", answer: "TRUE" }],
+        });
+        expect((passage.content.questions as { prompt: string }[])[0]?.prompt).toBe("Theo đoạn văn, Nam đi học?");
+
+        const fill = toActivity(ofType("FILL_BLANK", { content_language: "vi" }), {
+            title: "Điền từ", explanation: "Giải thích.", text: "Theo tài liệu, Scratch có {{1}} nhóm lệnh.", blanks: [{ answers: ["chín"] }],
+        });
+        expect(fill.content.text).toBe("Scratch có {{1}} nhóm lệnh.");
     });
 
     it("ORDER: \"The\" và \"the\" là 2 mục khác nhau; trùng y hệt thì từ chối", () => {
@@ -515,9 +559,9 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(() => toActivity(ofType("SPEAKING", { instructions: null }), { title: "Đọc to", instruction: null, sentences: ["Astronauts walked on the Moon in 1969."] })).toThrow(expect.objectContaining({ soft: true, message: expect.stringMatching(/every number in the sentences as words/) }));
     });
 
-    it("source references are soft, except in a learner-visible PASSAGE", () => {
+    it("source references in other forms are stripped; unrelated references remain soft", () => {
         const mcq = { title: "Tiêu đề", question: "Q?", multiple: false, explanation: "Theo tài liệu, Scratch có chín nhóm lệnh.", options: [{ text: "A", correct: true }, { text: "B", correct: false }] };
-        expect(() => toActivity(base, mcq)).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("Theo tài liệu") }));
+        expect(toActivity(base, mcq).content.explanation).toBe("Scratch có chín nhóm lệnh.");
         const passageInput = ofType("PASSAGE", { content_language: "vi", instructions: null });
         expect(() => toActivity(passageInput, { title: "Đọc hiểu", passage: "Nam đi học.", explanation: "Giải thích.", questions: [{ kind: "TFNG", prompt: "Theo đoạn văn, Nam đi học?", answer: "TRUE" }] })).not.toThrow();
         expect(() => toActivity(ofType("CONTENT", { content_language: "vi", instructions: null }), { title: "Bài học", blocks: ["Mỗi nhóm lệnh có màu riêng (xem Hình 1.2)."] })).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("xem Hình 1.2") }));
