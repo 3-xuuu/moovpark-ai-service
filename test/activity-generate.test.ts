@@ -110,6 +110,7 @@ describe("uploaded source references", () => {
         "Tạo mục lục tự động trong Word.",
         "Trong văn bản, em chèn một bức ảnh.",
         "Phần 2 của trò chơi khó hơn phần 1.",
+        "Trong phần 1 của trò chơi, em điều khiển nhân vật.",
         "Theo em, khối nào phát âm thanh?",
     ];
     it("matches only uploaded-document directions after NFC normalization", () => {
@@ -131,11 +132,25 @@ describe("strip leading source attributions", () => {
         ["According to the lesson, the stage is where sprites move.", "The stage is where sprites move."],
         ["As mentioned in the text, loops repeat code.", "Loops repeat code."],
         ["Theo bài học, {{1}} là nhóm lệnh màu xanh.", "{{1}} là nhóm lệnh màu xanh."],
+        // Test thật giáo trình App Inventor của BE 07/12.
+        [
+            "Theo bài học về lập trình hướng đối tượng trong App Inventor, khi lập trình một công việc, ta làm 3 bước.",
+            "Khi lập trình một công việc, ta làm 3 bước.",
+        ],
+        ["Theo bài học hôm nay, em đã biết sân khấu.", "Em đã biết sân khấu."],
+        ["Theo bài học về Scratch 3.0, khối lệnh có 9 nhóm.", "Khối lệnh có 9 nhóm."],
+        ["According to the lesson on loops, a loop repeats code.", "A loop repeats code."],
+        // Review 07/12: tên riêng có chữ hoa giữa từ giữ nguyên.
+        ["Theo bài học, mBlock dùng khối lệnh.", "mBlock dùng khối lệnh."],
+        ["Theo bài 6 của giáo trình, em chọn Connect.", "Em chọn Connect."],
     ])("strips %s", (input, expected) => expect(stripLeadRef(input)).toBe(expected));
 
     it.each([
         "Theo đoạn văn trên, bạn Nam đi đâu?",
         "Theo bài học thì em cần làm gì?",
+        "Theo bài học thì em cần làm gì, và vì sao?",
+        "Theo đoạn văn về chú mèo ở trên, chú mèo tên gì?",
+        "According to the text about Tom above, where does he live?",
         "Em làm theo bài học, rồi thử lại.",
         "According to the passage above, where does Tom live?",
         "Theo em, khối nào phát âm thanh?",
@@ -565,6 +580,22 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const passageInput = ofType("PASSAGE", { content_language: "vi", instructions: null });
         expect(() => toActivity(passageInput, { title: "Đọc hiểu", passage: "Nam đi học.", explanation: "Giải thích.", questions: [{ kind: "TFNG", prompt: "Theo đoạn văn, Nam đi học?", answer: "TRUE" }] })).not.toThrow();
         expect(() => toActivity(ofType("CONTENT", { content_language: "vi", instructions: null }), { title: "Bài học", blocks: ["Mỗi nhóm lệnh có màu riêng (xem Hình 1.2)."] })).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("xem Hình 1.2") }));
+        // Khóa Word, bài về chính mục lục / văn bản: là nội dung, không phải nhắc nguồn (review 07/12).
+        const word = ofType("CONTENT", { content_language: "vi", instructions: null, source: null, topic: "Tạo mục lục tự động", objective: "Tạo được mục lục cho văn bản dài." });
+        expect(() => toActivity(word, { title: "Mục lục", blocks: ["Trong mục lục, em chọn tab References. Văn bản cho biết số trang."] })).not.toThrow();
+        expect(() => toActivity(word, { title: "Mục lục", blocks: ["Trong mục lục, em chọn tab References (xem Hình 2.1)."] })).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("xem Hình 2.1") }));
+    });
+
+    it("màu, chỗ trên màn hình, hướng mà nguồn tiếng Việt không ghi → lỗi mềm; nguồn có ghi hoặc khóa tiếng Anh thì không", () => {
+        // Test thật giáo trình ScratchJr của BE 07/12.
+        const vi = ofType("CONTENT", { content_language: "vi", instructions: null, source: { kind: "TEXT", text: "Các khối lệnh cùng một nhóm sẽ có màu giống nhau. Nhấn vào  bên phải để tạo trang mới. Dấu X màu đỏ." } });
+        const page = (text: string) => ({ title: "Khối lệnh", blocks: [text] });
+        expect(() => toActivity(vi, page("Hai khối dính vào nhau và chạy từ trên xuống dưới."))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining('"trên xuống dưới"') }));
+        expect(() => toActivity(vi, page("Nhóm Sự kiện có Màu Vàng."))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining('"màu vàng"') }));
+        expect(() => toActivity(vi, page("Nhấn nút bên  phải để tạo trang. Bấm dấu X màu đỏ để xóa."))).not.toThrow();
+        // Khóa tiếng Anh (base): lời giải tiếng Việt dịch tên màu là đúng.
+        const mcq = { title: "Màu sắc", question: "What colour is a banana?", multiple: false, explanation: "Yellow nghĩa là màu vàng.", options: [{ text: "yellow", correct: true }, { text: "blue", correct: false }] };
+        expect(() => toActivity(base, mcq)).not.toThrow();
     });
 
     it("ORDER needs at least 3 items unless the teacher explicitly requested two", () => {

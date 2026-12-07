@@ -43,7 +43,8 @@ export const SOURCE_REF = new RegExp(
         String.raw`${W}(?:theo|dựa\s+(?:vào|theo|trên)|căn\s+cứ\s+(?:vào|theo))\s+(?:nội\s+dung\s+)?${DOC}${E}${SHOWN}`,
         String.raw`${W}trong\s+(?:đoạn\s+trích|giáo\s+trình|bài\s+đọc)${E}${SHOWN}`,
         String.raw`${W}${DOC}\s+(?:nêu|cho\s+biết|đề\s+cập|nhắc\s+đến|ghi\s+rõ|viết\s+rằng|nói\s+rằng|hướng\s+dẫn\s+chi\s+tiết)${E}`,
-        String.raw`${W}(?:theo|trong|ở|tại|xem|như|dựa\s+vào)\s+(?:lại\s+)?(?:ở\s+)?${NUM}`,
+        // "Trong phần 1 của trò chơi" là nội dung; "Theo bài 6 của giáo trình, …" đã có stripLeadRef xóa.
+        String.raw`${W}(?:theo|trong|ở|tại|xem|như|dựa\s+vào)\s+(?:lại\s+)?(?:ở\s+)?${NUM}(?!\s+của${E})`,
         String.raw`${W}(?:bài|phần|mục|chương)\s+\d+(?:\.\d+)*\s+(?:nêu|cho\s+biết|đề\s+cập|hướng\s+dẫn|giới\s+thiệu)${E}`,
         String.raw`\(\s*(?:xem\s+)?hình\s+\d+(?:\.\d+)*`,
         // "Tạo mục lục tự động" là bài Word hợp lệ: chỉ bắt khi trỏ vào mục lục của sách.
@@ -56,18 +57,39 @@ export const SOURCE_REF = new RegExp(
     ].join("|"),
     "iu",
 );
+const SOURCE_REF_ALL = new RegExp(SOURCE_REF.source, "giu");
+const REF_NOUN = /mục\s+lục|văn\s+bản|tài\s+liệu|đoạn\s+văn|đoạn\s+trích|table\s+of\s+contents/giu;
 
 const LEAD_REF_NOUN_VI = String.raw`(?:bài\s+học|tài\s+liệu|đoạn\s+văn|đoạn\s+trích|văn\s+bản|giáo\s+trình|bài\s+đọc|sách|bài\s+\d+(?:\.\d+)*|phần\s+\d+(?:\.\d+)*)`;
 const LEAD_REF_NOUN_EN = String.raw`(?:lesson|text|document|source|excerpt|reading|book)`;
-const LEAD_REF_VI = String.raw`(?:theo|dựa\s+(?:vào|theo|trên)|căn\s+cứ\s+(?:vào|theo))\s+(?:nội\s+dung\s+)?${LEAD_REF_NOUN_VI}(?!\s+(?:trên|sau|dưới(?:\s+đây)?|này|above|below|this)(?![\p{L}\p{N}]))(?:\s+(?:đã|vừa)\s+học)?`;
-const LEAD_REF_EN = String.raw`(?:according\s+to\s+the|as\s+(?:stated|mentioned|explained|described)\s+in\s+the|based\s+on\s+the)\s+${LEAD_REF_NOUN_EN}(?!\s+(?:trên|sau|dưới(?:\s+đây)?|này|above|below|this)(?![\p{L}\p{N}]))`;
-const LEAD_REF = new RegExp(String.raw`(^[\t ]*|[.!?:]\s+|\n[\t ]*(?:(?:[-*]|\d+\.)[\t ]+)?)(?:${LEAD_REF_VI}|${LEAD_REF_EN}),[\t ]*([\s\S]?)`, "gimu");
+// Màu, chỗ trên màn hình, hướng chạy lệnh: giáo trình ghi trong hình, hình mất khi đọc file → model đoán
+// (test giáo trình ScratchJr của BE 07/12: "chạy từ trên xuống dưới", màu từng nhóm lệnh, nguồn không có).
+const VISUAL = new RegExp(
+    String.raw`(?<![\p{L}\p{N}])(?:` +
+        [
+            String.raw`trên\s+xuống\s+dưới|dưới\s+lên\s+trên|trái\s+sang\s+phải|phải\s+sang\s+trái`,
+            String.raw`góc\s+(?:trên|dưới)(?:\s+cùng)?(?:\s+(?:bên\s+)?(?:trái|phải))?`,
+            String.raw`(?:bên|phía)\s+(?:trái|phải)`,
+            String.raw`màu\s+(?:xanh(?:\s+(?:dương|lá(?:\s+cây)?|lam|lục|da\s+trời))?|đỏ|vàng|cam|tím|hồng|đen|trắng|xám|nâu)`,
+        ].join("|") +
+        String.raw`)(?![\p{L}\p{N}])`,
+    "giu",
+);
+
+const SHOWN_WORD = String.raw`(?:trên|sau|dưới|này|đây|above|below|this)(?![\p{L}\p{N}])`;
+// Chữ trong cụm "về …" trước dấu phẩy ("Theo bài học về lập trình trong App Inventor, …", BE 07/12); trên/sau/dưới/này = đoạn đang hiển thị, giữ.
+const LEAD_REF_WORDS = String.raw`(?:\s+(?!${SHOWN_WORD})(?:[^\s,.;:!?]|(?<=\d)\.(?=\d))+){1,8}`;
+const LEAD_REF_VI = String.raw`(?:theo|dựa\s+(?:vào|theo|trên)|căn\s+cứ\s+(?:vào|theo))\s+(?:nội\s+dung\s+)?${LEAD_REF_NOUN_VI}(?!\s+${SHOWN_WORD})(?:\s+(?:đã|vừa)\s+học)?(?:\s+(?:hôm\s+nay|trước))?(?:\s+(?:về|của|trong)${LEAD_REF_WORDS})?`;
+const LEAD_REF_EN = String.raw`(?:according\s+to\s+the|as\s+(?:stated|mentioned|explained|described)\s+in\s+the|based\s+on\s+the)\s+${LEAD_REF_NOUN_EN}(?!\s+${SHOWN_WORD})(?:\s+(?:on|about|of)${LEAD_REF_WORDS})?`;
+const LEAD_REF = new RegExp(String.raw`(^[\t ]*|[.!?:]\s+|\n[\t ]*(?:(?:[-*]|\d+\.)[\t ]+)?)(?:${LEAD_REF_VI}|${LEAD_REF_EN}),[\t ]*(\S*)`, "gimu");
 
 /** Xóa cụm dẫn nguồn ở đầu câu vì prompt vẫn để model lặp lại và xóa rẻ hơn gọi lại. */
 export function stripLeadRef(s: string): string {
     const text = s.normalize("NFC");
-    const stripped = text.replace(LEAD_REF, (_match, prefix: string, next: string) => {
-        return `${prefix}${next && /\p{L}/u.test(next) ? next.toUpperCase() : next}`;
+    const stripped = text.replace(LEAD_REF, (_match, prefix: string, word: string) => {
+        // Chữ hoa giữa từ ("mBlock", "iPhone") là tên riêng: giữ nguyên.
+        const keep = !/^\p{Ll}/u.test(word) || /\p{Lu}/u.test(word.slice(1));
+        return `${prefix}${keep ? word : word[0]!.toUpperCase() + word.slice(1)}`;
     });
     return stripped === text ? s : stripped;
 }
@@ -803,8 +825,18 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     }
     if (type !== "PASSAGE") {
         const texts = [title, ...(typeof c.explanation === "string" ? [c.explanation] : []), ...learnerTexts(type, c), ...(type === "CONTENT" ? (c.blocks as { markdown: string }[]).map((b) => b.markdown) : [])];
-        const match = texts.map((text) => SOURCE_REF.exec(text.normalize("NFC"))?.[0]).find(Boolean);
+        // Bài nói về chính thứ đó (khóa Word "Tạo mục lục tự động", "Định dạng văn bản") thì "trong mục lục", "văn bản cho biết" là nội dung.
+        const lesson = [input.topic, input.objective].filter(Boolean).join(" ").normalize("NFC").toLowerCase().replace(/\s+/g, " ");
+        const aboutIt = (m: string) => [...m.toLowerCase().matchAll(REF_NOUN)].some((n) => lesson.includes(n[0].replace(/\s+/g, " ")));
+        const match = texts.flatMap((text) => [...text.normalize("NFC").matchAll(SOURCE_REF_ALL)].map((m) => m[0])).find((m) => !aboutIt(m));
         if (match) return soft(`do not point the learner to the uploaded document (found "${match}"): the learner never sees it or its lesson numbers, sections, pages, figures, table of contents, preface or appendix; state each fact directly`);
+        // Khóa tiếng Anh giải thích "red nghĩa là màu đỏ" là đúng → chỉ kiểm khi bài và nguồn cùng tiếng Việt.
+        if (input.source?.text && input.instruction_language === "vi" && input.content_language === "vi") {
+            const src = input.source.text.normalize("NFC").toLowerCase().replace(/\s+/g, " ");
+            const seen = texts.flatMap((text) => [...text.normalize("NFC").toLowerCase().matchAll(VISUAL)].map((m) => m[0].replace(/\s+/g, " ")));
+            const visual = seen.find((v) => !src.includes(v));
+            if (visual) return soft(`the pictures of the source were lost when it was read: do not write a colour, a place on the screen or a direction that its words do not state (found "${visual}"); name the thing instead, or leave that detail out`);
+        }
     }
     // Đáp án điền từ phải chép từ tài liệu. Chỉ bắt khi phần lớn ô đã khớp tài liệu: không ô nào khớp thường là tài liệu khác ngôn ngữ bài tập.
     if (type === "FILL_BLANK" && input.source?.text) {

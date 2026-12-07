@@ -110,14 +110,26 @@ export function validateOutlineInput(input: CourseOutlineRequestT): ApiError | n
     return null;
 }
 
+const BLOCK_TOOL = /\bscratch(?:\s*jr)?\b|\bapp\s*inventor\b|\bblockly\b|\bmblock\b|\bmakecode\b|\bkodu\b|\btynker\b|\bthunkable\b|\bkodular\b|\bcode\.org\b/u;
+const TEXT_LANGUAGE = /\b(?:python|javascript|js)\b/u;
+const APP_TOOL = /\bapp\s*inventor\b|\bthunkable\b|\bkodular\b/u;
+const GRID_WORLD = /\brobot\b|rô\s*bốt|rôbốt|mê\s+cung|\bmaze\b/u;
+
 /** Các dạng lập trình không phù hợp với phần mềm khối được nêu trong nguồn. */
 export function blockedTypes(input: CourseOutlineRequestT): Set<string> {
-    const text = [input.source?.text, input.topic, input.subject, input.objective, input.instructions].filter(Boolean).join(" ").normalize("NFC").toLowerCase();
-    if (!/\bscratch(?:\s*jr)?\b|\bapp\s*inventor\b|\bblockly\b|\bmblock\b|\bmakecode\b|\bkodu\b|\btynker\b|\bthunkable\b|\bkodular\b|\bcode\.org\b/u.test(text)) return new Set();
+    const lower = (s: string) => s.normalize("NFC").toLowerCase();
+    const teacher = lower([input.topic, input.subject, input.objective, input.instructions].filter(Boolean).join(" "));
+    const source = lower(input.source?.text ?? "");
+    const count = (re: RegExp) => source.match(new RegExp(re.source, "gu"))?.length ?? 0;
+    const tools = count(BLOCK_TOOL);
+    if (!tools && !BLOCK_TOOL.test(teacher)) return new Set();
+    // Nhắc thoáng qua không làm nó thành phần mềm của khóa: giáo trình App Inventor của BE (07/12) nhắc "robot LEGO" 1 lần → lọt 5 bài CODE_GRID.
+    // shortcut: đếm số lần nhắc (≥ 3, nguồn ngắn thì ≥ số lần nhắc phần mềm khối); còn lọt thì xin BE gửi tên phần mềm của khóa.
+    const taught = (re: RegExp) => re.test(teacher) || count(re) >= Math.min(3, Math.max(tools, 1));
     const blocked = new Set<string>();
-    if (!/\b(?:python|javascript|js)\b/u.test(text)) blocked.add("CODE_TEXT");
-    if (!/\bapp\s*inventor\b|\bthunkable\b|\bkodular\b/u.test(text)) blocked.add("APP_BUILDER");
-    if (!/\brobot\b|rô\s*bốt|rôbốt|mê\s+cung|\bmaze\b/u.test(text)) blocked.add("CODE_GRID");
+    if (!taught(TEXT_LANGUAGE)) blocked.add("CODE_TEXT");
+    if (!taught(APP_TOOL)) blocked.add("APP_BUILDER");
+    if (!taught(GRID_WORLD)) blocked.add("CODE_GRID");
     return blocked;
 }
 
@@ -258,7 +270,7 @@ export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skelet
 
 // ORDER cho thứ chỉ được liệt kê, không có thứ tự đúng (báo cáo BE 07/12: menu, nhóm lệnh, công cụ vẽ, "Cách 1/Cách 2").
 // Prompt giảm nhưng vẫn lọt (đo 07/12: 1/2 dàn bài Scratch "xếp các nhóm lệnh theo thứ tự trên thanh danh mục"). Có chữ "bước"… là quy trình thật, giữ.
-const LIST_TOPIC = /menu|nhóm lệnh|công cụ|khu vực|biểu tượng|các cách|\d+\s+cách|categor(?:y|ies)|tools|icons/iu;
+const LIST_TOPIC = /menu|nhóm lệnh|công cụ|khu vực|biểu tượng|các cách|\d+\s+cách|cách\s+\d|categor(?:y|ies)|tools|icons/iu;
 const STEP_TOPIC = /bước|thao tác|quy trình|trình tự thực hiện|diễn biến|giai đoạn|steps?|process|procedure|stages?/iu;
 const isListOrder = (topic: string) => LIST_TOPIC.test(topic) && !STEP_TOPIC.test(topic);
 
