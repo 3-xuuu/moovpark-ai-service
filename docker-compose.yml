@@ -50,7 +50,8 @@ services:
       EVAL_MODEL: ${EVAL_MODEL:-${CHAT_MODEL:-qwen3.7-flash}}
       # Moov App dùng model riêng (2026-12-05: qwen3.8-flash, golden 62/62). Quay về: đặt MOOV_APP_MODEL=qwen3.7-flash trong .env server.
       MOOV_APP_MODEL: ${MOOV_APP_MODEL:-qwen3.8-flash}
-      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+      # Model chính lỗi (DashScope lỗi thoáng qua, test prod 2026-12-07: 1 lượt gợi ý 502) → gọi lại bằng model này. Trùng model chính thì bỏ qua (chat MoovPark).
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-qwen3.7-flash}
       EMB_BASE_URL: ${EMB_BASE_URL:-}
       EMB_API_KEY: ${EMB_API_KEY:-}
       EMB_MODEL: ${EMB_MODEL:-text-embedding-v4}
