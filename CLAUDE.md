@@ -200,6 +200,14 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
 
   **2026-12-05 — Moov App lên qwen3.8-flash (nhánh `feat/moov-app-qwen38`)**: `MOOV_APP_MODEL` riêng cho 7 purpose Moov App (`MOOV_APP_PURPOSES` trong gateway), MoovPark giữ `CHAT_MODEL`/`EVAL_MODEL` 3.7; `costUsd(usage, model)` dùng `moovAppPrice` cho model này. Bảng giá bán (kim cương 100đ, credit 1.000đ) ở `../pricing-build/build.py`. Quay về 3.7: `MOOV_APP_MODEL=qwen3.7-flash` trong `.env` server.
 
+  **2026-12-07 — khoá STEM (nhánh `feat/stem-course-quality`)**: báo cáo BE test 3 khoá lập trình (Scratch 3.0, App Inventor, ScratchJr).
+  Prompt activity-generate-v10, course-outline-v4, course-outline-plan-v7 + code bắt phần model vẫn lọt: `SOURCE_REF` (trỏ học sinh tới giáo trình →
+  lỗi mềm; ranh giới từ `(?<![\p{L}\p{N}])`, không dùng `\b`), `stripLeadRef` xoá "Theo bài học, …" đầu câu, `VISUAL` (khoá vi/vi: màu/vị trí/hướng
+  không có trong nguồn → lỗi mềm), ORDER ≥ 3 mục; dàn bài: `blockedTypes` (phần mềm khối → bỏ dạng lập trình không hợp; "có dạy" = giáo viên nêu
+  hoặc nguồn nhắc ≥ 3 lần), ORDER cho chủ đề kiểu danh sách → MCQ, tên bài học trùng cả khoá = lỗi mềm. Đo: 2 giáo trình thật của BE 14/14, golden
+  73/73, dàn bài STEM 12/12. Prompt không thắng được topic đã ghi sẵn ("menu" → vẫn ORDER menu dù có "this rule wins") → chặn ở bước dàn bài.
+  Việc BE: `StudioJobProcessor.segment` cắt giáo trình đều theo vị trí → bài lệch bài học; đề xuất dàn bài trả `source_range` từng bài (chờ BE).
+
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
   (plan §4). 2 app FE (web, family-web) parse đúng shape này. Thêm field = OK, đổi/xoá = KHÔNG.
