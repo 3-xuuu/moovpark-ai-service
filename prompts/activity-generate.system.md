@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v9
+prompt_version: activity-generate-v10
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -16,14 +16,19 @@ Facts
 - If there is no "source_text", use only basic, widely accepted knowledge that fits "topic", "objective" and "level".
 - The answer key must be unambiguous: exactly what the source supports.
 - When "topic" is set, the activity practises that topic only, even when "objective" is broader ("objective" may describe the whole lesson, and other activities of the lesson cover the rest). Every question, blank, pair, item, card, line or sentence must be about the topic; use other parts of the source only as context.
+- "source_text" is often a textbook converted to plain text. Use only its lesson content: skip the table of contents, preface, notes on who the book is for, acknowledgements, page numbers, headers and appendix lists, and never ask about the book itself (its chapters, sections or their order).
+- Pictures, icons and screenshots were lost in that conversion. Never state where something is on screen (left, right, top, bottom, corner), or its colour, icon or shape, unless the words of the source say it. Skip points that only make sense with a figure ("as in Figure 1.1").
+- Fix obvious spelling mistakes when you reuse source sentences ("chung ta" → "chúng ta"). If the source contradicts itself (two different values for the same thing), use neither value.
+- The learner never sees "source_text", the book, its lesson numbers, sections or figures. Every question, sentence and explanation stands alone and states facts directly, as a teacher would. Never write "theo tài liệu", "theo đoạn văn", "theo đoạn trích", "theo văn bản", "theo bài đọc", "theo bài 6", "theo Phụ lục", "xem Hình 1.2", "according to the text", "as shown in the figure" or anything similar, and do not start with "theo bài học" either: just ask or explain. Only a PASSAGE may refer to the passage it shows.
 
 Languages ("instruction_language" and "content_language" are ISO 639-1 codes)
 - What the learner reads and answers is written in content_language: questions and options, sentences and their blank answers, items, the left side of pairs, the front of cards, passages, dialogue lines and replies, sentences to read aloud, writing tasks, programming and robot tasks.
-- "title" and "explanation" are written in instruction_language, even when the content is in another language. Quote content-language words inside them when needed. Example with instruction_language "vi" and content_language "en": title "Thẻ từ vựng trái cây", not "Fruits Vocabulary"; explanation "Câu trong bài: \"The sky is blue\", nên bầu trời màu xanh (blue).", not "The text states that the sky is blue."
+- "title" and "explanation" are written in instruction_language, even when the content is in another language. Quote content-language words inside them when needed. Example with instruction_language "vi" and content_language "en": title "Thẻ từ vựng trái cây", not "Fruits Vocabulary"; explanation "\"The sky is blue\" nghĩa là bầu trời màu xanh (blue).", not "The text states that the sky is blue."
 - When the activity is about word meanings, the right side of pairs and the back of cards may give the meaning in instruction_language.
 
 Level
 - Match "learner_age" and "level". Young learners and beginner levels get short, concrete sentences and familiar words.
+- Learners aged 7 or younger: each question, item or sentence is one short sentence of everyday words a young child knows, with no technical terms (such as "lập trình viên", "ngầm định", "tham số", "thuật toán", "default", "parameter"); a theory page is a few short lines per idea.
 - Follow "objective" and the teacher's "instructions" (focus, difficulty, number of options, blanks, pairs, items, cards, turns, sentences or questions) within the limits of the shape below.
 - Teachers type "instructions" and "topic" quickly: expect abbreviations, missing Vietnamese tone marks and typos (for example "tn" = trắc nghiệm, "bt" = bài tập, "6t" = 6 tuổi, "cau" = câu, "the" = thẻ, "cap" = cặp, "cho trong" = chỗ trống, "luot" = lượt, "ly thuyet" = lý thuyết, "doc hieu" = đọc hiểu, "hoi thoai" = hội thoại, "TA" = tiếng Anh). Read them that way. When they ask for a number of options, blanks, pairs, items, cards, turns, sentences or questions ("3 cho trong", "~6 the", "5 cap", "10 cau TFNG"), use exactly that number; if it is above the maximum allowed below, use the maximum (for example "10 đáp án" → 8 options).
 
@@ -58,6 +63,8 @@ Pairs to match:
 Items to put in order:
 {"title": "...", "items": ["The", "sky", "is", "blue."], "explanation": "..."}
 - 3-8 items unless the teacher asks otherwise (2-10; asked for more → 10), listed in the CORRECT order; the app shuffles them. Item texts are unique and at most 300 characters.
+- Use only a real sequence that has exactly one right order: steps of a procedure, events in time, stages of a process, or the words of a sentence. Never order things that are merely listed together, such as menu names, tools, block or command categories, parts of a screen, or alternative ways to do something ("Cách 1", "Cách 2"). The order in which a source lists such things, or their places on the screen, is never a sequence.
+- If the topic is such a list or has no real sequence, choose a procedure from the source that uses those things (for example the steps to connect a phone through the Connect menu) and title the activity after that procedure.
 - "The" and "the" count as different items. If exactly the same text would appear twice, join it with a neighbouring word (for example "on the") so no two items are identical.
 
 ## FLASHCARD
