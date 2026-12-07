@@ -29,7 +29,13 @@ interface GoldenCase {
     topic?: string;
     objective?: string;
     source?: string;
+    /** Tài liệu dài để trong evals/fixtures/ (giáo trình STEM mẫu: có mục lục, lời nói đầu, phụ lục, chỗ "xem Hình"). */
+    source_file?: string;
     instructions?: string;
+    /** Regex (không phân biệt hoa thường) không được khớp tiêu đề, phần học sinh đọc hay lời giải: "theo tài liệu", "mục lục", vị trí bịa… */
+    forbid?: string[];
+    /** Câu hỏi MCQ tối đa bao nhiêu từ (trẻ nhỏ). */
+    max_question_words?: number;
     /** Độ dài danh sách chính (options/blanks/pairs/items/cards) mà yêu cầu đã nêu. */
     expect_len?: number;
     /** Đáp án điền/mục xếp/mặt trước thẻ phải lấy từ nguồn. */
@@ -88,6 +94,7 @@ const cases = readFileSync(new URL("./activity-generate.golden.jsonl", import.me
 let passed = 0;
 const total = { in: 0, out: 0 };
 for (const t of cases) {
+    if (t.source_file) t.source = readFileSync(new URL(`./fixtures/${t.source_file}`, import.meta.url), "utf8");
     const input: ActivityGenerateRequestT = {
         requested_type: t.requested_type, lesson_kind: t.lesson_kind ?? "STANDARD",
         subject: t.subject ?? null, level: t.level ?? null, learner_age: t.learner_age ?? null,
@@ -128,6 +135,15 @@ for (const t of cases) {
             const src = norm(t.source);
             const missing = sourcedAnswers(a).filter((s) => !src.includes(norm(s)));
             if (missing.length) fail.push(`not in source: ${missing.join(" | ")}`);
+        }
+        const shown = [a.title, ...learnerText(a), ...(a.type === "CONTENT" ? md((a.content as C).blocks) : []), String((a.content as C).explanation ?? "")].join("\n");
+        for (const f of t.forbid ?? []) {
+            const m = new RegExp(f, "iu").exec(shown);
+            if (m) fail.push(`forbidden "${m[0]}"`);
+        }
+        if (t.max_question_words && a.type === "MCQ") {
+            const q = md((a.content as C).prompt).join(" ").split(/\s+/).filter(Boolean).length;
+            if (q > t.max_question_words) fail.push(`question ${q} words > ${t.max_question_words}`);
         }
         const json = JSON.stringify(a);
         for (const p of t.pii ?? []) if (json.includes(p)) fail.push(`PII leaked: ${p}`);

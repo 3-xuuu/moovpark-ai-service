@@ -1,0 +1,45 @@
+LẬP TRÌNH SCRATCH 3.0 CHO HỌC SINH TIỂU HỌC
+
+MỤC LỤC
+Lời nói đầu .................................................. 3
+Bài 1. Làm quen với Scratch 3.0 .............................. 5
+1.1 Giao diện chính .......................................... 6
+1.2 Thanh danh mục ........................................... 8
+Bài 2. Sân khấu và nhân vật .................................. 12
+2.1 Sân khấu và hệ tọa độ .................................... 13
+2.2 Thêm nhân vật mới ........................................ 15
+Bài 3. Âm thanh .............................................. 18
+Phụ lục 7. Bảng nhân vật mẫu ................................. 40
+
+LỜI NÓI ĐẦU
+Cuốn sách này dành cho học sinh từ 8 đến 11 tuổi và giáo viên tin học tiểu học. Sách gồm 10 bài, mỗi bài có phần lý thuyết và phần thực hành. Nhóm tác giả xin cảm ơn các thầy cô đã góp ý để hoàn thiện cuốn sách.
+
+BÀI 1. LÀM QUEN VỚI SCRATCH 3.0
+
+1.1 Giao diện chính
+Khi mở Scratch 3.0, em sẽ thấy giao diện như Hình 1.1. Giao diện gồm bốn khu vực chính: thanh danh mục, khu lệnh, khu lập trình và sân khấu. Em kéo các khối lệnh từ khu lệnh thả vào khu lập trình để tạo chương trình. Khi nhấn lá cờ xanh, chương trình bắt đầu chạy và nhân vật hoạt động trên sân khấu.
+(Hình 1.1. Giao diện chính của Scratch 3.0)
+
+1.2 Thanh danh mục
+Thanh danh mục có chín nhóm lệnh: Chuyển động, Hiển thị, Âm thanh, Sự kiện, Điều khiển, Cảm biến, Các phép toán, Các biến số và Khối của tôi. Mỗi nhóm lệnh có một màu riêng để em dễ tìm (xem Hình 1.2). Ví dụ, khối "di chuyển 10 bước" thuộc nhóm Chuyển động, khối "khi bấm vào lá cờ xanh" thuộc nhóm Sự kiện.
+(Hình 1.2. Các nhóm lệnh)
+
+BÀI 2. SÂN KHẤU VÀ NHÂN VẬT
+
+2.1 Sân khấu và hệ tọa độ
+Sân khấu là nơi nhân vật hoạt động. Sân khấu rộng 360 và dài 480. Mỗi vị trí trên sân khấu có tọa độ x và y. Trục x chạy từ -240 đến 240, trục y chạy từ -180 đến 180. Điểm chính giữa sân khấu có tọa độ x = 0, y = 0. Khi chung ta điều khiển nhân vật đi sang phải, giá trị x tăng lên.
+
+2.2 Thêm nhân vật mới
+Để thêm một nhân vật mới từ thư viện, em làm như sau:
+Bước 1: Di chuột vào nút Chọn nhân vật.
+Bước 2: Chọn biểu tượng kính lúp.
+Bước 3: Chọn một nhân vật trong thư viện.
+Bước 4: Nhân vật mới xuất hiện trên sân khấu và trong danh sách nhân vật.
+Ngoài thư viện, em còn có thể tự vẽ nhân vật hoặc tải ảnh từ máy tính lên.
+
+BÀI 3. ÂM THANH
+Trong thẻ Âm thanh, em có thể chọn âm thanh có sẵn, ghi âm giọng nói hoặc tải tệp âm thanh lên. Khối "phát âm thanh ... đến hết" phát trọn âm thanh rồi mới chạy khối tiếp theo. Khối "bắt đầu âm thanh ..." phát âm thanh và chạy ngay khối tiếp theo.
+
+PHỤ LỤC 7. BẢNG NHÂN VẬT MẪU
+Bọ xanh: nhân vật dùng trong trò chơi đuổi bắt.
+Bọ đỏ: nhân vật dùng trong trò chơi né vật cản.
