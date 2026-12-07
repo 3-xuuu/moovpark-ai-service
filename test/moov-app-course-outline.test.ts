@@ -4,6 +4,7 @@ import {
     buildOutlineMessages,
     buildPlanMessages,
     OUTLINE_INVALID,
+    OUTLINE_TYPES,
     planChunks,
     toPlans,
     toSkeleton,
@@ -39,6 +40,30 @@ describe("bước 1: khung khóa", () => {
         raw.modules.push({ title: "Thừa", lessons: [] });
         const s = toSkeleton(base, raw);
         expect(s.modules.map((m) => m.lessons.length)).toEqual([2, 2]);
+    });
+
+    it("title lặp giữa hai chương là lỗi mềm để thử lại", () => {
+        const raw = skeleton();
+        raw.modules[1]!.lessons[0]!.title = raw.modules[0]!.lessons[0]!.title;
+        try {
+            toSkeleton(base, raw);
+            throw new Error("expected duplicate lesson title to throw");
+        } catch (error) {
+            expect(error).toMatchObject({ soft: true, value: expect.any(Object) });
+            expect((error as Error).message).toBe('lesson titles must be unique across the whole course: "Màu cơ bản" is used in modules 1 and 2; rename lessons so each title says what that lesson teaches');
+        }
+    });
+
+    it("title lặp trong cùng chương vẫn là lỗi cứng", () => {
+        const raw = skeleton();
+        raw.modules[0]!.lessons[1]!.title = raw.modules[0]!.lessons[0]!.title;
+        try {
+            toSkeleton(base, raw);
+            throw new Error("expected duplicate lesson title to throw");
+        } catch (error) {
+            expect((error as Error & { soft?: boolean }).soft).toBeUndefined();
+            expect((error as Error).message).toMatch(/lessons title must not repeat/);
+        }
     });
 
     const bad: [string, (r: ReturnType<typeof skeleton>) => void, RegExp][] = [
@@ -87,6 +112,34 @@ describe("bước 2: kế hoạch bài tập", () => {
 
     it("activity_types giới hạn dạng bài model được chọn", () => {
         expect(() => toPlans({ ...base, activity_types: ["MCQ", "FLASHCARD"] }, plans([1]), [1])).toThrow(/is not allowed; use only MCQ, FLASHCARD/);
+    });
+
+    it("lọc kiểu lập trình theo phần mềm khối, nhưng giữ danh sách giáo viên chỉ định nếu lọc hết", () => {
+        const scratch = { ...base, source: { kind: "TEXT" as const, text: "Scratch 3.0 uses blocks." }, activity_types: [...OUTLINE_TYPES] };
+        const [, user] = buildPlanMessages(scratch, toSkeleton(scratch, skeleton()), [1]);
+        expect(String(user?.content)).not.toMatch(/CODE_TEXT|CODE_GRID|APP_BUILDER/);
+        const data = (content: string) => JSON.parse(/<data type="course_plan_input">(.*)<\/data>/s.exec(content)![1]!);
+        const appInventor = { ...scratch, source: { kind: "TEXT" as const, text: "Build apps with App Inventor blocks." } };
+        const [, appUser] = buildPlanMessages(appInventor, toSkeleton(appInventor, skeleton()), [1]);
+        expect(data(String(appUser?.content)).activity_types).toContain("APP_BUILDER");
+        expect(data(String(appUser?.content)).activity_types).not.toContain("CODE_TEXT");
+        expect(data(String(appUser?.content)).activity_types).not.toContain("CODE_GRID");
+        const python = { ...base, topic: "Python basics", activity_types: [...OUTLINE_TYPES] };
+        const [, pythonUser] = buildPlanMessages(python, toSkeleton(python, skeleton()), [1]);
+        expect(data(String(pythonUser?.content)).activity_types).toEqual(OUTLINE_TYPES);
+        const onlyText = { ...scratch, activity_types: ["CODE_TEXT"] as const };
+        const [, onlyTextUser] = buildPlanMessages(onlyText, toSkeleton(onlyText, skeleton()), [1]);
+        expect(data(String(onlyTextUser?.content)).activity_types).toEqual(["CODE_TEXT"]);
+    });
+
+    it("thay CODE_TEXT không phù hợp bằng MCQ mà giữ nguyên topic", () => {
+        const input = { ...base, source: { kind: "TEXT" as const, text: "Scratch 3.0 uses blocks." }, activity_types: [...OUTLINE_TYPES] };
+        const raw = { lessons: [{ n: 1, plan: [entry("CODE_TEXT", "Python variables"), entry("MCQ", "colors"), entry("MATCH", "fruits")] }] };
+        expect(toPlans(input, raw, [1])[0]).toEqual([entry("MCQ", "Python variables"), entry("MCQ", "colors"), entry("MATCH", "fruits")]);
+        // Giáo viên chỉ chọn dạng lập trình: giữ đúng dạng model chọn, không đổi CODE_GRID thành CODE_TEXT.
+        const onlyCoding = { ...input, activity_types: ["CODE_TEXT", "CODE_GRID"] as ("CODE_TEXT" | "CODE_GRID")[] };
+        const coding = { lessons: [{ n: 1, plan: [entry("CODE_GRID", "loops"), entry("CODE_TEXT", "print"), entry("CODE_GRID", "turns")] }] };
+        expect(toPlans(onlyCoding, coding, [1])[0]).toEqual(coding.lessons[0]!.plan);
     });
 
     it("model thấy cả khung khóa (đánh số n) và biết viết cho bài nào", () => {
