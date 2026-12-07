@@ -142,6 +142,14 @@ describe("bước 2: kế hoạch bài tập", () => {
         expect(toPlans(onlyCoding, coding, [1])[0]).toEqual(coding.lessons[0]!.plan);
     });
 
+    it("ORDER cho danh sách không có thứ tự (menu, nhóm lệnh, công cụ) → MCQ; ORDER các bước giữ nguyên", () => {
+        const input = { ...base, activity_types: ["MCQ", "ORDER", "FILL_BLANK"] as ("MCQ" | "ORDER" | "FILL_BLANK")[] };
+        const raw = { lessons: [{ n: 1, plan: [entry("ORDER", "Sắp xếp các nhóm lệnh theo thứ tự xuất hiện trên thanh danh mục"), entry("ORDER", "Các bước chọn khối từ thanh danh mục"), entry("ORDER", "Thứ tự các menu chính của App Inventor")] }] };
+        expect(toPlans(input, raw, [1])[0]!.map((p) => p.type)).toEqual(["MCQ", "ORDER", "MCQ"]);
+        // Không có dạng nào khác để đổi → giữ ORDER (giáo viên chỉ cho ORDER).
+        expect(toPlans({ ...base, activity_types: ["ORDER"] }, { lessons: [{ n: 1, plan: [entry("ORDER", "Các menu chính"), entry("ORDER", "Thứ tự công cụ vẽ"), entry("ORDER", "Các nhóm lệnh")] }] }, [1])[0]!.map((p) => p.type)).toEqual(["ORDER", "ORDER", "ORDER"]);
+    });
+
     it("model thấy cả khung khóa (đánh số n) và biết viết cho bài nào", () => {
         const [, user] = buildPlanMessages(base, toSkeleton(base, skeleton()), [3, 4]);
         const data = JSON.parse(/<data type="course_plan_input">(.*)<\/data>/s.exec(String(user?.content))![1]!);
