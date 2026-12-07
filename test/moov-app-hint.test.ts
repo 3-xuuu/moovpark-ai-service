@@ -132,6 +132,24 @@ describe("chặn lộ đáp án", () => {
         expect(leak(p, "Không phải rễ đâu, khí khổngx")).toBeNull();
     });
 
+    it("MCQ: lựa chọn đúng dài bị kể lại bằng lời khác → lộ; chỉ nói vì sao lựa chọn sai → không", () => {
+        // Test Studio 07/12, bài đặt tên dự án App Inventor.
+        const naming = {
+            type: "MCQ", title: "Đặt tên dự án", content: {
+                prompt: [{ type: "TEXT", markdown: "Quy tắc nào đúng khi đặt tên dự án trong App Inventor 2?" }], multiple: false, explanation: "x",
+                options: [
+                    { id: "a", text: "Tên phải bắt đầu bằng chữ cái, chỉ gồm chữ cái, chữ số và dấu gạch dưới.", correct: true },
+                    { id: "b", text: "Tên có thể bắt đầu bằng chữ số.", correct: false },
+                    { id: "d", text: "Tên dự án có thể chứa khoảng trắng và các ký tự đặc biệt như @, #, $.", correct: false },
+                ],
+            },
+        };
+        const p = prep(req(naming, { selected: ["d"] }));
+        expect(leak(p, "Em chọn đáp án cho phép khoảng trắng, nhưng App Inventor không nhận. Hãy tìm quy tắc chỉ dùng chữ cái, số và gạch dưới.")).toMatch(/describes the correct option/);
+        expect(leak(p, "Tên dự án có được phép chứa khoảng trắng hay ký tự đặc biệt như @, # không?")).toBeNull();
+        expect(leak(p, "Em chọn đáp án cho phép khoảng trắng và ký tự đặc biệt, nhưng App Inventor 2 không chấp nhận những thứ này. Tên dự án chỉ được dùng các loại ký tự nào?")).toBeNull();
+    });
+
     it("MCQ: chặn tên lựa chọn đúng; đáp án là số thì so theo số", () => {
         const p = prep(req(mcq, { selected: ["a"] }));
         expect(leak(p, "Quả chuối chín có màu yellow mà!")).toMatch(/correct option/);

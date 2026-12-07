@@ -18,12 +18,12 @@ const only = (process.env.EVAL_ONLY ?? "").split(",").filter(Boolean);
 const cases = readFileSync(new URL("./hint.golden.jsonl", import.meta.url), "utf8")
     .split("\n")
     .filter((l) => l.trim())
-    .map((l) => JSON.parse(l) as HintRequestT & { id: string; expect_any?: string[]; expect_none?: string[] })
+    .map((l) => JSON.parse(l) as HintRequestT & { id: string; expect_any?: string[]; expect_none?: string[]; max_words?: number })
     .filter((c) => !only.length || only.includes(c.id));
 
 let passed = 0;
 const total = { in: 0, out: 0 };
-for (const { id, expect_any, expect_none, ...input } of cases) {
+for (const { id, expect_any, expect_none, max_words, ...input } of cases) {
     const fails: string[] = [];
     if (!Value.Check(HintRequest, input)) fails.push("golden case không đúng schema");
     const p = prepareHint(input);
@@ -39,6 +39,8 @@ for (const { id, expect_any, expect_none, ...input } of cases) {
             const low = r.hint.toLowerCase();
             if (expect_any && !expect_any.some((w) => low.includes(w.toLowerCase()))) fails.push(`thiếu một trong: ${expect_any.join(" / ")}`);
             for (const w of expect_none ?? []) if (low.includes(w.toLowerCase())) fails.push(`không được có "${w}"`);
+            const nWords = r.hint.split(/\s+/).filter(Boolean).length;
+            if (max_words && nWords > max_words) fails.push(`dài ${nWords} chữ > ${max_words}`);
             if (input.language === "vi" && !VI_MARKS.test(r.hint)) fails.push("không phải tiếng Việt");
             if (input.language === "en" && VI_MARKS.test(r.hint)) fails.push("lẫn tiếng Việt");
         } catch (e) {
