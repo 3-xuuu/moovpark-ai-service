@@ -1,0 +1,16 @@
+LẬP TRÌNH ỨNG DỤNG DI ĐỘNG VỚI APP INVENTOR
+
+LỜI NÓI ĐẦU
+Sách dành cho học sinh trung học cơ sở mới bắt đầu học lập trình ứng dụng. Đối tượng sử dụng sách gồm học sinh, giáo viên và phụ huynh muốn đồng hành cùng con. Mỗi bài có phần hướng dẫn từng bước và bài tập tự làm.
+
+BÀI 1. ĐĂNG NHẬP VÀ TẠO DỰ ÁN
+Để bắt đầu, em mở trình duyệt và truy cập trang ai2.appinventor.mit.edu, sau đó đăng nhập bằng tài khoản Google. Để tạo ứng dụng mới, em chọn Projects rồi chọn Start new project và đặt tên cho dự án. Tên dự án phải bắt đầu bằng chữ cái, chỉ gồm chữ cái không dấu, chữ số và dấu gạch dưới, không có dấu cách. Ví dụ: Chao_Ban là tên hợp lệ, còn "Chào bạn" và 1App là tên không hợp lệ.
+
+BÀI 2. GIAO DIỆN THIẾT KẾ VÀ KHỐI LỆNH
+App Inventor có hai cửa sổ làm việc: Designer để thiết kế giao diện và Blocks để lập trình bằng khối lệnh. Trong Designer, em kéo thành phần như Button, Label, TextBox từ bảng Palette vào màn hình điện thoại (xem Hình 2.1). Trong Blocks, em ghép các khối sự kiện như "when Button1.Click" với các khối lệnh như "set Label1.Text to" để ứng dụng phản hồi khi người dùng bấm nút.
+
+BÀI 3. KẾT NỐI THIẾT BỊ
+Em có thể chạy thử ứng dụng trên điện thoại bằng ứng dụng MIT AI2 Companion. Trên máy tính, em chọn Connect rồi chọn AI Companion, màn hình hiện một mã QR. Trên điện thoại, em mở MIT AI2 Companion và quét mã QR đó. Điện thoại và máy tính phải dùng chung một mạng Wi-Fi.
+
+PHỤ LỤC. CÁC MENU CHÍNH
+Project, Connect, Build, Settings, Help.
