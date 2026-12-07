@@ -206,11 +206,28 @@ export function scriptProblem(hint: string, language: string): string | null {
  * Lý do gợi ý bị từ chối (gửi lại model ở lượt thử lại), hoặc null nếu dùng được. Lý do KHÔNG trích đáp án: test thật
  * 2026-11-26, lý do có chữ "two" → model chép lại đúng chữ "two" ở lượt thử lại.
  */
+const tokens = (s: string) => new Set((s.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? []).filter((w) => w.length > 1));
+/**
+ * Lựa chọn đúng dài bị kể lại bằng lời khác (test Studio 07/12: "Hãy tìm quy tắc chỉ dùng chữ cái, số và gạch dưới" = đáp án A).
+ * Chữ riêng của lựa chọn đúng = chữ không có trong đề và các lựa chọn khác; gợi ý dùng ≥ 3 chữ và ≥ một nửa số đó là kể lại.
+ */
+function describes(hint: string, option: string, others: string[]): boolean {
+    const seen = new Set(others.flatMap((t) => [...tokens(t)]));
+    const own = [...tokens(option)].filter((w) => !seen.has(w));
+    if (own.length < 3) return false;
+    const h = tokens(hint);
+    const used = own.filter((w) => h.has(w)).length;
+    return used >= 3 && used * 2 >= own.length;
+}
+
 export function findLeak(hint: string, v: View, g: Grade): string | null {
     if (v.type === "MCQ") {
         const visible = `${v.title}\n${v.question}`;
         const named = v.options.find((o) => g.missedOptions.includes(o.id) && mentions(hint, o.text, visible));
-        return named ? "the hint names the correct option; remove it and guide the student without naming it" : null;
+        if (named) return "the hint names the correct option; remove it and guide the student without naming it";
+        return v.options.some((o) => g.missedOptions.includes(o.id) && describes(hint, o.text, [visible, ...v.options.filter((x) => !g.missedOptions.includes(x.id)).map((x) => x.text)]))
+            ? "the hint describes the correct option in other words; say only why the student's choice does not fit, without describing the right one"
+            : null;
     }
     if (v.type === "FILL_BLANK") {
         const visible = `${v.title}\n${v.sentence.replace(/\{\{\d+\}\}/g, " ")}`;
