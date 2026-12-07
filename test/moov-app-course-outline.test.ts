@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { describe, expect, it } from "vitest";
 import {
+    blockedTypes,
     buildOutlineMessages,
     buildPlanMessages,
     OUTLINE_INVALID,
@@ -132,6 +133,16 @@ describe("bước 2: kế hoạch bài tập", () => {
         expect(data(String(onlyTextUser?.content)).activity_types).toEqual(["CODE_TEXT"]);
     });
 
+    it("nhắc thoáng qua (robot, Python) trong giáo trình dài không mở lại dạng lập trình", () => {
+        const book = (extra: string) => ({ ...base, activity_types: [...OUTLINE_TYPES], source: { kind: "TEXT" as const, text: `App Inventor là gì? Mở App Inventor. Dự án App Inventor đầu tiên. ${extra}` } });
+        // Giáo trình App Inventor BE 07/12: "robot LEGO" đúng 1 lần.
+        expect([...blockedTypes(book("Nhóm LEGO MINDSTORM điều khiển robot LEGO."))].sort()).toEqual(["CODE_GRID", "CODE_TEXT"]);
+        expect(blockedTypes(book("Lời nói đầu: sau khóa này em có thể học Python.")).has("CODE_TEXT")).toBe(true);
+        expect(blockedTypes(book("Robot đi tới. Robot rẽ trái. Lập trình robot.")).has("CODE_GRID")).toBe(false);
+        // Giáo viên ghi rõ trong chủ đề thì giữ, dù nguồn chỉ nhắc 1 lần.
+        expect(blockedTypes({ ...book(""), topic: "App Inventor và Python" }).has("CODE_TEXT")).toBe(false);
+    });
+
     it("thay CODE_TEXT không phù hợp bằng MCQ mà giữ nguyên topic", () => {
         const input = { ...base, source: { kind: "TEXT" as const, text: "Scratch 3.0 uses blocks." }, activity_types: [...OUTLINE_TYPES] };
         const raw = { lessons: [{ n: 1, plan: [entry("CODE_TEXT", "Python variables"), entry("MCQ", "colors"), entry("MATCH", "fruits")] }] };
@@ -146,6 +157,8 @@ describe("bước 2: kế hoạch bài tập", () => {
         const input = { ...base, activity_types: ["MCQ", "ORDER", "FILL_BLANK"] as ("MCQ" | "ORDER" | "FILL_BLANK")[] };
         const raw = { lessons: [{ n: 1, plan: [entry("ORDER", "Sắp xếp các nhóm lệnh theo thứ tự xuất hiện trên thanh danh mục"), entry("ORDER", "Các bước chọn khối từ thanh danh mục"), entry("ORDER", "Thứ tự các menu chính của App Inventor")] }] };
         expect(toPlans(input, raw, [1])[0]!.map((p) => p.type)).toEqual(["MCQ", "ORDER", "MCQ"]);
+        const ways = { lessons: [{ n: 1, plan: [entry("ORDER", "Sắp xếp Cách 1, Cách 2 để thêm nhân vật"), entry("MCQ", "Sân khấu"), entry("FILL_BLANK", "Khối lệnh")] }] };
+        expect(toPlans(input, ways, [1])[0]![0]!.type).toBe("MCQ");
         // Không có dạng nào khác để đổi → giữ ORDER (giáo viên chỉ cho ORDER).
         expect(toPlans({ ...base, activity_types: ["ORDER"] }, { lessons: [{ n: 1, plan: [entry("ORDER", "Các menu chính"), entry("ORDER", "Thứ tự công cụ vẽ"), entry("ORDER", "Các nhóm lệnh")] }] }, [1])[0]!.map((p) => p.type)).toEqual(["ORDER", "ORDER", "ORDER"]);
     });
