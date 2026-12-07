@@ -31,6 +31,32 @@ const ALL_TYPES = SUPPORTED_TYPES;
 /** Trần source.text (hợp đồng V1). API đọc file cắt chữ theo đúng số này để BE gửi thẳng sang sinh bài được. */
 export const SOURCE_MAX_CHARS = 100_000;
 
+// Học sinh không thấy tài liệu giáo viên tải lên, cả số bài/mục/hình của nó (báo cáo BE 07/12: "Theo đoạn văn", "Theo bài 6", "xem Hình 1.2").
+// Không dùng \b: JS coi chữ có dấu là ký tự ngoài từ. "…trên/sau/dưới/này" = đoạn đang hiện cho học sinh, không tính.
+const W = String.raw`(?<![\p{L}\p{N}])`;
+const E = String.raw`(?![\p{L}\p{N}])`;
+const SHOWN = String.raw`(?!\s+(?:trên|sau|dưới|này|above|below|here)${E})`;
+const DOC = String.raw`(?:tài\s+liệu|đoạn\s+trích|đoạn\s+văn|văn\s+bản|giáo\s+trình|bài\s+đọc|sách\s+giáo\s+khoa|cuốn\s+sách)`;
+const NUM = String.raw`(?:bài|phần|mục|chương|trang|hình|phụ\s+lục)\s+\d+(?:\.\d+)*`;
+export const SOURCE_REF = new RegExp(
+    [
+        String.raw`${W}(?:theo|dựa\s+(?:vào|theo|trên)|căn\s+cứ\s+(?:vào|theo))\s+(?:nội\s+dung\s+)?${DOC}${E}${SHOWN}`,
+        String.raw`${W}trong\s+(?:đoạn\s+trích|giáo\s+trình|bài\s+đọc)${E}${SHOWN}`,
+        String.raw`${W}${DOC}\s+(?:nêu|cho\s+biết|đề\s+cập|nhắc\s+đến|ghi\s+rõ|viết\s+rằng|nói\s+rằng|hướng\s+dẫn\s+chi\s+tiết)${E}`,
+        String.raw`${W}(?:theo|trong|ở|tại|xem|như|dựa\s+vào)\s+(?:lại\s+)?(?:ở\s+)?${NUM}`,
+        String.raw`${W}(?:bài|phần|mục|chương)\s+\d+(?:\.\d+)*\s+(?:nêu|cho\s+biết|đề\s+cập|hướng\s+dẫn|giới\s+thiệu)${E}`,
+        String.raw`\(\s*(?:xem\s+)?hình\s+\d+(?:\.\d+)*`,
+        // "Tạo mục lục tự động" là bài Word hợp lệ: chỉ bắt khi trỏ vào mục lục của sách.
+        String.raw`${W}(?:theo|trong|ở|xem)\s+mục\s+lục${E}`,
+        String.raw`${W}(?:lời\s+nói\s+đầu|phụ\s+lục)${E}`,
+        String.raw`${W}(?:according\s+to|based\s+on|as\s+(?:stated|mentioned|explained|described|shown)\s+in)\s+the\s+(?:text|passage|document|source|excerpt|reading|book|material|figure|picture|image|diagram)${E}${SHOWN}`,
+        String.raw`${W}(?:the|this)\s+(?:text|document|source|excerpt)\s+(?:says|states|mentions|explains|describes|notes)${E}`,
+        String.raw`${W}(?:as\s+shown\s+in|see|in)\s+(?:the\s+)?(?:figure|fig\.)\s*\d`,
+        String.raw`${W}(?:table\s+of\s+contents|appendix|preface)${E}`,
+    ].join("|"),
+    "iu",
+);
+
 export const ActivityGenerateRequest = Type.Object(
     {
         // Tạm ẩn (BE moov-app chốt 2026-11-25): đang miễn phí nên nhận nhưng chưa dùng. Khi thu phí: bắt buộc lại và bọc
@@ -747,6 +773,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const spec = COUNT[type];
     const got = spec ? (c[spec.list] as unknown[]).length : 0;
     if (spec && asked && got !== asked) return soft(`the teacher asked for ${asked} ${spec.name}, you wrote ${got}; write exactly ${asked}`);
+    if (type === "ORDER" && got < 3 && asked === null) return soft("an ORDER activity needs at least 3 items forming a real sequence (steps, events in time, stages of a process, words of a sentence); write 3 or more");
     // Bộ TFNG kiểu IELTS luôn có đủ 3 đáp án; model gần như không bao giờ tự viết câu NOT_GIVEN dù giáo viên gõ "khong co thong tin" (test file thật 2026-12-01).
     // Máy chấm phát âm đọc "1969" không chắc ra "nineteen sixty-nine": số phải viết bằng chữ (eval 2026-12-01 lọt 1/3 lần chỉ nhờ prompt).
     if (type === "SPEAKING" && (c.sentences as { text: string }[]).some((x) => /\d/.test(x.text))) {
@@ -758,6 +785,11 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     }
     if (input.content_language !== "vi" && viShare(learnerTexts(type, c)) > 0.3) {
         return soft(`write what the learner reads and answers in ${languageName(input.content_language)}, not in Vietnamese; keep only the title, the explanation and instructions to the learner in ${languageName(input.instruction_language)}`);
+    }
+    if (type !== "PASSAGE") {
+        const texts = [title, ...(typeof c.explanation === "string" ? [c.explanation] : []), ...learnerTexts(type, c), ...(type === "CONTENT" ? (c.blocks as { markdown: string }[]).map((b) => b.markdown) : [])];
+        const match = texts.map((text) => SOURCE_REF.exec(text.normalize("NFC"))?.[0]).find(Boolean);
+        if (match) return soft(`do not point the learner to the uploaded document (found "${match}"): the learner never sees it or its lesson numbers, sections, pages, figures, table of contents, preface or appendix; state each fact directly`);
     }
     // Đáp án điền từ phải chép từ tài liệu. Chỉ bắt khi phần lớn ô đã khớp tài liệu: không ô nào khớp thường là tài liệu khác ngôn ngữ bài tập.
     if (type === "FILL_BLANK" && input.source?.text) {

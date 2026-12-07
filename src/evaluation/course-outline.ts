@@ -110,6 +110,28 @@ export function validateOutlineInput(input: CourseOutlineRequestT): ApiError | n
     return null;
 }
 
+/** Các dạng lập trình không phù hợp với phần mềm khối được nêu trong nguồn. */
+export function blockedTypes(input: CourseOutlineRequestT): Set<string> {
+    const text = [input.source?.text, input.topic, input.subject, input.objective, input.instructions].filter(Boolean).join(" ").normalize("NFC").toLowerCase();
+    if (!/\bscratch(?:\s*jr)?\b|\bapp\s*inventor\b|\bblockly\b|\bmblock\b|\bmakecode\b|\bkodu\b|\btynker\b|\bthunkable\b|\bkodular\b|\bcode\.org\b/u.test(text)) return new Set();
+    const blocked = new Set<string>();
+    if (!/\b(?:python|javascript|js)\b/u.test(text)) blocked.add("CODE_TEXT");
+    if (!/\bapp\s*inventor\b|\bthunkable\b|\bkodular\b/u.test(text)) blocked.add("APP_BUILDER");
+    if (!/\brobot\b|rô\s*bốt|rôbốt|mê\s+cung|\bmaze\b/u.test(text)) blocked.add("CODE_GRID");
+    return blocked;
+}
+
+function teacherTypes(input: CourseOutlineRequestT): readonly string[] {
+    return input.activity_types ?? DEFAULT_OUTLINE_TYPES;
+}
+
+function effectiveTypes(input: CourseOutlineRequestT): readonly string[] {
+    const teacher = teacherTypes(input);
+    const blocked = blockedTypes(input);
+    const effective = teacher.filter((type) => !blocked.has(type));
+    return effective.length ? effective : teacher;
+}
+
 /** Phần input chung của 2 bước (đã che SĐT/email). */
 function common(input: CourseOutlineRequestT) {
     return {
@@ -121,7 +143,7 @@ function common(input: CourseOutlineRequestT) {
         topic: input.topic,
         objective: input.objective,
         instructions: scrub(input.instructions),
-        activity_types: input.activity_types ?? DEFAULT_OUTLINE_TYPES,
+        activity_types: effectiveTypes(input),
     };
 }
 
@@ -180,6 +202,18 @@ export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton
     unique(modules.map((m) => m.title), "modules title");
     const title = str(o.title, "title", 200);
     const description = str(o.description, "description", 1000);
+    const seenLessons = new Map<string, { title: string; module: number }>();
+    for (const [moduleIndex, mod] of modules.entries()) {
+        for (const lesson of mod.lessons) {
+            const key = lesson.title.toLowerCase().normalize("NFKC").replace(/\s+/g, " ");
+            const previous = seenLessons.get(key);
+            if (previous && previous.module !== moduleIndex) {
+                const message = `lesson titles must be unique across the whole course: "${lesson.title}" is used in modules ${previous.module + 1} and ${moduleIndex + 1}; rename lessons so each title says what that lesson teaches`;
+                throw Object.assign(new Error(message), { soft: true, value: { title, description, modules } });
+            }
+            seenLessons.set(key, { title: lesson.title, module: moduleIndex });
+        }
+    }
     // Test 27 file thật 2026-11-30: 9/24 dàn bài từ tài liệu tiếng Anh viết tên khóa/bài học bằng tiếng Anh hoặc tiếng Việt không dấu.
     if (input.instruction_language === "vi") {
         const texts = [title, description, ...modules.flatMap((m) => [m.title, ...m.lessons.flatMap((l) => [l.title, l.objective])])];
@@ -217,33 +251,42 @@ export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skelet
         {
             role: "user",
             // Nhắc lại các dạng được dùng ở câu lệnh cuối: gợi ý dạng trong prompt nêu cả 10 dạng, model hay chọn dạng không được phép (live 2026-12-01: 2/5 lượt 422).
-            content: `${dataBlock("course_plan_input", data)}\nPlan lessons ${ns.join(", ")}: ${entries}, every "type" one of ${(input.activity_types ?? DEFAULT_OUTLINE_TYPES).join(", ")}. Return only the JSON object.`,
+            content: `${dataBlock("course_plan_input", data)}\nPlan lessons ${ns.join(", ")}: ${entries}, every "type" one of ${effectiveTypes(input).join(", ")}. Return only the JSON object.`,
         },
     ];
 }
 
 /** Output bước 2 → plan theo đúng thứ tự `ns`. Thiếu bài nào, sai số mục, dạng bài không cho phép, trùng chủ đề → throw. */
 export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]): PlanEntry[][] {
-    const allowed: readonly string[] = input.activity_types ?? DEFAULT_OUTLINE_TYPES;
+    const teacher = teacherTypes(input);
+    const allowed = effectiveTypes(input);
+    let replacements = 0;
     const counts = lessonActivities(input);
     const o = obj(raw, "output");
     if (!Array.isArray(o.lessons)) throw new Error("lessons must be an array");
     const byN = new Map(o.lessons.map((l, i) => [Number(obj(l, `lessons[${i}]`).n), l as Record<string, unknown>]));
-    return ns.map((n) => {
+    const result = ns.map((n) => {
         const lesson = byN.get(n);
         if (!lesson) throw new Error(`lessons has no entry with n=${n}; write one entry for each of ${ns.join(", ")}`);
         const plan = exactly(lesson.plan, counts[n - 1]!, `lesson ${n} plan`).map((a, k) => {
             const entry = obj(a, `lesson ${n} plan[${k}]`);
-            if (typeof entry.type !== "string" || !allowed.includes(entry.type)) {
-                throw new Error(`lesson ${n} plan[${k}].type ${JSON.stringify(entry.type)} is not allowed; use only ${allowed.join(", ")}`);
+            if (typeof entry.type !== "string" || !teacher.includes(entry.type)) {
+                throw new Error(`lesson ${n} plan[${k}].type ${JSON.stringify(entry.type)} is not allowed; use only ${teacher.join(", ")}`);
             }
+            // Dạng giáo viên cho nhưng không hợp phần mềm của khóa → đổi, không bắt làm lại. Giáo viên chỉ chọn dạng lập trình thì `allowed` giữ nguyên, không đổi.
+            const type = allowed.includes(entry.type)
+                ? entry.type
+                : (allowed.includes("MCQ") ? "MCQ" : allowed.find((t) => !["CODE_TEXT", "CODE_GRID", "APP_BUILDER"].includes(t)) ?? allowed[0]!);
+            if (type !== entry.type) replacements++;
             // topic đi thẳng vào `topic` của /activities/generate (trần 300) → cùng trần.
-            return { type: entry.type as ActivityTypeT, topic: str(entry.topic, `lesson ${n} plan[${k}].topic`, 300) };
+            return { type: type as ActivityTypeT, topic: str(entry.topic, `lesson ${n} plan[${k}].topic`, 300) };
         });
         // Hai mục cùng chủ đề trong 1 bài học = hai bài tập hỏi cùng một ý.
         unique(plan.map((p) => p.topic), `lesson ${n} plan topic`);
         return plan;
     });
+    if (replacements) logger.warn({ replacements }, "course outline replaced coding types unsuitable for source software");
+    return result;
 }
 
 interface Meter {

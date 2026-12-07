@@ -4,6 +4,7 @@ import {
     buildActivityMessages,
     evalArithmetic,
     requestedCount,
+    SOURCE_REF,
     generateActivity,
     GENERATION_INVALID,
     SOURCE_NO_CONTENT,
@@ -48,6 +49,75 @@ const CONTENT_KEYS: Record<(typeof SUPPORTED_TYPES)[number], string[]> = {
 // WRITING chỉ dùng trong bài học EXAM.
 const forType = (type: (typeof SUPPORTED_TYPES)[number]) => ofType(type, type === "WRITING" ? { lesson_kind: "EXAM", section: "Writing" } : {});
 
+describe("uploaded source references", () => {
+    const matches = [
+        "Theo tài liệu, Scratch có chín nhóm lệnh.",
+        "Theo đoạn trích, sân khấu là nơi nhân vật hoạt động.",
+        "Theo đoạn văn, em chọn nút Chọn nhân vật.",
+        "Dựa vào văn bản, hãy cho biết…",
+        "Theo giáo trình, khối này thuộc nhóm Sự kiện.",
+        "Theo bài đọc, …",
+        "Văn bản nêu rõ: giao diện gồm bốn khu vực.",
+        "Tài liệu cho biết tên dự án phải bắt đầu bằng chữ cái.",
+        "Đoạn trích đề cập đến lá cờ xanh.",
+        "Mặc dù tài liệu hướng dẫn chi tiết ở các bài sau, …",
+        "Theo bài 6, …",
+        "Bài 1 nêu rõ: tên dự án phải bắt đầu bằng chữ cái.",
+        "Trong phần 1.1 'Giao diện chính', …",
+        "Xem lại ở mục 2.2.",
+        "Như đã nói ở trang 12, …",
+        "Mỗi nhóm lệnh có một màu riêng (xem Hình 1.2).",
+        "Giao diện như Hình 1.1.",
+        "(Hình 2.1. Giao diện thiết kế)",
+        "Mục nào đứng sau 1.1 trong Mục lục?",
+        "Theo Phụ lục 7, Bọ xanh dùng trong trò chơi đuổi bắt.",
+        "Lời nói đầu cho biết sách dành cho ai?",
+        "According to the text, the stage is on the right.",
+        "according to the passage, the cat sleeps",
+        "As shown in Figure 2, the blocks snap together.",
+        "See Fig. 3 for the menu.",
+        "The document states that the project name must start with a letter.",
+        "Look at the table of contents.",
+        "The appendix lists the sample sprites.",
+        "In the preface, the authors thank teachers.",
+        // Câu tổng quát (không chép từ ví dụ): câu model viết thật khi đo 07/12 và biến thể.
+        "Dựa vào phần Phụ lục trong tài liệu, danh sách các menu là Project, Connect.",
+        "Trong phần 1.1 'Giao diện chính', văn bản nêu rõ bốn khu vực.",
+        "Theo văn bản, giá trị x tăng lên.",
+        "Theo phụ lục, Bọ đỏ dùng trong trò chơi né vật cản.",
+        "Như hình 2, khối lệnh màu cam nằm bên trái.",
+        "According to the document, the name starts with a letter.",
+        "As shown in the picture, the stage is on the right.",
+    ];
+    const misses = [
+        "Viết một đoạn văn ngắn về gia đình em.",
+        "Tìm từ viết sai trong đoạn văn sau: Hôm nay trời đẹp.",
+        "Theo đoạn văn trên, bạn Nam đi đâu?",
+        "Đọc đoạn trích dưới đây rồi trả lời.",
+        "Theo bài đọc này, ai là nhân vật chính?",
+        "Soạn thảo văn bản bằng Word.",
+        "Chèn bảng vào văn bản.",
+        "Lưu tài liệu vào máy tính.",
+        "Mô hình 3D của ngôi nhà.",
+        "Địa hình 2 miền khác nhau.",
+        "Theo bài học, giao diện Scratch có bốn khu vực.",
+        "Chương trình bắt đầu khi bấm lá cờ xanh.",
+        "Bài tập 2 có 3 câu hỏi.",
+        "Hình vuông có 4 cạnh bằng nhau.",
+        "According to the passage above, where does Tom live?",
+        "Read the text below and answer.",
+        "Tạo mục lục tự động trong Word.",
+        "Trong văn bản, em chèn một bức ảnh.",
+        "Phần 2 của trò chơi khó hơn phần 1.",
+        "Theo em, khối nào phát âm thanh?",
+    ];
+    it("matches only uploaded-document directions after NFC normalization", () => {
+        expect(SOURCE_REF.flags).toBe("iu");
+        for (const text of matches) expect(SOURCE_REF.test(text.normalize("NFC")), text).toBe(true);
+        for (const text of misses) expect(SOURCE_REF.test(text.normalize("NFC")), text).toBe(false);
+    });
+});
+
 describe("activity contract shape (trang 3–6)", () => {
     for (const type of SUPPORTED_TYPES) {
         it(`${type}: server gán type/points/section/ID, content chỉ có trường hợp đồng`, async () => {
@@ -65,10 +135,10 @@ describe("activity contract shape (trang 3–6)", () => {
     }
 
     it("points null → null (BE dùng điểm mặc định); EXAM giữ section", () => {
-        const raw = { title: "Tiêu đề", items: ["a", "b"], explanation: "Giải thích." };
+        const raw = { title: "Tiêu đề", items: ["a", "b", "c"], explanation: "Giải thích." };
         const a = toActivity(ofType("ORDER", { lesson_kind: "EXAM", section: "Reading", points: null }), raw);
         expect(a).toMatchObject({ points: null, section: "Reading" });
-        expect(a.content.items).toEqual([{ id: "w1", text: "a" }, { id: "w2", text: "b" }]);
+        expect(a.content.items).toEqual([{ id: "w1", text: "a" }, { id: "w2", text: "b" }, { id: "w3", text: "c" }]);
     });
 
     it("MCQ: xáo vị trí đáp án nhưng giữ đúng đáp án, ID đánh lại a..d", () => {
@@ -163,7 +233,7 @@ describe("activity contract shape (trang 3–6)", () => {
     });
 
     it("ORDER nhận cả dạng [{text}] model hay trả", () => {
-        const a = toActivity(ofType("ORDER"), { title: "Tiêu đề", items: [{ text: "The" }, { text: "sky" }], explanation: "Giải thích." });
+        const a = toActivity(ofType("ORDER", { instructions: "2 buoc" }), { title: "Tiêu đề", items: [{ text: "The" }, { text: "sky" }], explanation: "Giải thích." });
         expect(a.content.items).toEqual([{ id: "w1", text: "The" }, { id: "w2", text: "sky" }]);
     });
 });
@@ -443,6 +513,20 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
 
     it("SPEAKING có chữ số → lỗi mềm: viết số bằng chữ", () => {
         expect(() => toActivity(ofType("SPEAKING", { instructions: null }), { title: "Đọc to", instruction: null, sentences: ["Astronauts walked on the Moon in 1969."] })).toThrow(expect.objectContaining({ soft: true, message: expect.stringMatching(/every number in the sentences as words/) }));
+    });
+
+    it("source references are soft, except in a learner-visible PASSAGE", () => {
+        const mcq = { title: "Tiêu đề", question: "Q?", multiple: false, explanation: "Theo tài liệu, Scratch có chín nhóm lệnh.", options: [{ text: "A", correct: true }, { text: "B", correct: false }] };
+        expect(() => toActivity(base, mcq)).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("Theo tài liệu") }));
+        const passageInput = ofType("PASSAGE", { content_language: "vi", instructions: null });
+        expect(() => toActivity(passageInput, { title: "Đọc hiểu", passage: "Nam đi học.", explanation: "Giải thích.", questions: [{ kind: "TFNG", prompt: "Theo đoạn văn, Nam đi học?", answer: "TRUE" }] })).not.toThrow();
+        expect(() => toActivity(ofType("CONTENT", { content_language: "vi", instructions: null }), { title: "Bài học", blocks: ["Mỗi nhóm lệnh có màu riêng (xem Hình 1.2)."] })).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("xem Hình 1.2") }));
+    });
+
+    it("ORDER needs at least 3 items unless the teacher explicitly requested two", () => {
+        const raw = { title: "Sắp xếp bước", items: ["Open the app", "Choose a project"], explanation: "Giải thích." };
+        expect(() => toActivity(ofType("ORDER", { content_language: "vi", instructions: null }), raw)).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("at least 3 items") }));
+        expect(() => toActivity(ofType("ORDER", { content_language: "vi", instructions: "2 buoc" }), raw)).not.toThrow();
     });
 
     it("chữ Trung/Nhật/Hàn lọt vào bài không phải ngôn ngữ đó → lỗi mềm (Qwen hay chen chữ Trung)", () => {
