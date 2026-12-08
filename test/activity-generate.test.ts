@@ -12,6 +12,7 @@ import {
     SOURCE_UNSUITABLE,
     SUPPORTED_TYPES,
     screenSource,
+    shiftLastNumber,
     stripLeadRef,
     toActivity,
     TYPE_PROMPTS,
@@ -201,6 +202,29 @@ describe("activity contract shape (trang 3–6)", () => {
             blanks: [{ answers: ["lá", "lá cây"] }, { answers: ["diệp lục"] }],
         });
         expect(a.content.text).toBe("Quang hợp diễn ra chủ yếu ở {{1}}. Trong tế bào, sắc tố {{2}} giúp hấp thụ năng lượng ánh sáng.");
+    });
+
+    it("FILL_BLANK: đáp án có dấu × nhận thêm cách gõ x và * (bàn phím điện thoại không có ×)", () => {
+        const a = toActivity(ofType("FILL_BLANK", { content_language: "vi", instructions: null }), {
+            title: "Phép nhân", explanation: "Số 2 được lấy 3 lần.",
+            text: "Tổng 2 + 2 + 2 viết thành {{1}}. Phép tính 2 {{2}} 3 = 6. Kết quả là {{3}}.",
+            blanks: [{ answers: ["2 × 3"] }, { answers: ["×"] }, { answers: ["6", "sáu"] }],
+        });
+        const answers = (a.content.blanks as { answers: string[] }[]).map((b) => b.answers);
+        expect(answers[0]).toEqual(["2 × 3", "2 x 3", "2x3", "2 * 3", "2*3", "2×3"]);
+        expect(answers[1]).toEqual(["×", "x", "*"]);
+        expect(answers[2]).toEqual(["6", "sáu"]);
+        // Không vượt trần 10 đáp án; cách gõ của đáp án hiện cho học sinh đứng trước, đáp án model viết vẫn còn đủ.
+        const fill = (text: string, blankAnswers: string[]) => toActivity(ofType("FILL_BLANK", { content_language: "vi", instructions: null }), { title: "Phép nhân", explanation: "Số 2 được lấy 3 lần.", text, blanks: [{ answers: blankAnswers }] });
+        const got = (fill("Viết {{1}}.", ["2 × 3", "2×3", "3 × 2", "3×2", "6"]).content.blanks as { answers: string[] }[])[0]!.answers;
+        expect(got.length).toBe(10);
+        expect(got.slice(0, 6)).toEqual(["2 × 3", "2 x 3", "2x3", "2 * 3", "2*3", "2×3"]);
+        expect(got).toEqual(expect.arrayContaining(["3 × 2", "3×2", "6"]));
+        // Đáp án tối đa 100 ký tự: bản có thêm khoảng trắng dài quá thì bỏ.
+        const long = `1${"×1".repeat(49)}`;
+        expect((fill("{{1}}", [long]).content.blanks as { answers: string[] }[])[0]!.answers.every((x) => x.length <= 100)).toBe(true);
+        // Model quên {{1}} và viết "2 x 3" thẳng vào câu: vẫn tự che được.
+        expect(fill("Tổng 2 + 2 + 2 viết thành 2 x 3.", ["2 × 3"]).content.text).toBe("Tổng 2 + 2 + 2 viết thành {{1}}.");
     });
 
     it("xóa cụm dẫn nguồn ở explanation/text, nhưng giữ câu hỏi PASSAGE và placeholder", () => {
@@ -574,10 +598,26 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
     it("MCQ có lựa chọn sai cùng giá trị với đáp án đúng (3 × 4 và 4 × 3) → lỗi mềm", () => {
         const opts = (wrong: string) => ({ title: "Phép nhân", question: "Which multiplication equals 4 + 4 + 4?", multiple: false, explanation: "Ba lần bốn.", options: [{ text: "$3 \\times 4$", correct: true }, { text: wrong, correct: false }, { text: "$3 + 4$", correct: false }] });
         expect(() => toActivity(base, opts("$4 \\times 3$"))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining('"$4 \\times 3$"') }));
-        // Lượt cuối trả bài đã bỏ lựa chọn trùng giá trị, ID đánh lại liền nhau.
-        const kept = (() => { try { toActivity(base, opts("$4 \\times 3$")); } catch (e) { return (e as { activity: { content: { options: { id: string; text: string }[] } } }).activity.content.options; } })();
-        expect(kept?.map((o) => o.text).sort()).toEqual(["$3 + 4$", "$3 \\times 4$"]);
-        expect(kept?.map((o) => o.id)).toEqual(["a", "b"]);
+        // Lượt cuối trả bài đã đổi số cuối của lựa chọn trùng, vẫn đủ 3 lựa chọn. Số mới không lấy 3, 4 (có trong đáp án đúng) → 4 × 2.
+        const last = (raw: unknown) => { try { toActivity(base, raw); } catch (e) { return (e as { activity: { content: { options: { id: string; text: string; correct: boolean }[] } } }).activity.content.options; } };
+        const kept = last(opts("$4 \\times 3$"));
+        expect(kept?.map((o) => o.text).sort()).toEqual(["$3 + 4$", "$3 \\times 4$", "$4 \\times 2$"]);
+        expect(kept?.map((o) => o.id)).toEqual(["a", "b", "c"]);
+        expect(kept?.filter((o) => o.correct).map((o) => o.text)).toEqual(["$3 \\times 4$"]);
+        // Mọi số lân cận đều đã có lựa chọn khác dùng → bỏ lựa chọn trùng, ID đánh lại liền nhau.
+        const crowded = { ...opts("12"), options: ["$3 \\times 4$", "12", "10", "11", "13", "14", "15"].map((text, i) => ({ text, correct: i === 0 })) };
+        const dropped = last(crowded);
+        expect(dropped?.map((o) => o.text).sort()).toEqual(["$3 \\times 4$", "10", "11", "13", "14", "15"].sort());
+        expect(dropped?.map((o) => o.id)).toEqual(["a", "b", "c", "d", "e", "f"]);
+        // Câu hỏi về dạng: 3 × 2 không được thành 3 × 3 (cũng có thừa số thứ hai là 3).
+        const form = { title: "Phép nhân", question: "Which product has 3 as its second factor?", multiple: false, explanation: "Thừa số thứ hai là 3.", options: [{ text: "2 × 3", correct: true }, { text: "3 × 2", correct: false }, { text: "4 × 4", correct: false }] };
+        expect(last(form)?.map((o) => o.text).sort()).toEqual(["2 × 3", "3 × 1", "4 × 4"]);
+        // Hai lựa chọn, đổi số nào cũng vẫn bằng 0 → lỗi cứng, không trả bài có 2 đáp án cùng đúng.
+        const zero = { title: "Số 0", question: "Which is zero?", multiple: false, explanation: "Không.", options: [{ text: "0", correct: true }, { text: "0 × 4", correct: false }] };
+        expect(() => toActivity(base, zero)).toThrow(expect.objectContaining({ soft: false, message: expect.stringContaining("same value") }));
+        // 4 × 14 = 56 đã có → thử 4 × 12.
+        expect(shiftLastNumber("$4 \\times 13$", [52, 56])).toEqual({ text: "$4 \\times 12$", value: 48 });
+        expect(shiftLastNumber("bốn", [])).toBeNull();
         expect(() => toActivity(base, opts("4 x 3"))).toThrow(expect.objectContaining({ soft: true }));
         expect(toActivity(base, opts("$4 \\times 4$")).type).toBe("MCQ");
         expect(toActivity(base, opts("12 apples")).type).toBe("MCQ");

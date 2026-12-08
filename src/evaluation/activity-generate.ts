@@ -429,6 +429,19 @@ export function mathValue(text: string): number | null {
         return null;
     }
 }
+/** Đổi số cuối của lựa chọn (±1, ±2, +3, bỏ qua số trong `avoid`) tới khi giá trị khác mọi giá trị trong `taken`; không được thì null. */
+export function shiftLastNumber(text: string, taken: number[], avoid: number[] = []): { text: string; value: number } | null {
+    const m = /\d+(?!.*\d)/s.exec(text);
+    if (!m) return null;
+    for (const d of [1, -1, 2, -2, 3]) {
+        const n = Number(m[0]) + d;
+        if (n < 0 || avoid.includes(n)) continue;
+        const next = text.slice(0, m.index) + n + text.slice(m.index + m[0].length);
+        const value = mathValue(next);
+        if (value !== null && !taken.some((v) => Math.abs(v - value) < 1e-9)) return { text: next, value };
+    }
+    return null;
+}
 
 // Máy chấm phát âm chấm theo đúng câu mẫu: URL, công thức, ký hiệu, emoji không đọc to được (hợp đồng V2 trang 10).
 const UNREADABLE = /https?:\/\/|www\.|\p{Extended_Pictographic}|[=+*/\\^<>{}[\]$#@_|~%]/u;
@@ -447,10 +460,14 @@ const BUILDERS: Record<SupportedType, Builder> = {
     },
     FILL_BLANK(o) {
         let text = str(o.text, "text", 1000);
+        // Bàn phím điện thoại không có "×": học sinh gõ "2x3", "2 x 3", "2*3" (web prod 08/12: ô "2 × 3" chỉ nhận đúng ký tự ×).
+        // Cách gõ của đáp án hiện cho học sinh đứng ngay sau nó để trần 10 đáp án không cắt mất.
+        const timesVariants = (a: string) => (a.includes("×") ? [" x ", "x", " * ", "*", " × ", "×"].map((s) => a.replace(/\s*×\s*/g, s).trim()).filter((v) => v.length <= 100) : []);
         const blanks = list(o.blanks, "blanks", 1, 20).map((x, i) => {
             const b = obj(x, `blanks[${i}]`);
             const answers = list(b.answers, `blanks[${i}].answers`, 1, 10).map((a, j) => str(a, `blanks[${i}].answers[${j}]`, 100));
-            return { answers, caseSensitive: b.caseSensitive === true };
+            const shown = answers[0] as string;
+            return { answers: [...new Set([shown, ...timesVariants(shown), ...answers, ...answers.flatMap(timesVariants)])].slice(0, 10), caseSensitive: b.caseSensitive === true };
         });
         const placeholders = () => [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
         // Lỗi live hay gặp của qwen3.7 (2/4 lần, kể cả khi thử lại kèm lý do): khai đủ blanks nhưng quên đặt {{k}},
@@ -871,10 +888,22 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const right = options.filter((o) => o.correct && o.value !== null).map((o) => o.value as number);
         const twin = options.find((o) => !o.correct && o.value !== null && right.some((v) => Math.abs(v - (o.value as number)) < 1e-9));
         if (twin) {
-            // Làm lại vẫn trùng (eval 08/12: 1/4 lần) thì lượt cuối trả bài đã bỏ lựa chọn trùng, không trả bài có 2 đáp án cùng đúng.
-            const keep = options.filter((o) => o.correct || o.value === null || !right.some((v) => Math.abs(v - (o.value as number)) < 1e-9));
-            if (keep.length >= 2) c.options = keep.map((o, i) => ({ id: "abcdefgh"[i], text: o.text, correct: o.correct }));
-            return soft(`the wrong option "${twin.text}" has the same value as a correct option, so a learner could argue it is also right (like 3 × 4 and 4 × 3); give every wrong option a different value`);
+            // Làm lại vẫn trùng (web prod 08/12: 2/5 câu) thì lượt cuối đổi số cuối của lựa chọn trùng (4 × 3 → 4 × 4) để giữ đủ số lựa chọn;
+            // đổi không được mới bỏ. Không trả bài có 2 đáp án cùng đúng.
+            const taken = options.flatMap((o) => (o.value === null ? [] : [o.value]));
+            // Số mới không lấy số có trong đáp án đúng: câu hỏi về dạng ("thừa số thứ hai là 3") thì 3 × 2 → 3 × 3 thành đúng nốt.
+            const avoid = options.filter((o) => o.correct).flatMap((o) => (o.text.match(/\d+/g) ?? []).map(Number));
+            const fixed = options.flatMap((o) => {
+                if (o.correct || o.value === null || !right.some((v) => Math.abs(v - (o.value as number)) < 1e-9)) return [o];
+                const next = shiftLastNumber(o.text, taken, avoid);
+                if (!next) return [];
+                taken.push(next.value);
+                return [{ ...o, text: next.text }];
+            });
+            const message = `the wrong option "${twin.text}" has the same value as a correct option, so a learner could argue it is also right (like 3 × 4 and 4 × 3); give every wrong option a different value`;
+            if (fixed.length < 2) return { message, soft: false };
+            c.options = fixed.map((o, i) => ({ id: "abcdefgh"[i], text: o.text, correct: o.correct }));
+            return soft(message);
         }
         // Eval 08/12: "$28 + 5$ là bao nhiêu?" đánh dấu 32, lời giải ghi 33. Chỉ xét câu hỏi thẳng kết quả của đúng một phép tính ("số nào bé hơn 28 + 5" thì không).
         const question = (c.prompt as { markdown: string }[]).map((b) => b.markdown).join(" ");
