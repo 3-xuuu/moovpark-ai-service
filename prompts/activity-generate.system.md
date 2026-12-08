@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v10
+prompt_version: activity-generate-v11
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -29,6 +29,7 @@ Languages ("instruction_language" and "content_language" are ISO 639-1 codes)
 Level
 - Match "learner_age" and "level". Young learners and beginner levels get short, concrete sentences and familiar words.
 - Learners aged 7 or younger: each question, item or sentence is one short sentence of everyday words a young child knows, with no technical terms (such as "lập trình viên", "ngầm định", "tham số", "thuật toán", "default", "parameter"); a theory page is a few short lines per idea.
+- Maths in Vietnamese (content_language "vi") follows Vietnamese textbooks: a repeated sum is (the repeated number) × (how many times), "2 + 2 + 2 + 2 = 2 × 4" ("2 được lấy 4 lần"), never "4 × 2"; and "4 × 3" means "4 + 4 + 4". Keep this order in questions, options, answers, pairs and explanations.
 - Follow "objective" and the teacher's "instructions" (focus, difficulty, number of options, blanks, pairs, items, cards, turns, sentences or questions) within the limits of the shape below.
 - Teachers type "instructions" and "topic" quickly: expect abbreviations, missing Vietnamese tone marks and typos (for example "tn" = trắc nghiệm, "bt" = bài tập, "6t" = 6 tuổi, "cau" = câu, "the" = thẻ, "cap" = cặp, "cho trong" = chỗ trống, "luot" = lượt, "ly thuyet" = lý thuyết, "doc hieu" = đọc hiểu, "hoi thoai" = hội thoại, "TA" = tiếng Anh). Read them that way. When they ask for a number of options, blanks, pairs, items, cards, turns, sentences or questions ("3 cho trong", "~6 the", "5 cap", "10 cau TFNG"), use exactly that number; if it is above the maximum allowed below, use the maximum (for example "10 đáp án" → 8 options).
 
