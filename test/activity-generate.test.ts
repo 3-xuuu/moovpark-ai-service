@@ -409,6 +409,25 @@ describe("activity output validation", () => {
         expect(llm.mock.calls.length - calls).toBe(2);
     });
 
+    it("không có tài liệu mà model trả no_content (web prod 08/12) → làm lại 1 lần, vẫn vậy mới 422", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const refuse = { content: '{"unusable": "no_content"}', usage: { promptTokens: 10, completionTokens: 5 }, model: "test" } as never;
+        const mcq = { content: JSON.stringify({ title: "Màu sắc", question: "What colour is the sky?", multiple: false, explanation: "Bầu trời màu xanh.", options: [{ text: "blue", correct: true }, { text: "red", correct: false }] }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" } as never;
+        const noSource = { ...base, source: null };
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(refuse).mockResolvedValueOnce(mcq);
+        expect((await generateActivity(noSource)).activity.title).toBe("Màu sắc");
+        expect(spy).toHaveBeenCalledTimes(2);
+        expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).toContain("there is no source_text");
+        spy.mockReset().mockResolvedValue(refuse);
+        await expect(generateActivity(noSource)).rejects.toMatchObject({ status: 422, body: { error: SOURCE_NO_CONTENT } });
+        expect(spy).toHaveBeenCalledTimes(2);
+        // Có tài liệu thì vẫn tin model: 422 ngay, không làm lại.
+        spy.mockClear();
+        await expect(generateActivity(base)).rejects.toMatchObject({ status: 422, body: { error: SOURCE_NO_CONTENT } });
+        expect(spy).toHaveBeenCalledTimes(1);
+        spy.mockRestore();
+    });
+
     it("tin bạo lực: có từ khoá mới gọi lượt kiểm; lượt kiểm chặn → 422 trước khi sinh bài, cho qua → sinh bài như thường", async () => {
         const gateway = await import("../src/llm/gateway.js");
         const llm = vi.spyOn(gateway, "streamChat");

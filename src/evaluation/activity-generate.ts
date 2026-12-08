@@ -1059,6 +1059,11 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         let activity: Activity;
         try {
             const raw = parseJson(result.content);
+            // Luật "no_content" chỉ dành cho tài liệu không có gì để dạy; không có tài liệu mà model vẫn trả (web prod 08/12, chủ đề phép nhân,
+            // 1/15 lượt) thì làm lại 1 lần, vẫn vậy mới 422.
+            if (attempt === 1 && (raw as { unusable?: unknown } | null)?.unusable === "no_content" && !scrubSource(input.source?.text)?.trim()) {
+                throw new Error('there is no source_text, so "no_content" does not apply: write the activity about the topic and instructions using basic, widely accepted knowledge');
+            }
             throwIfUnusable(raw, usage);
             activity = toActivity(input, raw);
         } catch (error) {
