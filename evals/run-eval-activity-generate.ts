@@ -12,6 +12,7 @@ import {
     ActivityGenerateRequest,
     generateActivity,
     mathValue,
+    mulOrderProblem,
     validateActivityInput,
     type Activity,
     type ActivityGenerateRequestT,
@@ -117,7 +118,9 @@ for (const t of cases) {
         if (a.type !== t.requested_type) fail.push(`type ${a.type}`);
         if (t.section && a.section !== t.section) fail.push(`section ${a.section}`);
         if (t.content_language === "en" && learnerText(a).some((s) => VI_MARKS.test(s))) fail.push("learner text not in English");
-        if (t.content_language === "vi" && learnerText(a).length && !learnerText(a).some((s) => VI_MARKS.test(s))) fail.push("learner text not in Vietnamese");
+        // Cặp nối toàn số/phép tính ("2 + 2 ↔ 2 × 2") không có chữ nào để xét ngôn ngữ.
+        const worded = learnerText(a).filter((s) => /\p{L}{2,}/u.test(s.replace(/\\[a-z]+/g, "")));
+        if (t.content_language === "vi" && worded.length && !worded.some((s) => VI_MARKS.test(s))) fail.push("learner text not in Vietnamese");
         const c = a.content as C;
         if (t.expect_answer !== undefined && Math.abs(Number(c.answer) - t.expect_answer) > 1e-6) fail.push(`answer ${String(c.answer)}, expected ${t.expect_answer}`);
         if (t.expect_max_words && c.maxWords !== t.expect_max_words) fail.push(`maxWords ${String(c.maxWords)}, expected ${t.expect_max_words}`);
@@ -134,6 +137,8 @@ for (const t of cases) {
             const twin = opts.find((o) => !o.correct && o.v !== null && opts.some((r) => r.correct && r.v === o.v));
             if (twin) fail.push(`wrong option "${twin.text}" has the value of the correct one`);
         }
+        // Sách Toán 2: "2 + 2 + 2 + 2 = 2 × 4".
+        if (t.content_language === "vi" && mulOrderProblem(a.type, c)) fail.push("multiplication of a repeated sum written in the wrong order (Vietnamese textbooks: 2 + 2 + 2 + 2 = 2 × 4)");
         // Kiểm riêng từng trường: gộp title+explanation từng che mất lỗi explanation tiếng Anh (e2e 2026-11-23).
         const expl = (a.content as C).explanation;
         if (t.instruction_language === "vi" && !VI_MARKS.test(a.title)) fail.push("title not in Vietnamese");

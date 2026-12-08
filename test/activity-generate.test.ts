@@ -583,6 +583,22 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(toActivity(base, opts("12 apples")).type).toBe("MCQ");
     });
 
+    it("bài toán tiếng Việt viết phép nhân của tổng lặp ngược sách giáo khoa (4 × 2 thay vì 2 × 4) → lỗi mềm", () => {
+        const vi = ofType("MCQ", { content_language: "vi", instructions: null });
+        const mcq = (right: string, explanation = "Số 2 được lấy 4 lần.") => ({ title: "Phép nhân", question: "Tổng $2 + 2 + 2 + 2$ viết thành phép nhân nào?", multiple: false, explanation, options: [{ text: right, correct: true }, { text: "$2 \\times 3$", correct: false }, { text: "$5 \\times 2$", correct: false }] });
+        expect(() => toActivity(vi, mcq("$4 \\times 2$"))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("2 + 2 + 2 + 2 = 2 × 4") }));
+        expect(toActivity(vi, mcq("$2 \\times 4$")).type).toBe("MCQ");
+        expect(toActivity(vi, mcq("$2 \\times 4$", "Có thể viết $2 \\times 4$ hoặc $4 \\times 2$.")).type).toBe("MCQ");
+        expect(() => toActivity(vi, mcq("$2 \\times 4$", "Tổng 2 + 2 + 2 + 2 có 4 số hạng, tức là 4 x 2."))).toThrow(expect.objectContaining({ soft: true }));
+        // Khoá tiếng Anh: quy ước khác, không kiểm.
+        expect(() => toActivity(ofType("MCQ", { content_language: "en", instructions: null }), { ...mcq("$4 \\times 2$"), question: "Which product equals $2 + 2 + 2 + 2$?" })).not.toThrow();
+        const match = (right: string) => ({ title: "Ghép phép nhân", pairs: [{ left: "3 + 3", right }, { left: "5 + 5 + 5", right: "5 × 3" }], explanation: "Số hạng nhân số lần." });
+        expect(() => toActivity(ofType("MATCH", { content_language: "vi", instructions: null }), match("2 × 3"))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("3 + 3 = 3 × 2") }));
+        expect(toActivity(ofType("MATCH", { content_language: "vi", instructions: null }), match("3 × 2")).type).toBe("MATCH");
+        // "5 + 4 + 4" không phải tổng lặp của 4.
+        expect(toActivity(vi, { ...mcq("$2 \\times 4$"), explanation: "Ví dụ 5 + 4 + 4 khác 2 × 4." }).type).toBe("MCQ");
+    });
+
     it("MCQ hỏi thẳng kết quả một phép tính mà đánh dấu sai đáp án → lỗi cứng", () => {
         const sum = (question: string, key: string) => ({ title: "Cộng có nhớ", question, multiple: false, explanation: "Tám cộng năm.", options: ["31", "32", "33", "34"].map((text) => ({ text, correct: text === key })) });
         expect(() => toActivity(base, sum("What is $28 + 5$?", "32"))).toThrow(expect.objectContaining({ soft: false, message: expect.stringContaining("equals 33") }));

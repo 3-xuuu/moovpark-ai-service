@@ -752,6 +752,37 @@ function learnerTexts(type: SupportedType, c: C): string[] {
 }
 const words = (s: string) => ` ${s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
 
+// Tổng lặp đứng riêng ("4 + 4 + 4", không phải một phần của "5 + 4 + 4 + 4") và phép nhân 2 số.
+// Ranh giới số: "2,5" và "2.5" là số thập phân, còn dấu chấm/phẩy cuối câu ("… là 4 × 2.") thì không.
+const REPEATED_SUM = /(?<!\d|\d[.,]|\+\s*)(\d+)(?:\s*\+\s*\1(?!\d|[.,]\d))+(?!\s*\+)/g;
+const PRODUCT = /(?<!\d|\d[.,])(\d+)\s*×\s*(\d+)(?!\d|[.,]\d)/g;
+/** Một đoạn có đúng 1 tổng lặp và phép nhân của đúng 2 số đó mà chỉ viết ngược ("2 + 2 + 2 + 2" với "4 × 2") → lời nhắc; còn lại null. */
+function mulOrderSlip(text: string): string | null {
+    const t = text.replace(/\\times|\\cdot|[·*]/g, "×").replace(/(\d)\s*[xX]\s*(?=\d)/g, "$1×");
+    const sums = [...new Set([...t.matchAll(REPEATED_SUM)].map((m) => `${m[1]}:${m[0].split("+").length}`))];
+    if (sums.length !== 1) return null;
+    const [a, n] = sums[0]!.split(":") as [string, string];
+    if (a === n) return null;
+    const products = new Set([...t.matchAll(PRODUCT)].map((m) => `${m[1]} × ${m[2]}`));
+    if (!products.has(`${n} × ${a}`) || products.has(`${a} × ${n}`)) return null;
+    return `write repeated sums the way Vietnamese textbooks do, (the repeated number) × (how many times): ${Array(Number(n)).fill(a).join(" + ")} = ${a} × ${n} ("${a} được lấy ${n} lần"), not ${n} × ${a}; use this order everywhere in the activity, and ${n} × ${a} means ${Array(Number(a)).fill(n).join(" + ")}`;
+}
+/** Sách Toán 2 viết "2 + 2 + 2 + 2 = 2 × 4"; model hay viết ngược (demo 07/12). Xét từng cụm học sinh đọc cùng nhau: câu hỏi + đáp án đúng, cặp nối, thẻ, câu điền đã lấp, lời giải. */
+export function mulOrderProblem(type: string, c: C): string | null {
+    const md = (v: unknown) => ((v ?? []) as { markdown: string }[]).map((b) => b.markdown).join(" ");
+    const units: string[] = [typeof c.explanation === "string" ? c.explanation : ""];
+    if (type === "MCQ") units.push(`${md(c.prompt)} | ${(c.options as { text: string; correct: boolean }[]).filter((o) => o.correct).map((o) => o.text).join(" | ")}`);
+    if (type === "MATCH") units.push(...(c.pairs as { left: string; right: string }[]).map((p) => `${p.left} | ${p.right}`));
+    if (type === "FLASHCARD") units.push(...(c.cards as { front: string; back: string }[]).map((x) => `${x.front} | ${x.back}`));
+    if (type === "FILL_BLANK") units.push(String(c.text).replace(/\{\{(\d+)\}\}/g, (_, i: string) => (c.blanks as { answers: string[] }[])[Number(i) - 1]?.answers[0] ?? ""));
+    if (type === "NUMERIC" || type === "CONTENT") units.push(md(type === "NUMERIC" ? c.prompt : c.blocks));
+    for (const unit of units) {
+        const slip = mulOrderSlip(unit);
+        if (slip) return slip;
+    }
+    return null;
+}
+
 const stripMarks = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D");
 /**
  * Đáp án đầu tiên chỉ khác tài liệu ở dấu ("khi cacbonic" khi tài liệu ghi "khí cacbonic") → lấy đúng chữ trong tài liệu.
@@ -854,6 +885,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
             return { message: `$${sums[0]}$ equals ${value}, but the option marked correct has another value; mark the option equal to ${value} as the only correct one and make the explanation agree`, soft: false };
         }
     }
+    const mulOrder = input.content_language === "vi" ? mulOrderProblem(type, c) : null;
+    if (mulOrder) return soft(mulOrder);
     if (type !== "PASSAGE") {
         const texts = [title, ...(typeof c.explanation === "string" ? [c.explanation] : []), ...learnerTexts(type, c), ...(type === "CONTENT" ? (c.blocks as { markdown: string }[]).map((b) => b.markdown) : [])];
         // Bài nói về chính thứ đó (khóa Word "Tạo mục lục tự động", "Định dạng văn bản") thì "trong mục lục", "văn bản cho biết" là nội dung.
