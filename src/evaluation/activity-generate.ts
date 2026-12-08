@@ -429,6 +429,23 @@ export function mathValue(text: string): number | null {
         return null;
     }
 }
+// Cụm "$…$" có ô {{n}} và trông như công thức: bỏ lệnh \…, \text{…} và ô trống thì không còn từ ≥ 2 chữ cái ("$5 for {{1}} and $3" là tiền đô).
+const looksMathWithBlank = (p: string) => /\{\{\d+\}\}/.test(p) && !/\p{L}{2,}/u.test(p.replace(/\\text\{[^{}]*\}|\\[a-zA-Z]+|\{\{\d+\}\}/g, ""));
+/** Các cụm công thức chứa ô trống; số dấu $ lẻ (có thể là tiền đô) thì không đoán. */
+export const blankInMath = (text: string) => text.split("$").filter((p, i, all) => all.length % 2 === 1 && i % 2 === 1 && looksMathWithBlank(p));
+/**
+ * Ô trống nằm trong công thức ("$2 \times {{1}}$", web prod 08/12): app vẽ công thức và ô trống riêng nên dễ hiện "$2 \times" thô.
+ * Đổi cụm đó thành chữ thường khi chỉ có lệnh đơn giản; còn lệnh khác (\frac, mũ…) thì giữ để luật kiểm bắt model viết lại.
+ */
+export function unmathBlanks(text: string, language: string): string {
+    const parts = text.split("$");
+    if (parts.length % 2 === 0) return text;
+    return parts.map((p, i) => {
+        if (i % 2 === 0) return p;
+        const plain = p.replace(/\\text\{([^{}]*)\}/g, "$1").replace(/\\times/g, "×").replace(/\\div/g, language === "vi" ? ":" : "÷").replace(/\\cdot/g, "·").replace(/\\left|\\right/g, "").replace(/\s+/g, " ").trim();
+        return looksMathWithBlank(p) && !/[\\{}^_]/.test(plain.replace(/\{\{\d+\}\}/g, "")) ? plain : `$${p}$`;
+    }).join("");
+}
 /** Đổi số cuối của lựa chọn (±1, ±2, +3, bỏ qua số trong `avoid`) tới khi giá trị khác mọi giá trị trong `taken`; không được thì null. */
 export function shiftLastNumber(text: string, taken: number[], avoid: number[] = []): { text: string; value: number } | null {
     const m = /\d+(?!.*\d)/s.exec(text);
@@ -459,7 +476,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
         };
     },
     FILL_BLANK(o, _rng, input) {
-        let text = str(o.text, "text", 1000);
+        let text = unmathBlanks(str(o.text, "text", 1000), input.content_language);
         // Bàn phím điện thoại không có "×": học sinh gõ "2x3", "2 x 3", "2*3" (web prod 08/12: ô "2 × 3" chỉ nhận đúng ký tự ×).
         // Cách gõ của đáp án hiện cho học sinh đứng ngay sau nó để trần 10 đáp án không cắt mất.
         // Đáp án chỉ là phép nhân các số ("2 × 3", "2 x 3", "2*3") thì dấu nào cũng là dấu nhân; còn lại chỉ đổi "×" (ô điền chính dấu "×").
@@ -922,6 +939,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
             return { message: `$${sums[0]}$ equals ${value}, but the option marked correct has another value; mark the option equal to ${value} as the only correct one and make the explanation agree`, soft: false };
         }
     }
+    const latexBlank = type === "FILL_BLANK" ? blankInMath(String(c.text))[0] : undefined;
+    if (latexBlank !== undefined) return soft(`put every {{n}} outside $...$ math (found "$${latexBlank}$"): the app draws the blank separately, so write the expression around a blank as plain text, for example "2 × {{1}} = 6"`);
     const mulOrder = input.content_language === "vi" ? mulOrderProblem(type, c) : null;
     if (mulOrder) return soft(mulOrder);
     if (type !== "PASSAGE") {
