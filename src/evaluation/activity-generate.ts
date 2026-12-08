@@ -458,15 +458,23 @@ const BUILDERS: Record<SupportedType, Builder> = {
             explanation: str(o.explanation, "explanation", 1000),
         };
     },
-    FILL_BLANK(o) {
+    FILL_BLANK(o, _rng, input) {
         let text = str(o.text, "text", 1000);
         // Bàn phím điện thoại không có "×": học sinh gõ "2x3", "2 x 3", "2*3" (web prod 08/12: ô "2 × 3" chỉ nhận đúng ký tự ×).
         // Cách gõ của đáp án hiện cho học sinh đứng ngay sau nó để trần 10 đáp án không cắt mất.
-        const timesVariants = (a: string) => (a.includes("×") ? [" x ", "x", " * ", "*", " × ", "×"].map((s) => a.replace(/\s*×\s*/g, s).trim()).filter((v) => v.length <= 100) : []);
+        // Đáp án chỉ là phép nhân các số ("2 × 3", "2 x 3", "2*3") thì dấu nào cũng là dấu nhân; còn lại chỉ đổi "×" (ô điền chính dấu "×").
+        const product = (a: string) => /^\d+(?:\s*[×xX*]\s*\d+)+$/.test(a.trim());
+        const timesVariants = (a: string) => {
+            const sign = product(a) ? /\s*[×xX*]\s*/g : a.includes("×") ? /\s*×\s*/g : null;
+            return sign ? [" x ", "x", " * ", "*", " × ", "×"].map((s) => a.replace(sign, s).trim()).filter((v) => v.length <= 100) : [];
+        };
+        // Đáp án hiện cho học sinh viết dấu nhân như sách ("2 × 3"); model hay gõ "2 x 3" (web prod 08/12: 6/10 ô).
+        // Có tài liệu thì giữ cách viết của tài liệu (đáp án đầu phải chép từ tài liệu).
+        const bookTimes = (a: string) => (!input.source?.text?.trim() && product(a) ? a.trim().replace(/\s*[×xX*]\s*/g, " × ") : a);
         const blanks = list(o.blanks, "blanks", 1, 20).map((x, i) => {
             const b = obj(x, `blanks[${i}]`);
             const answers = list(b.answers, `blanks[${i}].answers`, 1, 10).map((a, j) => str(a, `blanks[${i}].answers[${j}]`, 100));
-            const shown = answers[0] as string;
+            const shown = bookTimes(answers[0] as string);
             return { answers: [...new Set([shown, ...timesVariants(shown), ...answers, ...answers.flatMap(timesVariants)])].slice(0, 10), caseSensitive: b.caseSensitive === true };
         });
         const placeholders = () => [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));

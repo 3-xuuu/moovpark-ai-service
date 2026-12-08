@@ -225,6 +225,16 @@ describe("activity contract shape (trang 3–6)", () => {
         expect((fill("{{1}}", [long]).content.blanks as { answers: string[] }[])[0]!.answers.every((x) => x.length <= 100)).toBe(true);
         // Model quên {{1}} và viết "2 x 3" thẳng vào câu: vẫn tự che được.
         expect(fill("Tổng 2 + 2 + 2 viết thành 2 x 3.", ["2 × 3"]).content.text).toBe("Tổng 2 + 2 + 2 viết thành {{1}}.");
+        // Model gõ "2 x 3": không có tài liệu thì đáp án hiện cho học sinh viết như sách, cách gõ cũ vẫn nhận.
+        const answersOf = (source: ActivityGenerateRequestT["source"], blankAnswers: string[]) => (toActivity(ofType("FILL_BLANK", { content_language: "vi", instructions: null, source }), { title: "Phép nhân", explanation: "Số 2 được lấy 3 lần.", text: "Tổng 2 + 2 + 2 viết thành {{1}}.", blanks: [{ answers: blankAnswers }] }).content.blanks as { answers: string[] }[])[0]!.answers;
+        expect(answersOf(null, ["2 x 3", "2×3"])).toEqual(["2 × 3", "2 x 3", "2x3", "2 * 3", "2*3", "2×3"]);
+        expect(answersOf(null, ["2*3"])[0]).toBe("2 × 3");
+        expect(answersOf(null, ["x"])).toEqual(["x"]);
+        expect(answersOf(null, ["2×3"])[0]).toBe("2 × 3");
+        // Có tài liệu thì đáp án hiện giữ cách viết của tài liệu, các cách gõ khác vẫn nhận.
+        expect(answersOf({ kind: "TEXT", text: "Tổng 2 + 2 + 2 viết thành 2 x 3." }, ["2 x 3"])).toEqual(["2 x 3", "2x3", "2 * 3", "2*3", "2 × 3", "2×3"]);
+        // Không phải phép nhân các số thì chữ x giữ nguyên.
+        expect(answersOf(null, ["x + 3"])).toEqual(["x + 3"]);
     });
 
     it("xóa cụm dẫn nguồn ở explanation/text, nhưng giữ câu hỏi PASSAGE và placeholder", () => {
