@@ -18,6 +18,7 @@ import {
     type Activity,
     type ActivityGenerateRequestT,
 } from "../src/evaluation/activity-generate.js";
+import { clearRecentActivities } from "../src/evaluation/recent-activities.js";
 
 interface GoldenCase {
     id: string;
@@ -110,6 +111,8 @@ for (const t of cases) {
         continue;
     }
     const t0 = Date.now();
+    // Mỗi ca là một đề độc lập: không cho bài của ca trước (cùng input) lọt vào already_written.
+    clearRecentActivities();
     try {
         const { activity: a, usage } = await generateActivity(input);
         total.in += usage.promptTokens;

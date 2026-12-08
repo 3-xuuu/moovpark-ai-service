@@ -5,7 +5,9 @@
  */
 import "dotenv/config";
 import postgres from "postgres";
+import { beforeEach } from "vitest";
 import { runMigrations } from "../src/db/migrate.js";
+import { clearRecentActivities } from "../src/evaluation/recent-activities.js";
 
 process.env.LLM_MODE = "mock";
 // CODE_TEXT chạy lời giải mẫu ngay trong tiến trình test (Pyodide/QuickJS), không cần container code-runner.
@@ -32,3 +34,6 @@ const t = postgres(process.env.DATABASE_URL, { max: 1, onnotice: () => {} });
 await t.unsafe("DROP SCHEMA public CASCADE; CREATE SCHEMA public;");
 await t.end();
 await runMigrations(process.env.DATABASE_URL);
+
+// Bài vừa sinh được nhớ theo đề (chống lặp câu): mỗi test bắt đầu sạch, không bị bài của test trước làm lại.
+beforeEach(() => clearRecentActivities());
