@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
     buildActivityMessages,
     evalArithmetic,
+    parseJson,
     requestedCount,
     SOURCE_REF,
     generateActivity,
@@ -568,6 +569,30 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(c.rubric).toEqual({ requiredComponents: ["TextBox"], requiredEvents: ["Button.Click", "TextBox.TextChanged"], minBlocks: 5 });
         expect(c.design.components[0]).toEqual({ id: "Button1", type: "Button", parent: null, props: { Text: "Bấm", BackgroundColor: "#2563eb" } });
         expect([c.blocks, c.imageMediaIds, c.audioMediaIds]).toEqual([[], [], []]);
+    });
+
+    it("MCQ có lựa chọn sai cùng giá trị với đáp án đúng (3 × 4 và 4 × 3) → lỗi mềm", () => {
+        const opts = (wrong: string) => ({ title: "Phép nhân", question: "Which multiplication equals 4 + 4 + 4?", multiple: false, explanation: "Ba lần bốn.", options: [{ text: "$3 \\times 4$", correct: true }, { text: wrong, correct: false }, { text: "$3 + 4$", correct: false }] });
+        expect(() => toActivity(base, opts("$4 \\times 3$"))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining('"$4 \\times 3$"') }));
+        // Lượt cuối trả bài đã bỏ lựa chọn trùng giá trị, ID đánh lại liền nhau.
+        const kept = (() => { try { toActivity(base, opts("$4 \\times 3$")); } catch (e) { return (e as { activity: { content: { options: { id: string; text: string }[] } } }).activity.content.options; } })();
+        expect(kept?.map((o) => o.text).sort()).toEqual(["$3 + 4$", "$3 \\times 4$"]);
+        expect(kept?.map((o) => o.id)).toEqual(["a", "b"]);
+        expect(() => toActivity(base, opts("4 x 3"))).toThrow(expect.objectContaining({ soft: true }));
+        expect(toActivity(base, opts("$4 \\times 4$")).type).toBe("MCQ");
+        expect(toActivity(base, opts("12 apples")).type).toBe("MCQ");
+    });
+
+    it("MCQ hỏi thẳng kết quả một phép tính mà đánh dấu sai đáp án → lỗi cứng", () => {
+        const sum = (question: string, key: string) => ({ title: "Cộng có nhớ", question, multiple: false, explanation: "Tám cộng năm.", options: ["31", "32", "33", "34"].map((text) => ({ text, correct: text === key })) });
+        expect(() => toActivity(base, sum("What is $28 + 5$?", "32"))).toThrow(expect.objectContaining({ soft: false, message: expect.stringContaining("equals 33") }));
+        expect(toActivity(base, sum("What is $28 + 5$?", "33")).type).toBe("MCQ");
+        expect(toActivity(base, sum("Which number is less than $28 + 5$?", "32")).type).toBe("MCQ");
+    });
+
+    it("parseJson: LaTeX quên nhân đôi dấu \\ không thành tab hay lỗi JSON", () => {
+        const raw = String.raw`{"a":"$2 + 1 \text{ (nhớ)} = 4$, $\frac{1}{2}$, $\sqrt{9}$, $3 \times 4$","b":"đã \\text đúng","c":"dòng 1\ndòng 2\tcột\"x\"","d":"é"}`;
+        expect(parseJson(raw)).toEqual({ a: "$2 + 1 \\text{ (nhớ)} = 4$, $\\frac{1}{2}$, $\\sqrt{9}$, $3 \\times 4$", b: "đã \\text đúng", c: 'dòng 1\ndòng 2\tcột"x"', d: "é" });
     });
 
     it("SPEAKING có chữ số → lỗi mềm: viết số bằng chữ", () => {

@@ -11,6 +11,7 @@ import { config } from "../src/config.js";
 import {
     ActivityGenerateRequest,
     generateActivity,
+    mathValue,
     validateActivityInput,
     type Activity,
     type ActivityGenerateRequestT,
@@ -126,6 +127,13 @@ for (const t of cases) {
             if (long.length) fail.push(`long sentences for age ${t.learner_age}: ${long.join(" | ")}`);
         }
         if (a.type === "SPEAKING" && texts(c.sentences).some((x) => /\d/.test(x))) fail.push("digits in a sentence to read aloud");
+        // Demo 07/12: "\text" trong JSON thành tab + "ext"; 3 × 4 đúng mà 4 × 3 cũng là một lựa chọn.
+        if (a.type !== "CODE_TEXT" && [...learnerText(a), String((a.content as C).explanation ?? "")].some((x) => /[\t\f\b\r]/.test(x))) fail.push("control character (LaTeX lost its backslash?)");
+        if (a.type === "MCQ") {
+            const opts = (c.options as { text: string; correct: boolean }[]).map((o) => ({ ...o, v: mathValue(o.text) }));
+            const twin = opts.find((o) => !o.correct && o.v !== null && opts.some((r) => r.correct && r.v === o.v));
+            if (twin) fail.push(`wrong option "${twin.text}" has the value of the correct one`);
+        }
         // Kiểm riêng từng trường: gộp title+explanation từng che mất lỗi explanation tiếng Anh (e2e 2026-11-23).
         const expl = (a.content as C).explanation;
         if (t.instruction_language === "vi" && !VI_MARKS.test(a.title)) fail.push("title not in Vietnamese");
