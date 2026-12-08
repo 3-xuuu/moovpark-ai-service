@@ -10,6 +10,7 @@ import { Value } from "@sinclair/typebox/value";
 import { config } from "../src/config.js";
 import {
     ActivityGenerateRequest,
+    blankInMath,
     generateActivity,
     mathValue,
     mulOrderProblem,
@@ -139,6 +140,8 @@ for (const t of cases) {
         }
         // Sách Toán 2: "2 + 2 + 2 + 2 = 2 × 4".
         if (t.content_language === "vi" && mulOrderProblem(a.type, c)) fail.push("multiplication of a repeated sum written in the wrong order (Vietnamese textbooks: 2 + 2 + 2 + 2 = 2 × 4)");
+        // App vẽ ô trống riêng, ô nằm trong "$…$" dễ hiện công thức thô (web prod 08/12).
+        if (a.type === "FILL_BLANK" && blankInMath(String(c.text)).length) fail.push("a blank sits inside $...$ math");
         // Kiểm riêng từng trường: gộp title+explanation từng che mất lỗi explanation tiếng Anh (e2e 2026-11-23).
         const expl = (a.content as C).explanation;
         if (t.instruction_language === "vi" && !VI_MARKS.test(a.title)) fail.push("title not in Vietnamese");

@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import {
+    blankInMath,
     buildActivityMessages,
     evalArithmetic,
     parseJson,
@@ -235,6 +236,21 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(answersOf({ kind: "TEXT", text: "Tổng 2 + 2 + 2 viết thành 2 x 3." }, ["2 x 3"])).toEqual(["2 x 3", "2x3", "2 * 3", "2*3", "2 × 3", "2×3"]);
         // Không phải phép nhân các số thì chữ x giữ nguyên.
         expect(answersOf(null, ["x + 3"])).toEqual(["x + 3"]);
+    });
+
+    it("FILL_BLANK: ô trống nằm trong công thức $…$ (web prod 08/12) → đổi cụm đó thành chữ thường; không đổi được thì lỗi mềm", () => {
+        const fillIn = (text: string, lang = "vi") => toActivity(ofType("FILL_BLANK", { content_language: lang, instructions: null, source: null }), { title: "Phép nhân", explanation: "Số 2 được lấy 3 lần.", text, blanks: [{ answers: ["3"] }] }).content.text;
+        expect(fillIn("Tổng $2 + 2 + 2$ được viết là $2 \\times {{1}}$.")).toBe("Tổng $2 + 2 + 2$ được viết là 2 × {{1}}.");
+        expect(fillIn("Tính: $12 \\div {{1}} = 4$")).toBe("Tính: 12 : {{1}} = 4");
+        expect(fillIn("Work out $12 \\div {{1}} = 4$", "en")).toBe("Work out 12 ÷ {{1}} = 4");
+        expect(fillIn("$8 + 5 = 1{{1}} \\text{ (nhớ 1)}$")).toBe("8 + 5 = 1{{1}} (nhớ 1)");
+        // Phân số, mũ: không viết lại được bằng chữ → model viết lại 1 lần.
+        expect(() => fillIn("Viết $\\frac{{{1}}}{4} = 0.75$")).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("outside $...$") }));
+        expect(() => fillIn("Tính $2^{{{1}}} = 8$")).toThrow(expect.objectContaining({ soft: true }));
+        // Tiền đô, hay số dấu $ lẻ: không phải công thức, giữ nguyên.
+        expect(fillIn("A pen costs $5 and a book {{1}} costs $3.", "en")).toBe("A pen costs $5 and a book {{1}} costs $3.");
+        expect(fillIn("It costs $5, so I pay {{1}}.", "en")).toBe("It costs $5, so I pay {{1}}.");
+        expect(blankInMath("$2 + 2$ = {{1}}")).toEqual([]);
     });
 
     it("xóa cụm dẫn nguồn ở explanation/text, nhưng giữ câu hỏi PASSAGE và placeholder", () => {
