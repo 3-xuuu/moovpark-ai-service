@@ -419,6 +419,17 @@ export function evalArithmetic(expression: string): number {
     return value;
 }
 
+/** Giá trị của lựa chọn MCQ chỉ gồm số và phép tính ("$3 \times 4$" → 12); có chữ hay không tính được thì null. */
+export function mathValue(text: string): number | null {
+    const e = text.replace(/\$/g, "").replace(/\\times/g, "×").replace(/\\cdot/g, "·").replace(/\\div/g, "÷").replace(/\\left|\\right/g, "");
+    if (!/\d/.test(e)) return null;
+    try {
+        return evalArithmetic(e);
+    } catch {
+        return null;
+    }
+}
+
 // Máy chấm phát âm chấm theo đúng câu mẫu: URL, công thức, ký hiệu, emoji không đọc to được (hợp đồng V2 trang 10).
 const UNREADABLE = /https?:\/\/|www\.|\p{Extended_Pictographic}|[=+*/\\^<>{}[\]$#@_|~%]/u;
 
@@ -823,6 +834,26 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     if (input.content_language !== "vi" && viShare(learnerTexts(type, c)) > 0.3) {
         return soft(`write what the learner reads and answers in ${languageName(input.content_language)}, not in Vietnamese; keep only the title, the explanation and instructions to the learner in ${languageName(input.instruction_language)}`);
     }
+    // Demo 07/12: "4 + 4 + 4 viết thành phép nhân nào?" có cả 3 × 4 (đúng) và 4 × 3 (sai) — học sinh chọn cái nào cũng cãi được.
+    if (type === "MCQ") {
+        const options = (c.options as { text: string; correct: boolean }[]).map((o) => ({ ...o, value: mathValue(o.text) }));
+        const right = options.filter((o) => o.correct && o.value !== null).map((o) => o.value as number);
+        const twin = options.find((o) => !o.correct && o.value !== null && right.some((v) => Math.abs(v - (o.value as number)) < 1e-9));
+        if (twin) {
+            // Làm lại vẫn trùng (eval 08/12: 1/4 lần) thì lượt cuối trả bài đã bỏ lựa chọn trùng, không trả bài có 2 đáp án cùng đúng.
+            const keep = options.filter((o) => o.correct || o.value === null || !right.some((v) => Math.abs(v - (o.value as number)) < 1e-9));
+            if (keep.length >= 2) c.options = keep.map((o, i) => ({ id: "abcdefgh"[i], text: o.text, correct: o.correct }));
+            return soft(`the wrong option "${twin.text}" has the same value as a correct option, so a learner could argue it is also right (like 3 × 4 and 4 × 3); give every wrong option a different value`);
+        }
+        // Eval 08/12: "$28 + 5$ là bao nhiêu?" đánh dấu 32, lời giải ghi 33. Chỉ xét câu hỏi thẳng kết quả của đúng một phép tính ("số nào bé hơn 28 + 5" thì không).
+        const question = (c.prompt as { markdown: string }[]).map((b) => b.markdown).join(" ");
+        const sums = [...question.matchAll(/\$([^$]+)\$/g)].map((m) => m[1]!.replace(/=\s*\?*\s*$/, "")).filter((e) => /[+\-−×÷:*/]|\\times|\\div|\\cdot/.test(e.replace(/^\s*-/, "")));
+        const direct = /kết quả|bằng bao nhiêu|là bao nhiêu|result|what is|equal/i.test(question) && !/lớn|bé|nhỏ|gần|không|greater|less|small|large|close|near|not/i.test(question);
+        const value = sums.length === 1 && direct ? mathValue(sums[0]!) : null;
+        if (value !== null && options.every((o) => o.value !== null) && options.some((o) => Math.abs((o.value as number) - value) < 1e-9) && !right.some((v) => Math.abs(v - value) < 1e-9)) {
+            return { message: `$${sums[0]}$ equals ${value}, but the option marked correct has another value; mark the option equal to ${value} as the only correct one and make the explanation agree`, soft: false };
+        }
+    }
     if (type !== "PASSAGE") {
         const texts = [title, ...(typeof c.explanation === "string" ? [c.explanation] : []), ...learnerTexts(type, c), ...(type === "CONTENT" ? (c.blocks as { markdown: string }[]).map((b) => b.markdown) : [])];
         // Bài nói về chính thứ đó (khóa Word "Tạo mục lục tự động", "Định dạng văn bản") thì "trong mục lục", "văn bản cho biết" là nội dung.
@@ -885,9 +916,13 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     return activity;
 }
 
+// Model hay quên nhân đôi "\" của LaTeX trong JSON: "\text" thành tab + "ext" (demo 07/12), "\frac" thành form feed, "\sqrt" làm JSON.parse ném lỗi.
+// Nhân đôi "\" lẻ khi sau nó là lệnh LaTeX trùng ký tự thoát JSON (\t \b \f \n \r), hoặc là ký tự thoát không hợp lệ.
+const LATEX_SLASH = /(?<!\\)((?:\\\\)*)\\(?=(?:text|times|frac|dfrac|tfrac|theta|tau|beta|binom|boxed|begin|bar|neq|nabla|rho|right|rightarrow)(?![a-zA-Z])|[^"\\/bfnrtu]|u(?![0-9a-fA-F]{4}))/g;
+
 export function parseJson(text: string): unknown {
     const t = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
-    return JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1));
+    return JSON.parse(t.slice(t.indexOf("{"), t.lastIndexOf("}") + 1).replace(LATEX_SLASH, "$1\\\\"));
 }
 
 /**
