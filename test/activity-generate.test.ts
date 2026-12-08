@@ -12,6 +12,7 @@ import {
     SOURCE_NO_CONTENT,
     SOURCE_UNSUITABLE,
     SUPPORTED_TYPES,
+    sameQuestion,
     screenSource,
     shiftLastNumber,
     stripLeadRef,
@@ -433,6 +434,46 @@ describe("activity output validation", () => {
         await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "Quảng cáo casino [unsuitable]" } })).rejects.toMatchObject({ status: 422, body: { error: SOURCE_UNSUITABLE } });
         await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "asdkjh qwe [no_content]" } })).rejects.toMatchObject({ status: 422, body: { error: SOURCE_NO_CONTENT } });
         expect(llm.mock.calls.length - calls).toBe(2);
+    });
+
+    it("nhiều lượt cùng đề (1 job Studio): lượt sau thấy bài trước, lặp câu thì làm lại 1 lần", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (question: string) => ({ content: JSON.stringify({ title: "Cộng có nhớ", question, multiple: false, explanation: "Cộng hàng đơn vị trước.", options: [{ text: "33", correct: true }, { text: "32", correct: false }] }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue(reply("Kết quả của $28 + 5$ là bao nhiêu?"));
+        const input = ofType("MCQ", { content_language: "vi", source: null, instructions: "tao cau trac nghiem phep cong co nho lop 2" });
+        await generateActivity(input);
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).not.toContain("already_written");
+        // Lượt 2 cùng đề: prompt có bài trước; model viết lại đúng phép tính đó (lời khác) → làm lại, lần 2 vẫn lặp thì vẫn trả bài.
+        spy.mockClear().mockResolvedValue(reply("Tính: $28 + 5 = ?$"));
+        expect((await generateActivity(input)).activity.type).toBe("MCQ");
+        expect(spy).toHaveBeenCalledTimes(2);
+        expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).toContain("already_written");
+        expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).toContain("28 + 5");
+        expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).toContain("repeats a question");
+        // Câu khác thì không làm lại.
+        spy.mockClear().mockResolvedValue(reply("Kết quả của $47 + 25$ là bao nhiêu?"));
+        await generateActivity(input);
+        expect(spy).toHaveBeenCalledTimes(1);
+        // Đề khác (chủ đề khác) không thấy bài của đề này.
+        spy.mockClear();
+        await generateActivity({ ...input, topic: "Phép trừ" });
+        expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).not.toContain("already_written");
+        spy.mockRestore();
+    });
+
+    it("sameQuestion: cùng phép tính hoặc cùng chữ là lặp", () => {
+        expect(sameQuestion("Kết quả của $28 + 5$ là bao nhiêu?", "Tính $28+5=?$")).toBe(true);
+        expect(sameQuestion("Tổng 3 + 3 + 3 viết thành {{1}}. Tổng 5 + 5 viết thành {{2}}.", "Tổng 5 + 5 được viết là {{1}}. Tổng 3 + 3 + 3 được viết là {{2}}.")).toBe(true);
+        expect(sameQuestion("$4 \\times 3$ bằng mấy?", "4 x 3 = ?")).toBe(true);
+        expect(sameQuestion("Kết quả của $28 / 4$?", "Tính $28 \\div 4$ và $28 : 4$")).toBe(true);
+        expect(sameQuestion("What colour is the sky?", "What colour is the sky?")).toBe(true);
+        expect(sameQuestion("Kết quả của $28 + 5$?", "Kết quả của $28 + 6$?")).toBe(false);
+        expect(sameQuestion("What colour is the sky?", "What colour is grass?")).toBe(false);
+        // Review 08/12: số thập phân khác phép trừ; giờ tàu không phải phép chia.
+        expect(sameQuestion("What is 2.5?", "What is 2 - 5?")).toBe(false);
+        expect(sameQuestion("Where does the 6:30 train stop?", "Who drives the 6:30 train?")).toBe(false);
+        expect(sameQuestion("Tính: $28 : 5$", "Tính: $28 \\div 5$")).toBe(true);
     });
 
     it("không có tài liệu mà model trả no_content (web prod 08/12) → làm lại 1 lần, vẫn vậy mới 422", async () => {

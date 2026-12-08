@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { maskPii } from "../chat/pii.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
@@ -6,6 +7,7 @@ import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
 import { codeTextProblem } from "./code-text.js";
+import { recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
 
 /**
@@ -264,7 +266,7 @@ function languageLine(type: string, content: string, instruction: string): strin
     return `what the learner reads and answers in ${content}, the title and explanation in ${instruction}`;
 }
 
-export function buildActivityMessages(input: ActivityGenerateRequestT): LlmMessage[] {
+export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWritten: string[] = []): LlmMessage[] {
     const data = {
         requested_type: input.requested_type,
         lesson_kind: input.lesson_kind,
@@ -277,6 +279,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT): LlmMessa
         objective: input.objective,
         instructions: scrub(input.instructions),
         source_text: scrubSource(input.source?.text),
+        already_written: alreadyWritten.length ? alreadyWritten : undefined,
     };
     const languages = languageLine(input.requested_type, languageName(input.content_language), languageName(input.instruction_language));
     return [
@@ -1059,8 +1062,31 @@ async function disputedTfng(activity: Activity, usage: { promptTokens: number; c
     });
 }
 
+/** Cùng đề = cùng trung tâm (nếu BE gửi) và cùng mọi trường giáo viên nhập; không tính loại bài (một job trộn MCQ + FILL_BLANK cùng chủ đề). */
+function recentKey(input: ActivityGenerateRequestT): string {
+    const source = input.source?.text ? createHash("sha256").update(input.source.text).digest("hex") : null;
+    return JSON.stringify([input.root_id ?? null, input.partner_id ?? null, input.lesson_kind, input.subject, input.level, input.learner_age,
+        input.instruction_language, input.content_language, input.topic, input.objective, input.instructions, source]);
+}
+/** Câu hỏi chính của bài một câu hỏi; loại khác không bắt lặp. */
+function questionOf(activity: Activity): string | null {
+    const c = activity.content;
+    if (activity.type === "FILL_BLANK") return String(c.text);
+    if (activity.type === "MCQ" || activity.type === "NUMERIC") return (c.prompt as { markdown: string }[]).map((b) => b.markdown).join(" ");
+    return null;
+}
+/** Các phép tính trong câu ("$28 + 5 = ?$" → "28+5"), đã sắp xếp: hai câu cùng phép tính là lặp dù lời khác nhau. Giờ "6:30" không tính. */
+const calcs = (s: string) => [...new Set((s.replace(/\\times|\\cdot/g, "×").replace(/\\div/g, "÷").match(/\d+(?:[.,]\d+)?(?:\s*[-+×÷:/*xX]\s*\d+(?:[.,]\d+)?)+/g) ?? [])
+    .filter((m) => !/^\d{1,2}:\d{2}$/.test(m))
+    .map((m) => m.replace(/\s+/g, "").replace(/[xX*]/g, "×").replace(/[:/]/g, "÷")))].sort().join("|");
+// So nguyên câu (giữ dấu chấm, dấu trừ): "What is 2.5?" khác "What is 2 - 5?".
+const plainText = (s: string) => s.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
+export const sameQuestion = (a: string, b: string) => plainText(a) === plainText(b) || (calcs(a) !== "" && calcs(a) === calcs(b));
+
 export async function generateActivity(input: ActivityGenerateRequestT, signal?: AbortSignal) {
-    const messages = buildActivityMessages(input);
+    const key = recentKey(input);
+    const recent = recentActivities(key);
+    const messages = buildActivityMessages(input, recent.map((r) => r.summary));
     const usage = { promptTokens: 0, completionTokens: 0 };
     await screenSource(input, usage, signal);
     let lastError = "";
@@ -1104,6 +1130,14 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
             logger.warn({ type: input.requested_type, reason: (error as Error).message }, "activity language still off after retry, returned anyway");
             activity = softError.activity;
         }
+        // Lặp câu vừa sinh cho cùng đề (web prod 08/12): làm lại 1 lần, lần 2 vẫn lặp thì vẫn trả bài.
+        const question = questionOf(activity);
+        const repeated = attempt === 1 && question !== null ? recent.find((r) => r.question !== null && sameQuestion(r.question, question)) : undefined;
+        if (repeated) {
+            lastError = `it repeats a question already written for this lesson ("${(repeated.question ?? "").slice(0, 150)}"); write a different question with other numbers or another example`;
+            lastOutput = result.content;
+            continue;
+        }
         // CODE_TEXT: chạy thật lời giải mẫu trên mọi test (hợp đồng V2: trả bài có lời giải sai là lỗi nặng nhất).
         const codeIssue = activity.type === "CODE_TEXT" ? await codeTextProblem(activity.content as unknown as Parameters<typeof codeTextProblem>[0], signal, attempt === 2) : null;
         if (codeIssue) {
@@ -1123,6 +1157,7 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
             logger.warn({ disputes }, "PASSAGE TFNG answers still disputed after retry, questions dropped");
             activity = { ...activity, content: { ...activity.content, questions } };
         }
+        rememberActivity(key, { summary: `${activity.title}: ${learnerTexts(activity.type, activity.content).join(" | ")}`.replace(/\s+/g, " ").slice(0, 200), question: questionOf(activity) });
         return { activity, model: result.model, usage };
     }
     // Ghi một đoạn output hỏng để biết model sai kiểu gì khi sửa prompt (nội dung đã che SĐT/email từ input).
