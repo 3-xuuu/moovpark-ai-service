@@ -17,6 +17,9 @@ COPY --from=build /app/dist ./dist
 # prompts/ + drizzle/ đọc lúc runtime (builder.ts, migrate.ts) — path tương đối từ dist/.
 COPY prompts ./prompts
 COPY drizzle ./drizzle
+# CI truyền SHA commit; /healthz trả về để bước deploy biết container mới đã chạy đúng bản.
+ARG GIT_SHA=dev
+ENV GIT_SHA=$GIT_SHA
 EXPOSE 8090
 HEALTHCHECK --interval=30s --timeout=5s --start-period=20s \
   CMD wget -qO- http://127.0.0.1:8090/healthz || exit 1
