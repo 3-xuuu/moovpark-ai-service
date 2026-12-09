@@ -85,6 +85,21 @@ const LEAD_REF_VI = String.raw`(?:theo|dựa\s+(?:vào|theo|trên)|căn\s+cứ\s
 const LEAD_REF_EN = String.raw`(?:according\s+to\s+the|as\s+(?:stated|mentioned|explained|described)\s+in\s+the|based\s+on\s+the)\s+${LEAD_REF_NOUN_EN}(?!\s+${SHOWN_WORD})(?:\s+(?:on|about|of)${LEAD_REF_WORDS})?`;
 const LEAD_REF = new RegExp(String.raw`(^[\t ]*|[.!?:]\s+|\n[\t ]*(?:(?:[-*]|\d+\.)[\t ]+)?)(?:${LEAD_REF_VI}|${LEAD_REF_EN}),[\t ]*(\S*)`, "gimu");
 
+// Lời giải cho trẻ dẫn sách/chương trình thay vì nói bằng chính con số (prod 09/12: "Theo quy ước sách giáo khoa Việt Nam, ta viết…",
+// "Trong chương trình Toán lớp 3, …"): bỏ cụm đầu câu và ngoặc kiểu đó; nội dung câu giữ nguyên.
+const META_LEAD = new RegExp(String.raw`(^[\t ]*|[.!?:]\s+|\n[\t ]*)(?:theo|dựa\s+(?:vào|theo)|trong|ở)\s+(?:đúng\s+)?(?:(?:quy\s+(?:ước|tắc)|cách\s+viết)\s+(?:của\s+|trong\s+|ở\s+)?)?(?:sách\s+giáo\s+khoa|SGK|chương\s+trình(?=\s+(?:học|môn|toán|lớp|của\s+Việt|ở\s+Việt|Việt))(?:\s+học)?|(?<=(?:ước|tắc|viết)\s+(?:(?:của|trong|ở)\s+)?)(?:môn\s+)?toán(?=\s+lớp))(?:\s+(?:môn\s+)?toán)?(?:\s+lớp\s+\d+(?:\s*[-–]\s*\d+)?)?(?:\s+(?:của\s+|ở\s+)?Việt\s+Nam)?,[\t ]*(\S*)`, "giu");
+const META_PAREN = /\s*\((?:theo\s+[^()]*?|(?:quy\s+(?:ước|tắc)|cách\s+viết)[^()]*?)(?:sách\s+giáo\s+khoa|SGK)[^()]*\)/giu;
+/** Chữ học sinh đọc: bỏ lời dẫn sách/chương trình, chữ x giữa hai số thành dấu nhân (không dùng cho bài lập trình). */
+export function readable(s: string): string {
+    const text = s.normalize("NFC");
+    // Đoạn code trong dấu ` (``` khối hoặc `dòng`) giữ nguyên: "2 x 3" trong code là code.
+    const out = text.split(/(```[\s\S]*?```|`[^`\n]*`)/).map((part, i) => (i % 2 ? part : part
+        .replace(META_LEAD, (_m, prefix: string, word: string) => `${prefix}${word ? word[0]!.toUpperCase() + word.slice(1) : ""}`)
+        .replace(META_PAREN, "")
+        .replace(/(\d|\}\})[ \t]+[xX][ \t]+(?=\d|\{\{)/g, "$1 × "))).join("");
+    return out === text ? s : out;
+}
+
 /** Xóa cụm dẫn nguồn ở đầu câu vì prompt vẫn để model lặp lại và xóa rẻ hơn gọi lại. */
 export function stripLeadRef(s: string): string {
     const text = s.normalize("NFC");
@@ -139,7 +154,7 @@ export interface ApiError {
 /** Message trong hợp đồng (trang 10). */
 export const GENERATION_INVALID: ApiError = {
     code: "ACTIVITY_GENERATION_INVALID",
-    message: "Không tạo được bài tập hợp lệ. Vui lòng bổ sung nội dung nguồn hoặc thử lại.",
+    message: "AI chưa tạo được bài tập đạt yêu cầu. Vui lòng thử lại; nếu vẫn lỗi, ghi chủ đề hoặc lời dặn cụ thể hơn, hoặc gửi kèm tài liệu.",
 };
 
 /**
@@ -423,8 +438,10 @@ export function evalArithmetic(expression: string): number {
 }
 
 /** Giá trị của lựa chọn MCQ chỉ gồm số và phép tính ("$3 \times 4$" → 12); có chữ hay không tính được thì null. */
-export function mathValue(text: string): number | null {
-    const e = text.replace(/\$/g, "").replace(/\\times/g, "×").replace(/\\cdot/g, "·").replace(/\\div/g, "÷").replace(/\\left|\\right/g, "");
+export function mathValue(text: string, decimalComma = false): number | null {
+    let e = text.replace(/\$/g, "").replace(/\\[dt]?frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)").replace(/\\times/g, "×").replace(/\\cdot/g, "·").replace(/\\div/g, "÷").replace(/\\left|\\right/g, "");
+    // Bài tiếng Việt viết "2,5" (sách Việt dùng dấu phẩy thập phân); tiếng Anh "1,000" là tách hàng nghìn nên không đổi.
+    if (decimalComma) e = e.replace(/(\d)\.(?=\d{3}(?!\d))/g, "$1").replace(/(\d),(\d)/g, "$1.$2");
     if (!/\d/.test(e)) return null;
     try {
         return evalArithmetic(e);
@@ -466,6 +483,58 @@ export function shiftLastNumber(text: string, taken: number[], avoid: number[] =
 // Máy chấm phát âm chấm theo đúng câu mẫu: URL, công thức, ký hiệu, emoji không đọc to được (hợp đồng V2 trang 10).
 const UNREADABLE = /https?:\/\/|www\.|\p{Extended_Pictographic}|[=+*/\\^<>{}[\]$#@_|~%]/u;
 
+// ---- Cách gõ tương đương của đáp án ô điền: học sinh gõ trên điện thoại (không có phím ×, ÷, −; dấu thập phân là dấu phẩy) ----
+// App và API gợi ý chấm bằng cách so chữ với `answers` (chỉ bỏ hoa/thường và khoảng trắng thừa) → mọi cách gõ phải có sẵn trong danh sách.
+
+/** Đáp án viết bằng công thức ("$5$", "$2 \times 3$") → chữ thường học sinh gõ được; còn lệnh khác (\frac…) thì giữ. */
+function plainAnswer(a: string, language: string): string {
+    if (!/\$[^$]+\$|\\[a-z]/i.test(a)) return a;
+    const plain = a.replace(/\$/g, "").replace(/\\[dt]?frac\{([^{}]+)\}\{([^{}]+)\}/g, "$1/$2").replace(/\\text\{([^{}]*)\}/g, "$1").replace(/\\times/g, "×").replace(/\\div/g, language === "vi" ? ":" : "÷").replace(/\\cdot/g, "·").replace(/\s+/g, " ").trim();
+    return plain && !plain.includes("\\") ? plain : a;
+}
+/** Chỉ gồm số và phép tính, có ít nhất một phép tính giữa hai số ("6 + 6", "12:4"); giờ "7:30" không tính. */
+const isExpression = (t: string) => /^[\d\s.,()+\-×xX*·÷:/=]+$/.test(t) && /\d\s*[+\-×xX*·÷:/=]\s*-?\d/.test(t) && !/^\d{1,2}:\d{2}$/.test(t) && !/^\d+\/\d+(?:\/\d+)?$/.test(t);
+/** Các cách gõ khác của một đáp án (không gồm chính nó). */
+export function typedForms(answer: string, language: string): string[] {
+    const forms: string[] = [];
+    const trimmed = answer.trim();
+    // "Hà Nội." → "Hà Nội": dấu câu cuối không phải phần đáp án.
+    const base = trimmed.replace(/(?<=[\p{L}\p{N})])[.!?;,]+$/u, "").replace(/[−–]/g, "-");
+    forms.push(base);
+    if (isExpression(base)) {
+        const tokens = base.match(/(?<=^\s*|[+\-×xX*·÷:/=(]\s*)-\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?|[+\-×xX*·÷:/=()]/g) ?? [];
+        const muls = ["×", "x", "*"];
+        const divs = language === "vi" ? [":", "÷", "/"] : ["÷", "/", ":"];
+        for (const mul of muls) {
+            for (const div of divs) {
+                for (const spaced of [true, false]) {
+                    const parts = tokens.map((t) => (/^[×xX*·]$/.test(t) ? mul : /^[÷:/]$/.test(t) ? div : t));
+                    forms.push(parts.map((t) => (spaced && /^[+\-×x*÷:/=]$/.test(t) ? ` ${t} ` : t)).join("").replace(/\s+/g, " ").replace(/\( /g, "(").replace(/ \)/g, ")").trim());
+                }
+            }
+        }
+    } else {
+        // "2,5" ↔ "2.5"; "12 cm" ↔ "12cm", "50 %" ↔ "50%"; tách hàng nghìn ("384,000" tiếng Anh, "1.500" tiếng Việt) → "384000".
+        const m = /^(-?\d+(?:[.,]\d+)*)\s*(%|°[CF]?|\p{L}[\p{L}²³/]*)?$/u.exec(base);
+        if (m) {
+            const group = language === "vi" ? "." : ",";
+            const grouped = new RegExp(`^-?\\d{1,3}(?:\\${group}\\d{3})+$`).test(m[1]!);
+            // Đúng 3 chữ số sau dấu ("1,500", "1.500") thì đổi dấu là thành số khác ở ngôn ngữ kia → không đổi.
+            const numbers = grouped ? [m[1]!, m[1]!.replaceAll(group, "")] : (language === "vi" ? /^-?\d+[.,](?!\d{3}$)\d+$/ : /^-?\d+\.(?!\d{3}$)\d+$/).test(m[1]!) ? [m[1]!, m[1]!.replace(/[.,]/, (c) => (c === "," ? "." : ","))] : [m[1]!];
+            for (const n of numbers) forms.push(...(m[2] ? [`${n} ${m[2]}`, `${n}${m[2]}`] : [n]));
+        }
+    }
+    return [...new Set(forms)].filter((f) => f && f !== answer && f.length <= 100);
+}
+/** Đáp án model viết luôn giữ (đáp án đầu là đáp án hiện cho học sinh), rồi các cách gõ của đáp án đầu, rồi của các đáp án còn lại; tối đa 10. */
+export function withTypedForms(answers: string[], language: string, shownAs: (a: string) => string = (a) => a): string[] {
+    const plain = answers.map((a) => plainAnswer(a, language));
+    const shown = shownAs(plain[0]!).length <= 100 ? shownAs(plain[0]!) : plain[0]!;
+    const keep = [...new Set([shown, ...plain.slice(1), plain[0]!])];
+    const extra = [...new Set([...typedForms(shown, language), ...plain.flatMap((a) => typedForms(a, language))])].filter((f) => !keep.includes(f));
+    return [...keep, ...extra].slice(0, 10);
+}
+
 type Builder = (o: Record<string, unknown>, rng: () => number, input: ActivityGenerateRequestT) => Record<string, unknown>;
 
 const BUILDERS: Record<SupportedType, Builder> = {
@@ -480,22 +549,15 @@ const BUILDERS: Record<SupportedType, Builder> = {
     },
     FILL_BLANK(o, _rng, input) {
         let text = unmathBlanks(str(o.text, "text", 1000), input.content_language);
-        // Bàn phím điện thoại không có "×": học sinh gõ "2x3", "2 x 3", "2*3" (web prod 08/12: ô "2 × 3" chỉ nhận đúng ký tự ×).
-        // Cách gõ của đáp án hiện cho học sinh đứng ngay sau nó để trần 10 đáp án không cắt mất.
-        // Đáp án chỉ là phép nhân các số ("2 × 3", "2 x 3", "2*3") thì dấu nào cũng là dấu nhân; còn lại chỉ đổi "×" (ô điền chính dấu "×").
-        const product = (a: string) => /^\d+(?:\s*[×xX*]\s*\d+)+$/.test(a.trim());
-        const timesVariants = (a: string) => {
-            const sign = product(a) ? /\s*[×xX*]\s*/g : a.includes("×") ? /\s*×\s*/g : null;
-            return sign ? [" x ", "x", " * ", "*", " × ", "×"].map((s) => a.replace(sign, s).trim()).filter((v) => v.length <= 100) : [];
-        };
         // Đáp án hiện cho học sinh viết dấu nhân như sách ("2 × 3"); model hay gõ "2 x 3" (web prod 08/12: 6/10 ô).
-        // Có tài liệu thì giữ cách viết của tài liệu (đáp án đầu phải chép từ tài liệu).
+        // Có tài liệu thì giữ cách viết của tài liệu (đáp án đầu phải chép từ tài liệu). Ô điền chính dấu "×" thì nhận "x", "*".
+        const product = (a: string) => /^\d+(?:\s*[×xX*]\s*\d+)+$/.test(a.trim());
         const bookTimes = (a: string) => (!input.source?.text?.trim() && product(a) ? a.trim().replace(/\s*[×xX*]\s*/g, " × ") : a);
+        const sign = (answers: string[]) => (answers.some((a) => a.trim() === "×") ? [...answers, "x", "*"] : answers);
         const blanks = list(o.blanks, "blanks", 1, 20).map((x, i) => {
             const b = obj(x, `blanks[${i}]`);
             const answers = list(b.answers, `blanks[${i}].answers`, 1, 10).map((a, j) => str(a, `blanks[${i}].answers[${j}]`, 100));
-            const shown = bookTimes(answers[0] as string);
-            return { answers: [...new Set([shown, ...timesVariants(shown), ...answers, ...answers.flatMap(timesVariants)])].slice(0, 10), caseSensitive: b.caseSensitive === true };
+            return { answers: sign(withTypedForms(answers, input.content_language, bookTimes)).slice(0, 10), caseSensitive: b.caseSensitive === true };
         });
         const placeholders = () => [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
         // Lỗi live hay gặp của qwen3.7 (2/4 lần, kể cả khi thử lại kèm lý do): khai đủ blanks nhưng quên đặt {{k}},
@@ -633,7 +695,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
             sentences: sentences.map((text, i) => ({ id: `s${i + 1}`, text, audioMediaId: null })),
         };
     },
-    PASSAGE(o, rng) {
+    PASSAGE(o, rng, input) {
         const blocks = textBlocks(o.passage, "passage", 30);
         const questions = list(o.questions, "questions", 1, 15).map((x, i) => {
             const q = obj(x, `questions[${i}]`);
@@ -648,7 +710,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
                 if (answer !== "TRUE" && answer !== "FALSE" && answer !== "NOT_GIVEN") throw new Error(`${f}.answer must be TRUE, FALSE or NOT_GIVEN`);
                 out.answer = answer;
             } else if (q.kind === "FILL") {
-                out.answers = list(q.answers, `${f}.answers`, 1, 10).map((a, j) => str(a, `${f}.answers[${j}]`, 100));
+                out.answers = withTypedForms(list(q.answers, `${f}.answers`, 1, 10).map((a, j) => str(a, `${f}.answers[${j}]`, 100)), input.content_language);
                 out.caseSensitive = q.caseSensitive === true;
             } else {
                 throw new Error(`${f}.kind must be MCQ, TFNG or FILL`);
@@ -912,7 +974,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     }
     // Demo 07/12: "4 + 4 + 4 viết thành phép nhân nào?" có cả 3 × 4 (đúng) và 4 × 3 (sai) — học sinh chọn cái nào cũng cãi được.
     if (type === "MCQ") {
-        const options = (c.options as { text: string; correct: boolean }[]).map((o) => ({ ...o, value: mathValue(o.text) }));
+        const vi = input.content_language === "vi";
+        const options = (c.options as { text: string; correct: boolean }[]).map((o) => ({ ...o, value: mathValue(o.text, vi) }));
         const right = options.filter((o) => o.correct && o.value !== null).map((o) => o.value as number);
         const twin = options.find((o) => !o.correct && o.value !== null && right.some((v) => Math.abs(v - (o.value as number)) < 1e-9));
         if (twin) {
@@ -937,7 +1000,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const question = (c.prompt as { markdown: string }[]).map((b) => b.markdown).join(" ");
         const sums = [...question.matchAll(/\$([^$]+)\$/g)].map((m) => m[1]!.replace(/=\s*\?*\s*$/, "")).filter((e) => /[+\-−×÷:*/]|\\times|\\div|\\cdot/.test(e.replace(/^\s*-/, "")));
         const direct = /kết quả|bằng bao nhiêu|là bao nhiêu|result|what is|equal/i.test(question) && !/lớn|bé|nhỏ|gần|không|greater|less|small|large|close|near|not/i.test(question);
-        const value = sums.length === 1 && direct ? mathValue(sums[0]!) : null;
+        const value = sums.length === 1 && direct ? mathValue(sums[0]!, vi) : null;
         if (value !== null && options.every((o) => o.value !== null) && options.some((o) => Math.abs((o.value as number) - value) < 1e-9) && !right.some((v) => Math.abs(v - value) < 1e-9)) {
             return { message: `$${sums[0]}$ equals ${value}, but the option marked correct has another value; mark the option equal to ${value} as the only correct one and make the explanation agree`, soft: false };
         }
@@ -985,6 +1048,14 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
             for (const block of content[field] as { markdown: string }[]) block.markdown = stripLeadRef(block.markdown);
         }
         if (type === "FILL_BLANK" && typeof content.text === "string") content.text = stripLeadRef(content.text);
+    }
+    if (!["CODE_TEXT", "CODE_GRID", "APP_BUILDER"].includes(type)) {
+        if (typeof content.explanation === "string") content.explanation = readable(content.explanation);
+        for (const field of ["prompt", "blocks"]) {
+            if (Array.isArray(content[field]) && type !== "PASSAGE") for (const block of content[field] as { markdown: string }[]) block.markdown = readable(block.markdown);
+        }
+        if (type === "FILL_BLANK" && typeof content.text === "string") content.text = readable(content.text);
+        if (type === "MCQ") for (const o of content.options as { text: string }[]) o.text = readable(o.text);
     }
     // Seed platform_settings (trang 10). Không chặn cứng theo setting thật — BE vẫn kiểm khi lưu.
     const sizeLimit = type === "CODE_TEXT" ? 110_000 : 32_000;

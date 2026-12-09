@@ -5,7 +5,7 @@
  *   DATABASE_URL=… LOG_LEVEL=warn npx tsx --env-file=../.env evals/run-eval-activity-generate.ts
  */
 import "dotenv/config";
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { Value } from "@sinclair/typebox/value";
 import { config } from "../src/config.js";
 import {
@@ -117,6 +117,8 @@ for (const t of cases) {
         const { activity: a, usage } = await generateActivity(input);
         total.in += usage.promptTokens;
         total.out += usage.completionTokens;
+        // EVAL_DUMP=đường-dẫn: ghi đủ từng bài (JSONL) để đọc soát bằng mắt; log thường chỉ in 400 ký tự đầu.
+        if (process.env.EVAL_DUMP) appendFileSync(process.env.EVAL_DUMP, `${JSON.stringify({ id: t.id, activity: a })}\n`);
         const fail: string[] = [];
         if (t.expect_error) fail.push(`expected ${t.expect_error}, got an activity`);
         if (a.type !== t.requested_type) fail.push(`type ${a.type}`);
@@ -145,6 +147,15 @@ for (const t of cases) {
         if (t.content_language === "vi" && mulOrderProblem(a.type, c)) fail.push("multiplication of a repeated sum written in the wrong order (Vietnamese textbooks: 2 + 2 + 2 + 2 = 2 × 4)");
         // App vẽ ô trống riêng, ô nằm trong "$…$" dễ hiện công thức thô (web prod 08/12).
         if (a.type === "FILL_BLANK" && blankInMath(String(c.text)).length) fail.push("a blank sits inside $...$ math");
+        // Review 09/12 (tính con người): học sinh gõ "6+6+6+6" trên điện thoại; lời giải nói bằng con số, không dẫn sách; dấu nhân là ×.
+        const blankAnswers = [...((c.blanks as { answers: string[] }[] | undefined) ?? []).map((x) => x.answers), ...((c.questions as { answers: string[] | null }[] | undefined) ?? []).flatMap((q) => (q.answers ? [q.answers] : []))];
+        const stiff = blankAnswers.find((list) => /\d\s+[+\-×x*÷:/]\s+\d/.test(list[0] ?? "") && !list.includes((list[0] ?? "").replace(/\s+/g, "")));
+        if (stiff) fail.push(`blank answer "${stiff[0]}" does not accept the unspaced form`);
+        // Chỉ chữ học sinh nhìn thấy: ô điền chỉ hiện đáp án đầu, các cách gõ thêm ("2 x 3", "2*3") là để chấm, không phải để đọc.
+        const seen = a.type === "FILL_BLANK" ? [String(c.text), ...(c.blanks as { answers: string[] }[]).map((x) => x.answers[0] ?? "")] : learnerText(a);
+        const shownText = [String(c.explanation ?? ""), ...seen];
+        if (shownText.some((x) => /sách giáo khoa|\bSGK\b|chương trình (?:học |môn )?toán|(?:quy ước|quy tắc) (?:của |trong )?(?:môn )?toán lớp/i.test(x))) fail.push("text cites textbooks or the curriculum instead of explaining with the content");
+        if (!["CODE_TEXT", "CODE_GRID", "APP_BUILDER"].includes(a.type) && shownText.some((x) => /\d[ \t]+[xX][ \t]+\d/.test(x))) fail.push("letter x used as a multiplication sign");
         // Kiểm riêng từng trường: gộp title+explanation từng che mất lỗi explanation tiếng Anh (e2e 2026-11-23).
         const expl = (a.content as C).explanation;
         if (t.instruction_language === "vi" && !VI_MARKS.test(a.title)) fail.push("title not in Vietnamese");
