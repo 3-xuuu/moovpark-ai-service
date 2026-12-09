@@ -98,7 +98,7 @@ const MOOV_APP_PURPOSES = new Set(["activity-generate", "translate", "course-out
 export function defaultModel(p: Pick<StreamParams, "purpose" | "model">): string {
     if (p.model) return p.model;
     if (MOOV_APP_PURPOSES.has(p.purpose)) return config.llm.moovAppModel;
-    return p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft"
+    return p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "content-translate"
         ? config.llm.evalModel
         : config.llm.chatModel;
 }

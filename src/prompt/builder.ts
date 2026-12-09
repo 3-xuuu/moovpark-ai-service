@@ -57,6 +57,8 @@ export const SOURCE_SAFETY_PROMPT = stripComments(load("source-safety.system.md"
 export const TRANSLATE_PROMPT = stripComments(load("translate.system.md"));
 /** Moov App Studio: dịch chữ rời của khóa (tên khóa, mô tả, tên chương, tên bài học) khi thêm ngôn ngữ cho khóa. */
 export const TRANSLATE_TEXTS_PROMPT = stripComments(load("translate-texts.system.md"));
+/** moovOS: dịch nội dung website/app của tenant (giới thiệu, sự kiện, FAQ, blog, bài học Academy), chữ thường hoặc HTML, 8 ngôn ngữ. */
+export const CONTENT_TRANSLATE_PROMPT = stripComments(load("content-translate.system.md"));
 /** Moov App Studio: dàn bài cả khóa. Bước 1 khung (chương, bài học), bước 2 kế hoạch bài tập từng bài học. */
 export const COURSE_OUTLINE_PROMPT = stripComments(load("course-outline.system.md"));
 export const COURSE_PLAN_PROMPT = stripComments(load("course-outline-plan.system.md"));

@@ -182,6 +182,8 @@ export const config = {
         codeDebugDeadlineMs: num("CODE_DEBUG_DEADLINE_MS", 15_000),
         /** Chấm phát âm (xin vé + viết nhận xét): người học đang chờ trên app. */
         pronunciationDeadlineMs: num("PRONUNCIATION_DEADLINE_MS", 15_000),
+        /** Dịch nội dung moovOS (BE đọc tối đa 70s): chừa 10s cho transport như growthProfile. */
+        contentTranslateDeadlineMs: num("CONTENT_TRANSLATE_DEADLINE_MS", 60_000),
         profileCacheMs: 5 * 60_000,
     },
     ws: {

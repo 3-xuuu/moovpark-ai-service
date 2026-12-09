@@ -208,6 +208,12 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   73/73, dàn bài STEM 12/12. Prompt không thắng được topic đã ghi sẵn ("menu" → vẫn ORDER menu dù có "this rule wins") → chặn ở bước dàn bài.
   Việc BE: `StudioJobProcessor.segment` cắt giáo trình đều theo vị trí → bài lệch bài học; đề xuất dàn bài trả `source_range` từng bài (chờ BE).
 
+  **2026-12-09 — dịch nội dung moovOS (thay Azure Translator của BE)**: `POST /api/content/translate` (`src/http/content-translate.ts`, `src/evaluation/content-translate.ts`,
+  prompt `content-translate.system.md`): `{source_language, target_language (8 mã en|vi|zh|th|id|ms|fr|es), texts:[{key,text ≤20000,format "text"|"html"}] 1..100, tổng ≤60.000}` →
+  `{translations:[{key,text}], skipped:[key], cached, meta}`, 422 `TRANSLATION_INVALID` khi không ô nào dịch được. Purpose riêng `content-translate` → `EVAL_MODEL` (đừng dùng purpose `translate`:
+  nó thuộc Moov App, ăn `MOOV_APP_MODEL`). Miễn phí (`runFree` tách ra `src/http/run-free.ts`), hạn `CONTENT_TRANSLATE_DEADLINE_MS` 60s (BE đọc 70s). Engine dùng chung `src/translation/engine.ts`
+  (translate-texts cũng chạy trên đó). Ô >4000 ký tự cắt theo đoạn/câu/thẻ đóng khối rồi nối lại; kiểm giữ `{placeholder}` + số thẻ HTML. Test: `test/content-translate.test.ts`.
+
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
   (plan §4). 2 app FE (web, family-web) parse đúng shape này. Thêm field = OK, đổi/xoá = KHÔNG.

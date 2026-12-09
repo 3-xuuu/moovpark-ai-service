@@ -1,7 +1,7 @@
-import type { FastifyInstance, FastifyReply } from "fastify";
-import type { TSchema } from "@sinclair/typebox";
+import type { FastifyInstance } from "fastify";
 import { Value } from "@sinclair/typebox/value";
 import { requireServiceKey } from "./auth.js";
+import { invalidBody, runFree } from "./run-free.js";
 import { ActivityGenerateRequest, generateActivity, SOURCE_MAX_CHARS, validateActivityInput, type ActivityGenerateRequestT } from "../evaluation/activity-generate.js";
 import { CourseOutlineRequest, generateOutline, validateOutlineInput, type CourseOutlineRequestT } from "../evaluation/course-outline.js";
 import { cachedHint, generateHint, HintRequest, prepareHint, type HintRequestT } from "../evaluation/hint.js";
@@ -18,7 +18,6 @@ import {
 } from "../evaluation/pronunciation.js";
 import { cachedTranslation, translateActivity, TranslateRequest, type TranslateRequestT } from "../evaluation/translate.js";
 import { translateTexts, TranslateTextsRequest, validateTextsInput, type TranslateTextsRequestT } from "../evaluation/translate-texts.js";
-import { AiActionError } from "../billing/charged.js";
 import { config } from "../config.js";
 import { detectKind, extractText } from "../kb/extract.js";
 import { logger } from "../logger.js";
@@ -28,30 +27,6 @@ import { logger } from "../logger.js";
  * không root_id/partner_id, không qua runCharged. Lỗi theo dạng hợp đồng `{ error: { code, message } }`, riêng 502 là
  * `{ error: "..." }`.
  */
-
-function invalidBody(reply: FastifyReply, schema: TSchema, body: unknown) {
-    const first = [...Value.Errors(schema, body)][0];
-    return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: first ? `${first.path || "body"}: ${first.message}` : "Body không hợp lệ." } });
-}
-
-/** Gọi AI không tính credit: quá hạn hoặc BE ngắt kết nối thì huỷ lượt gọi để khỏi tốn token vô ích. */
-async function runFree<T>(reply: FastifyReply, deadlineMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
-    const gone = new AbortController();
-    reply.raw.on("close", () => {
-        if (!reply.raw.writableFinished) gone.abort();
-    });
-    try {
-        return await run(AbortSignal.any([gone.signal, AbortSignal.timeout(deadlineMs)]));
-    } catch (error) {
-        if (error instanceof AiActionError) {
-            reply.code(error.status).send(error.body);
-        } else {
-            logger.error({ err: (error as Error).message, url: reply.request.url }, "moov-app AI call failed");
-            reply.code(502).send({ error: (error as Error).message });
-        }
-        return undefined;
-    }
-}
 
 export function registerMoovAppRoutes(app: FastifyInstance) {
     /** POST /api/moov-app/activities/generate — sinh 1 Activity. BE chỉ gửi `activity` sang API lưu bài, bỏ `meta`. */

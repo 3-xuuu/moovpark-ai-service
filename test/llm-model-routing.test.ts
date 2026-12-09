@@ -34,6 +34,12 @@ describe("routing purpose → model", () => {
         expect(defaultModel({ purpose: "sales-message-draft" })).toBe(config.llm.evalModel);
     });
 
+    it("content-translate (dịch nội dung moovOS) thuộc MoovPark: evalModel, không phải moovAppModel dù purpose translate của Moov App dùng nó", () => {
+        setModel("moov-app-x");
+        expect(defaultModel({ purpose: "content-translate" })).toBe(config.llm.evalModel);
+        expect(defaultModel({ purpose: "translate" })).toBe("moov-app-x");
+    });
+
     it("override model p.model thắng mọi purpose", () => {
         expect(defaultModel({ purpose: "hint", model: "override-x" })).toBe("override-x");
     });
