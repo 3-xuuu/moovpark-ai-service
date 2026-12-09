@@ -200,6 +200,8 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             if ((e as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE") return fail(413, "FILE_TOO_LARGE", "File lớn hơn 20MB.");
             throw e;
         }
+        // toBuffer chỉ ném lỗi khi thấy cờ cắt giữa chừng; busboy đặt cờ sau mảnh cuối thì nhận về 20MB bị cắt (test 11/15 lần ra 422).
+        if (file.file.truncated) return fail(413, "FILE_TOO_LARGE", "File lớn hơn 20MB.");
         const kind = detectKind(file.filename, file.mimetype, bytes);
         if (!kind) return fail(400, "FILE_TYPE_NOT_SUPPORTED", "Chỉ nhận PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), trang web (.html) hoặc file chữ (.txt, .md, .csv).");
         let text: string;

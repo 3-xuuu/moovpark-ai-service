@@ -6,6 +6,13 @@ on:
     branches: [ "main" ]
   pull_request:
 
+# main: các lần deploy xếp hàng, không huỷ lần đang chạy (huỷ giữa chừng có thể để server nửa cũ nửa mới).
+# Nhánh PR: lần đẩy mới huỷ lần cũ cho đỡ tốn phút CI.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+# Action bên thứ ba ghim theo SHA commit (tag có thể bị dời sang code khác); số phiên bản ghi ở comment.
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -23,28 +30,31 @@ jobs:
       LLM_MODE: mock
       AI_SERVICE_KEY: ci-test-key
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 22, cache: npm }
       - run: npm ci
       - run: npm run typecheck
+      - run: npm run lint
       - run: npm test
 
+  # PR cũng build image (không đẩy) để Dockerfile hỏng lộ ra trước khi merge, không phải lúc deploy.
   build-and-push:
     needs: test
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: docker/login-action@v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        if: github.event_name == 'push'
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/build-push-action@v5
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
-          push: true
+          push: ${{ github.event_name == 'push' }}
+          build-args: GIT_SHA=${{ github.sha }}
           tags: |
             ${{ secrets.DOCKERHUB_USERNAME }}/moovpark-ai-service:latest
             ${{ secrets.DOCKERHUB_USERNAME }}/moovpark-ai-service:${{ github.sha }}
@@ -53,11 +63,12 @@ jobs:
 
   deploy:
     needs: build-and-push
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Copy compose to server
-        uses: appleboy/scp-action@v0.1.7
+        uses: appleboy/scp-action@ff85246acaad7bdce478db94a363cd2bf7c90345 # v1.0.0
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
@@ -65,8 +76,8 @@ jobs:
           port: 22
           source: "docker-compose.yml"
           target: "/home/moovpark/moovpark-ai/"
-      - name: Deploy via SSH
-        uses: appleboy/ssh-action@v1.0.3
+      - name: Deploy via SSH (kiểm sức khoẻ, hỏng thì quay về bản trước)
+        uses: appleboy/ssh-action@0ff4204d59e8e51228ff73bce53f80d53301dee2 # v1.2.5
         with:
           host: ${{ secrets.SERVER_HOST }}
           username: ${{ secrets.SERVER_USER }}
@@ -76,6 +87,41 @@ jobs:
             set -e
             cd /home/moovpark/moovpark-ai/
             # .env trên server chứa DASHSCOPE_API_KEY, AI_DB_PASSWORD, APP_AI_SERVICE_KEY, AI_PII_KEY, DOCKERHUB_USERNAME
-            docker compose pull ai-service
+            SHA=${{ github.sha }}
+            # Tên image lấy từ compose (DOCKERHUB_USERNAME của .env server) để tag đúng cái container dùng.
+            IMG=$(docker compose config --images | grep -m1 '/moovpark-ai-service:latest$') || { echo "::error::Không thấy image moovpark-ai-service trong docker-compose.yml"; exit 1; }
+            REPO=${IMG%:latest}
+            # Image container đang chạy = bản quay về nếu bản mới hỏng.
+            PREV=$(docker inspect -f '{{.Image}}' moovpark-ai-service 2>/dev/null || true)
+            if [ -n "$PREV" ]; then docker tag "$PREV" "$REPO:rollback"; fi
+            # Kéo đúng bản của commit này (không phải :latest, có thể đã là bản mới hơn), gỡ tag SHA cho khỏi đọng image.
+            docker pull "$REPO:$SHA"
+            docker tag "$REPO:$SHA" "$REPO:latest"
+            docker rmi "$REPO:$SHA" > /dev/null
+            # Khoẻ = /healthz ok (DB chạy) + đúng bản ($1, rỗng thì bỏ qua: bản cũ chưa có version) + code-runner trả lời.
+            healthy() {
+              docker exec moovpark-ai-service node -e "fetch('http://127.0.0.1:8090/healthz').then(r=>r.json()).then(j=>process.exit(j.ok&&(!process.argv[1]||j.version===process.argv[1])?0:1),()=>process.exit(1))" "$1" &&
+              docker exec moovpark-code-runner node -e "fetch('http://127.0.0.1:8091/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+            }
+            wait_healthy() {
+              i=0
+              while [ $i -lt 30 ]; do
+                if healthy "$1" 2>/dev/null; then return 0; fi
+                sleep 3
+                i=$((i+1))
+              done
+              return 1
+            }
+            if docker compose up -d && wait_healthy "$SHA"; then
+              echo "Bản $SHA đã chạy và khoẻ."
+              docker image prune -f
+              exit 0
+            fi
+            echo "::error::Bản $SHA không khoẻ sau ~90 giây, quay về bản trước."
+            docker compose ps || true
+            docker compose logs --tail 60 ai-service code-runner || true
+            if [ -z "$PREV" ]; then echo "::error::Không có bản trước để quay về."; exit 1; fi
+            docker tag "$REPO:rollback" "$REPO:latest"
             docker compose up -d
-            docker image prune -f
+            if wait_healthy ""; then echo "::error::Đã quay về bản trước, prod vẫn chạy. Deploy $SHA thất bại."; else echo "::error::Quay về bản trước cũng không khoẻ, cần xem server ngay."; fi
+            exit 1
