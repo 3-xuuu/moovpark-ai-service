@@ -13,6 +13,8 @@ import {
     SOURCE_UNSUITABLE,
     SUPPORTED_TYPES,
     freshAnswer,
+    mathValue,
+    readable,
     sameQuestion,
     screenSource,
     shiftLastNumber,
@@ -20,6 +22,7 @@ import {
     toActivity,
     TYPE_PROMPTS,
     validateActivityInput,
+    withTypedForms,
     type ActivityGenerateRequestT,
 } from "../src/evaluation/activity-generate.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
@@ -214,15 +217,15 @@ describe("activity contract shape (trang 3–6)", () => {
             blanks: [{ answers: ["2 × 3"] }, { answers: ["×"] }, { answers: ["6", "sáu"] }],
         });
         const answers = (a.content.blanks as { answers: string[] }[]).map((b) => b.answers);
-        expect(answers[0]).toEqual(["2 × 3", "2 x 3", "2x3", "2 * 3", "2*3", "2×3"]);
+        expect(answers[0]).toEqual(["2 × 3", "2×3", "2 x 3", "2x3", "2 * 3", "2*3"]);
         expect(answers[1]).toEqual(["×", "x", "*"]);
         expect(answers[2]).toEqual(["6", "sáu"]);
         // Không vượt trần 10 đáp án; cách gõ của đáp án hiện cho học sinh đứng trước, đáp án model viết vẫn còn đủ.
         const fill = (text: string, blankAnswers: string[]) => toActivity(ofType("FILL_BLANK", { content_language: "vi", instructions: null }), { title: "Phép nhân", explanation: "Số 2 được lấy 3 lần.", text, blanks: [{ answers: blankAnswers }] });
         const got = (fill("Viết {{1}}.", ["2 × 3", "2×3", "3 × 2", "3×2", "6"]).content.blanks as { answers: string[] }[])[0]!.answers;
         expect(got.length).toBe(10);
-        expect(got.slice(0, 6)).toEqual(["2 × 3", "2 x 3", "2x3", "2 * 3", "2*3", "2×3"]);
-        expect(got).toEqual(expect.arrayContaining(["3 × 2", "3×2", "6"]));
+        expect(got.slice(0, 5)).toEqual(["2 × 3", "2×3", "3 × 2", "3×2", "6"]);
+        expect(got).toEqual(expect.arrayContaining(["2 x 3", "2x3", "2 * 3", "2*3"]));
         // Đáp án tối đa 100 ký tự: bản có thêm khoảng trắng dài quá thì bỏ.
         const long = `1${"×1".repeat(49)}`;
         expect((fill("{{1}}", [long]).content.blanks as { answers: string[] }[])[0]!.answers.every((x) => x.length <= 100)).toBe(true);
@@ -230,14 +233,94 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(fill("Tổng 2 + 2 + 2 viết thành 2 x 3.", ["2 × 3"]).content.text).toBe("Tổng 2 + 2 + 2 viết thành {{1}}.");
         // Model gõ "2 x 3": không có tài liệu thì đáp án hiện cho học sinh viết như sách, cách gõ cũ vẫn nhận.
         const answersOf = (source: ActivityGenerateRequestT["source"], blankAnswers: string[]) => (toActivity(ofType("FILL_BLANK", { content_language: "vi", instructions: null, source }), { title: "Phép nhân", explanation: "Số 2 được lấy 3 lần.", text: "Tổng 2 + 2 + 2 viết thành {{1}}.", blanks: [{ answers: blankAnswers }] }).content.blanks as { answers: string[] }[])[0]!.answers;
-        expect(answersOf(null, ["2 x 3", "2×3"])).toEqual(["2 × 3", "2 x 3", "2x3", "2 * 3", "2*3", "2×3"]);
+        expect(answersOf(null, ["2 x 3", "2×3"])).toEqual(["2 × 3", "2×3", "2 x 3", "2x3", "2 * 3", "2*3"]);
         expect(answersOf(null, ["2*3"])[0]).toBe("2 × 3");
         expect(answersOf(null, ["x"])).toEqual(["x"]);
         expect(answersOf(null, ["2×3"])[0]).toBe("2 × 3");
         // Có tài liệu thì đáp án hiện giữ cách viết của tài liệu, các cách gõ khác vẫn nhận.
-        expect(answersOf({ kind: "TEXT", text: "Tổng 2 + 2 + 2 viết thành 2 x 3." }, ["2 x 3"])).toEqual(["2 x 3", "2x3", "2 * 3", "2*3", "2 × 3", "2×3"]);
+        expect(answersOf({ kind: "TEXT", text: "Tổng 2 + 2 + 2 viết thành 2 x 3." }, ["2 x 3"])).toEqual(["2 x 3", "2 × 3", "2×3", "2x3", "2 * 3", "2*3"]);
         // Không phải phép nhân các số thì chữ x giữ nguyên.
         expect(answersOf(null, ["x + 3"])).toEqual(["x + 3"]);
+    });
+
+    it("cách gõ tương đương của đáp án ô điền (review 09/12: học sinh gõ trên điện thoại)", () => {
+        const forms = (a: string, lang = "vi") => withTypedForms([a], lang);
+        expect(forms("6 + 6 + 6 + 6")).toEqual(["6 + 6 + 6 + 6", "6+6+6+6"]);
+        expect(forms("12 : 4")).toEqual(["12 : 4", "12:4", "12 ÷ 4", "12÷4", "12 / 4", "12/4"]);
+        expect(forms("12 ÷ 4", "en").slice(0, 2)).toEqual(["12 ÷ 4", "12÷4"]);
+        expect(forms("(2 + 3) × 4")).toContain("(2+3)x4");
+        expect(forms("7:30")).toEqual(["7:30"]);
+        expect(forms("−5")).toEqual(["−5", "-5"]);
+        expect(forms("2,5")).toEqual(["2,5", "2.5"]);
+        expect(forms("1.500")).toEqual(["1.500", "1500"]);
+        expect(forms("384,000", "en")).toEqual(["384,000", "384000"]);
+        // "1,500" tiếng Việt là 1,5: không được nhận "1.500" (người Việt đọc là 1500).
+        expect(forms("1,500")).toEqual(["1,500"]);
+        expect(forms("1.500", "en")).toEqual(["1.500"]);
+        expect(forms("12 cm")).toEqual(["12 cm", "12cm"]);
+        expect(forms("50%")).toEqual(["50%", "50 %"]);
+        expect(forms("Hà Nội.")).toEqual(["Hà Nội.", "Hà Nội"]);
+        expect(forms("$5$")).toEqual(["5"]);
+        expect(forms("$2 \\times 3$")[0]).toBe("2 × 3");
+        expect(forms("khí cacbonic")).toEqual(["khí cacbonic"]);
+        // Review 09/12: không tạo cách gõ "tương đương" mà thật ra khác nghĩa.
+        expect(forms("1/2")).toEqual(["1/2"]);
+        expect(forms("14/11/2026")).toEqual(["14/11/2026"]);
+        expect(forms("2 × −3")).toEqual(expect.arrayContaining(["2 × -3", "2x-3"]));
+        expect(forms("$5", "en")).toEqual(["$5"]);
+        expect(forms("$\\frac{1}{2}$")).toEqual(["1/2"]);
+        expect(forms("1,2", "en")).toEqual(["1,2"]);
+        expect(forms("2.5")).toEqual(["2.5", "2,5"]);
+        // Đủ 10 đáp án, đáp án đầu đổi sang dạng sách: không mất đáp án nào khác của model.
+        const ten = ["2 x 3", "a", "b", "c", "d", "e", "f", "g", "h", "i"];
+        expect(withTypedForms(ten, "vi", (x) => x.replace(" x ", " × "))).toEqual(["2 × 3", "a", "b", "c", "d", "e", "f", "g", "h", "i"]);
+        // Không vượt 10 đáp án; đáp án model viết vẫn còn.
+        expect(withTypedForms(["2 × 3 : 6", "1"], "vi").length).toBe(10);
+        expect(withTypedForms(["2 × 3 : 6", "1"], "vi")).toContain("1");
+        // Bài điền và câu điền trong bài đọc đều dùng.
+        const fill = toActivity(ofType("FILL_BLANK", { content_language: "vi", instructions: null, source: null }), { title: "Tổng lặp", explanation: "Số 6 được lấy 4 lần.", text: "Phép nhân 6 × 4 viết thành tổng là {{1}}.", blanks: [{ answers: ["6 + 6 + 6 + 6"] }] });
+        expect((fill.content.blanks as { answers: string[] }[])[0]!.answers).toEqual(["6 + 6 + 6 + 6", "6+6+6+6"]);
+        const passage = toActivity(ofType("PASSAGE", { content_language: "en", instructions: null }), {
+            title: "Đọc hiểu", passage: "The Moon is about 384,000 km from Earth.", explanation: "Giải thích.",
+            questions: [{ kind: "FILL", prompt: "The Moon is about ___ km from Earth.", answers: ["384,000"] }],
+        });
+        expect((passage.content.questions as { answers: string[] }[])[0]!.answers).toEqual(["384,000", "384000"]);
+    });
+
+    it("chữ học sinh đọc: bỏ lời dẫn sách giáo khoa/chương trình, chữ x giữa hai số thành × (trừ bài lập trình)", () => {
+        expect(readable("Số 5 được lấy 3 lần. Theo quy ước sách giáo khoa Toán lớp 3, ta viết là $5 \\times 3$.")).toBe("Số 5 được lấy 3 lần. Ta viết là $5 \\times 3$.");
+        expect(readable("Trong chương trình Toán lớp 2-3 Việt Nam, phép nhân a × b là a được lấy b lần.")).toBe("Phép nhân a × b là a được lấy b lần.");
+        expect(readable("Ta viết $9 \\times 2$ (theo quy ước sách giáo khoa).")).toBe("Ta viết $9 \\times 2$.");
+        expect(readable("3 + 3 + 3 nên là 3 x 3. Tổng 5 + 5 = {{1}} x {{2}}.")).toBe("3 + 3 + 3 nên là 3 × 3. Tổng 5 + 5 = {{1}} × {{2}}.");
+        expect(readable("Trong chương này ta học phép nhân. 0x10 và 2x.")).toBe("Trong chương này ta học phép nhân. 0x10 và 2x.");
+        // "chương trình" của bài lập trình là chương trình máy tính: giữ.
+        expect(readable("Trong chương trình, ta khai báo biến điểm.")).toBe("Trong chương trình, ta khai báo biến điểm.");
+        expect(readable("Trong chương trình Scratch, khối lặp chạy mãi.")).toBe("Trong chương trình Scratch, khối lặp chạy mãi.");
+        expect(readable("Trong chương trình học lớp 3, ta học phép nhân.")).toBe("Ta học phép nhân.");
+        expect(readable("Số 5 được lấy 3 lần. Theo quy ước Toán lớp 3, ta viết là $5 \\times 3$.")).toBe("Số 5 được lấy 3 lần. Ta viết là $5 \\times 3$.");
+        expect(readable("Theo quy tắc toán học, ta cộng hàng đơn vị trước.")).toBe("Theo quy tắc toán học, ta cộng hàng đơn vị trước.");
+        expect(readable("Chạy `print('2 x 3')` để thấy 2 x 3.")).toBe("Chạy `print('2 x 3')` để thấy 2 × 3.");
+        expect(readable("So sánh SGK (sách giáo khoa) với sách tham khảo.")).toBe("So sánh SGK (sách giáo khoa) với sách tham khảo.");
+        const mcq = toActivity(ofType("MCQ", { content_language: "vi", instructions: null, source: null }), {
+            title: "Phép nhân", question: "Tổng $5 + 5 + 5$ viết thành phép nhân nào?", multiple: false,
+            explanation: "Số 5 được lấy 3 lần. Theo quy tắc trong sách giáo khoa Việt Nam, ta viết 5 x 3.",
+            options: [{ text: "5 x 3", correct: true }, { text: "5 x 2", correct: false }, { text: "3 + 5", correct: false }],
+        });
+        expect(mcq.content.explanation).toBe("Số 5 được lấy 3 lần. Ta viết 5 × 3.");
+        expect((mcq.content.options as { text: string }[]).map((o) => o.text).sort()).toEqual(["3 + 5", "5 × 2", "5 × 3"]);
+    });
+
+    it("kiểm đáp số MCQ đọc được số thập phân dấu phẩy (bài tiếng Việt) và phân số LaTeX", () => {
+        expect(mathValue("$2,5 + 1,5$", true)).toBe(4);
+        expect(mathValue("$2,5 + 1,5$")).toBeNull();
+        expect(mathValue("$\\frac{1}{2}$")).toBe(0.5);
+        // Bài tiếng Việt: "1.500" là 1500, không phải 1,5 (review 09/12: suýt báo nhầm đáp án 3000 là sai).
+        expect(mathValue("$1.500 + 1.500$", true)).toBe(3000);
+        expect(mathValue("$2.5 + 1$", true)).toBe(3.5);
+        const sum = (key: string) => ({ title: "Cộng số thập phân", question: "Kết quả của $2,5 + 1,5$ là bao nhiêu?", multiple: false, explanation: "Cộng phần thập phân trước.", options: ["3", "4", "5", "3,5"].map((text) => ({ text, correct: text === key })) });
+        const vi = ofType("MCQ", { content_language: "vi", instructions: null, source: null });
+        expect(() => toActivity(vi, sum("5"))).toThrow(expect.objectContaining({ soft: false, message: expect.stringContaining("equals 4") }));
+        expect(toActivity(vi, sum("4")).type).toBe("MCQ");
     });
 
     it("FILL_BLANK: ô trống nằm trong công thức $…$ (web prod 08/12) → đổi cụm đó thành chữ thường; không đổi được thì lỗi mềm", () => {

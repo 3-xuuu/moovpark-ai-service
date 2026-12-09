@@ -179,17 +179,33 @@ export function numericNearMiss(value: number, answer: number): NearMiss | null 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const hasWord = (hay: string, word: string, caseSensitive: boolean) =>
     new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(word.normalize("NFC"))}(?![\\p{L}\\p{N}])`, caseSensitive ? "u" : "iu").test(hay.normalize("NFC"));
-const numbersIn = (s: string) => [...s.matchAll(/(?<![\p{L}\p{N}])-?\d+(?:[.,]\d+)?/gu)].map((m) => Number(m[0].replace(",", ".")));
+/**
+ * Mọi số trong chữ: "$\frac{1}{2}$" là 0,5; số tách hàng nghìn đọc theo ngôn ngữ của gợi ý (tiếng Việt "1.000" = 1000, "2,5" = 2,5;
+ * tiếng Anh "5,000" = 5000, "2.5" = 2,5); ngôn ngữ khác thì đọc cả hai nghĩa (đọc thừa chỉ làm chặt hơn việc chặn lộ đáp án).
+ */
+const numbersIn = (s: string, language = "") => {
+    const group = language.startsWith("vi") ? "." : language.startsWith("en") ? "," : null;
+    return [...s.replace(/\\[dt]?frac\{(\d+)\}\{(\d+)\}/g, (_m, a: string, b: string) => ` ${Number(a) / Number(b)} `).matchAll(/(?<![\p{L}\p{N}])-?\d+(?:[.,]\d+)*/gu)].flatMap((m) => {
+        const raw = m[0];
+        const grouped = /^-?\d{1,3}(?:[.,]\d{3})+$/.test(raw);
+        const decimal = /^-?\d+(?:[.,]\d+)?$/.test(raw);
+        if (grouped && (group === null || !raw.includes(group === "." ? "," : "."))) {
+            const asGroup = Number(raw.replace(/[.,]/g, ""));
+            return group === null && decimal ? [asGroup, Number(raw.replace(",", "."))] : [asGroup];
+        }
+        return decimal ? [Number(raw.replace(",", "."))] : [];
+    });
+};
 const asNumber = (s: string) => (/^-?\d+(?:[.,]\d+)?$/.test(s.trim()) ? Number(s.trim().replace(",", ".")) : null);
 
 /**
  * Gợi ý có nhắc tới đáp án `target` không. Đáp án là số → so giá trị (± tolerance) với mọi số trong gợi ý; là chữ → so cả từ.
  * Bỏ qua khi chính đề bài đã có số/chữ đó (nhắc lại đề không phải lộ đáp án), và chữ 1 ký tự (quá dễ trùng nhầm).
  */
-function mentions(hint: string, target: string | number, visible: string, caseSensitive = false, tolerance = 0): boolean {
+function mentions(hint: string, target: string | number, visible: string, caseSensitive = false, tolerance = 0, language = ""): boolean {
     const n = typeof target === "number" ? target : asNumber(target);
     if (n !== null) {
-        const near = (s: string) => numbersIn(s).some((x) => Math.abs(x - n) <= Math.max(tolerance, 1e-9));
+        const near = (s: string) => numbersIn(s, language).some((x) => Math.abs(x - n) <= Math.max(tolerance, 1e-9));
         return near(hint) && !near(visible);
     }
     const t = String(target).trim();
@@ -220,10 +236,10 @@ function describes(hint: string, option: string, others: string[]): boolean {
     return used >= 3 && used * 2 >= own.length;
 }
 
-export function findLeak(hint: string, v: View, g: Grade): string | null {
+export function findLeak(hint: string, v: View, g: Grade, language = ""): string | null {
     if (v.type === "MCQ") {
         const visible = `${v.title}\n${v.question}`;
-        const named = v.options.find((o) => g.missedOptions.includes(o.id) && mentions(hint, o.text, visible));
+        const named = v.options.find((o) => g.missedOptions.includes(o.id) && mentions(hint, o.text, visible, false, 0, language));
         if (named) return "the hint names the correct option; remove it and guide the student without naming it";
         return v.options.some((o) => g.missedOptions.includes(o.id) && describes(hint, o.text, [visible, ...v.options.filter((x) => !g.missedOptions.includes(x.id)).map((x) => x.text)]))
             ? "the hint describes the correct option in other words; say only why the student's choice does not fit, without describing the right one"
@@ -233,12 +249,12 @@ export function findLeak(hint: string, v: View, g: Grade): string | null {
         const visible = `${v.title}\n${v.sentence.replace(/\{\{\d+\}\}/g, " ")}`;
         for (const n of g.wrongBlanks) {
             const b = v.blanks[n - 1];
-            const given = b?.answers.find((ans) => mentions(hint, ans, visible, b.caseSensitive));
+            const given = b?.answers.find((ans) => mentions(hint, ans, visible, b.caseSensitive, 0, language));
             if (given) return `the hint writes the answer of blank ${n}; remove that word and point at the slip without writing the word`;
         }
         return null;
     }
-    return mentions(hint, v.answer, `${v.title}\n${v.question}`, false, v.tolerance)
+    return mentions(hint, v.answer, `${v.title}\n${v.question}`, false, v.tolerance, language)
         ? "the hint states the final result; stop one step before it and let the student finish"
         : null;
 }
@@ -401,7 +417,7 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             if (/\{\{\d+\}\}/.test(hint)) throw new Error('the hint shows a {{n}} placeholder; call it "the blank" instead');
             const script = scriptProblem(hint, p.input.language); // Qwen hay chen chữ Trung vào gợi ý tiếng Việt.
             if (script) throw new Error(script);
-            const leak = findLeak(hint, p.view, p.grade) ?? slipProblem(hint, p);
+            const leak = findLeak(hint, p.view, p.grade, p.input.language) ?? slipProblem(hint, p);
             if (leak) throw new Error(leak);
             if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
             cache.set(p.key, { hint, model: result.model });

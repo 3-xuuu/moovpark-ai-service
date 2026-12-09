@@ -66,7 +66,7 @@ export type CourseOutlineRequestT = Static<typeof CourseOutlineRequest>;
 
 export const OUTLINE_INVALID: ApiError = {
     code: "COURSE_OUTLINE_INVALID",
-    message: "Không tạo được dàn bài hợp lệ. Vui lòng bổ sung nội dung nguồn hoặc thử lại.",
+    message: "AI chưa tạo được dàn bài đạt yêu cầu. Vui lòng thử lại; nếu vẫn lỗi, ghi chủ đề cụ thể hơn, giảm số chương/bài, hoặc gửi kèm tài liệu.",
 };
 
 type ModuleSize = { lessons: number; activities: number };

@@ -123,6 +123,15 @@ describe("chặn lộ đáp án", () => {
         expect(leak(p, "Em lấy 10 trừ 4 nhé, em đã cộng thay vì trừ.")).toBeNull();
         const sameInQuestion = { ...numeric, content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "Có 6 quả táo, ăn 0 quả. Còn mấy quả?" }] } };
         expect(leak(prep(req(sameInQuestion, { value: 5 })), "Có 6 quả lúc đầu, ăn 0 quả thì sao?")).toBeNull();
+        // Review 09/12: số tách hàng nghìn kiểu Việt ("1.000") và phân số LaTeX cũng là đáp số.
+        const thousand = { ...numeric, content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "Có 600 quả, thêm 400 quả. Có tất cả bao nhiêu quả?" }], answer: 1000, unit: "quả" } };
+        expect(leak(prep(req(thousand, { value: 900 })), "Đáp số là 1.000 quả nhé.")).toMatch(/final result/);
+        const half = { ...numeric, content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "Chia đều 1 cái bánh cho 2 bạn, mỗi bạn được mấy phần?" }], answer: 0.5, unit: null } };
+        expect(leak(prep(req(half, { value: 2 })), "Mỗi bạn được $\\frac{1}{2}$ cái bánh.")).toMatch(/final result/);
+        // Đọc số theo ngôn ngữ gợi ý: tiếng Anh "1,000" là 1000, không phải 1 (review 09/12: chặn nhầm gợi ý đúng).
+        const one = { ...numeric, content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "Share 3 toys among 3 children. How many toys does each child get?" }], answer: 1, unit: null } };
+        expect(findLeak("The same idea works for 1,000 toys.", prep(req(one, { value: 3 })).view, prep(req(one, { value: 3 })).grade, "en")).toBeNull();
+        expect(findLeak("Mỗi bạn được 1 đồ chơi.", prep(req(one, { value: 3 })).view, prep(req(one, { value: 3 })).grade, "vi")).toMatch(/final result/);
     });
 
     it("FILL_BLANK: chỉ chặn đáp án của ô làm sai, so cả từ", () => {
