@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { maskPii } from "../chat/pii.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
-import { ACTIVITY_GENERATE_PROMPT, SOURCE_SAFETY_PROMPT, TFNG_CHECK_PROMPT } from "../prompt/builder.js";
+import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, TFNG_CHECK_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
@@ -1182,6 +1182,55 @@ async function disputedTfng(activity: Activity, usage: { promptTokens: number; c
 }
 
 /**
+ * Bài điền: ô học sinh không suy ra được từ chữ nhìn thấy và chủ đề (prod 09/12, 5/8 bài điền toán): số liệu đề cho bị khoét
+ * ("Một bao gạo nặng {{1}} kg…"), hay số nào cũng đúng ("{{1}} × 4 nghĩa là lấy số {{2}}…") → học sinh nghĩ đúng vẫn bị chấm sai.
+ * Một lượt model riêng xét từng ô; output hỏng thì coi như mọi ô ổn (không chặn bài vì lỗi của bước kiểm).
+ */
+async function undeterminedBlanks(activity: Activity, input: ActivityGenerateRequestT, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal) {
+    const c = activity.content as { text: string; blanks: { answers: string[] }[] };
+    const data = { topic: input.topic ?? input.objective ?? null, text: c.text.replace(/\{\{(\d+)\}\}/g, "[$1]"), blanks: c.blanks.map((b, i) => ({ n: i + 1, answer: b.answers[0] ?? "" })) };
+    const result = await streamChat({
+        purpose: "activity-generate",
+        messages: [
+            { role: "system", content: BLANK_CHECK_PROMPT },
+            { role: "user", content: `<data type="blank_check_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>` },
+        ],
+        thinking: false,
+        temperature: 0,
+        maxTokens: 800,
+        jsonMode: true,
+        signal,
+    });
+    usage.promptTokens += result.usage.promptTokens;
+    usage.completionTokens += result.usage.completionTokens;
+    try {
+        const verdicts = (parseJson(result.content) as { blanks?: { n?: unknown; verdict?: unknown; why?: unknown; answer?: unknown }[] }).blanks ?? [];
+        return verdicts.flatMap((v) => (Number.isInteger(v?.n) && (v.n as number) >= 1 && (v.n as number) <= c.blanks.length && (v.verdict === "given" || v.verdict === "open" || v.verdict === "wrong")
+            ? [{ n: v.n as number, verdict: v.verdict as Verdict["verdict"], why: String(v.why ?? "").slice(0, 120), answer: String(v.answer ?? "").slice(0, 60) }] : []));
+    } catch {
+        return [];
+    }
+}
+/** Điền sẵn đáp án vào các ô `ns` (thành số liệu đề cho), đánh số lại ô còn lại; không còn ô nào thì null. */
+export function fillInBlanks(c: Record<string, unknown>, ns: number[]): Record<string, unknown> | null {
+    const blanks = c.blanks as { answers: string[] }[];
+    const keep = blanks.map((_, i) => i + 1).filter((n) => !ns.includes(n));
+    if (!ns.length || !keep.length || ns.some((n) => /\{\{|\}\}/.test(blanks[n - 1]?.answers[0] ?? "{{"))) return null;
+    const text = String(c.text).replace(/\{\{(\d+)\}\}/g, (m, k: string) => (ns.includes(Number(k)) ? (blanks[Number(k) - 1]?.answers[0] ?? m) : `{{${keep.indexOf(Number(k)) + 1}}}`));
+    return text.length > 1000 ? null : { ...c, text, blanks: keep.map((n) => blanks[n - 1]!) };
+}
+type Verdict = { n: number; verdict: "given" | "open" | "wrong"; why: string; answer: string };
+/**
+ * Sửa bài điền theo kết quả kiểm: điền sẵn mọi ô "số liệu đề cho" và nhóm ô "số nào cũng đúng" trừ ô cuối (ô cuối tự suy ra được khi các
+ * ô kia đã có số). Có ô đáp án sai, hay chỉ một ô "số nào cũng đúng" → không sửa được (null).
+ */
+function repairBlanks(c: Record<string, unknown>, loose: Verdict[]): Record<string, unknown> | null {
+    if (loose.some((v) => v.verdict === "wrong")) return null;
+    const open = loose.filter((v) => v.verdict === "open").map((v) => v.n);
+    return fillInBlanks(c, [...loose.filter((v) => v.verdict === "given").map((v) => v.n), ...open.slice(0, -1)]);
+}
+
+/**
  * Cùng đề = cùng trung tâm và cùng trường giáo viên nhập; không tính loại bài (một job trộn MCQ + FILL_BLANK cùng chủ đề).
  * Không tính `instructions`: Studio nối thêm vào lời dặn sau mỗi bài của job (prod 09/12: 42 → 159 → 183 → 212 → 240 ký tự),
  * tính vào thì mỗi lượt thành một đề và không bao giờ thấy bài trước.
@@ -1238,6 +1287,7 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
     // Bài lượt đầu dùng được (chỉ lặp câu/đáp số, hoặc lỗi mềm đã sửa sẵn như thứ tự phép nhân): lượt làm lại hỏng thì trả bài này thay vì 422.
     let fallback: Activity | undefined;
     let fallbackSoft = false;
+    const checkedBlanks = new WeakSet<Activity>();
     let model = "";
     // Trùng đáp số được làm lại tới 2 lần (prod 09/12: làm lại 1 lần vẫn còn 2 đáp số trùng trong 1 job 5 câu); lỗi khác 1 lần như cũ.
     let last = 2;
@@ -1289,6 +1339,39 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
             }
         }
         // Lặp câu vừa sinh cho cùng đề (web prod 08/12): làm lại 1 lần, lần 2 vẫn lặp thì vẫn trả bài.
+        // Bài điền có ô học sinh không suy ra được (prod 09/12) → làm lại; lượt cuối điền sẵn các ô sửa được.
+        // Đặt trước bước kiểm trùng để bài nào giữ làm dự phòng cũng đã qua kiểm; bài dự phòng chưa kiểm thì kiểm lúc dùng.
+        if (activity.type === "FILL_BLANK" && !checkedBlanks.has(activity)) {
+            const loose = await undeterminedBlanks(activity, input, usage, signal);
+            checkedBlanks.add(activity);
+            if (loose.length) {
+                const repaired = repairBlanks(activity.content, loose);
+                const fixed = repaired ? { ...activity, content: repaired } : null;
+                if (fixed) checkedBlanks.add(fixed);
+                const wrong = loose.filter((v) => v.verdict === "wrong");
+                if (activity !== fallback && attempt < last) {
+                    const unclear = loose.filter((v) => v.verdict !== "wrong");
+                    const count = (activity.content.blanks as unknown[]).length;
+                    const blanks = activity.content.blanks as { answers: string[] }[];
+                    lastError = [
+                        unclear.length ? `the learner cannot work out blank ${unclear.map((b) => b.n).join(", ")} (${unclear.map((b) => `${b.n}: ${b.verdict}, ${b.why}`).join("; ")}); write every number and fact the problem gives in the text, and keep ${count} blanks by blanking only results the learner works out from them (a sum, a difference, a product, a word from the lesson)` : "",
+                        wrong.length ? `the answer of blank ${wrong.map((b) => `${b.n} is "${blanks[b.n - 1]?.answers[0]}" but the text gives ${b.answer || "another value"} (${b.why})`).join("; ")}; recompute it and make the answers and the explanation agree` : "",
+                    ].filter(Boolean).join("; also ");
+                    lastOutput = result.content;
+                    if (fixed && (!fallback || fallbackSoft)) [fallback, fallbackSoft] = [fixed, true];
+                    continue;
+                }
+                if (fixed) activity = fixed;
+                else if (wrong.length) {
+                    // Không bao giờ trả đáp án đã biết là sai: dùng bài dự phòng đã qua kiểm, không có thì 422.
+                    if (fallback && fallback !== activity && checkedBlanks.has(fallback)) activity = fallback;
+                    else {
+                        logger.warn({ loose }, "FILL_BLANK answer still miscalculated after retry");
+                        throw Object.assign(new AiActionError(422, { error: GENERATION_INVALID }, "fill-in answer miscalculated after retry"), { usage });
+                    }
+                } else logger.warn({ loose }, "FILL_BLANK still has blanks the learner cannot work out after retry");
+            }
+        }
         const fresh = activity !== fallback;
         const question = questionOf(activity);
         const answer = answerOf(activity);

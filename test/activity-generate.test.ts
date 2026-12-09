@@ -12,6 +12,7 @@ import {
     SOURCE_NO_CONTENT,
     SOURCE_UNSUITABLE,
     SUPPORTED_TYPES,
+    fillInBlanks,
     fixMulOrder,
     freshAnswer,
     mathValue,
@@ -635,6 +636,54 @@ describe("activity output validation", () => {
         const fillC = { text: "Tổng 2 + 2 + 2 + 2 + 2 viết thành {{1}}.", blanks: [{ answers: ["5 × 2"] }], explanation: "x" };
         expect(fixMulOrder("FILL_BLANK", fillC, "Ví dụ: 2 + 2 + 2 + 2 + 2 = 5 × 2.")).toBe(false);
         expect(fillC.blanks[0]!.answers).toEqual(["5 × 2"]);
+    });
+
+    it("bài điền có ô học sinh không suy ra được (prod 09/12: \"Một bao gạo nặng {{1}} kg…\") → làm lại; lượt cuối điền sẵn ô đó", async () => {
+        expect(fillInBlanks({ text: "Bao gạo nặng {{1}} kg. Bao đường nhẹ hơn 0,5 kg, nặng {{2}} kg. Cả hai nặng {{3}} kg.", blanks: [{ answers: ["12,5"] }, { answers: ["12"] }, { answers: ["24,5"] }] }, [1]))
+            .toEqual({ text: "Bao gạo nặng 12,5 kg. Bao đường nhẹ hơn 0,5 kg, nặng {{1}} kg. Cả hai nặng {{2}} kg.", blanks: [{ answers: ["12"] }, { answers: ["24,5"] }] });
+        expect(fillInBlanks({ text: "{{1}} × 4 là lấy số {{2}} bốn lần.", blanks: [{ answers: ["5"] }, { answers: ["5"] }] }, [1, 2])).toBeNull();
+        // Review 09/12: không điền đáp án có cú pháp ô trống, không để câu vượt 1000 ký tự, không có ô nào để điền thì không sửa.
+        expect(fillInBlanks({ text: "A {{1}}; B {{2}}.", blanks: [{ answers: ["{{2}}"] }, { answers: ["x"] }] }, [1])).toBeNull();
+        expect(fillInBlanks({ text: `${"a".repeat(995)} {{1}} {{2}}`, blanks: [{ answers: ["0123456789"] }, { answers: ["x"] }] }, [1])).toBeNull();
+        expect(fillInBlanks({ text: "A {{1}}.", blanks: [{ answers: ["x"] }] }, [])).toBeNull();
+
+        const gateway = await import("../src/llm/gateway.js");
+        const fill = (text: string, answers: string[]) => ({ content: JSON.stringify({ title: "Số thập phân", explanation: "Lấy 12,5 trừ 0,5.", text, blanks: answers.map((a) => ({ answers: [a] })) }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const verdict = (given: number[], count: number) => ({ content: JSON.stringify({ blanks: Array.from({ length: count }, (_, i) => ({ n: i + 1, verdict: given.includes(i + 1) ? "given" : "ok", why: "không có trong đề" })) }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" }) as never;
+        const loose = fill("Một bao gạo nặng {{1}} kg. Bao đường nhẹ hơn 0,5 kg, nặng {{2}} kg.", ["12,5", "12"]);
+        const good = fill("Một bao gạo nặng 12,5 kg. Bao đường nhẹ hơn 0,5 kg, nặng {{1}} kg.", ["12"]);
+        const input = ofType("FILL_BLANK", { content_language: "vi", instructions: null, source: null, topic: "Trừ số thập phân" });
+        // Lượt 1 khoét số đề cho → làm lại; lượt 2 ổn → trả lượt 2.
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(loose).mockResolvedValueOnce(verdict([1], 2)).mockResolvedValueOnce(good).mockResolvedValueOnce(verdict([], 1));
+        const ok = await generateActivity(input);
+        expect(spy).toHaveBeenCalledTimes(4);
+        expect(ok.activity.content.text).toBe("Một bao gạo nặng 12,5 kg. Bao đường nhẹ hơn 0,5 kg, nặng {{1}} kg.");
+        expect(JSON.stringify(spy.mock.calls[2]![0].messages.at(-1))).toContain("cannot work out blank 1");
+        expect(JSON.stringify(spy.mock.calls[1]![0].messages[1])).toContain("Một bao gạo nặng [1] kg");
+        // Lượt cuối vẫn khoét → điền sẵn ô 1, đánh số lại.
+        spy.mockReset().mockResolvedValueOnce(loose).mockResolvedValueOnce(verdict([1], 2)).mockResolvedValueOnce(loose).mockResolvedValueOnce(verdict([1], 2));
+        const fixed = await generateActivity({ ...input, topic: "Trừ số thập phân lớp 5" });
+        expect(fixed.activity.content.text).toBe("Một bao gạo nặng 12,5 kg. Bao đường nhẹ hơn 0,5 kg, nặng {{1}} kg.");
+        expect((fixed.activity.content.blanks as { answers: string[] }[]).map((b) => b.answers[0])).toEqual(["12"]);
+        // Đáp án tính sai (đo 09/12: 12,5 + 8,75 + 5,2 ghi 17,95) → làm lại kèm số đúng; không điền số sai vào đề.
+        const sum = (answer: string) => fill("Bao gạo 12,5 kg, bao ngô 8,75 kg, bao đậu 5,2 kg. Cả ba bao nặng {{1}} kg.", [answer]);
+        const wrongKey = { content: JSON.stringify({ blanks: [{ n: 1, answer: "26,45", verdict: "wrong", why: "12,5 + 8,75 + 5,2 = 26,45" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
+        spy.mockReset().mockResolvedValueOnce(sum("17,95")).mockResolvedValueOnce(wrongKey).mockResolvedValueOnce(sum("26,45")).mockResolvedValueOnce(verdict([], 1));
+        const right = await generateActivity({ ...input, topic: "Cộng số thập phân" });
+        expect((right.activity.content.blanks as { answers: string[] }[])[0]!.answers[0]).toBe("26,45");
+        expect(JSON.stringify(spy.mock.calls[2]![0].messages.at(-1))).toContain('the answer of blank 1 is \\"17,95\\" but the text gives 26,45');
+        // Lượt cuối vẫn sai đáp án, không có bài dự phòng → 422, không trả đáp án đã biết là sai.
+        spy.mockReset().mockResolvedValueOnce(sum("17,95")).mockResolvedValueOnce(wrongKey).mockResolvedValueOnce(sum("17,95")).mockResolvedValueOnce(wrongKey);
+        await expect(generateActivity({ ...input, topic: "Cộng ba số thập phân" })).rejects.toMatchObject({ status: 422, body: { error: GENERATION_INVALID } });
+        // Ô "số liệu đề cho" + nhóm ô "số nào cũng đúng": điền ô đề cho và nhóm trừ ô cuối.
+        const mixed = fill("Bao gạo {{1}} kg. {{2}} × 4 là lấy số {{3}} bốn lần. Bao ngô nhẹ hơn 0,5 kg, nặng {{4}} kg.", ["12,5", "5", "5", "12"]);
+        const mixedVerdict = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "given" }, { n: 2, verdict: "open" }, { n: 3, verdict: "open" }, { n: 4, verdict: "ok" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
+        spy.mockReset().mockResolvedValueOnce(mixed).mockResolvedValueOnce(mixedVerdict).mockResolvedValueOnce(mixed).mockResolvedValueOnce(mixedVerdict);
+        expect((await generateActivity({ ...input, topic: "Ôn tập số thập phân" })).activity.content.text).toBe("Bao gạo 12,5 kg. 5 × 4 là lấy số {{1}} bốn lần. Bao ngô nhẹ hơn 0,5 kg, nặng {{2}} kg.");
+        // Bước kiểm trả output hỏng → coi như ổn, không chặn bài.
+        spy.mockReset().mockResolvedValueOnce(good).mockResolvedValueOnce({ content: "not json", usage: { promptTokens: 1, completionTokens: 1 }, model: "test" } as never);
+        expect((await generateActivity({ ...input, topic: "Trừ số thập phân có đơn vị" })).activity.content.text).toContain("{{1}}");
+        spy.mockRestore();
     });
 
     it("sameQuestion: cùng phép tính hoặc cùng chữ là lặp", () => {

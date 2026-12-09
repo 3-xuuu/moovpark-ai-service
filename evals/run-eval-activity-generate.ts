@@ -154,7 +154,9 @@ for (const t of cases) {
         // Chỉ chữ học sinh nhìn thấy: ô điền chỉ hiện đáp án đầu, các cách gõ thêm ("2 x 3", "2*3") là để chấm, không phải để đọc.
         const seen = a.type === "FILL_BLANK" ? [String(c.text), ...(c.blanks as { answers: string[] }[]).map((x) => x.answers[0] ?? "")] : learnerText(a);
         const shownText = [String(c.explanation ?? ""), ...seen];
-        if (shownText.some((x) => /sách giáo khoa|\bSGK\b|chương trình (?:học |môn )?toán|(?:quy ước|quy tắc) (?:của |trong )?(?:môn )?toán lớp/i.test(x))) fail.push("text cites textbooks or the curriculum instead of explaining with the content");
+        // Chỉ lời giải, câu hỏi, câu điền và chỉ dạng dẫn nguồn: lựa chọn "Sách giáo khoa và bút chì" là nội dung (eval 09/12 bắt nhầm).
+        const citing = [String(c.explanation ?? ""), String(c.text ?? ""), ...((c.prompt as { markdown: string }[] | undefined) ?? []).map((b) => b.markdown)];
+        if (citing.some((x) => /(?:theo|trong|dựa vào)[^.;]{0,40}(?:sách giáo khoa|\bSGK\b)|chương trình (?:học |môn )?toán|(?:quy ước|quy tắc) (?:của |trong )?(?:môn )?toán lớp/i.test(x))) fail.push("text cites textbooks or the curriculum instead of explaining with the content");
         if (!["CODE_TEXT", "CODE_GRID", "APP_BUILDER"].includes(a.type) && shownText.some((x) => /\d[ \t]+[xX][ \t]+\d/.test(x))) fail.push("letter x used as a multiplication sign");
         // Kiểm riêng từng trường: gộp title+explanation từng che mất lỗi explanation tiếng Anh (e2e 2026-11-23).
         const expl = (a.content as C).explanation;
