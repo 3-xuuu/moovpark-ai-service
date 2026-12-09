@@ -29,6 +29,10 @@ import {
     marksMatter,
     isTypedFormOf,
     acceptsUnmarked,
+    dropEchoes,
+    practisedTones,
+    fitToneBlanks,
+    listedBlanks,
     type ActivityGenerateRequestT,
 } from "../src/evaluation/activity-generate.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
@@ -259,8 +263,8 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(blank({}, "Quang hợp diễn ra ở {{1}}.", ["lục lạp"])).toEqual(["lục lạp", "luc lap"]);
         // Bài dạy dấu, chính tả, vần, môn Tiếng Việt: dấu là thứ đang học → không nhận bản không dấu.
         expect(blank({ subject: "Tiếng Việt", topic: "Từ chỉ hoạt động" }, "Con mèo đang {{1}}.", ["ngủ"])).toEqual(["ngủ"]);
-        expect(blank({ topic: "Chính tả: dấu hỏi, dấu ngã" }, "Nghỉ ngơi, {{1}} nghĩ.", ["suy"])).toEqual(["suy"]);
-        expect(blank({ instructions: "tao bai dien dau hoi dau nga" }, "Bé {{1}} mẹ.", ["nhớ"])).toEqual(["nhớ"]);
+        expect(blank({ topic: "Chính tả: dấu hỏi, dấu ngã" }, "Em {{1}} ngơi sau giờ học.", ["nghỉ"])).toEqual(["nghỉ"]);
+        expect(blank({ instructions: "tao bai dien dau hoi dau nga" }, "Bé {{1}} về mẹ.", ["nghĩ"])).toEqual(["nghĩ"]);
         expect(blank({ topic: "Vần an, ăn" }, "Con {{1}} bay.", ["chim"])).toEqual(["chim"]);
         expect(blank({}, "Điền dấu thanh: con c{{1}}.", ["á"])).toEqual(["á"]);
         // "văn", "vấn", "dấu phẩy" không phải bài dạy dấu.
@@ -688,6 +692,93 @@ describe("activity output validation", () => {
         const fillC = { text: "Tổng 2 + 2 + 2 + 2 + 2 viết thành {{1}}.", blanks: [{ answers: ["5 × 2"] }], explanation: "x" };
         expect(fixMulOrder("FILL_BLANK", fillC, "Ví dụ: 2 + 2 + 2 + 2 + 2 = 5 × 2.")).toBe(false);
         expect(fillC.blanks[0]!.answers).toEqual(["5 × 2"]);
+    });
+
+    it("chữ lặp cạnh ô trống (web prod 09/12: \"đi {{1}} chợ\" đáp án \"chợ\") → bỏ chữ lặp", () => {
+        const b = (...answers: string[]) => answers.map((a) => ({ answers: [a] }));
+        expect(dropEchoes("Mẹ em đi {{1}} chợ mua rau.", b("chợ"))).toBe("Mẹ em đi {{1}} mua rau.");
+        expect(dropEchoes("Một câu chuyện rất {{1}} cảm động.", b("cảm"))).toBe("Một câu chuyện rất {{1}} động.");
+        expect(dropEchoes("Bao gạo nặng {{1}} kg.", b("12 kg"))).toBe("Bao gạo nặng {{1}}.");
+        expect(dropEchoes("The sky is blue {{1}}.", b("Blue"))).toBe("The sky is {{1}}.");
+        // Không lặp thì giữ nguyên: "đi {{1}} quan" (tham quan), số đứng cạnh ô, chữ chỉ giống một phần.
+        expect(dropEchoes("Lớp em đi {{1}} quan.", b("tham"))).toBe("Lớp em đi {{1}} quan.");
+        expect(dropEchoes("Có {{1}} 5 quả.", b("5"))).toBe("Có {{1}} 5 quả.");
+        expect(dropEchoes("Em {{1}} chợt nhớ.", b("chợ"))).toBe("Em {{1}} chợt nhớ.");
+        // Qua builder: câu hiện cho học sinh không còn lặp.
+        const a = toActivity(ofType("FILL_BLANK", { content_language: "vi", topic: "Gia đình", objective: null, instructions: null, source: null }), { title: "Điền từ", explanation: "Giải thích.", text: "Mẹ em đi {{1}} chợ mua rau.", blanks: [{ answers: ["chợ"] }] });
+        expect(a.content.text).toBe("Mẹ em đi {{1}} mua rau.");
+    });
+
+    it("bài luyện dấu hỏi/ngã (web prod 09/12: ô \"chợ\", \"dọn\", \"ăn\") → mọi ô phải mang dấu đang luyện", () => {
+        const [HOI, NGA, HUYEN] = ["\u0309", "\u0303", "\u0300"];
+        expect(practisedTones({ topic: "Chính tả: phân biệt dấu hỏi, dấu ngã" })).toEqual([HOI, NGA]);
+        expect(practisedTones({ instructions: "lop 3 dau hoi va nga" })).toEqual([HOI, NGA]);
+        expect(practisedTones({ topic: "Phân biệt hỏi/ngã" })).toEqual([HOI, NGA]);
+        expect(practisedTones({ topic: "Thanh huyền" })).toEqual([HUYEN]);
+        expect(practisedTones({ topic: "Dấu hỏi chấm và dấu chấm than" })).toEqual([]);
+        expect(practisedTones({ topic: "Dấu thanh" })).toEqual([]);
+        expect(practisedTones({ topic: "Phân biệt màu sắc" })).toEqual([]);
+        expect(practisedTones({ topic: "Dấu câu: dấu chấm, dấu hỏi, dấu chấm than" })).toEqual([]);
+        expect(practisedTones({ topic: "Luyện đặt câu hỏi và dùng dấu hỏi cuối câu" })).toEqual([]);
+        // "2.5" không phải hết câu.
+        expect(fitToneBlanks({ text: "Nghỉ 2.5 giờ rồi {{1}}.", blanks: [{ answers: ["đi"] }] }, [HOI, NGA]).moved).toEqual([{ n: 1, from: "đi", to: "Nghỉ" }]);
+        // Chữ dạng NFD (dấu rời) vẫn nhận ra để dời ô.
+        const nfd = { text: "Bé ve\u0303 tranh {{1}} đẹp.", blanks: [{ answers: ["rất"] }] };
+        expect(fitToneBlanks(nfd, [HOI, NGA]).moved).toEqual([{ n: 1, from: "rất", to: "vẽ" }]);
+        // Bài từ láy: chữ lặp cạnh ô là có chủ đích.
+        const laying = ofType("FILL_BLANK", { content_language: "vi", subject: "Tiếng Việt", topic: "Từ láy", objective: null, instructions: null, source: null });
+        expect(toActivity(laying, { title: "Từ láy", explanation: "Từ láy toàn bộ lặp lại cả tiếng.", text: "Bầu trời {{1}} xanh.", blanks: [{ answers: ["xanh"] }] }).content.text).toBe("Bầu trời {{1}} xanh.");
+        const input = ofType("FILL_BLANK", { content_language: "vi", subject: "Tiếng Việt", topic: "Chính tả: phân biệt dấu hỏi, dấu ngã", objective: null, instructions: null, source: null });
+        const raw = (text: string, answers: string[]) => ({ title: "Chính tả", explanation: "Giải thích.", text, blanks: answers.map((x) => ({ answers: [x] })) });
+        // Ô "rất" dời sang chữ "vẽ" cùng câu; câu "Mẹ đi ra chợ" không có chữ nào mang dấu → bảo model viết lại câu đó, bài lượt cuối điền sẵn ô đó.
+        const last = (() => { try { toActivity(input, raw("Mẹ đi {{1}} chợ. Bé vẽ bức tranh {{2}} đẹp. Em {{3}} ngơi.", ["ra", "rất", "nghỉ"])); } catch (e) { return e as { soft: boolean; message: string; activity: { content: unknown } }; } })();
+        expect(last?.soft).toBe(true);
+        expect(last?.message).toContain('blank 2 is "rất", blank "vẽ" of the same sentence instead; the sentence of blank 1 has no word written with dấu hỏi or dấu ngã');
+        expect(last?.activity.content).toMatchObject({ text: "Mẹ đi ra chợ. Bé {{1}} (ve) bức tranh rất đẹp. Em {{2}} (nghi) ngơi.", blanks: [{ answers: ["vẽ"] }, { answers: ["nghỉ"] }], explanation: 'Đáp án: "vẽ" (dấu ngã), "nghỉ" (dấu hỏi).' });
+        // Kho chữ hỏi/ngã chỉ gửi khi không có tài liệu (có tài liệu thì đáp án lấy từ tài liệu).
+        const toneWords = (i: ActivityGenerateRequestT) => JSON.parse(/<data type="activity_input">(.*)<\/data>/s.exec(String(buildActivityMessages(i)[1]?.content))![1]!).tone_words;
+        expect(Object.keys(toneWords(input))).toEqual(["dấu hỏi", "dấu ngã"]);
+        expect(toneWords(input)["dấu ngã"]).toContain("vẽ");
+        expect(toneWords({ ...input, source: { kind: "TEXT", text: "Bé vẽ tranh." } })).toBeUndefined();
+        expect(toneWords({ ...input, topic: "Thanh huyền" })).toBeUndefined();
+        // Không ô nào luyện đúng dấu → lỗi cứng (không trả bài vô dụng).
+        expect(() => toActivity(input, raw("Mẹ đi {{1}} chợ. Bố {{2}} sách.", ["ra", "đọc"]))).toThrow(expect.objectContaining({ soft: false }));
+        // Đủ dấu: không làm lại, chỉ ghi chữ bỏ dấu sau ô; chữ gợi ý model đã ghi thì giữ.
+        expect(toActivity(input, raw("Em {{1}} ngơi. Suy {{2}} (nghi) kỹ.", ["nghỉ", "nghĩ"])).content).toMatchObject({ text: "Em {{1}} (nghi) ngơi. Suy {{2}} (nghi) kỹ.", explanation: 'Đáp án: "nghỉ" (dấu hỏi), "nghĩ" (dấu ngã).' });
+        expect(toActivity({ ...input, topic: "Từ chỉ hoạt động" }, raw("Mẹ đi {{1}}.", ["chợ"])).content.text).toBe("Mẹ đi {{1}}.");
+    });
+
+    it("hai ô cùng một danh sách (web prod 09/12: \"{{1}}, {{2}}, lá và hoa\") → làm lại; lượt cuối điền sẵn ô trước", async () => {
+        const b = (...answers: string[]) => answers.map((a) => ({ answers: [a] }));
+        const ns = (text: string, blanks: { answers: string[] }[]) => listedBlanks(text, blanks).map((v) => v.n);
+        expect(ns("Cây xanh có các bộ phận chính là {{1}}, {{2}}, lá và hoa. Rễ hút {{3}}.", b("thân", "rễ", "nước"))).toEqual([1]);
+        expect(ns("Các bộ phận là {{1}}, lá, {{2}} và hoa.", b("thân", "rễ"))).toEqual([1]);
+        expect(ns("Ba màu cờ là {{1}}, {{2}} và {{3}}.", b("đỏ", "vàng", "xanh"))).toEqual([1, 2]);
+        expect(ns("I like {{1}} and {{2}}.", b("cats", "dogs"))).toEqual([1]);
+        // Thứ tự đã rõ, khác câu, ô xa nhau, cùng đáp án, phép nhân: không tính.
+        expect(ns("Số liền trước và số liền sau của 5 lần lượt là {{1}} và {{2}}.", b("4", "6"))).toEqual([]);
+        expect(ns("Rễ hút {{1}}. {{2}} vận chuyển nước.", b("nước", "Thân"))).toEqual([]);
+        expect(ns("Thân cây có chức năng {{1}} nước và muối khoáng từ rễ lên {{2}}.", b("vận chuyển", "lá"))).toEqual([]);
+        expect(ns("Tổng {{1}} + {{1}}", b("2"))).toEqual([]);
+        expect(ns("Viết thành {{1}} × {{2}}.", b("2", "3"))).toEqual([]);
+        // Review 09/12: phần trước đã kể các vai theo thứ tự.
+        expect(ns("Tổng và hiệu của 5 và 3 là {{1}} và {{2}}.", b("8", "2"))).toEqual([]);
+
+        const gateway = await import("../src/llm/gateway.js");
+        const fill = (text: string, answers: string[]) => ({ content: JSON.stringify({ title: "Bộ phận của cây", explanation: "Cây có rễ, thân, lá, hoa.", text, blanks: answers.map((a) => ({ answers: [a] })) }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const ok = (count: number) => ({ content: JSON.stringify({ blanks: Array.from({ length: count }, (_, i) => ({ n: i + 1, verdict: "ok" })) }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" }) as never;
+        const listed = fill("Cây có các bộ phận chính là {{1}}, {{2}}, lá và hoa. Rễ hút {{3}} từ đất.", ["thân", "rễ", "nước"]);
+        const input = ofType("FILL_BLANK", { content_language: "vi", instructions: null, source: null, topic: "Các bộ phận của cây" });
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(listed).mockResolvedValueOnce(ok(3)).mockResolvedValueOnce(listed).mockResolvedValueOnce(ok(3));
+        const out = await generateActivity(input);
+        expect(JSON.stringify(spy.mock.calls[2]![0].messages.at(-1))).toContain("blank 1 and the next blank are items of one list");
+        expect(out.activity.content.text).toBe("Cây có các bộ phận chính là thân, {{1}}, lá và hoa. Rễ hút {{2}} từ đất.");
+        expect((out.activity.content.blanks as { answers: string[] }[]).map((x) => x.answers[0])).toEqual(["rễ", "nước"]);
+        // Ô vừa đổi chỗ được vừa bị lượt kiểm phán sai đáp án: giữ phán "sai", không điền sẵn đáp án sai vào câu.
+        const wrong = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "wrong", answer: "rễ", why: "x" }, { n: 2, verdict: "ok" }, { n: 3, verdict: "ok" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
+        spy.mockReset().mockResolvedValueOnce(listed).mockResolvedValueOnce(wrong).mockResolvedValueOnce(listed).mockResolvedValueOnce(wrong);
+        await expect(generateActivity({ ...input, topic: "Các bộ phận của cây xanh" })).rejects.toThrow(/miscalculated/);
+        spy.mockRestore();
     });
 
     it("bài điền có ô học sinh không suy ra được (prod 09/12: \"Một bao gạo nặng {{1}} kg…\") → làm lại; lượt cuối điền sẵn ô đó", async () => {
