@@ -12,6 +12,7 @@ import {
     SOURCE_NO_CONTENT,
     SOURCE_UNSUITABLE,
     SUPPORTED_TYPES,
+    fixMulOrder,
     freshAnswer,
     mathValue,
     readable,
@@ -533,10 +534,10 @@ describe("activity output validation", () => {
         await generateActivity(input);
         expect(spy).toHaveBeenCalledTimes(1);
         expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).not.toContain("already_written");
-        // Lượt 2 cùng đề: prompt có bài trước; model viết lại đúng phép tính đó (lời khác) → làm lại, lần 2 vẫn lặp thì vẫn trả bài.
+        // Lượt 2 cùng đề: prompt có bài trước; model viết lại đúng phép tính đó (lời khác) → làm lại tới 2 lần, vẫn lặp thì vẫn trả bài.
         spy.mockClear().mockResolvedValue(reply("Tính: $28 + 5 = ?$"));
         expect((await generateActivity(input)).activity.type).toBe("MCQ");
-        expect(spy).toHaveBeenCalledTimes(2);
+        expect(spy).toHaveBeenCalledTimes(3);
         expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).toContain("already_written");
         expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).toContain("28 + 5");
         expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).toContain("repeats a question");
@@ -548,7 +549,7 @@ describe("activity output validation", () => {
         spy.mockClear().mockResolvedValue(reply("Tính: $47 + 25 = ?$"));
         await generateActivity({ ...input, instructions: `${input.instructions}. Đã tạo: Cộng có nhớ; Cộng có nhớ` });
         expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).toContain("47 + 25");
-        expect(spy).toHaveBeenCalledTimes(2);
+        expect(spy).toHaveBeenCalledTimes(3);
         // Đề khác (chủ đề khác) không thấy bài của đề này.
         spy.mockClear();
         await generateActivity({ ...input, topic: "Phép trừ" });
@@ -562,11 +563,21 @@ describe("activity output validation", () => {
         const input = ofType("MCQ", { content_language: "vi", source: null, instructions: "tao cau trac nghiem phep cong co nho lop 2" });
         const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue(reply("Kết quả của $38 + 45$ là bao nhiêu?", "83"));
         await generateActivity(input);
+        // Làm lại vẫn trùng → làm lại lần 2 (tối đa 3 lượt), vẫn trùng thì trả bài.
         spy.mockClear().mockResolvedValue(reply("Kết quả của $47 + 36$ là bao nhiêu?", "$83$"));
         await generateActivity(input);
-        expect(spy).toHaveBeenCalledTimes(2);
+        expect(spy).toHaveBeenCalledTimes(3);
         expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).toContain("(answer 83)");
         expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).toContain("the correct answer is exactly 90");
+        expect(JSON.stringify(spy.mock.calls[2]![0].messages.at(-1))).toContain("the correct answer is exactly 90");
+        // Làm lại vì trùng câu, lượt 2 ra câu mới nhưng trùng đáp số (đo 09/12) → vẫn bắt, có lượt 3.
+        spy.mockClear().mockResolvedValueOnce(reply("Kết quả của $38 + 45$ là bao nhiêu?", "83")).mockResolvedValueOnce(reply("Kết quả của $56 + 27$ là bao nhiêu?", "83")).mockResolvedValueOnce(reply("Kết quả của $46 + 45$ là bao nhiêu?", "91"));
+        expect(((await generateActivity(input)).activity.content.prompt as { markdown: string }[])[0]!.markdown).toContain("46 + 45");
+        expect(spy).toHaveBeenCalledTimes(3);
+        // Làm lại lần 1 ra đáp số mới → dừng, 2 lượt.
+        spy.mockClear().mockResolvedValueOnce(reply("Kết quả của $29 + 54$ là bao nhiêu?", "83")).mockResolvedValueOnce(reply("Kết quả của $46 + 44$ là bao nhiêu?", "90"));
+        await generateActivity(input);
+        expect(spy).toHaveBeenCalledTimes(2);
         spy.mockClear().mockResolvedValue(reply("Kết quả của $39 + 45$ là bao nhiêu?", "84"));
         await generateActivity(input);
         expect(spy).toHaveBeenCalledTimes(1);
@@ -590,6 +601,40 @@ describe("activity output validation", () => {
         expect(freshAnswer(95, [95])).toBe(89);
         expect(freshAnswer(4, [4])).toBe(9);
         expect(freshAnswer(2.5, [2.5])).toBeNull();
+    });
+
+    it("phép nhân vẫn viết ngược sau khi làm lại (prod 09/12: 2 + 2 + 2 + 2 + 2 → 5 × 2) → lượt cuối trả bài đã đổi thành 2 × 5", () => {
+        const vi = ofType("MCQ", { content_language: "vi", instructions: null, source: null });
+        const raw = { title: "Phép nhân", question: "Tổng $2 + 2 + 2 + 2 + 2$ được viết dưới dạng phép nhân nào?", multiple: false, explanation: "Số 2 được lấy 5 lần, nên ta viết thành phép nhân $5 \\times 2$.", options: [{ text: "$5 \\times 2$", correct: true }, { text: "$2 \\times 2$", correct: false }, { text: "$4 \\times 2$", correct: false }, { text: "$5 + 2$", correct: false }] };
+        const last = (() => { try { toActivity(vi, raw); } catch (e) { return (e as { soft: boolean; activity: { content: { options: { text: string; correct: boolean }[]; explanation: string } } }); } })();
+        expect(last?.soft).toBe(true);
+        expect(last?.activity.content.options.find((o) => o.correct)?.text).toBe("$2 \\times 5$");
+        expect(last?.activity.content.options.filter((o) => !o.correct).map((o) => o.text).sort()).toEqual(["$2 \\times 2$", "$4 \\times 2$", "$5 + 2$"]);
+        expect(last?.activity.content.explanation).toBe("Số 2 được lấy 5 lần, nên ta viết thành phép nhân $2 \\times 5$.");
+        // Câu hỏi có phép nhân, đáp án là tổng: đổi phép nhân trong câu hỏi.
+        const reverse = { ...raw, question: "Phép nhân $5 \\times 2$ được viết từ tổng nào?", explanation: "Ta lấy 2 năm lần.", options: [{ text: "$2 + 2 + 2 + 2 + 2$", correct: true }, { text: "$5 + 5$", correct: false }, { text: "$5 + 2$", correct: false }] };
+        const fixed = (() => { try { toActivity(vi, reverse); } catch (e) { return (e as { activity: { content: { prompt: { markdown: string }[] } } }).activity; } })();
+        expect(fixed?.content.prompt[0]!.markdown).toBe("Phép nhân $2 \\times 5$ được viết từ tổng nào?");
+        // Ô điền: đổi cả các cách gõ đã thêm.
+        const fill = { title: "Phép nhân", explanation: "Số 2 được lấy 5 lần.", text: "Tổng 2 + 2 + 2 + 2 + 2 viết thành {{1}}.", blanks: [{ answers: ["5 × 2"] }] };
+        const blanks = (() => { try { toActivity(ofType("FILL_BLANK", { content_language: "vi", instructions: null, source: null }), fill); } catch (e) { return (e as { activity: { content: { blanks: { answers: string[] }[] } } }).activity.content.blanks; } })();
+        expect(blanks?.[0]!.answers).toEqual(["2 × 5", "2×5", "2 x 5", "2x5", "2 * 5", "2*5"]);
+        // Đổi xong trùng một lựa chọn sai ("2 × 5" đã là lựa chọn sai): không đổi, để lượt làm lại xử lý.
+        const clash = { ...raw, options: [{ text: "$5 \\times 2$", correct: true }, { text: "$2 \\times 5$", correct: false }, { text: "$4 \\times 2$", correct: false }] };
+        expect(fixMulOrder("MCQ", JSON.parse(JSON.stringify({ prompt: [{ markdown: clash.question }], options: clash.options, explanation: "x" })))).toBe(false);
+        // Review 09/12: bài nối chỉ đổi cặp bị viết ngược ("3 × 2" ở cặp khác là đúng); đổi xong trùng vế phải thì không đổi.
+        const match = { pairs: [{ left: "2 + 2 + 2", right: "3 × 2" }, { left: "3 × 2", right: "3 + 3" }], explanation: "x" };
+        expect(fixMulOrder("MATCH", match)).toBe(true);
+        expect(match.pairs).toEqual([{ left: "2 + 2 + 2", right: "2 × 3" }, { left: "3 × 2", right: "3 + 3" }]);
+        expect(fixMulOrder("MATCH", { pairs: [{ left: "3 + 3", right: "2 × 3" }, { left: "3 được lấy 2 lần", right: "3 × 2" }], explanation: "x" })).toBe(false);
+        // Số mũ, giai thừa không phải phép nhân 2 số.
+        const content = { blocks: [{ markdown: "2 + 2 + 2 + 2 + 2 = 5 × 2. Còn 5 × 2^2 = 20." }] };
+        expect(fixMulOrder("CONTENT", content)).toBe(true);
+        expect(content.blocks[0]!.markdown).toBe("2 + 2 + 2 + 2 + 2 = 2 × 5. Còn 5 × 2^2 = 20.");
+        // Ô điền có tài liệu viết "5 × 2": đáp án phải chép từ tài liệu → không đổi.
+        const fillC = { text: "Tổng 2 + 2 + 2 + 2 + 2 viết thành {{1}}.", blanks: [{ answers: ["5 × 2"] }], explanation: "x" };
+        expect(fixMulOrder("FILL_BLANK", fillC, "Ví dụ: 2 + 2 + 2 + 2 + 2 = 5 × 2.")).toBe(false);
+        expect(fillC.blanks[0]!.answers).toEqual(["5 × 2"]);
     });
 
     it("sameQuestion: cùng phép tính hoặc cùng chữ là lặp", () => {

@@ -862,9 +862,9 @@ const words = (s: string) => ` ${s.normalize("NFC").toLowerCase().replace(/[^\p{
 // Tổng lặp đứng riêng ("4 + 4 + 4", không phải một phần của "5 + 4 + 4 + 4") và phép nhân 2 số.
 // Ranh giới số: "2,5" và "2.5" là số thập phân, còn dấu chấm/phẩy cuối câu ("… là 4 × 2.") thì không.
 const REPEATED_SUM = /(?<!\d|\d[.,]|\+\s*)(\d+)(?:\s*\+\s*\1(?!\d|[.,]\d))+(?!\s*\+)/g;
-const PRODUCT = /(?<!\d|\d[.,])(\d+)\s*×\s*(\d+)(?!\d|[.,]\d)/g;
+const PRODUCT = /(?<!\d|\d[.,])(\d+)\s*×\s*(\d+)(?![\d!^]|[.,]\d)/g;
 /** Một đoạn có đúng 1 tổng lặp và phép nhân của đúng 2 số đó mà chỉ viết ngược ("2 + 2 + 2 + 2" với "4 × 2") → lời nhắc; còn lại null. */
-function mulOrderSlip(text: string): string | null {
+function mulOrderSlip(text: string): [a: string, n: string] | null {
     const t = text.replace(/\\times|\\cdot|[·*]/g, "×").replace(/(\d)\s*[xX]\s*(?=\d)/g, "$1×");
     const sums = [...new Set([...t.matchAll(REPEATED_SUM)].map((m) => `${m[1]}:${m[0].split("+").length}`))];
     if (sums.length !== 1) return null;
@@ -872,10 +872,10 @@ function mulOrderSlip(text: string): string | null {
     if (a === n) return null;
     const products = new Set([...t.matchAll(PRODUCT)].map((m) => `${m[1]} × ${m[2]}`));
     if (!products.has(`${n} × ${a}`) || products.has(`${a} × ${n}`)) return null;
-    return `write repeated sums the way Vietnamese textbooks do, (the repeated number) × (how many times): ${Array(Number(n)).fill(a).join(" + ")} = ${a} × ${n} ("${a} được lấy ${n} lần"), not ${n} × ${a}; use this order everywhere in the activity, and ${n} × ${a} means ${Array(Number(a)).fill(n).join(" + ")}`;
+    return [a, n];
 }
 /** Sách Toán 2 viết "2 + 2 + 2 + 2 = 2 × 4"; model hay viết ngược (demo 07/12). Xét từng cụm học sinh đọc cùng nhau: câu hỏi + đáp án đúng, cặp nối, thẻ, câu điền đã lấp, lời giải. */
-export function mulOrderProblem(type: string, c: C): string | null {
+function mulOrderPair(type: string, c: C): [a: string, n: string] | null {
     const md = (v: unknown) => ((v ?? []) as { markdown: string }[]).map((b) => b.markdown).join(" ");
     const units: string[] = [typeof c.explanation === "string" ? c.explanation : ""];
     if (type === "MCQ") units.push(`${md(c.prompt)} | ${(c.options as { text: string; correct: boolean }[]).filter((o) => o.correct).map((o) => o.text).join(" | ")}`);
@@ -888,6 +888,48 @@ export function mulOrderProblem(type: string, c: C): string | null {
         if (slip) return slip;
     }
     return null;
+}
+export function mulOrderProblem(type: string, c: C): string | null {
+    const pair = mulOrderPair(type, c);
+    if (!pair) return null;
+    const [a, n] = pair;
+    return `write repeated sums the way Vietnamese textbooks do, (the repeated number) × (how many times): ${Array(Number(n)).fill(a).join(" + ")} = ${a} × ${n} ("${a} được lấy ${n} lần"), not ${n} × ${a}; use this order everywhere in the activity, and ${n} × ${a} means ${Array(Number(a)).fill(n).join(" + ")}`;
+}
+/**
+ * Làm lại vẫn viết ngược (prod 09/12: "2 + 2 + 2 + 2 + 2" đánh dấu đúng "5 × 2"): đổi đúng cặp số đó thành a × n ở chữ học sinh đọc
+ * (câu hỏi, lựa chọn đúng, câu điền, đáp án, cặp nối, thẻ, lời giải). Lựa chọn sai giữ nguyên; đổi xong mà trùng một lựa chọn sai thì không đổi.
+ */
+export function fixMulOrder(type: string, c: C, source?: string | null): boolean {
+    const pair = mulOrderPair(type, c);
+    if (!pair) return false;
+    const [a, n] = pair;
+    const product = new RegExp(String.raw`(?<![\d.,])${n}(\s*)(×|\\times|\\cdot|[xX*·])(\s*)${a}(?![\d!^]|[.,]\d)`, "g");
+    const swap = (s: string) => s.replace(product, `${a}$1$2$3${n}`);
+    const flat = (t: string) => t.normalize("NFC").toLowerCase().replace(/\s+/g, "");
+    // Bài nối, thẻ: nhiều mục độc lập ("3 × 2" ở cặp khác có thể đúng) → chỉ đổi mục bị viết ngược; đổi xong trùng mục khác thì thôi.
+    if (type === "MATCH" || type === "FLASHCARD") {
+        const items = (type === "MATCH" ? (c.pairs as { left: string; right: string }[]).map((p) => [p.left, p.right]) : (c.cards as { front: string; back: string }[]).map((x) => [x.front, x.back])) as [string, string][];
+        const next = items.map(([x, y]) => (mulOrderSlip(`${x} | ${y}`) ? [swap(x), swap(y)] : [x, y]) as [string, string]);
+        if (new Set(next.map((i) => flat(i[0]))).size < next.length || (type === "MATCH" && new Set(next.map((i) => flat(i[1]))).size < next.length)) return false;
+        if (type === "MATCH") (c.pairs as { left: string; right: string }[]).forEach((p, i) => ([p.left, p.right] = next[i]!));
+        else (c.cards as { front: string; back: string }[]).forEach((x, i) => ([x.front, x.back] = next[i]!));
+        return true;
+    }
+    if (type === "MCQ") {
+        const options = c.options as { text: string; correct: boolean }[];
+        const next = options.map((o) => (o.correct ? swap(o.text) : o.text));
+        if (new Set(next.map(flat)).size < next.length) return false;
+        options.forEach((o, i) => (o.text = next[i]!));
+    }
+    // Đáp án ô điền phải chép từ tài liệu: tài liệu viết ngược thì không đổi.
+    const blanks = (c.blanks ?? []) as { answers: string[] }[];
+    const calc = (t: string) => t.normalize("NFC").toLowerCase().replace(/\\times|[xX*·]/g, "×").replace(/\s+/g, "");
+    if (source && blanks.some((b) => b.answers[0] !== swap(b.answers[0]!) && !calc(source).includes(calc(swap(b.answers[0]!))))) return false;
+    if (typeof c.explanation === "string") c.explanation = swap(c.explanation);
+    for (const field of ["prompt", "blocks"]) for (const b of (c[field] ?? []) as { markdown: string }[]) b.markdown = swap(b.markdown);
+    if (typeof c.text === "string") c.text = swap(c.text);
+    for (const b of blanks) b.answers = [...new Set(b.answers.map(swap))];
+    return true;
 }
 
 const stripMarks = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D");
@@ -994,6 +1036,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
             const message = `the wrong option "${twin.text}" has the same value as a correct option, so a learner could argue it is also right (like 3 × 4 and 4 × 3); give every wrong option a different value`;
             if (fixed.length < 2) return { message, soft: false };
             c.options = fixed.map((o, i) => ({ id: "abcdefgh"[i], text: o.text, correct: o.correct }));
+            // Dừng sớm ở đây thì bước kiểm thứ tự phép nhân bên dưới không chạy: sửa luôn cho bài lượt cuối.
+            if (vi) fixMulOrder(type, c, input.source?.text);
             return soft(message);
         }
         // Eval 08/12: "$28 + 5$ là bao nhiêu?" đánh dấu 32, lời giải ghi 33. Chỉ xét câu hỏi thẳng kết quả của đúng một phép tính ("số nào bé hơn 28 + 5" thì không).
@@ -1008,7 +1052,11 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const latexBlank = type === "FILL_BLANK" ? blankInMath(String(c.text))[0] : undefined;
     if (latexBlank !== undefined) return soft(`put every {{n}} outside $...$ math (found "$${latexBlank}$"): the app draws the blank separately, so write the expression around a blank as plain text, for example "2 × {{1}} = 6"`);
     const mulOrder = input.content_language === "vi" ? mulOrderProblem(type, c) : null;
-    if (mulOrder) return soft(mulOrder);
+    if (mulOrder) {
+        // Lượt cuối trả bài này: sửa sẵn thứ tự cho đúng sách thay vì trả bài viết ngược.
+        fixMulOrder(type, c, input.source?.text);
+        return soft(mulOrder);
+    }
     if (type !== "PASSAGE") {
         const texts = [title, ...(typeof c.explanation === "string" ? [c.explanation] : []), ...learnerTexts(type, c), ...(type === "CONTENT" ? (c.blocks as { markdown: string }[]).map((b) => b.markdown) : [])];
         // Bài nói về chính thứ đó (khóa Word "Tạo mục lục tự động", "Định dạng văn bản") thì "trong mục lục", "văn bản cho biết" là nội dung.
@@ -1187,9 +1235,14 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
     await screenSource(input, usage, signal);
     let lastError = "";
     let lastOutput = "";
-    // Bài lượt đầu hợp lệ, chỉ bị làm lại vì lặp câu/đáp số: lượt làm lại hỏng thì trả bài này thay vì 422.
+    // Bài lượt đầu dùng được (chỉ lặp câu/đáp số, hoặc lỗi mềm đã sửa sẵn như thứ tự phép nhân): lượt làm lại hỏng thì trả bài này thay vì 422.
     let fallback: Activity | undefined;
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    let fallbackSoft = false;
+    let model = "";
+    // Trùng đáp số được làm lại tới 2 lần (prod 09/12: làm lại 1 lần vẫn còn 2 đáp số trùng trong 1 job 5 câu); lỗi khác 1 lần như cũ.
+    let last = 2;
+    const triedAnswers: number[] = [];
+    for (let attempt = 1; attempt <= last; attempt++) {
         // Thử lại kèm chính output sai: model sửa đúng chỗ hỏng thay vì viết lại từ đầu rồi lặp lỗi cũ (eval live 2026-11-23).
         const retry: LlmMessage[] = attempt === 1 ? [] : [
             { role: "assistant", content: lastOutput },
@@ -1207,6 +1260,7 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         });
         usage.promptTokens += result.usage.promptTokens;
         usage.completionTokens += result.usage.completionTokens;
+        model = result.model;
         let activity: Activity;
         try {
             const raw = parseJson(result.content);
@@ -1219,14 +1273,15 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
             activity = toActivity(input, raw);
         } catch (error) {
             if (fallback) {
-                logger.warn({ type: input.requested_type, reason: (error as Error).message }, "retry for a repeated question failed, first activity returned");
+                logger.warn({ type: input.requested_type, reason: (error as Error).message }, "retry failed, first usable activity returned");
                 activity = fallback;
             } else {
                 if (error instanceof AiActionError) throw error;
                 const softError = error as { soft?: boolean; activity?: Activity };
-                if (!(attempt === 2 && softError.soft && softError.activity)) {
+                if (!(attempt === last && softError.soft && softError.activity)) {
                     lastError = (error as Error).message;
                     lastOutput = result.content;
+                    if (softError.soft && softError.activity && !fallback) [fallback, fallbackSoft] = [softError.activity, true];
                     continue;
                 }
                 logger.warn({ type: input.requested_type, reason: (error as Error).message }, "activity language still off after retry, returned anyway");
@@ -1234,13 +1289,18 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
             }
         }
         // Lặp câu vừa sinh cho cùng đề (web prod 08/12): làm lại 1 lần, lần 2 vẫn lặp thì vẫn trả bài.
+        const fresh = activity !== fallback;
         const question = questionOf(activity);
         const answer = answerOf(activity);
-        const repeated = attempt === 1 && question !== null ? recent.find((r) => r.question !== null && sameQuestion(r.question, question)) : undefined;
+        // Lượt 1 và 2 đều kiểm (đo 09/12: làm lại vì trùng câu thì lượt 2 hay ra câu mới mà trùng đáp số); còn trùng ở lượt 2 thì có lượt 3.
+        const check = fresh && attempt <= 2;
+        const repeated = check && question !== null ? recent.find((r) => r.question !== null && sameQuestion(r.question, question)) : undefined;
         // Cùng đáp số với câu trước của job (prod 09/12: 3/5 câu cộng có nhớ cùng ra 83, cùng bộ lựa chọn 73/82/93/83).
-        const sameAnswer = attempt === 1 && !repeated && answer !== null ? recent.find((r) => r.answer !== null && Math.abs(r.answer - answer) < 1e-9) : undefined;
+        const sameAnswer = check && !repeated && answer !== null ? recent.find((r) => r.answer !== null && Math.abs(r.answer - answer) < 1e-9) : undefined;
         if (repeated || sameAnswer) {
-            const used = [...new Set(recent.flatMap((r) => (r.answer === null ? [] : [r.answer])))];
+            if (answer !== null) triedAnswers.push(answer);
+            last = Math.max(last, attempt + 1);
+            const used = [...new Set([...recent.flatMap((r) => (r.answer === null ? [] : [r.answer])), ...triedAnswers])];
             const target = sameAnswer && answer !== null ? freshAnswer(answer, used) : null;
             lastError = repeated
                 ? `it repeats a question already written for this lesson ("${(repeated.question ?? "").slice(0, 150)}"); write a different question with other numbers or another example`
@@ -1248,11 +1308,11 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
                   ? `its answer ${answer} is already the answer of another question of this lesson (answers used: ${used.join(", ")}); rewrite it so that the correct answer is exactly ${target}: keep the same kind of calculation, choose numbers that give ${target}, and rewrite the options and the explanation to match`
                   : `its answer ${answer} is already the answer of another question of this lesson (answers used: ${used.join(", ")}); choose other numbers so the answer is different, and rewrite the options and the explanation to match`;
             lastOutput = result.content;
-            fallback = activity;
+            if (!fallback || fallbackSoft) [fallback, fallbackSoft] = [activity, false];
             continue;
         }
         // CODE_TEXT: chạy thật lời giải mẫu trên mọi test (hợp đồng V2: trả bài có lời giải sai là lỗi nặng nhất).
-        const codeIssue = activity.type === "CODE_TEXT" ? await codeTextProblem(activity.content as unknown as Parameters<typeof codeTextProblem>[0], signal, attempt === 2) : null;
+        const codeIssue = activity.type === "CODE_TEXT" ? await codeTextProblem(activity.content as unknown as Parameters<typeof codeTextProblem>[0], signal, attempt === last) : null;
         if (codeIssue) {
             lastError = codeIssue;
             lastOutput = result.content;
@@ -1263,7 +1323,7 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         if (disputed.length) {
             lastError = `a careful reader gets a different answer for TFNG question ${disputed.join(", ")}; rewrite each of these statements so the passage clearly gives its answer (FALSE only when the passage states the opposite, NOT_GIVEN when it does not say), or fix the answer`;
             lastOutput = result.content;
-            if (attempt === 1) continue;
+            if (attempt < last) continue;
             // Lần 2 vẫn lệch: bỏ câu đó (đáp án sai là lỗi nặng nhất, hợp đồng V2 trang 2); bỏ hết thì 422.
             const questions = (activity.content.questions as { id: string }[]).filter((q) => !disputed.includes(q.id));
             if (!questions.length) break;
@@ -1273,6 +1333,11 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         const summary = `${activity.title}${answer === null ? "" : ` (answer ${answer})`}: ${learnerTexts(activity.type, activity.content).join(" | ")}`;
         rememberActivity(key, { summary: summary.replace(/\s+/g, " ").slice(0, 200), question: questionOf(activity), answer });
         return { activity, model: result.model, usage };
+    }
+    // Lượt cuối hỏng ở bước chạy lời giải mẫu: bài lượt đầu (lỗi mềm, chưa chạy code) chạy đúng thì trả bài đó.
+    if (fallback?.type === "CODE_TEXT" && !(await codeTextProblem(fallback.content as unknown as Parameters<typeof codeTextProblem>[0], signal, true))) {
+        logger.warn({ type: input.requested_type, reason: lastError }, "retry failed, first usable activity returned");
+        return { activity: fallback, model, usage };
     }
     // Ghi một đoạn output hỏng để biết model sai kiểu gì khi sửa prompt (nội dung đã che SĐT/email từ input).
     logger.warn({ type: input.requested_type, reason: lastError, usage, output: lastOutput.slice(0, 500) }, "activity generation invalid after retry");
