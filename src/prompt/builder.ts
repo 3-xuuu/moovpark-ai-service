@@ -49,6 +49,8 @@ export const SALES_MESSAGE_DRAFT_PROMPT = stripComments(load("sales-message-draf
 export const ACTIVITY_GENERATE_PROMPT = stripComments(load("activity-generate.system.md"));
 /** PASSAGE: lượt thứ hai tự trả lời câu TFNG từ bài đọc (không thấy đáp án) để bắt đáp án sai. */
 export const TFNG_CHECK_PROMPT = stripComments(load("passage-tfng-check.system.md"));
+/** FILL_BLANK: lượt riêng hỏi từng ô học sinh có suy ra được đúng một đáp án không (khoét số đề cho, số nào cũng đúng). */
+export const BLANK_CHECK_PROMPT = stripComments(load("fill-blank-check.system.md"));
 /** Tài liệu có từ khoá bạo lực: lượt riêng hỏi đúng 1 câu "có phải tin bạo lực không" trước khi sinh bài/dàn bài. */
 export const SOURCE_SAFETY_PROMPT = stripComments(load("source-safety.system.md"));
 /** Moov App: học sinh bấm vào 1 câu để xem nghĩa (Việt ↔ Anh). */

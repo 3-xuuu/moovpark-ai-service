@@ -217,6 +217,8 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         // prompt có nhắc tên thẻ <data type="activity_input"> nên regex sẽ khớp nhầm.
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const check = /<data type="tfng_check_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
+        // Lượt kiểm ô trống: mặc định mọi ô "ok"; ô có "[given]" ngay sau trong chữ → "given" (để test nhánh làm lại/điền sẵn).
+        const blankCheck = /<data type="blank_check_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
         const raw = /<data type="activity_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { requested_type?: string; instructions?: string | null; source_text?: string | null };
         // "[invalid]" trong instructions → output luôn hỏng, để test nhánh 422; "[unsuitable]"/"[no_content]" trong tài liệu → model từ chối.
@@ -228,7 +230,10 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const disputed = wrong ? { ...activity, sampleSolution: "n = int(input())\nprint(n)\n" } : input.requested_type === "PASSAGE" && input.instructions?.includes("[tfng-dispute]")
             ? { ...activity, questions: (activity as { questions: { prompt: string }[] }).questions.map((q, i) => (i === 1 ? { ...q, prompt: `${q.prompt} [ng]` } : q)) }
             : activity;
-        visible = check
+        const blanks = blankCheck ? (JSON.parse(blankCheck) as { text: string; blanks: { n: number }[] }) : null;
+        visible = blanks
+            ? JSON.stringify({ blanks: blanks.blanks.map((b) => ({ n: b.n, verdict: blanks.text.includes(`[${b.n}] [given]`) ? "given" : "ok", why: "mock" })) })
+            : check
             ? JSON.stringify({ answers: (JSON.parse(check) as { statements: { id: string; statement: string }[] }).statements.map((s) => ({ id: s.id, evidence: "", answer: s.statement.includes("[ng]") ? "NOT_GIVEN" : "FALSE" })) })
             : unusable ? JSON.stringify({ unusable }) : input.instructions?.includes("[invalid]") ? "not json" : JSON.stringify(disputed);
         meta = {};

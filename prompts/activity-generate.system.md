@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v14
+prompt_version: activity-generate-v15
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -54,6 +54,7 @@ A text with blanks to fill in:
 - Number of blanks: exactly the number the teacher asks for, up to 20 (asked for more → 20); only when no number is given, use 1-5. For many blanks write a longer passage (still at most 1000 characters) so each blank has its own sentence part. Number them {{1}}, {{2}}, ... and use each number exactly once. "blanks"[0] holds the answers for {{1}}.
 - The number of placeholders in "text" must equal the number of entries in "blanks". Check this before answering.
 - List every acceptable answer for a blank (1-10, each at most 100 characters). "caseSensitive" is false unless capitalisation is what is being tested.
+- The learner must be able to work out every blank from what the text shows and the topic. Never blank a number or fact the text gives as data (write "A bag of rice weighs 12.5 kg", not "weighs {{1}} kg"), and never blank something any answer would fit ("{{1}} × 4 means adding {{2}} four times"): give one number and blank the other. In a word problem, write every starting number and blank only the results the learner calculates (a total, a difference, what is left), one result per blank.
 - "text" is at most 1000 characters.
 
 ## MATCH
