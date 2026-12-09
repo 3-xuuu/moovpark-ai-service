@@ -834,6 +834,25 @@ describe("activity input", () => {
     });
 });
 
+describe("GET /api/moov-app/debug/recent-keys (tạm)", () => {
+    it("chỉ trả mã băm + độ dài từng trường của đề đang nhớ, có khoá mới xem được", async () => {
+        const app = Fastify();
+        registerMoovAppRoutes(app);
+        const headers = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };
+        for (const instructions of ["Tạo 1 câu.", "Tạo 1 câu. Bài 2"]) {
+            expect((await app.inject({ method: "POST", url: "/api/moov-app/activities/generate", headers, payload: { ...base, instructions } })).statusCode).toBe(200);
+        }
+        expect((await app.inject({ method: "GET", url: "/api/moov-app/debug/recent-keys" })).statusCode).toBe(401);
+        const res = await app.inject({ method: "GET", url: "/api/moov-app/debug/recent-keys", headers });
+        const keys = (res.json() as { keys: { items: number; fields: Record<string, string | null> }[] }).keys;
+        expect(keys.map((k) => k.items)).toEqual([1, 1]);
+        expect(keys[0]!.fields.topic).toBe(keys[1]!.fields.topic);
+        expect(keys[0]!.fields.instructions).not.toBe(keys[1]!.fields.instructions);
+        expect(keys[1]!.fields.instructions).toMatch(/^[0-9a-f]{8}\/16$/);
+        expect(res.body).not.toContain("Bài 2");
+    });
+});
+
 describe("POST /api/moov-app/activities/generate", () => {
     it("gate key, 400 theo hợp đồng, 200 cho đủ 14 loại, 422; miễn phí nên không hỏi BE về credit", async () => {
         const { beClient } = await import("../src/context/be-client.js");
