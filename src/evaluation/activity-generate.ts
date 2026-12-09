@@ -281,6 +281,23 @@ function languageLine(type: string, content: string, instruction: string): strin
     return `what the learner reads and answers in ${content}, the title and explanation in ${instruction}`;
 }
 
+// Chữ hay gặp ở tiểu học mang dấu hỏi / dấu ngã: model ít khi tự nghĩ ra (đo 09/12: bài "phân biệt dấu hỏi, dấu ngã" ra "Mẹ đi chợ", ô "ra").
+const TONE_WORDS: Record<string, string[]> = {
+    "\u0309": "nghỉ kể thổi hỏi nhỏ cả để ở bảo chảy giỏi hiểu mở ngủ sửa thả quả cửa cỏ chổi củ ổi mỏi tủ phải bảng thỏ hổ".split(" "),
+    "\u0303": "vẽ nghĩ ngã sữa gỗ mũ cũ giữ dễ mãi những đã rõ sẽ cũng ngõ bão mũi vững chữ lũ ngỗng võng muỗi nhãn mỗi vẫn hãy".split(" "),
+};
+/** Kho chữ cho bài điền luyện dấu hỏi/ngã, bắt đầu ở vị trí ngẫu nhiên để các bài trong một job không cùng chọn mấy chữ đầu. */
+function toneWords(input: ActivityGenerateRequestT): Record<string, string[]> | undefined {
+    // Có tài liệu thì đáp án phải lấy từ tài liệu, không gửi kho chữ.
+    if (input.requested_type !== "FILL_BLANK" || input.content_language !== "vi" || scrubSource(input.source?.text)?.trim()) return undefined;
+    const banks = Object.entries(TONE_WORDS).filter(([mark]) => practisedTones(input).includes(mark));
+    if (!banks.length) return undefined;
+    return Object.fromEntries(banks.map(([mark, words]) => {
+        const k = Math.floor(Math.random() * words.length);
+        return [mark === "\u0309" ? "dấu hỏi" : "dấu ngã", [...words.slice(k), ...words.slice(0, k)]];
+    }));
+}
+
 export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWritten: string[] = []): LlmMessage[] {
     const data = {
         requested_type: input.requested_type,
@@ -295,6 +312,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         instructions: scrub(input.instructions),
         source_text: scrubSource(input.source?.text),
         already_written: alreadyWritten.length ? alreadyWritten : undefined,
+        tone_words: toneWords(input),
     };
     const languages = languageLine(input.requested_type, languageName(input.content_language), languageName(input.instruction_language));
     return [
@@ -526,6 +544,72 @@ export function typedForms(answer: string, language: string): string[] {
     }
     return [...new Set(forms)].filter((f) => f && f !== answer && f.length <= 100);
 }
+/**
+ * Model chừa ô mà vẫn viết luôn đáp án cạnh ô (web prod 09/12: "Mẹ em đi {{1}} chợ" đáp án "chợ" → "đi chợ chợ"; "rất {{2}} cảm động" đáp án
+ * "cảm" → "rất cảm cảm động"): bỏ chữ lặp khỏi câu. Chỉ xét chữ có chữ cái, đứng sát ô, trùng chữ đầu/cuối của đáp án hiện cho học sinh.
+ */
+export function dropEchoes(text: string, blanks: { answers: string[] }[]): string {
+    const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return blanks.reduce((t, b, i) => {
+        const words = (b.answers[0] ?? "").trim().split(/\s+/);
+        const [first, last] = [words[0] ?? "", words.at(-1) ?? ""];
+        const word = (w: string) => /\p{L}/u.test(w);
+        if (word(last)) t = t.replace(new RegExp(`(\\{\\{${i + 1}\\}\\})[ \\t]+${esc(last)}(?![\\p{L}\\p{N}])`, "iu"), "$1");
+        if (word(first)) t = t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${esc(first)}[ \\t]+(\\{\\{${i + 1}\\}\\})`, "iu"), "$1");
+        return t;
+    }, text);
+}
+// Dấu thanh → dấu kết hợp Unicode (NFD). Tên dấu có cả bản giáo viên gõ không dấu.
+const TONES: Record<string, string> = { sắc: "\u0301", sac: "\u0301", huyền: "\u0300", huyen: "\u0300", hỏi: "\u0309", hoi: "\u0309", ngã: "\u0303", nga: "\u0303", nặng: "\u0323", nang: "\u0323" };
+const TONE = "sắc|sac|huyền|huyen|hỏi|hoi|ngã|nga|nặng|nang";
+/**
+ * Dấu thanh bài đang luyện, đọc từ chủ đề, mục tiêu, lời dặn: "dấu hỏi, dấu ngã", "dau hoi va nga", "thanh hỏi", "hỏi/ngã".
+ * "dấu hỏi chấm" là dấu câu, không tính.
+ */
+export function practisedTones(input: { topic?: string | null; objective?: string | null; instructions?: string | null }): string[] {
+    const t = [input.topic, input.objective, input.instructions].filter(Boolean).join(" ").normalize("NFC").toLowerCase().replace(/(?:dấu|dau) (?:hỏi|hoi) (?:chấm|cham|cuối câu|cuoi cau)/g, " ");
+    // Bài dấu câu ("Dấu câu: dấu chấm, dấu hỏi, dấu chấm than"): "dấu hỏi" ở đây là dấu "?".
+    if (/(?<!\p{L})(?:dấu|dau) (?:câu|cau|chấm|cham|phẩy|phay)(?!\p{L})|(?:chấm|cham) than/u.test(t)) return [];
+    const lists = [
+        ...t.matchAll(new RegExp(`(?<!\\p{L})(?:dấu|dau|thanh) (?:${TONE})(?:\\s*(?:[,/]|và|va|hay|hoặc|hoac)\\s*(?:(?:dấu|dau|thanh) )?(?:${TONE}))*(?!\\p{L})`, "gu")),
+        ...t.matchAll(new RegExp(`(?<!\\p{L})(?:${TONE})\\s*/\\s*(?:${TONE})(?!\\p{L})`, "gu")),
+    ].map((m) => m[0]);
+    return [...new Set(lists.flatMap((l) => l.match(new RegExp(`(?<!\\p{L})(?:${TONE})(?!\\p{L})`, "gu")) ?? []).map((w) => TONES[w]!))];
+}
+/**
+ * Bài luyện dấu thanh: ô nào đáp án không mang dấu đang luyện thì dời ô sang chữ mang dấu đó trong cùng câu (đo 09/12: model hay viết "Bé vẽ
+ * bức tranh {{2}} đẹp" đáp án "rất"). Rồi ghi chữ đã bỏ dấu đang luyện sau mỗi ô như SGK ("Bé {{1}} (ve) bức tranh."): học sinh biết phải
+ * viết chữ nào, chỉ còn phải chọn dấu. Sửa tại chỗ; trả các ô không dời được (cả câu không có chữ nào mang dấu) kèm chữ đã dời.
+ */
+export function fitToneBlanks(c: { text: string; blanks: { answers: string[] }[] }, tones: string[]): { moved: { n: number; from: string; to: string }[]; stuck: number[] } {
+    const has = (w: string) => [...w.normalize("NFD")].some((ch) => tones.includes(ch));
+    const bare = (w: string) => [...w.normalize("NFD")].filter((ch) => !tones.includes(ch)).join("").normalize("NFC");
+    const moved: { n: number; from: string; to: string }[] = [];
+    const stuck: number[] = [];
+    // Chữ dạng NFD ("ve" + dấu ngã rời) thì \p{L}+ cắt mất dấu → chuẩn hoá trước khi dò.
+    c.text = c.text.normalize("NFC");
+    c.blanks.forEach((b, i) => {
+        const tag = `{{${i + 1}}}`;
+        const at = c.text.indexOf(tag);
+        if (has(b.answers[0] ?? "") || at < 0) return;
+        // Hết câu: . ! ? xuống dòng; dấu chấm giữa hai chữ số ("2.5") không tính.
+        const stop = (k: number) => /[!?\n]/.test(c.text[k]!) || (c.text[k] === "." && !/\d/.test(c.text[k + 1] ?? ""));
+        let start = at;
+        while (start > 0 && !stop(start - 1)) start--;
+        let end = at;
+        while (end < c.text.length && !stop(end)) end++;
+        const sentence = c.text.slice(start, end);
+        // Chữ trong ngoặc là chữ gợi ý model tự ghi, không dời ô vào đó.
+        const word = [...sentence.matchAll(/\p{L}+/gu)].find((m) => has(m[0]) && !/^[^()]*\)/.test(sentence.slice(m.index + m[0].length)));
+        if (!word) return void stuck.push(i + 1);
+        const swapped = (sentence.slice(0, word.index) + "\u0000" + sentence.slice(word.index + word[0].length)).replace(tag, b.answers[0] ?? "").replace("\u0000", tag);
+        c.text = c.text.slice(0, start) + swapped + c.text.slice(end);
+        moved.push({ n: i + 1, from: b.answers[0] ?? "", to: word[0] });
+        c.blanks[i] = { ...b, answers: [word[0]] };
+    });
+    c.text = c.blanks.reduce((t, b, i) => (has(b.answers[0] ?? "") ? t.replace(new RegExp(`\\{\\{${i + 1}\\}\\}(?!\\s*\\()`), `{{${i + 1}}} (${bare(b.answers[0]!)})`) : t), c.text);
+    return { moved, stuck };
+}
 /** Bỏ hết dấu tiếng Việt ("lục lạp" → "luc lap", "đ" → "d"): học sinh không có bộ gõ tiếng Việt vẫn gõ được. */
 export const noMarks = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D").normalize("NFC");
 // Cụm của bài dạy dấu/chữ, viết đủ cả bản có dấu và bản giáo viên gõ không dấu. So trên chữ gốc, không bỏ dấu cả câu rồi so:
@@ -619,7 +703,11 @@ const BUILDERS: Record<SupportedType, Builder> = {
                     `put each of {{1}}..{{${expected.length}}} exactly once in text where its answer goes`,
             );
         }
-        return { text, blanks, explanation: str(o.explanation, "explanation", 1000) };
+        // Bài từ láy lặp chữ có chủ đích ("xanh {{1}}" đáp án "xanh") thì không bỏ.
+        const reduplication = /từ láy|tu lay|láy/iu.test([input.topic, input.objective, input.instructions].join(" "));
+        // Bài luyện dấu thanh: server tự viết lại lời giải (contentProblem), model viết dài quá trần (đo 09/12: 1/4 bài) cũng không sao.
+        const explanation = practisedTones(input).length && input.content_language === "vi" && typeof o.explanation === "string" ? o.explanation.slice(0, 1000) : o.explanation;
+        return { text: reduplication ? text : dropEchoes(text, blanks), blanks, explanation: str(explanation, "explanation", 1000) };
     },
     MATCH(o) {
         const pairs = list(o.pairs, "pairs", 2, 10).map((x, i) => {
@@ -1052,6 +1140,33 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     if (input.content_language !== "vi" && viShare(learnerTexts(type, c)) > 0.3) {
         return soft(`write what the learner reads and answers in ${languageName(input.content_language)}, not in Vietnamese; keep only the title, the explanation and instructions to the learner in ${languageName(input.instruction_language)}`);
     }
+    // Web prod 09/12: "Chính tả: phân biệt dấu hỏi, dấu ngã" ra ô "chợ", "dọn", "ăn" — không ô nào luyện đúng dấu đang học.
+    const tones = type === "FILL_BLANK" && input.content_language === "vi" ? practisedTones(input) : [];
+    if (tones.length) {
+        const names = Object.entries(TONES).filter(([k, v]) => tones.includes(v) && /[^a-z]/.test(k)).map(([k]) => `dấu ${k}`).join(" or ");
+        // Sửa tại chỗ cho bài lượt cuối; còn lượt thì vẫn làm lại để model viết lại cả lời giải cho khớp ô mới.
+        const { moved, stuck } = fitToneBlanks(c as { text: string; blanks: { answers: string[] }[] }, tones);
+        // Không ô nào luyện đúng dấu: bài vô dụng, không trả (lỗi cứng: làm lại, vẫn vậy thì dùng bài trước hoặc 422).
+        const hopeless = stuck.length > 0 && stuck.length === (c.blanks as unknown[]).length;
+        // Câu không có chữ mang dấu (đo 09/12: model viết "Mẹ đi {{1}} chợ" cả ở lượt làm lại): điền sẵn ô đó, còn ít nhất một ô thì thôi.
+        const filled = fillInBlanks(c, stuck);
+        if (filled) Object.assign(c, filled);
+        // Model hay nói sai dấu trong lời giải (đo 09/12: 2/3 bài ghi "vẽ mang dấu hỏi"), ô dời rồi thì lời giải cũ lệch: server tự viết.
+        const marks = (w: string) => Object.entries(TONES).filter(([k, v]) => /[^a-z]/.test(k) && tones.includes(v) && w.normalize("NFD").includes(v)).map(([k]) => `dấu ${k}`);
+        const listed = (c.blanks as { answers: string[] }[]).map((b) => `"${b.answers[0]}"${marks(b.answers[0] ?? "").length ? ` (${marks(b.answers[0] ?? "").join(", ")})` : ""}`).join(", ");
+        c.explanation = `${input.instruction_language === "vi" ? "Đáp án" : "Answers"}: ${listed}.`;
+        if (moved.length || stuck.length) {
+            const problem = soft(
+                `this lesson practises ${names}, so every blank must be a word written with ${names}: ` +
+                    [
+                        ...moved.map((m) => `blank ${m.n} is "${m.from}", blank "${m.to}" of the same sentence instead`),
+                        ...stuck.map((n) => `the sentence of blank ${n} has no word written with ${names}, rewrite it around one (for example "nghỉ", "suy nghĩ", "vẽ", "kể", "thổi", "dễ" for dấu hỏi or dấu ngã) and blank that word`),
+                    ].join("; ") +
+                    `; keep the same number of blanks and make the explanation agree`,
+            );
+            return { ...problem, soft: !hopeless };
+        }
+    }
     // Demo 07/12: "4 + 4 + 4 viết thành phép nhân nào?" có cả 3 × 4 (đúng) và 4 × 3 (sai) — học sinh chọn cái nào cũng cãi được.
     if (type === "MCQ") {
         const vi = input.content_language === "vi";
@@ -1257,7 +1372,30 @@ export function fillInBlanks(c: Record<string, unknown>, ns: number[]): Record<s
     const text = String(c.text).replace(/\{\{(\d+)\}\}/g, (m, k: string) => (ns.includes(Number(k)) ? (blanks[Number(k) - 1]?.answers[0] ?? m) : `{{${keep.indexOf(Number(k)) + 1}}}`));
     return text.length > 1000 ? null : { ...c, text, blanks: keep.map((n) => blanks[n - 1]!) };
 }
-type Verdict = { n: number; verdict: "given" | "open" | "wrong"; why: string; answer: string };
+type Verdict = { n: number; verdict: "given" | "open" | "wrong" | "swap"; why: string; answer: string };
+/**
+ * Hai ô trong cùng một danh sách (web prod 09/12: "Cây có các bộ phận chính là {{1}}, {{2}}, lá và hoa"): học sinh điền đổi chỗ vẫn đúng
+ * mà bị chấm sai, vì app chấm từng ô. Trả các ô đứng trước ô cuối của mỗi danh sách (lượt cuối điền sẵn các ô đó).
+ * Giữa hai ô chỉ có dấu phẩy, "và/hoặc/hay/and/or" và các mục ngắn (≤ 3 chữ). Câu có "lần lượt"/"respectively" thì thứ tự đã rõ.
+ */
+export function listedBlanks(text: string, blanks: { answers: string[] }[]): Verdict[] {
+    const out: Verdict[] = [];
+    const first = (n: number) => (blanks[n - 1]?.answers[0] ?? "").normalize("NFC").trim().toLowerCase();
+    for (const sentence of text.split(/[.!?:;\n]+/)) {
+        if (/lần lượt|lan luot|theo thứ tự|theo thu tu|respectively|in that order/iu.test(sentence)) continue;
+        const ms = [...sentence.matchAll(/\{\{(\d+)\}\}/g)];
+        // "Tổng và hiệu của 5 và 3 là {{1}} và {{2}}": phần trước đã kể các vai theo thứ tự nên không đổi chỗ được.
+        if (ms.length && /(?<!\p{L})(?:và|and)(?!\p{L})/iu.test(sentence.slice(0, ms[0]!.index))) continue;
+        for (let k = 0; k + 1 < ms.length; k++) {
+            const [a, b] = [ms[k]!, ms[k + 1]!];
+            const items = sentence.slice(a.index! + a[0].length, b.index).split(/(\s*,\s*|\s+(?:và|hoặc|hay|and|or)\s+)/iu).filter((_, j) => j % 2 === 0);
+            const list = items.length >= 2 && items[0] === "" && items.at(-1) === "" && items.slice(1, -1).every((x) => x.trim() !== "" && x.trim().split(/\s+/).length <= 3);
+            const [n, m] = [Number(a[1]), Number(b[1])];
+            if (list && first(n) !== first(m) && !out.some((v) => v.n === n)) out.push({ n, verdict: "swap", why: `items of one list with blank ${m}`, answer: "" });
+        }
+    }
+    return out;
+}
 /**
  * Sửa bài điền theo kết quả kiểm: điền sẵn mọi ô "số liệu đề cho" và nhóm ô "số nào cũng đúng" trừ ô cuối (ô cuối tự suy ra được khi các
  * ô kia đã có số). Có ô đáp án sai, hay chỉ một ô "số nào cũng đúng" → không sửa được (null).
@@ -1265,7 +1403,7 @@ type Verdict = { n: number; verdict: "given" | "open" | "wrong"; why: string; an
 function repairBlanks(c: Record<string, unknown>, loose: Verdict[]): Record<string, unknown> | null {
     if (loose.some((v) => v.verdict === "wrong")) return null;
     const open = loose.filter((v) => v.verdict === "open").map((v) => v.n);
-    return fillInBlanks(c, [...loose.filter((v) => v.verdict === "given").map((v) => v.n), ...open.slice(0, -1)]);
+    return fillInBlanks(c, [...new Set([...loose.filter((v) => v.verdict === "given" || v.verdict === "swap").map((v) => v.n), ...open.slice(0, -1)])]);
 }
 
 /**
@@ -1342,7 +1480,8 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
             thinking: false,
             temperature: 0.4,
             // PASSAGE chép cả bài đọc + tới 15 câu con, FLASHCARD tới 60 thẻ kèm phiên âm và câu ví dụ: có thể vượt 3000 token.
-            maxTokens: 6000,
+            // Bài điền thường dưới 1000 token; model lan man (đo 09/12: bài chính tả 6000 token, 47 giây) thì dừng sớm.
+            maxTokens: input.requested_type === "FILL_BLANK" ? 4000 : 6000,
             jsonMode: true,
             signal,
         });
@@ -1380,7 +1519,12 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         // Bài điền có ô học sinh không suy ra được (prod 09/12) → làm lại; lượt cuối điền sẵn các ô sửa được.
         // Đặt trước bước kiểm trùng để bài nào giữ làm dự phòng cũng đã qua kiểm; bài dự phòng chưa kiểm thì kiểm lúc dùng.
         if (activity.type === "FILL_BLANK" && !checkedBlanks.has(activity)) {
-            const loose = await undeterminedBlanks(activity, input, usage, signal);
+            const fill = activity.content as { text: string; blanks: { answers: string[] }[] };
+            // Phán của lượt kiểm đứng trước: ô vừa "đổi chỗ được" vừa "đáp án sai" phải giữ "sai" (repairBlanks không điền sẵn đáp án sai).
+            // Bài luyện dấu thanh: chữ bỏ dấu sau ô đã cho biết ô là chữ nào, đáp án không phải phép tính → không cần lượt kiểm
+            // (lượt kiểm điền sẵn ô "nhiều chữ hợp" làm lệch lời giải server đã viết).
+            const checked = practisedTones(input).length && input.content_language === "vi" ? [] : await undeterminedBlanks(activity, input, usage, signal);
+            const loose = [...checked, ...listedBlanks(fill.text, fill.blanks).filter((x) => !checked.some((v) => v.n === x.n))];
             checkedBlanks.add(activity);
             if (loose.length) {
                 const repaired = repairBlanks(activity.content, loose);
@@ -1388,11 +1532,13 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
                 if (fixed) checkedBlanks.add(fixed);
                 const wrong = loose.filter((v) => v.verdict === "wrong");
                 if (activity !== fallback && attempt < last) {
-                    const unclear = loose.filter((v) => v.verdict !== "wrong");
+                    const unclear = loose.filter((v) => v.verdict === "given" || v.verdict === "open");
+                    const swapped = loose.filter((v) => v.verdict === "swap");
                     const count = (activity.content.blanks as unknown[]).length;
                     const blanks = activity.content.blanks as { answers: string[] }[];
                     lastError = [
                         unclear.length ? `the learner cannot work out blank ${unclear.map((b) => b.n).join(", ")} (${unclear.map((b) => `${b.n}: ${b.verdict}, ${b.why}`).join("; ")}); write every number and fact the problem gives in the text, and keep ${count} blanks by blanking only results the learner works out from them (a sum, a difference, a product, a word from the lesson)` : "",
+                        swapped.length ? `blank ${swapped.map((v) => `${v.n} and the next blank`).join(", ")} are items of one list, so the learner may write them in either order and be marked wrong; blank only one item of each list, or give each blank a clue that fits only its answer, and keep ${count} blanks` : "",
                         wrong.length ? `the answer of blank ${wrong.map((b) => `${b.n} is "${blanks[b.n - 1]?.answers[0]}" but the text gives ${b.answer || "another value"} (${b.why})`).join("; ")}; recompute it and make the answers and the explanation agree` : "",
                     ].filter(Boolean).join("; also ");
                     lastOutput = result.content;

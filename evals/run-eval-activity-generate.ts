@@ -11,9 +11,12 @@ import { config } from "../src/config.js";
 import {
     ActivityGenerateRequest,
     blankInMath,
+    dropEchoes,
     generateActivity,
+    listedBlanks,
     mathValue,
     mulOrderProblem,
+    practisedTones,
     validateActivityInput,
     type Activity,
     type ActivityGenerateRequestT,
@@ -147,6 +150,14 @@ for (const t of cases) {
         if (t.content_language === "vi" && mulOrderProblem(a.type, c)) fail.push("multiplication of a repeated sum written in the wrong order (Vietnamese textbooks: 2 + 2 + 2 + 2 = 2 × 4)");
         // App vẽ ô trống riêng, ô nằm trong "$…$" dễ hiện công thức thô (web prod 08/12).
         if (a.type === "FILL_BLANK" && blankInMath(String(c.text)).length) fail.push("a blank sits inside $...$ math");
+        // Web prod 09/12: hai ô cùng danh sách (đổi chỗ vẫn đúng mà bị chấm sai), chữ lặp cạnh ô, bài luyện dấu hỏi/ngã mà ô không mang dấu đó.
+        if (a.type === "FILL_BLANK") {
+            const fb = c.blanks as { answers: string[] }[];
+            if (listedBlanks(String(c.text), fb).length) fail.push("two blanks are items of one list (swappable)");
+            if (dropEchoes(String(c.text), fb) !== String(c.text)) fail.push("an answer is written again next to its blank");
+            const tones = t.content_language === "vi" ? practisedTones(t) : [];
+            if (tones.length && fb.some((x) => ![...(x.answers[0] ?? "").normalize("NFD")].some((ch) => tones.includes(ch)))) fail.push("a blank of a tone-mark lesson has no practised tone mark");
+        }
         // Review 09/12 (tính con người): học sinh gõ "6+6+6+6" trên điện thoại; lời giải nói bằng con số, không dẫn sách; dấu nhân là ×.
         const blankAnswers = [...((c.blanks as { answers: string[] }[] | undefined) ?? []).map((x) => x.answers), ...((c.questions as { answers: string[] | null }[] | undefined) ?? []).flatMap((q) => (q.answers ? [q.answers] : []))];
         const stiff = blankAnswers.find((list) => /\d\s+[+\-×x*÷:/]\s+\d/.test(list[0] ?? "") && !list.includes((list[0] ?? "").replace(/\s+/g, "")));
