@@ -1079,6 +1079,27 @@ function questionOf(activity: Activity): string | null {
     if (activity.type === "MCQ" || activity.type === "NUMERIC") return (c.prompt as { markdown: string }[]).map((b) => b.markdown).join(" ");
     return null;
 }
+/** Đáp số của câu tính: MCQ có đúng 1 đáp án đúng là một số ("83", "$83$"), NUMERIC; còn lại null. */
+function answerOf(activity: Activity): number | null {
+    const c = activity.content;
+    if (activity.type === "NUMERIC") return typeof c.answer === "number" ? c.answer : null;
+    if (activity.type !== "MCQ") return null;
+    const right = (c.options as { text: string; correct: boolean }[]).filter((o) => o.correct);
+    const text = right.length === 1 ? right[0]!.text.replace(/[$\s]/g, "") : "";
+    return /^-?\d+(?:[.,]\d+)?$/.test(text) ? Number(text.replace(",", ".")) : null;
+}
+/**
+ * Đáp số mới cùng số chữ số, chưa dùng trong job, gần đáp số cũ. Model không tự "chọn đáp số khác" được (prod 09/12: làm lại vẫn quay về
+ * 63, 73, 82, 83) nhưng làm đúng khi được cho một đích cụ thể.
+ */
+export function freshAnswer(old: number, used: number[]): number | null {
+    if (!Number.isInteger(old)) return null;
+    for (const d of [7, -6, 12, -11, 5, -4, 16, -15, 3, -2]) {
+        const t = old + d;
+        if (t > 0 && String(t).length === String(Math.abs(old)).length && !used.includes(t)) return t;
+    }
+    return null;
+}
 /** Các phép tính trong câu ("$28 + 5 = ?$" → "28+5"), đã sắp xếp: hai câu cùng phép tính là lặp dù lời khác nhau. Giờ "6:30" không tính. */
 const calcs = (s: string) => [...new Set((s.replace(/\\times|\\cdot/g, "×").replace(/\\div/g, "÷").match(/\d+(?:[.,]\d+)?(?:\s*[-+×÷:/*xX]\s*\d+(?:[.,]\d+)?)+/g) ?? [])
     .filter((m) => !/^\d{1,2}:\d{2}$/.test(m))
@@ -1095,6 +1116,8 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
     await screenSource(input, usage, signal);
     let lastError = "";
     let lastOutput = "";
+    // Bài lượt đầu hợp lệ, chỉ bị làm lại vì lặp câu/đáp số: lượt làm lại hỏng thì trả bài này thay vì 422.
+    let fallback: Activity | undefined;
     for (let attempt = 1; attempt <= 2; attempt++) {
         // Thử lại kèm chính output sai: model sửa đúng chỗ hỏng thay vì viết lại từ đầu rồi lặp lỗi cũ (eval live 2026-11-23).
         const retry: LlmMessage[] = attempt === 1 ? [] : [
@@ -1124,22 +1147,37 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
             throwIfUnusable(raw, usage);
             activity = toActivity(input, raw);
         } catch (error) {
-            if (error instanceof AiActionError) throw error;
-            const softError = error as { soft?: boolean; activity?: Activity };
-            if (!(attempt === 2 && softError.soft && softError.activity)) {
-                lastError = (error as Error).message;
-                lastOutput = result.content;
-                continue;
+            if (fallback) {
+                logger.warn({ type: input.requested_type, reason: (error as Error).message }, "retry for a repeated question failed, first activity returned");
+                activity = fallback;
+            } else {
+                if (error instanceof AiActionError) throw error;
+                const softError = error as { soft?: boolean; activity?: Activity };
+                if (!(attempt === 2 && softError.soft && softError.activity)) {
+                    lastError = (error as Error).message;
+                    lastOutput = result.content;
+                    continue;
+                }
+                logger.warn({ type: input.requested_type, reason: (error as Error).message }, "activity language still off after retry, returned anyway");
+                activity = softError.activity;
             }
-            logger.warn({ type: input.requested_type, reason: (error as Error).message }, "activity language still off after retry, returned anyway");
-            activity = softError.activity;
         }
         // Lặp câu vừa sinh cho cùng đề (web prod 08/12): làm lại 1 lần, lần 2 vẫn lặp thì vẫn trả bài.
         const question = questionOf(activity);
+        const answer = answerOf(activity);
         const repeated = attempt === 1 && question !== null ? recent.find((r) => r.question !== null && sameQuestion(r.question, question)) : undefined;
-        if (repeated) {
-            lastError = `it repeats a question already written for this lesson ("${(repeated.question ?? "").slice(0, 150)}"); write a different question with other numbers or another example`;
+        // Cùng đáp số với câu trước của job (prod 09/12: 3/5 câu cộng có nhớ cùng ra 83, cùng bộ lựa chọn 73/82/93/83).
+        const sameAnswer = attempt === 1 && !repeated && answer !== null ? recent.find((r) => r.answer !== null && Math.abs(r.answer - answer) < 1e-9) : undefined;
+        if (repeated || sameAnswer) {
+            const used = [...new Set(recent.flatMap((r) => (r.answer === null ? [] : [r.answer])))];
+            const target = sameAnswer && answer !== null ? freshAnswer(answer, used) : null;
+            lastError = repeated
+                ? `it repeats a question already written for this lesson ("${(repeated.question ?? "").slice(0, 150)}"); write a different question with other numbers or another example`
+                : target !== null
+                  ? `its answer ${answer} is already the answer of another question of this lesson (answers used: ${used.join(", ")}); rewrite it so that the correct answer is exactly ${target}: keep the same kind of calculation, choose numbers that give ${target}, and rewrite the options and the explanation to match`
+                  : `its answer ${answer} is already the answer of another question of this lesson (answers used: ${used.join(", ")}); choose other numbers so the answer is different, and rewrite the options and the explanation to match`;
             lastOutput = result.content;
+            fallback = activity;
             continue;
         }
         // CODE_TEXT: chạy thật lời giải mẫu trên mọi test (hợp đồng V2: trả bài có lời giải sai là lỗi nặng nhất).
@@ -1161,7 +1199,8 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
             logger.warn({ disputes }, "PASSAGE TFNG answers still disputed after retry, questions dropped");
             activity = { ...activity, content: { ...activity.content, questions } };
         }
-        rememberActivity(key, { summary: `${activity.title}: ${learnerTexts(activity.type, activity.content).join(" | ")}`.replace(/\s+/g, " ").slice(0, 200), question: questionOf(activity) });
+        const summary = `${activity.title}${answer === null ? "" : ` (answer ${answer})`}: ${learnerTexts(activity.type, activity.content).join(" | ")}`;
+        rememberActivity(key, { summary: summary.replace(/\s+/g, " ").slice(0, 200), question: questionOf(activity), answer });
         return { activity, model: result.model, usage };
     }
     // Ghi một đoạn output hỏng để biết model sai kiểu gì khi sửa prompt (nội dung đã che SĐT/email từ input).
