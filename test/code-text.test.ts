@@ -519,6 +519,18 @@ describe("chạy lời giải mẫu", () => {
         expect(activity.content).toMatchObject({ tests: [{ id: "t1" }, { id: "t2" }, { id: "t3", hidden: true }] });
     });
 
+    it("lượt làm lại có lời giải chạy sai, lượt đầu chỉ lỗi mềm mà chạy đúng → trả bài lượt đầu, không 422 (review 09/12)", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const raw = (title: string, sampleSolution: string) => ({ content: JSON.stringify({ title, task: "Read n and print 1 + 2 + ... + n.", language: "PYTHON", starterCode: "n = int(input())\n# viết code của em ở đây\n", timeLimitSeconds: 2, sampleSolution, explanation: "Dùng công thức tổng.", tests: [{ input: "3", expected: "6" }, { input: "10", expected: "55" }] }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const spy = vi.spyOn(gateway, "streamChat")
+            .mockResolvedValueOnce(raw("Sum to n", "n = int(input())\nprint(n * (n + 1) // 2)\n"))
+            .mockResolvedValueOnce(raw("Tính tổng", "n = int(input())\nprint(-1)\n"));
+        const { activity } = await generateActivity(input);
+        expect(spy).toHaveBeenCalledTimes(2);
+        expect(activity.title).toBe("Sum to n");
+        spy.mockRestore();
+    });
+
     it("kiểm cấu trúc trước khi chạy: ngôn ngữ, giờ chạy, test ẩn hết, đầu vào trùng", () => {
         const raw = { title: "Tổng", task: "Read n.", language: "PYTHON", starterCode: "", timeLimitSeconds: 2, sampleSolution: "print(1)", explanation: "Giải thích.", tests: [{ input: "1", expected: "1" }] };
         expect(() => toActivity(input, { ...raw, language: "C++" })).toThrow(/language must be/);
