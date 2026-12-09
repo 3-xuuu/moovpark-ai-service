@@ -22,6 +22,8 @@ import { AiActionError } from "../billing/charged.js";
 import { config } from "../config.js";
 import { detectKind, extractText } from "../kb/extract.js";
 import { logger } from "../logger.js";
+import { createHash } from "node:crypto";
+import { recentEntries } from "../evaluation/recent-activities.js";
 
 /**
  * API cho BE moov-app (gate service-key). Mọi tính năng AI của Moov App đang MIỄN PHÍ (BE chốt 2026-11-25):
@@ -54,6 +56,25 @@ async function runFree<T>(reply: FastifyReply, deadlineMs: number, run: (signal:
 }
 
 export function registerMoovAppRoutes(app: FastifyInstance) {
+    // shortcut: đường kiểm TẠM (09/12) để biết BE gửi trường nào khác nhau giữa các lượt của 1 job Studio (chống trùng câu không ăn);
+    // chỉ trả mã băm 8 ký tự + độ dài, không trả nội dung. Xoá khi đã sửa recentKey.
+    app.get("/api/moov-app/debug/recent-keys", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        // Đúng thứ tự mảng trong recentKey (activity-generate.ts).
+        const names = ["root_id", "partner_id", "lesson_kind", "subject", "level", "learner_age", "instruction_language", "content_language", "topic", "objective", "instructions", "source"];
+        return {
+            keys: recentEntries().map((e) => {
+                const values = JSON.parse(e.key) as unknown[];
+                const fields = Object.fromEntries(names.map((n, i) => {
+                    const v = values[i] ?? null;
+                    const digest = createHash("sha256").update(JSON.stringify(v)).digest("hex").slice(0, 8);
+                    return [n, v === null ? null : `${digest}/${String(v).length}`];
+                }));
+                return { age_seconds: e.ageSeconds, items: e.items, fields };
+            }),
+        };
+    });
+
     /** POST /api/moov-app/activities/generate — sinh 1 Activity. BE chỉ gửi `activity` sang API lưu bài, bỏ `meta`. */
     app.post<{ Body: unknown }>("/api/moov-app/activities/generate", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;

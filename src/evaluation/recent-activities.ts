@@ -33,3 +33,8 @@ export function rememberActivity(key: string, item: RecentActivity, now = Date.n
 export function clearRecentActivities(): void {
     store.clear();
 }
+
+/** Đề đang nhớ (cũ trước), cho đường kiểm tạm /api/moov-app/debug/recent-keys. */
+export function recentEntries(now = Date.now()): { key: string; ageSeconds: number; items: number }[] {
+    return [...store].filter(([, e]) => now - e.at <= TTL_MS).map(([key, e]) => ({ key, ageSeconds: Math.round((now - e.at) / 1000), items: e.items.length }));
+}
