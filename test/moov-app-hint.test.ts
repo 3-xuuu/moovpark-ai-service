@@ -1,6 +1,6 @@
 import Fastify from "fastify";
-import { describe, expect, it } from "vitest";
-import { blankNearMiss, buildHintMessages, findLeak, gradeAnswer, HINT_INVALID, numericNearMiss, prepareHint, scriptProblem, slipProblem, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
+import { describe, expect, it, vi } from "vitest";
+import { blankNearMiss, buildHintMessages, findLeak, generateHint, gradeAnswer, HINT_INVALID, numericNearMiss, prepareHint, scriptProblem, slipProblem, unseenMedia, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 
 /** POST /api/moov-app/activities/hint — gợi ý từng bậc khi học sinh làm sai, không lộ đáp án. */
@@ -176,6 +176,42 @@ describe("chặn lộ đáp án", () => {
         expect(data.question).toBe("What color is a banana?");
         expect(JSON.stringify(data.options)).not.toMatch(/"id"/);
         expect(user).not.toMatch(/0912/);
+    });
+});
+
+describe("câu có hình/âm thanh model không xem được (user 09/12: nói cho khéo)", () => {
+    it("nhận ra hình ở đề, ở lựa chọn, âm thanh; mediaId rỗng thì không", () => {
+        expect(unseenMedia(mcq.content)).toEqual(["IMAGE"]);
+        expect(unseenMedia({ prompt: [{ type: "TEXT", markdown: "Nghe và chọn" }, { type: "AUDIO", mediaId: "a1" }, { type: "GRAPH", data: {} }] })).toEqual(["AUDIO", "GRAPH"]);
+        expect(unseenMedia({ options: [{ id: "a", text: "", imageMediaId: "m2" }] })).toEqual(["IMAGE"]);
+        expect(unseenMedia({ cards: [{ imageMediaId: null, audioMediaIds: [] }], prompt: [{ type: "TEXT", markdown: "x" }] })).toEqual([]);
+        expect(unseenMedia(numeric.content)).toEqual([]);
+    });
+
+    it("báo model có hình; gợi ý nói \"không thấy hình\" → làm lại", async () => {
+        const p = prep(req(mcq, { selected: ["a"] }));
+        const data = (q: PreparedHint) => JSON.parse(/<data type="hint_input">(.*)<\/data>/s.exec(String(buildHintMessages(q)[1]?.content))![1]!);
+        expect(data(p).unseen_media).toEqual(["IMAGE"]);
+        expect(data(prep(req(numeric, { value: 4 })))).not.toHaveProperty("unseen_media");
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (hint: string) => ({ content: JSON.stringify({ hint }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        for (const blind of ["Mình không nhìn thấy hình, nhưng em hãy nghĩ về quả chuối nhé.", "I can't see the picture, but think about a banana.", "Không có hình nên em nhớ lại quả chuối nhé."]) {
+            const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(reply(blind)).mockResolvedValueOnce(reply("Em nhìn kỹ quả chuối trong hình, vỏ nó màu gì nhỉ?"));
+            const out = await generateHint(prep(req(mcq, { selected: ["a"] }, { hint_level: 2, previous_hints: [blind.slice(0, 10)] })));
+            expect(out.hint).toBe("Em nhìn kỹ quả chuối trong hình, vỏ nó màu gì nhỉ?");
+            expect(String(spy.mock.calls[1]?.[0].messages.at(-1)?.content)).toMatch(/cannot see the picture/);
+            spy.mockRestore();
+        }
+        // Review chéo 09/12: "I can't see how you got 12" là gợi ý bình thường, không phải nói về hình.
+        for (const ok of ["I can't see how you got 12; count the boxes one at a time.", "We do not see a carry in your sum; add the ones again."]) {
+            const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(reply(ok));
+            expect((await generateHint(prep(req(numeric, { value: 4 }, { language: "en", hint_level: 3 })))).hint).toBe(ok);
+            expect(spy).toHaveBeenCalledTimes(1);
+            spy.mockRestore();
+        }
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(reply("I can not see the picture, so count again.")).mockResolvedValueOnce(reply("Count each bird in the picture again."));
+        expect((await generateHint(prep(req(numeric, { value: 3 }, { language: "en", hint_level: 2 })))).hint).toBe("Count each bird in the picture again.");
+        spy.mockRestore();
     });
 });
 

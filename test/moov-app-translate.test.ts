@@ -85,25 +85,35 @@ describe("POST /api/moov-app/activities/translate", () => {
         const ok = (a: Activity, n: number, patch: Record<number, string> = {}) =>
             Array.from({ length: n }, (_, i) => patch[i] ?? (i === 1 && a.type === "FILL_BLANK" ? "Quả chuối màu {{1}}. Bầu trời màu {{2}}." : `t${i}`));
         // MCQ mẫu: title, câu hỏi, 4 lựa chọn, giải thích = 7 ô. FILL_BLANK mẫu: title, câu, 2 đáp án, giải thích = 5 ô.
-        expect(() => applyTranslations(mcq, ok(mcq, 7))).not.toThrow();
-        expect(() => applyTranslations(mcq, ok(mcq, 6))).toThrow(/exactly 7 strings/);
-        expect(() => applyTranslations(mcq, ok(mcq, 7, { 3: "t2" }))).toThrow(/duplicates another options/);
-        expect(() => applyTranslations(mcq, ok(mcq, 7, { 0: "x".repeat(201) }))).toThrow(/exceeds 200/);
-        expect(() => applyTranslations(fill, ok(fill, 5))).not.toThrow();
-        expect(() => applyTranslations(fill, ok(fill, 5, { 1: "Quả chuối màu {{1}}. Bầu trời màu xanh." }))).toThrow(/placeholder/);
+        expect(() => applyTranslations(mcq, ok(mcq, 7), "vi")).not.toThrow();
+        expect(() => applyTranslations(mcq, ok(mcq, 6), "vi")).toThrow(/exactly 7 strings/);
+        expect(() => applyTranslations(mcq, ok(mcq, 7, { 3: "t2" }), "vi")).toThrow(/duplicates another options/);
+        expect(() => applyTranslations(mcq, ok(mcq, 7, { 0: "x".repeat(201) }), "vi")).toThrow(/exceeds 200/);
+        expect(() => applyTranslations(fill, ok(fill, 5), "vi")).not.toThrow();
+        expect(() => applyTranslations(fill, ok(fill, 5, { 1: "Quả chuối màu {{1}}. Bầu trời màu xanh." }), "vi")).toThrow(/placeholder/);
         // Câu điền của PASSAGE: mất ___ thì học sinh không biết điền vào đâu.
         const passage = {
             type: "PASSAGE", title: "Đọc hiểu",
             content: { blocks: [{ type: "TEXT", markdown: "Tom thích màu xanh." }], questions: [{ id: "q1", kind: "FILL", prompt: "Tom thích màu ___.", options: null, multiple: false, answer: null, answers: ["xanh"], caseSensitive: false }], explanation: "Bài đọc." },
         } as Activity;
-        expect(() => applyTranslations(passage, ["Reading", "Tom likes blue.", "Tom likes the color.", "blue", "Text."])).toThrow(/___ blank/);
-        expect(() => applyTranslations(passage, ["Reading", "Tom likes blue.", "Tom likes ____.", "blue", "Text."])).not.toThrow();
+        expect(() => applyTranslations(passage, ["Reading", "Tom likes blue.", "Tom likes the color.", "blue", "Text."], "en")).toThrow(/___ blank/);
+        expect(() => applyTranslations(passage, ["Reading", "Tom likes blue.", "Tom likes ____.", "blue", "Text."], "en")).not.toThrow();
         // Các đáp án của 1 ô phải giữ khác nhau ("Hà Nội"/"HN" → "Hanoi"/"Hanoi" làm học sinh gõ "HN" bị chấm sai).
         const capital = { type: "FILL_BLANK", title: "Điền từ", content: { text: "Thủ đô của VN là {{1}}.", blanks: [{ answers: ["Hà Nội", "HN"] }], explanation: "HN." } } as Activity;
-        expect(() => applyTranslations(capital, ["Fill", "The capital of Vietnam is {{1}}.", "Hanoi", "Hanoi", "HN."])).toThrow(/duplicates another answer of blank 1/);
-        expect(() => applyTranslations(capital, ["Fill", "The capital of Vietnam is {{1}}.", "Hanoi", "HN", "HN."])).not.toThrow();
+        expect(() => applyTranslations(capital, ["Fill", "The capital of Vietnam is {{1}}.", "Hanoi", "Hanoi", "HN."], "en")).toThrow(/duplicates another answer of blank 1/);
+        expect(() => applyTranslations(capital, ["Fill", "The capital of Vietnam is {{1}}.", "Hanoi", "HN", "HN."], "en")).not.toThrow();
+        // Bản không dấu, "2.5" của "2,5" là cách gõ server tự thêm: không gửi đi dịch (dịch ra trùng nhau), dịch xong sinh lại cho ngôn ngữ đích.
+        const typed = { type: "FILL_BLANK", title: "Điền từ", content: { text: "Lá có {{1}}, dài {{2}} cm.", blanks: [{ answers: ["lục lạp", "luc lap"] }, { answers: ["2,5", "2.5"] }], explanation: "Lá có lục lạp." } } as Activity;
+        const en = applyTranslations(typed, ["Fill", "Leaves have {{1}}, {{2}} cm long.", "chloroplasts", "2.5", "Leaves have chloroplasts."], "en");
+        expect((en.content.blanks as { answers: string[] }[]).map((b) => b.answers)).toEqual([["chloroplasts"], ["2.5", "2,5"]]);
+        const back = applyTranslations(en, ["Điền từ", "Lá có {{1}}, dài {{2}} cm.", "lục lạp", "2,5", "Lá có lục lạp."], "vi");
+        expect((back.content.blanks as { answers: string[] }[]).map((b) => b.answers)).toEqual([["lục lạp", "luc lap"], ["2,5", "2.5"]]);
+        // Bài chính tả dịch đi rồi dịch về tiếng Việt vẫn không nhận bản không dấu.
+        const spell = { type: "FILL_BLANK", title: "Spelling", content: { text: "I {{1}} my mom.", blanks: [{ answers: ["miss"] }], explanation: "Miss." } } as Activity;
+        const viSpell = applyTranslations(spell, ["Chính tả: dấu hỏi, dấu ngã", "Em {{1}} mẹ.", "nhớ", "Nhớ có dấu ngã."], "vi");
+        expect((viSpell.content.blanks as { answers: string[] }[])[0]!.answers).toEqual(["nhớ"]);
         // Bản gốc không bị sửa (luôn dịch trên bản sao).
-        applyTranslations(mcq, ok(mcq, 7));
+        applyTranslations(mcq, ok(mcq, 7), "vi");
         expect(mcq.title).not.toBe("t0");
     });
 

@@ -526,14 +526,48 @@ export function typedForms(answer: string, language: string): string[] {
     }
     return [...new Set(forms)].filter((f) => f && f !== answer && f.length <= 100);
 }
-/** Đáp án model viết luôn giữ (đáp án đầu là đáp án hiện cho học sinh), rồi các cách gõ của đáp án đầu, rồi của các đáp án còn lại; tối đa 10. */
-export function withTypedForms(answers: string[], language: string, shownAs: (a: string) => string = (a) => a): string[] {
+/** Bỏ hết dấu tiếng Việt ("lục lạp" → "luc lap", "đ" → "d"): học sinh không có bộ gõ tiếng Việt vẫn gõ được. */
+export const noMarks = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D").normalize("NFC");
+// Cụm của bài dạy dấu/chữ, viết đủ cả bản có dấu và bản giáo viên gõ không dấu. So trên chữ gốc, không bỏ dấu cả câu rồi so:
+// "đau sắc" bỏ dấu thành "dau sac" (review 09/12). "vần" chỉ có bản có dấu ("van" trùng "văn", "vấn").
+const MARK_LESSON = /(?<!\p{L})(?:chính tả|chinh ta|thanh điệu|thanh dieu|đánh vần|danh van|ghép vần|ghep van|vần|(?:dấu|dau) (?:thanh|sắc|sac|huyền|huyen|hỏi|hoi|ngã|nga|nặng|nang|mũ|mu|móc|moc|trăng|trang))(?!\p{L})/u;
+/** Hai chữ khác nhau mà bỏ dấu thì trùng ("nghỉ"/"nghĩ", "ba"/"bà"). */
+const markTwins = (words: string[]) => words.some((w, i) => words.some((v, j) => j !== i && v !== w && noMarks(v) === noMarks(w)));
+/**
+ * Bài dạy chính dấu/chữ tiếng Việt: gõ không dấu là sai đúng thứ đang học → không nhận. Gồm môn/chủ đề Tiếng Việt, các cụm `MARK_LESSON`
+ * ở chủ đề, mục tiêu, lời dặn, chữ của bài, và chủ đề phân biệt hai chữ chỉ khác dấu ("Phân biệt nghỉ và nghĩ").
+ */
+export function marksMatter(input: { subject?: string | null; topic?: string | null; objective?: string | null; instructions?: string | null }, text = ""): boolean {
+    const lower = (parts: unknown[]) => parts.filter(Boolean).join(" ").normalize("NFC").toLowerCase();
+    const title = lower([input.subject, input.topic]);
+    return /tiếng việt|tieng viet/.test(lower([title, input.objective])) || MARK_LESSON.test(lower([input.topic, input.objective, input.instructions, text])) || markTwins([...new Set(title.match(/\p{L}+/gu) ?? [])]);
+}
+/**
+ * Bài tiếng Việt nhận đáp án gõ không dấu ("luc lap" cho "lục lạp", user chốt 09/12), trừ bài dạy chính dấu/chữ và bài có hai ô mà đáp án
+ * chỉ khác dấu (ô "ba", ô "bà": nhận "ba" cho ô "bà" là chấm sai). `groups`: đáp án từng ô.
+ */
+export function acceptsUnmarked(input: Parameters<typeof marksMatter>[0] & { content_language: string }, text: string, groups: unknown[][] = []): boolean {
+    // Đáp án riêng của từng ô, viết thường, bỏ bản không dấu của đáp án khác cùng ô (bài đã dựng hay model tự viết "Ha Noi" cạnh "Hà Nội").
+    const own = groups.map((g) => {
+        const l = g.map((x) => String(x).normalize("NFC").trim().toLowerCase());
+        return l.filter((x) => !l.some((o) => o !== x && noMarks(o) === x));
+    });
+    const twins = own.some((g, i) => own.some((h, j) => j > i && g.some((x) => h.some((y) => x !== y && noMarks(x) === noMarks(y)))));
+    return input.content_language === "vi" && !twins && !marksMatter(input, text);
+}
+/**
+ * Đáp án model viết luôn giữ (đáp án đầu là đáp án hiện cho học sinh), rồi bản không dấu (khi `unmarked`), rồi các cách gõ của đáp án đầu,
+ * rồi của các đáp án còn lại; tối đa 10.
+ */
+export function withTypedForms(answers: string[], language: string, shownAs: (a: string) => string = (a) => a, unmarked = false): string[] {
     const plain = answers.map((a) => plainAnswer(a, language));
     const shown = shownAs(plain[0]!).length <= 100 ? shownAs(plain[0]!) : plain[0]!;
     const keep = [...new Set([shown, ...plain.slice(1), plain[0]!])];
-    const extra = [...new Set([...typedForms(shown, language), ...plain.flatMap((a) => typedForms(a, language))])].filter((f) => !keep.includes(f));
+    const extra = [...new Set([...(unmarked ? keep.map(noMarks) : []), ...typedForms(shown, language), ...plain.flatMap((a) => typedForms(a, language))])].filter((f) => !keep.includes(f));
     return [...keep, ...extra].slice(0, 10);
 }
+/** Đáp án `a` là cách gõ server tự thêm cho đáp án `of` (bản không dấu, "2.5" của "2,5", "2x3" của "2 × 3"), không phải đáp án riêng. */
+export const isTypedFormOf = (a: string, of: string, language: string) => a !== of && ((language === "vi" && noMarks(of) === a) || typedForms(of, language).includes(a));
 
 type Builder = (o: Record<string, unknown>, rng: () => number, input: ActivityGenerateRequestT) => Record<string, unknown>;
 
@@ -554,10 +588,11 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const product = (a: string) => /^\d+(?:\s*[×xX*]\s*\d+)+$/.test(a.trim());
         const bookTimes = (a: string) => (!input.source?.text?.trim() && product(a) ? a.trim().replace(/\s*[×xX*]\s*/g, " × ") : a);
         const sign = (answers: string[]) => (answers.some((a) => a.trim() === "×") ? [...answers, "x", "*"] : answers);
+        const unmarked = acceptsUnmarked(input, text, (Array.isArray(o.blanks) ? o.blanks : []).map((b) => (Array.isArray((b as C | null)?.answers) ? ((b as C).answers as unknown[]) : [])));
         const blanks = list(o.blanks, "blanks", 1, 20).map((x, i) => {
             const b = obj(x, `blanks[${i}]`);
             const answers = list(b.answers, `blanks[${i}].answers`, 1, 10).map((a, j) => str(a, `blanks[${i}].answers[${j}]`, 100));
-            return { answers: sign(withTypedForms(answers, input.content_language, bookTimes)).slice(0, 10), caseSensitive: b.caseSensitive === true };
+            return { answers: sign(withTypedForms(answers, input.content_language, bookTimes, unmarked)).slice(0, 10), caseSensitive: b.caseSensitive === true };
         });
         const placeholders = () => [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
         // Lỗi live hay gặp của qwen3.7 (2/4 lần, kể cả khi thử lại kèm lý do): khai đủ blanks nhưng quên đặt {{k}},
@@ -565,7 +600,8 @@ const BUILDERS: Record<SupportedType, Builder> = {
         // Xuất hiện ≥2 lần thì không sửa (che 1 chỗ vẫn lộ đáp án chỗ khác) → để luồng thử lại / 422 xử lý.
         blanks.forEach((b, i) => {
             if (placeholders().includes(i + 1)) return;
-            for (const answer of b.answers) {
+            // Bản không dấu không dùng để dò: "ba" (của "bà") trùng chữ khác trong câu.
+            for (const answer of b.answers.filter((a) => !b.answers.some((o) => o !== a && noMarks(o) === a))) {
                 const escaped = answer.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
                 const re = new RegExp(`(?<![\\p{L}\\p{N}])${escaped}(?![\\p{L}\\p{N}])`, b.caseSensitive ? "gu" : "giu");
                 if ((text.match(re) ?? []).length === 1) {
@@ -697,6 +733,8 @@ const BUILDERS: Record<SupportedType, Builder> = {
     },
     PASSAGE(o, rng, input) {
         const blocks = textBlocks(o.passage, "passage", 30);
+        const fills = (Array.isArray(o.questions) ? o.questions : []).filter((q) => (q as C | null)?.kind === "FILL" && Array.isArray((q as C).answers));
+        const unmarked = acceptsUnmarked(input, blocks.map((b) => b.markdown).join("\n"), fills.map((q) => (q as C).answers as unknown[]));
         const questions = list(o.questions, "questions", 1, 15).map((x, i) => {
             const q = obj(x, `questions[${i}]`);
             const f = `questions[${i}]`;
@@ -710,7 +748,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
                 if (answer !== "TRUE" && answer !== "FALSE" && answer !== "NOT_GIVEN") throw new Error(`${f}.answer must be TRUE, FALSE or NOT_GIVEN`);
                 out.answer = answer;
             } else if (q.kind === "FILL") {
-                out.answers = withTypedForms(list(q.answers, `${f}.answers`, 1, 10).map((a, j) => str(a, `${f}.answers[${j}]`, 100)), input.content_language);
+                out.answers = withTypedForms(list(q.answers, `${f}.answers`, 1, 10).map((a, j) => str(a, `${f}.answers[${j}]`, 100)), input.content_language, undefined, unmarked);
                 out.caseSensitive = q.caseSensitive === true;
             } else {
                 throw new Error(`${f}.kind must be MCQ, TFNG or FILL`);
@@ -932,25 +970,25 @@ export function fixMulOrder(type: string, c: C, source?: string | null): boolean
     return true;
 }
 
-const stripMarks = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D");
 /**
  * Đáp án đầu tiên chỉ khác tài liệu ở dấu ("khi cacbonic" khi tài liệu ghi "khí cacbonic") → lấy đúng chữ trong tài liệu.
  * Model hay chép theo cách giáo viên gõ không dấu; bắt làm lại thì có lần 2 lượt liền vẫn sai (eval 2026-11-30).
+ * `unmarked`: bài nhận gõ không dấu → giữ bản không dấu của chữ mới.
  */
-function fixBlankSpelling(c: C, source: string) {
+function fixBlankSpelling(c: C, source: string, unmarked: boolean) {
     const src = words(source);
     const srcWords = source.normalize("NFC").match(/[\p{L}\p{N}]+/gu) ?? [];
-    const bare = srcWords.map((w) => stripMarks(w.toLowerCase()));
+    const bare = srcWords.map((w) => noMarks(w.toLowerCase()));
     for (const b of c.blanks as { answers: string[] }[]) {
         const first = b.answers[0] ?? "";
         if (src.includes(words(first))) continue;
-        const target = stripMarks(first.normalize("NFC").toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? [];
+        const target = noMarks(first.normalize("NFC").toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? [];
         if (!target.length) continue;
         for (let i = 0; i + target.length <= bare.length; i++) {
             if (target.every((t, k) => bare[i + k] === t)) {
                 const found = srcWords.slice(i, i + target.length).join(" ");
                 const fixed = first === first.toLowerCase() ? found.toLowerCase() : found;
-                b.answers = [fixed, ...b.answers.slice(1).filter((a) => words(a) !== words(fixed))];
+                b.answers = [...new Set([fixed, ...(unmarked ? [noMarks(fixed)] : []), ...b.answers.slice(1).filter((a) => words(a) !== words(fixed))])].slice(0, 10);
                 break;
             }
         }
@@ -1109,7 +1147,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     const sizeLimit = type === "CODE_TEXT" ? 110_000 : 32_000;
     if (JSON.stringify(content).length > sizeLimit) throw new Error(`content exceeds ${sizeLimit} characters`);
     const title = str(o.title, "title", 200);
-    if (type === "FILL_BLANK" && input.source?.text) fixBlankSpelling(content as C, input.source.text);
+    if (type === "FILL_BLANK" && input.source?.text) fixBlankSpelling(content as C, input.source.text, acceptsUnmarked(input, String(content.text), (content.blanks as { answers: string[] }[]).map((b) => b.answers)));
     // Giáo viên gõ "80 từ" mà model vẫn đặt giới hạn 100 dù prompt dặn (eval 2026-12-01) → lấy đúng số giáo viên gõ.
     const wordLimit = type === "WRITING" ? /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu.exec((input.instructions ?? "").normalize("NFC")) : null;
     if (wordLimit && Number(wordLimit[1]) >= 1) content.maxWords = Math.min(Number(wordLimit[1]), 2000);
