@@ -12,6 +12,7 @@ import {
     SOURCE_NO_CONTENT,
     SOURCE_UNSUITABLE,
     SUPPORTED_TYPES,
+    freshAnswer,
     sameQuestion,
     screenSource,
     shiftLastNumber,
@@ -438,7 +439,12 @@ describe("activity output validation", () => {
 
     it("nhiều lượt cùng đề (1 job Studio): lượt sau thấy bài trước, lặp câu thì làm lại 1 lần", async () => {
         const gateway = await import("../src/llm/gateway.js");
-        const reply = (question: string) => ({ content: JSON.stringify({ title: "Cộng có nhớ", question, multiple: false, explanation: "Cộng hàng đơn vị trước.", options: [{ text: "33", correct: true }, { text: "32", correct: false }] }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        // Đáp án đúng là kết quả thật của phép tính trong câu (câu khác đáp số khác).
+        const reply = (question: string) => {
+            const [x, y] = (question.match(/\d+/g) ?? []).map(Number);
+            const right = String((x ?? 0) + (y ?? 0));
+            return { content: JSON.stringify({ title: "Cộng có nhớ", question, multiple: false, explanation: "Cộng hàng đơn vị trước.", options: [{ text: right, correct: true }, { text: `${Number(right) - 1}`, correct: false }] }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" } as never;
+        };
         const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue(reply("Kết quả của $28 + 5$ là bao nhiêu?"));
         const input = ofType("MCQ", { content_language: "vi", source: null, instructions: "tao cau trac nghiem phep cong co nho lop 2" });
         await generateActivity(input);
@@ -465,6 +471,42 @@ describe("activity output validation", () => {
         await generateActivity({ ...input, topic: "Phép trừ" });
         expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).not.toContain("already_written");
         spy.mockRestore();
+    });
+
+    it("cùng job: đáp số trùng câu trước (prod 09/12: 3/5 câu cùng ra 83) → làm lại 1 lần; tóm tắt có đáp số", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (question: string, right: string) => ({ content: JSON.stringify({ title: "Cộng có nhớ", question, multiple: false, explanation: "Cộng hàng đơn vị trước.", options: [right, "73", "93", "82"].map((text, i) => ({ text, correct: i === 0 })) }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const input = ofType("MCQ", { content_language: "vi", source: null, instructions: "tao cau trac nghiem phep cong co nho lop 2" });
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue(reply("Kết quả của $38 + 45$ là bao nhiêu?", "83"));
+        await generateActivity(input);
+        spy.mockClear().mockResolvedValue(reply("Kết quả của $47 + 36$ là bao nhiêu?", "$83$"));
+        await generateActivity(input);
+        expect(spy).toHaveBeenCalledTimes(2);
+        expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).toContain("(answer 83)");
+        expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).toContain("the correct answer is exactly 90");
+        spy.mockClear().mockResolvedValue(reply("Kết quả của $39 + 45$ là bao nhiêu?", "84"));
+        await generateActivity(input);
+        expect(spy).toHaveBeenCalledTimes(1);
+        // Lượt làm lại (vì trùng đáp số) hỏng → trả bài lượt đầu, không 422 làm job mất bài.
+        spy.mockClear().mockResolvedValueOnce(reply("Kết quả của $56 + 27$ là bao nhiêu?", "83")).mockResolvedValueOnce({ content: "not json", usage: { promptTokens: 10, completionTokens: 5 }, model: "test" } as never);
+        const kept = await generateActivity(input);
+        expect(spy).toHaveBeenCalledTimes(2);
+        expect((kept.activity.content.prompt as { markdown: string }[])[0]!.markdown).toContain("56 + 27");
+        // Đáp án không phải số ("4 lần") không bắt trùng đáp số.
+        spy.mockClear().mockResolvedValue(reply("Số 9 được lấy mấy lần trong $9 + 9 + 9 + 9$?", "4 lần"));
+        await generateActivity(input);
+        spy.mockClear().mockResolvedValue(reply("Số 7 được lấy mấy lần trong $7 + 7 + 7 + 7$?", "4 lần"));
+        await generateActivity(input);
+        expect(spy).toHaveBeenCalledTimes(1);
+        spy.mockRestore();
+    });
+
+    it("freshAnswer: đáp số mới cùng số chữ số, chưa dùng; số thập phân thì không chọn", () => {
+        expect(freshAnswer(83, [83])).toBe(90);
+        expect(freshAnswer(83, [83, 90, 77])).toBe(95);
+        expect(freshAnswer(95, [95])).toBe(89);
+        expect(freshAnswer(4, [4])).toBe(9);
+        expect(freshAnswer(2.5, [2.5])).toBeNull();
     });
 
     it("sameQuestion: cùng phép tính hoặc cùng chữ là lặp", () => {

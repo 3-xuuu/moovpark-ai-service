@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { recentActivities, rememberActivity } from "../src/evaluation/recent-activities.js";
 
 describe("nhớ bài vừa sinh theo đề", () => {
-    const item = (n: number) => ({ summary: `bài ${n}`, question: `câu ${n}` });
+    const item = (n: number) => ({ summary: `bài ${n}`, question: `câu ${n}`, answer: n });
 
     it("hết hạn sau 10 phút kể từ bài cuối, giữ 10 bài gần nhất", () => {
         for (let n = 1; n <= 12; n++) rememberActivity("đề", item(n), 1_000 + n);

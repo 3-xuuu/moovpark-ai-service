@@ -8,6 +8,8 @@ export interface RecentActivity {
     summary: string;
     /** Câu hỏi chính (MCQ, NUMERIC, FILL_BLANK) để bắt câu lặp; null với loại khác. */
     question: string | null;
+    /** Đáp số (MCQ có đáp án đúng là một số, NUMERIC) để bắt đáp số lặp; null khi không phải số. */
+    answer: number | null;
 }
 
 const TTL_MS = 10 * 60_000;
