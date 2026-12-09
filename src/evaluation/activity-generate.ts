@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { maskPii } from "../chat/pii.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
-import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, TFNG_CHECK_PROMPT } from "../prompt/builder.js";
+import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, TFNG_CHECK_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
@@ -282,9 +282,10 @@ function languageLine(type: string, content: string, instruction: string): strin
 }
 
 // Chữ hay gặp ở tiểu học mang dấu hỏi / dấu ngã: model ít khi tự nghĩ ra (đo 09/12: bài "phân biệt dấu hỏi, dấu ngã" ra "Mẹ đi chợ", ô "ra").
+// Chỉ danh từ, động từ, tính từ cụ thể: hư từ ("mỗi", "bảo", "hãy") thì model nhét gượng ("Mỗi đều có một màu sắc riêng").
 const TONE_WORDS: Record<string, string[]> = {
-    "\u0309": "nghỉ kể thổi hỏi nhỏ cả để ở bảo chảy giỏi hiểu mở ngủ sửa thả quả cửa cỏ chổi củ ổi mỏi tủ phải bảng thỏ hổ".split(" "),
-    "\u0303": "vẽ nghĩ ngã sữa gỗ mũ cũ giữ dễ mãi những đã rõ sẽ cũng ngõ bão mũi vững chữ lũ ngỗng võng muỗi nhãn mỗi vẫn hãy".split(" "),
+    "\u0309": "nghỉ kể thổi hỏi nhỏ ngủ mở sửa rửa cửa cỏ chổi củ ổi tủ bảng thỏ hổ giỏi hiểu chảy quả thả mỏi biển".split(" "),
+    "\u0303": "vẽ nghĩ ngã sữa gỗ mũ cũ giữ dễ rõ ngõ bão mũi vững chữ ngỗng võng muỗi nhãn lưỡi đũa bãi".split(" "),
 };
 /** Kho chữ cho bài điền luyện dấu hỏi/ngã, bắt đầu ở vị trí ngẫu nhiên để các bài trong một job không cùng chọn mấy chữ đầu. */
 function toneWords(input: ActivityGenerateRequestT): Record<string, string[]> | undefined {
@@ -576,6 +577,57 @@ export function practisedTones(input: { topic?: string | null; objective?: strin
     ].map((m) => m[0]);
     return [...new Set(lists.flatMap((l) => l.match(new RegExp(`(?<!\\p{L})(?:${TONE})(?!\\p{L})`, "gu")) ?? []).map((w) => TONES[w]!))];
 }
+/** Câu chứa vị trí `at`: [đầu, vị trí dấu hết câu). Hết câu: . ! ? xuống dòng; dấu chấm giữa hai chữ số ("2.5") không tính. */
+function sentenceAround(text: string, at: number): [number, number] {
+    const stop = (k: number) => /[!?\n]/.test(text[k]!) || (text[k] === "." && !/\d/.test(text[k + 1] ?? ""));
+    let start = at;
+    while (start > 0 && !stop(start - 1)) start--;
+    let end = at;
+    while (end < text.length && !stop(end)) end++;
+    return [start, end];
+}
+/** Lời giải bài luyện dấu thanh do server viết: model hay nói sai dấu (đo 09/12: 2/3 bài ghi "vẽ mang dấu hỏi"). */
+function toneExplanation(c: { blanks: { answers: string[] }[] }, tones: string[], instructionLanguage: string): string {
+    const marks = (w: string) => Object.entries(TONES).filter(([k, v]) => /[^a-z]/.test(k) && tones.includes(v) && w.normalize("NFD").includes(v)).map(([k]) => `dấu ${k}`);
+    const listed = c.blanks.map((b) => `"${b.answers[0]}"${marks(b.answers[0] ?? "").length ? ` (${marks(b.answers[0] ?? "").join(", ")})` : ""}`).join(", ");
+    return `${instructionLanguage === "vi" ? "Đáp án" : "Answers"}: ${listed}.`;
+}
+/**
+ * Sửa tại chỗ bài luyện dấu thanh (gọi lại trên bài đã sửa thì không đổi gì): dời ô, điền sẵn ô của câu không có chữ mang dấu, server viết
+ * lời giải. Code tự sửa, không bắt làm lại: làm lại thì model chỉ đổi đáp án mà giữ câu (web prod 09/12: "Mỗi buổi sáng, em {{1}} dậy sớm"
+ * đáp án "mỗi"). Trả lý do khi bài không dùng được (lỗi cứng): không ô nào luyện đúng dấu, hay câu quá dài để điền sẵn/ghi chữ gợi ý.
+ */
+function fitToneLesson(c: { text: string; blanks: { answers: string[] }[]; explanation?: unknown }, tones: string[], instructionLanguage: string): string | null {
+    const names = Object.entries(TONES).filter(([k, v]) => tones.includes(v) && /[^a-z]/.test(k)).map(([k]) => `dấu ${k}`).join(" or ");
+    const { stuck } = fitToneBlanks(c, tones);
+    if (stuck.length && stuck.length === c.blanks.length) {
+        return `this lesson practises ${names}, but no sentence has a word written with ${names}: write natural sentences that use such words (see "tone_words") and blank those words`;
+    }
+    // Câu không có chữ mang dấu (đo 09/12: model viết "Mẹ đi {{1}} chợ" cả ở lượt làm lại): điền sẵn ô đó.
+    const filled = fillInBlanks(c, stuck);
+    if (filled) Object.assign(c, filled);
+    if ((stuck.length && !filled) || c.text.length > 1000) return `the text is too long: write at most 800 characters of natural sentences, each using a word written with ${names}`;
+    c.explanation = toneExplanation(c, tones, instructionLanguage);
+    return null;
+}
+/** Bỏ các câu chứa ô `ns` (câu vô nghĩa), đánh số lại ô còn lại; không còn ô nào thì null. */
+export function dropSentences(c: { text: string; blanks: { answers: string[] }[] }, ns: number[]): { text: string; blanks: { answers: string[] }[] } | null {
+    const spans = ns.flatMap((n) => {
+        const at = c.text.indexOf(`{{${n}}}`);
+        if (at < 0) return [];
+        const [start, stop] = sentenceAround(c.text, at);
+        let end = stop;
+        // Bỏ cả dấu câu và ngoặc đóng đi sau ("tranh...", "cây.”").
+        while (/^[.!?…"”’'»)]$/.test(c.text[end + 1] ?? "")) end++;
+        return [[start, end] as [number, number]];
+    }).sort((a, b) => b[0] - a[0]);
+    let text = c.text;
+    for (const [i, [start, end]] of spans.entries()) if (i === 0 || start !== spans[i - 1]![0]) text = text.slice(0, start) + text.slice(end + 1);
+    text = text.replace(/[ \t]{2,}/g, " ").trim();
+    const keep = [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+    if (!keep.length) return null;
+    return { text: text.replace(/\{\{(\d+)\}\}/g, (_, k: string) => `{{${keep.indexOf(Number(k)) + 1}}}`), blanks: keep.map((n) => c.blanks[n - 1]!) };
+}
 /**
  * Bài luyện dấu thanh: ô nào đáp án không mang dấu đang luyện thì dời ô sang chữ mang dấu đó trong cùng câu (đo 09/12: model hay viết "Bé vẽ
  * bức tranh {{2}} đẹp" đáp án "rất"). Rồi ghi chữ đã bỏ dấu đang luyện sau mỗi ô như SGK ("Bé {{1}} (ve) bức tranh."): học sinh biết phải
@@ -586,18 +638,14 @@ export function fitToneBlanks(c: { text: string; blanks: { answers: string[] }[]
     const bare = (w: string) => [...w.normalize("NFD")].filter((ch) => !tones.includes(ch)).join("").normalize("NFC");
     const moved: { n: number; from: string; to: string }[] = [];
     const stuck: number[] = [];
-    // Chữ dạng NFD ("ve" + dấu ngã rời) thì \p{L}+ cắt mất dấu → chuẩn hoá trước khi dò.
-    c.text = c.text.normalize("NFC");
+    // Chữ dạng NFD ("ve" + dấu ngã rời) thì \p{L}+ cắt mất dấu → chuẩn hoá trước khi dò. Bỏ chữ trong ngoặc model tự ghi sau ô
+    // (web prod 09/12: "{{3}} (làm cho sạch)" đáp án "sửa"): mọi ô chỉ ghi chữ bỏ dấu như SGK.
+    c.text = c.text.normalize("NFC").replace(/(\{\{\d+\}\})[ \t]*\([^()\n]*\)/g, "$1");
     c.blanks.forEach((b, i) => {
         const tag = `{{${i + 1}}}`;
         const at = c.text.indexOf(tag);
         if (has(b.answers[0] ?? "") || at < 0) return;
-        // Hết câu: . ! ? xuống dòng; dấu chấm giữa hai chữ số ("2.5") không tính.
-        const stop = (k: number) => /[!?\n]/.test(c.text[k]!) || (c.text[k] === "." && !/\d/.test(c.text[k + 1] ?? ""));
-        let start = at;
-        while (start > 0 && !stop(start - 1)) start--;
-        let end = at;
-        while (end < c.text.length && !stop(end)) end++;
+        const [start, end] = sentenceAround(c.text, at);
         const sentence = c.text.slice(start, end);
         // Chữ trong ngoặc là chữ gợi ý model tự ghi, không dời ô vào đó.
         const word = [...sentence.matchAll(/\p{L}+/gu)].find((m) => has(m[0]) && !/^[^()]*\)/.test(sentence.slice(m.index + m[0].length)));
@@ -607,7 +655,7 @@ export function fitToneBlanks(c: { text: string; blanks: { answers: string[] }[]
         moved.push({ n: i + 1, from: b.answers[0] ?? "", to: word[0] });
         c.blanks[i] = { ...b, answers: [word[0]] };
     });
-    c.text = c.blanks.reduce((t, b, i) => (has(b.answers[0] ?? "") ? t.replace(new RegExp(`\\{\\{${i + 1}\\}\\}(?!\\s*\\()`), `{{${i + 1}}} (${bare(b.answers[0]!)})`) : t), c.text);
+    c.text = c.blanks.reduce((t, b, i) => (has(b.answers[0] ?? "") ? t.replace(`{{${i + 1}}}`, `{{${i + 1}}} (${bare(b.answers[0]!)})`) : t), c.text);
     return { moved, stuck };
 }
 /** Bỏ hết dấu tiếng Việt ("lục lạp" → "luc lap", "đ" → "d"): học sinh không có bộ gõ tiếng Việt vẫn gõ được. */
@@ -1143,29 +1191,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     // Web prod 09/12: "Chính tả: phân biệt dấu hỏi, dấu ngã" ra ô "chợ", "dọn", "ăn" — không ô nào luyện đúng dấu đang học.
     const tones = type === "FILL_BLANK" && input.content_language === "vi" ? practisedTones(input) : [];
     if (tones.length) {
-        const names = Object.entries(TONES).filter(([k, v]) => tones.includes(v) && /[^a-z]/.test(k)).map(([k]) => `dấu ${k}`).join(" or ");
-        // Sửa tại chỗ cho bài lượt cuối; còn lượt thì vẫn làm lại để model viết lại cả lời giải cho khớp ô mới.
-        const { moved, stuck } = fitToneBlanks(c as { text: string; blanks: { answers: string[] }[] }, tones);
-        // Không ô nào luyện đúng dấu: bài vô dụng, không trả (lỗi cứng: làm lại, vẫn vậy thì dùng bài trước hoặc 422).
-        const hopeless = stuck.length > 0 && stuck.length === (c.blanks as unknown[]).length;
-        // Câu không có chữ mang dấu (đo 09/12: model viết "Mẹ đi {{1}} chợ" cả ở lượt làm lại): điền sẵn ô đó, còn ít nhất một ô thì thôi.
-        const filled = fillInBlanks(c, stuck);
-        if (filled) Object.assign(c, filled);
-        // Model hay nói sai dấu trong lời giải (đo 09/12: 2/3 bài ghi "vẽ mang dấu hỏi"), ô dời rồi thì lời giải cũ lệch: server tự viết.
-        const marks = (w: string) => Object.entries(TONES).filter(([k, v]) => /[^a-z]/.test(k) && tones.includes(v) && w.normalize("NFD").includes(v)).map(([k]) => `dấu ${k}`);
-        const listed = (c.blanks as { answers: string[] }[]).map((b) => `"${b.answers[0]}"${marks(b.answers[0] ?? "").length ? ` (${marks(b.answers[0] ?? "").join(", ")})` : ""}`).join(", ");
-        c.explanation = `${input.instruction_language === "vi" ? "Đáp án" : "Answers"}: ${listed}.`;
-        if (moved.length || stuck.length) {
-            const problem = soft(
-                `this lesson practises ${names}, so every blank must be a word written with ${names}: ` +
-                    [
-                        ...moved.map((m) => `blank ${m.n} is "${m.from}", blank "${m.to}" of the same sentence instead`),
-                        ...stuck.map((n) => `the sentence of blank ${n} has no word written with ${names}, rewrite it around one (for example "nghỉ", "suy nghĩ", "vẽ", "kể", "thổi", "dễ" for dấu hỏi or dấu ngã) and blank that word`),
-                    ].join("; ") +
-                    `; keep the same number of blanks and make the explanation agree`,
-            );
-            return { ...problem, soft: !hopeless };
-        }
+        const problem = fitToneLesson(c as { text: string; blanks: { answers: string[] }[]; explanation?: unknown }, tones, input.instruction_language);
+        if (problem) return { message: problem, soft: false };
     }
     // Demo 07/12: "4 + 4 + 4 viết thành phép nhân nào?" có cả 3 × 4 (đúng) và 4 × 3 (sai) — học sinh chọn cái nào cũng cãi được.
     if (type === "MCQ") {
@@ -1364,6 +1391,39 @@ async function undeterminedBlanks(activity: Activity, input: ActivityGenerateReq
         return [];
     }
 }
+/**
+ * Bài luyện dấu thanh: lượt riêng đọc từng câu đã điền đáp án, hỏi chữ có đúng nghĩa không (web prod 09/12: "Mẹ dùng chổi để gọt trái
+ * cây", "Mẹ ngã cho em một ly nước"). Trả các ô "odd"; lượt kiểm lỗi thì coi như ổn.
+ */
+async function oddToneBlanks(c: { text: string; blanks: { answers: string[] }[] }, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal) {
+    const text = c.text.replace(/(\{\{\d+\}\})[ \t]*\([^()\n]*\)/g, "$1");
+    const filled = (t: string) => t.replace(/\{\{(\d+)\}\}/g, (m, k: string) => c.blanks[Number(k) - 1]?.answers[0] ?? m).trim();
+    const data = { blanks: c.blanks.map((b, i) => {
+        const [start, end] = sentenceAround(text, Math.max(0, text.indexOf(`{{${i + 1}}}`)));
+        return { n: i + 1, sentence: filled(text.slice(start, end + 1)), answer: b.answers[0] ?? "" };
+    }) };
+    const result = await streamChat({
+        purpose: "activity-generate",
+        messages: [
+            { role: "system", content: SENSE_CHECK_PROMPT },
+            { role: "user", content: `<data type="sense_check_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>` },
+        ],
+        thinking: false,
+        temperature: 0,
+        maxTokens: 800,
+        jsonMode: true,
+        signal,
+    });
+    usage.promptTokens += result.usage.promptTokens;
+    usage.completionTokens += result.usage.completionTokens;
+    try {
+        const verdicts = (parseJson(result.content) as { blanks?: { n?: unknown; verdict?: unknown; better?: unknown }[] }).blanks ?? [];
+        return verdicts.flatMap((v) => (Number.isInteger(v?.n) && (v.n as number) >= 1 && (v.n as number) <= c.blanks.length && v.verdict === "odd"
+            ? [{ n: v.n as number, answer: c.blanks[(v.n as number) - 1]!.answers[0] ?? "", better: String(v.better ?? "").slice(0, 40) }] : []));
+    } catch {
+        return [];
+    }
+}
 /** Điền sẵn đáp án vào các ô `ns` (thành số liệu đề cho), đánh số lại ô còn lại; không còn ô nào thì null. */
 export function fillInBlanks(c: Record<string, unknown>, ns: number[]): Record<string, unknown> | null {
     const blanks = c.blanks as { answers: string[] }[];
@@ -1468,6 +1528,20 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
     // Trùng đáp số được làm lại tới 2 lần (prod 09/12: làm lại 1 lần vẫn còn 2 đáp số trùng trong 1 job 5 câu); lỗi khác 1 lần như cũ.
     let last = 2;
     const triedAnswers: number[] = [];
+    // Bài luyện dấu thanh: chữ bỏ dấu sau ô đã cho biết ô là chữ nào → không cần lượt kiểm "suy ra được" (PR #32); thay bằng lượt kiểm nghĩa.
+    // Chỉnh dấu lại trên bản sao (bài dự phòng từ lỗi mềm có thể chưa qua bước này), câu vô nghĩa thì bỏ cả câu, bỏ hết thì báo lý do.
+    const tones = input.requested_type === "FILL_BLANK" && input.content_language === "vi" ? practisedTones(input) : [];
+    const checkTone = async (a: Activity): Promise<{ activity: Activity } | { error: string }> => {
+        const content = structuredClone(a.content) as { text: string; blanks: { answers: string[] }[]; explanation?: unknown };
+        const problem = fitToneLesson(content, tones, input.instruction_language);
+        if (problem) return { error: problem };
+        const odd = await oddToneBlanks(content, usage, signal);
+        const kept = odd.length ? dropSentences(content, odd.map((v) => v.n)) : content;
+        if (!kept) return { error: `no sentence makes sense with its answer (${odd.map((v) => `"${v.answer}" does not fit${v.better ? `, "${v.better}" would` : ""}`).join("; ")}); write natural sentences in which each blanked word with the practised mark is the right word in that place` };
+        const fixed = { ...a, content: { ...content, ...kept, explanation: toneExplanation(kept, tones, input.instruction_language) } };
+        checkedBlanks.add(fixed);
+        return { activity: fixed };
+    };
     for (let attempt = 1; attempt <= last; attempt++) {
         // Thử lại kèm chính output sai: model sửa đúng chỗ hỏng thay vì viết lại từ đầu rồi lặp lỗi cũ (eval live 2026-11-23).
         const retry: LlmMessage[] = attempt === 1 ? [] : [
@@ -1518,12 +1592,23 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         // Lặp câu vừa sinh cho cùng đề (web prod 08/12): làm lại 1 lần, lần 2 vẫn lặp thì vẫn trả bài.
         // Bài điền có ô học sinh không suy ra được (prod 09/12) → làm lại; lượt cuối điền sẵn các ô sửa được.
         // Đặt trước bước kiểm trùng để bài nào giữ làm dự phòng cũng đã qua kiểm; bài dự phòng chưa kiểm thì kiểm lúc dùng.
-        if (activity.type === "FILL_BLANK" && !checkedBlanks.has(activity)) {
+        if (activity.type === "FILL_BLANK" && tones.length && !checkedBlanks.has(activity)) {
+            const checked = await checkTone(activity);
+            if ("activity" in checked) activity = checked.activity;
+            else if (attempt < last) {
+                lastError = checked.error;
+                lastOutput = result.content;
+                continue;
+            } else {
+                // Lượt cuối hỏng: bài dự phòng (lượt trước, có thể chưa qua kiểm) kiểm lại, dùng được thì trả.
+                const backup = fallback && fallback !== activity ? (checkedBlanks.has(fallback) ? { activity: fallback } : await checkTone(fallback)) : null;
+                if (backup && "activity" in backup) activity = backup.activity;
+                else throw Object.assign(new AiActionError(422, { error: GENERATION_INVALID }, "spelling sentences make no sense after retry"), { usage });
+            }
+        } else if (activity.type === "FILL_BLANK" && !checkedBlanks.has(activity)) {
             const fill = activity.content as { text: string; blanks: { answers: string[] }[] };
             // Phán của lượt kiểm đứng trước: ô vừa "đổi chỗ được" vừa "đáp án sai" phải giữ "sai" (repairBlanks không điền sẵn đáp án sai).
-            // Bài luyện dấu thanh: chữ bỏ dấu sau ô đã cho biết ô là chữ nào, đáp án không phải phép tính → không cần lượt kiểm
-            // (lượt kiểm điền sẵn ô "nhiều chữ hợp" làm lệch lời giải server đã viết).
-            const checked = practisedTones(input).length && input.content_language === "vi" ? [] : await undeterminedBlanks(activity, input, usage, signal);
+            const checked = await undeterminedBlanks(activity, input, usage, signal);
             const loose = [...checked, ...listedBlanks(fill.text, fill.blanks).filter((x) => !checked.some((v) => v.n === x.n))];
             checkedBlanks.add(activity);
             if (loose.length) {

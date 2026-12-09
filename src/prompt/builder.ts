@@ -51,6 +51,8 @@ export const ACTIVITY_GENERATE_PROMPT = stripComments(load("activity-generate.sy
 export const TFNG_CHECK_PROMPT = stripComments(load("passage-tfng-check.system.md"));
 /** FILL_BLANK: lượt riêng hỏi từng ô học sinh có suy ra được đúng một đáp án không (khoét số đề cho, số nào cũng đúng). */
 export const BLANK_CHECK_PROMPT = stripComments(load("fill-blank-check.system.md"));
+/** FILL_BLANK luyện dấu thanh: lượt riêng hỏi câu điền đáp án vào có đúng nghĩa không (model ép chữ có dấu vào câu). */
+export const SENSE_CHECK_PROMPT = stripComments(load("fill-sense-check.system.md"));
 /** Tài liệu có từ khoá bạo lực: lượt riêng hỏi đúng 1 câu "có phải tin bạo lực không" trước khi sinh bài/dàn bài. */
 export const SOURCE_SAFETY_PROMPT = stripComments(load("source-safety.system.md"));
 /** Moov App: học sinh bấm vào 1 câu để xem nghĩa (Việt ↔ Anh). */

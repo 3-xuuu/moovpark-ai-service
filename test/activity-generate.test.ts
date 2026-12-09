@@ -32,6 +32,7 @@ import {
     dropEchoes,
     practisedTones,
     fitToneBlanks,
+    dropSentences,
     listedBlanks,
     type ActivityGenerateRequestT,
 } from "../src/evaluation/activity-generate.js";
@@ -730,11 +731,13 @@ describe("activity output validation", () => {
         expect(toActivity(laying, { title: "Từ láy", explanation: "Từ láy toàn bộ lặp lại cả tiếng.", text: "Bầu trời {{1}} xanh.", blanks: [{ answers: ["xanh"] }] }).content.text).toBe("Bầu trời {{1}} xanh.");
         const input = ofType("FILL_BLANK", { content_language: "vi", subject: "Tiếng Việt", topic: "Chính tả: phân biệt dấu hỏi, dấu ngã", objective: null, instructions: null, source: null });
         const raw = (text: string, answers: string[]) => ({ title: "Chính tả", explanation: "Giải thích.", text, blanks: answers.map((x) => ({ answers: [x] })) });
-        // Ô "rất" dời sang chữ "vẽ" cùng câu; câu "Mẹ đi ra chợ" không có chữ nào mang dấu → bảo model viết lại câu đó, bài lượt cuối điền sẵn ô đó.
-        const last = (() => { try { toActivity(input, raw("Mẹ đi {{1}} chợ. Bé vẽ bức tranh {{2}} đẹp. Em {{3}} ngơi.", ["ra", "rất", "nghỉ"])); } catch (e) { return e as { soft: boolean; message: string; activity: { content: unknown } }; } })();
-        expect(last?.soft).toBe(true);
-        expect(last?.message).toContain('blank 2 is "rất", blank "vẽ" of the same sentence instead; the sentence of blank 1 has no word written with dấu hỏi or dấu ngã');
-        expect(last?.activity.content).toMatchObject({ text: "Mẹ đi ra chợ. Bé {{1}} (ve) bức tranh rất đẹp. Em {{2}} (nghi) ngơi.", blanks: [{ answers: ["vẽ"] }, { answers: ["nghỉ"] }], explanation: 'Đáp án: "vẽ" (dấu ngã), "nghỉ" (dấu hỏi).' });
+        // Không bắt làm lại (web prod 09/12: làm lại thì model chỉ đổi đáp án, câu vô nghĩa): ô "rất" dời sang chữ "vẽ" cùng câu; câu "Mẹ đi ra
+        // chợ" không có chữ nào mang dấu → điền sẵn; chữ trong ngoặc model tự ghi sau ô ("(trạng từ)") thay bằng chữ bỏ dấu.
+        expect(toActivity(input, raw("Mẹ đi {{1}} chợ. Bé vẽ bức tranh {{2}} (trạng từ) đẹp. Em {{3}} ngơi.", ["ra", "rất", "nghỉ"])).content).toMatchObject({
+            text: "Mẹ đi ra chợ. Bé {{1}} (ve) bức tranh rất đẹp. Em {{2}} (nghi) ngơi.",
+            blanks: [{ answers: ["vẽ"] }, { answers: ["nghỉ"] }],
+            explanation: 'Đáp án: "vẽ" (dấu ngã), "nghỉ" (dấu hỏi).',
+        });
         // Kho chữ hỏi/ngã chỉ gửi khi không có tài liệu (có tài liệu thì đáp án lấy từ tài liệu).
         const toneWords = (i: ActivityGenerateRequestT) => JSON.parse(/<data type="activity_input">(.*)<\/data>/s.exec(String(buildActivityMessages(i)[1]?.content))![1]!).tone_words;
         expect(Object.keys(toneWords(input))).toEqual(["dấu hỏi", "dấu ngã"]);
@@ -746,6 +749,39 @@ describe("activity output validation", () => {
         // Đủ dấu: không làm lại, chỉ ghi chữ bỏ dấu sau ô; chữ gợi ý model đã ghi thì giữ.
         expect(toActivity(input, raw("Em {{1}} ngơi. Suy {{2}} (nghi) kỹ.", ["nghỉ", "nghĩ"])).content).toMatchObject({ text: "Em {{1}} (nghi) ngơi. Suy {{2}} (nghi) kỹ.", explanation: 'Đáp án: "nghỉ" (dấu hỏi), "nghĩ" (dấu ngã).' });
         expect(toActivity({ ...input, topic: "Từ chỉ hoạt động" }, raw("Mẹ đi {{1}}.", ["chợ"])).content.text).toBe("Mẹ đi {{1}}.");
+    });
+
+    it("bài luyện dấu: câu ép chữ vô nghĩa (web prod 09/12: \"Mẹ dùng chổi để gọt trái cây\") → bỏ cả câu; bỏ hết thì làm lại", async () => {
+        const b = (...answers: string[]) => answers.map((a) => ({ answers: [a] }));
+        expect(dropSentences({ text: "A {{1}}. B {{2}} và {{3}}. C {{4}}.", blanks: b("a", "b", "c", "d") }, [2, 3])).toEqual({ text: "A {{1}}. C {{2}}.", blanks: b("a", "d") });
+        expect(dropSentences({ text: "Nghỉ 2.5 giờ {{1}}! Rồi {{2}}?", blanks: b("a", "b") }, [1])).toEqual({ text: "Rồi {{1}}?", blanks: b("b") });
+        expect(dropSentences({ text: "A {{1}}.", blanks: b("a") }, [1])).toBeNull();
+        // Review 09/12: bỏ cả "..." và ngoặc đóng của câu bị bỏ.
+        expect(dropSentences({ text: "Em {{1}} tranh... “Bé {{2}} bài.” Mẹ {{3}}.", blanks: b("a", "b", "c") }, [1, 2])).toEqual({ text: "Mẹ {{1}}.", blanks: b("c") });
+
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (o: unknown) => ({ content: JSON.stringify(o), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const draft = reply({ title: "Chính tả", explanation: "Giải thích.", text: "Mẹ dùng {{1}} để gọt trái cây. Em {{2}} tranh.", blanks: b("chổi", "vẽ") });
+        const verdict = (...odd: number[]) => reply({ blanks: [1, 2].map((n) => ({ n, verdict: odd.includes(n) ? "odd" : "ok", better: "dao" })) });
+        const input = ofType("FILL_BLANK", { content_language: "vi", subject: "Tiếng Việt", topic: "Chính tả: phân biệt dấu hỏi, dấu ngã", objective: null, instructions: null, source: null });
+        let spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(draft).mockResolvedValueOnce(verdict(1));
+        const out = await generateActivity(input);
+        // Câu đưa đi kiểm đã điền đáp án, không có chữ gợi ý trong ngoặc.
+        expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).toContain("Mẹ dùng chổi để gọt trái cây.");
+        expect(out.activity.content).toMatchObject({ text: "Em {{1}} (ve) tranh.", blanks: [{ answers: ["vẽ"] }], explanation: 'Đáp án: "vẽ" (dấu ngã).' });
+        spy.mockRestore();
+        // Câu nào cũng vô nghĩa: làm lại kèm lý do; lượt 2 vẫn vậy → 422.
+        spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(draft).mockResolvedValueOnce(verdict(1, 2)).mockResolvedValueOnce(draft).mockResolvedValueOnce(verdict(1, 2));
+        await expect(generateActivity({ ...input, topic: "Chính tả: dấu hỏi, dấu ngã" })).rejects.toThrow(/make no sense/);
+        expect(JSON.stringify(spy.mock.calls[2]![0].messages.at(-1))).toContain('\\"chổi\\" does not fit, \\"dao\\" would');
+        spy.mockRestore();
+        // Lượt 1 lỗi mềm (lời giải tiếng Anh) → giữ làm dự phòng; lượt 2 câu nào cũng vô nghĩa → kiểm lại bài dự phòng (chỉnh dấu + kiểm nghĩa), dùng được thì trả.
+        const soft = reply({ title: "Chính tả", explanation: "The answers are words with marks.", text: "Mẹ đi {{1}} chợ. Em {{2}} tranh.", blanks: b("ra", "vẽ") });
+        const ok2 = reply({ blanks: [{ n: 1, verdict: "ok" }] });
+        spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(soft).mockResolvedValueOnce(draft).mockResolvedValueOnce(verdict(1, 2)).mockResolvedValueOnce(ok2);
+        const back = await generateActivity({ ...input, topic: "Chính tả: luyện dấu hỏi, dấu ngã" });
+        expect(back.activity.content).toMatchObject({ text: "Mẹ đi ra chợ. Em {{1}} (ve) tranh.", blanks: [{ answers: ["vẽ"] }], explanation: 'Đáp án: "vẽ" (dấu ngã).' });
+        spy.mockRestore();
     });
 
     it("hai ô cùng một danh sách (web prod 09/12: \"{{1}}, {{2}}, lá và hoa\") → làm lại; lượt cuối điền sẵn ô trước", async () => {
