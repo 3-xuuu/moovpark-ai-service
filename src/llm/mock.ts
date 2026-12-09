@@ -231,7 +231,11 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             ? { ...activity, questions: (activity as { questions: { prompt: string }[] }).questions.map((q, i) => (i === 1 ? { ...q, prompt: `${q.prompt} [ng]` } : q)) }
             : activity;
         const blanks = blankCheck ? (JSON.parse(blankCheck) as { text: string; blanks: { n: number }[] }) : null;
-        visible = blanks
+        // Lượt kiểm nghĩa bài luyện dấu: câu có "[odd]" → "odd", còn lại "ok".
+        const sense = /<data type="sense_check_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
+        visible = sense
+            ? JSON.stringify({ blanks: (JSON.parse(sense) as { blanks: { n: number; sentence: string }[] }).blanks.map((b) => ({ n: b.n, verdict: b.sentence.includes("[odd]") ? "odd" : "ok" })) })
+            : blanks
             ? JSON.stringify({ blanks: blanks.blanks.map((b) => ({ n: b.n, verdict: blanks.text.includes(`[${b.n}] [given]`) ? "given" : "ok", why: "mock" })) })
             : check
             ? JSON.stringify({ answers: (JSON.parse(check) as { statements: { id: string; statement: string }[] }).statements.map((s) => ({ id: s.id, evidence: "", answer: s.statement.includes("[ng]") ? "NOT_GIVEN" : "FALSE" })) })

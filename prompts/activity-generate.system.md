@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v16
+prompt_version: activity-generate-v17
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -57,7 +57,7 @@ A text with blanks to fill in:
 - The learner must be able to work out every blank from what the text shows and the topic. Never blank a number or fact the text gives as data (write "A bag of rice weighs 12.5 kg", not "weighs {{1}} kg"), and never blank something any answer would fit ("{{1}} × 4 means adding {{2}} four times"): give one number and blank the other. In a word problem, write every starting number and blank only the results the learner calculates (a total, a difference, what is left), one result per blank.
 - Never put two blanks where the learner could swap their answers, such as two items of one list ("The main parts are {{1}}, {{2}}, leaves and flowers"): the app marks each blank on its own. Blank one item of a list, or give each blank a clue that fits only its answer.
 - Read every sentence with its answers filled in: it must read correctly, with the answer written only in its blank, never again next to it ("I {{1}} to school" with the answer "go to" reads "I go to to school").
-- In a lesson about spelling, tone marks or rhymes (chính tả, dấu hỏi, dấu ngã, vần), every blank is a word that practises exactly that point: a "dấu hỏi, dấu ngã" lesson blanks words written with dấu hỏi or dấu ngã ("nghỉ", "suy nghĩ", "vẽ"), never ordinary words. When "tone_words" is given, build each sentence around a different word from it and blank that word. Its explanation is one short sentence naming the mark of each answer.
+- In a lesson about spelling, tone marks or rhymes (chính tả, dấu hỏi, dấu ngã, vần), every blank is a word that practises exactly that point: a "dấu hỏi, dấu ngã" lesson blanks words written with dấu hỏi or dấu ngã ("nghỉ", "suy nghĩ", "vẽ"), never ordinary words. When "tone_words" is given, use words from it where they fit naturally; every sentence must still make sense with its answers filled in. Its explanation is one short sentence naming the mark of each answer.
 - "text" is at most 1000 characters.
 
 ## MATCH
