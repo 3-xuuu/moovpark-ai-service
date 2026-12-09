@@ -1062,11 +1062,15 @@ async function disputedTfng(activity: Activity, usage: { promptTokens: number; c
     });
 }
 
-/** Cùng đề = cùng trung tâm (nếu BE gửi) và cùng mọi trường giáo viên nhập; không tính loại bài (một job trộn MCQ + FILL_BLANK cùng chủ đề). */
+/**
+ * Cùng đề = cùng trung tâm và cùng trường giáo viên nhập; không tính loại bài (một job trộn MCQ + FILL_BLANK cùng chủ đề).
+ * Không tính `instructions`: Studio nối thêm vào lời dặn sau mỗi bài của job (prod 09/12: 42 → 159 → 183 → 212 → 240 ký tự),
+ * tính vào thì mỗi lượt thành một đề và không bao giờ thấy bài trước.
+ */
 function recentKey(input: ActivityGenerateRequestT): string {
     const source = input.source?.text ? createHash("sha256").update(input.source.text).digest("hex") : null;
     return JSON.stringify([input.root_id ?? null, input.partner_id ?? null, input.lesson_kind, input.subject, input.level, input.learner_age,
-        input.instruction_language, input.content_language, input.topic, input.objective, input.instructions, source]);
+        input.instruction_language, input.content_language, input.topic, input.objective, source]);
 }
 /** Câu hỏi chính của bài một câu hỏi; loại khác không bắt lặp. */
 function questionOf(activity: Activity): string | null {

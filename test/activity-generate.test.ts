@@ -455,6 +455,11 @@ describe("activity output validation", () => {
         spy.mockClear().mockResolvedValue(reply("Kết quả của $47 + 25$ là bao nhiêu?"));
         await generateActivity(input);
         expect(spy).toHaveBeenCalledTimes(1);
+        // Studio nối thêm vào lời dặn sau mỗi bài (prod 09/12): vẫn là cùng đề, vẫn thấy bài trước và bắt lặp.
+        spy.mockClear().mockResolvedValue(reply("Tính: $47 + 25 = ?$"));
+        await generateActivity({ ...input, instructions: `${input.instructions}. Đã tạo: Cộng có nhớ; Cộng có nhớ` });
+        expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).toContain("47 + 25");
+        expect(spy).toHaveBeenCalledTimes(2);
         // Đề khác (chủ đề khác) không thấy bài của đề này.
         spy.mockClear();
         await generateActivity({ ...input, topic: "Phép trừ" });
@@ -831,25 +836,6 @@ describe("activity input", () => {
         expect(text).toContain("[phone]");
         expect(text).toContain("[email]");
         expect(text.match(/<\/data>/g)).toHaveLength(1);
-    });
-});
-
-describe("GET /api/moov-app/debug/recent-keys (tạm)", () => {
-    it("chỉ trả mã băm + độ dài từng trường của đề đang nhớ, có khoá mới xem được", async () => {
-        const app = Fastify();
-        registerMoovAppRoutes(app);
-        const headers = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };
-        for (const instructions of ["Tạo 1 câu.", "Tạo 1 câu. Bài 2"]) {
-            expect((await app.inject({ method: "POST", url: "/api/moov-app/activities/generate", headers, payload: { ...base, instructions } })).statusCode).toBe(200);
-        }
-        expect((await app.inject({ method: "GET", url: "/api/moov-app/debug/recent-keys" })).statusCode).toBe(401);
-        const res = await app.inject({ method: "GET", url: "/api/moov-app/debug/recent-keys", headers });
-        const keys = (res.json() as { keys: { items: number; fields: Record<string, string | null> }[] }).keys;
-        expect(keys.map((k) => k.items)).toEqual([1, 1]);
-        expect(keys[0]!.fields.topic).toBe(keys[1]!.fields.topic);
-        expect(keys[0]!.fields.instructions).not.toBe(keys[1]!.fields.instructions);
-        expect(keys[1]!.fields.instructions).toMatch(/^[0-9a-f]{8}\/16$/);
-        expect(res.body).not.toContain("Bài 2");
     });
 });
 
