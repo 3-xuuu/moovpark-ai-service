@@ -2,7 +2,7 @@ import { Type, type Static } from "@sinclair/typebox";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { TRANSLATE_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
-import { parseJson, scrub, SUPPORTED_TYPES } from "./activity-generate.js";
+import { acceptsUnmarked, isTypedFormOf, parseJson, scrub, SUPPORTED_TYPES, withTypedForms } from "./activity-generate.js";
 
 /**
  * translate — bấm 1 nút dịch cả bài tập AI đã sinh (Việt ↔ Anh). Miễn phí như mọi tính năng AI của Moov App.
@@ -27,6 +27,8 @@ export const TranslateRequest = Type.Object(
 );
 export type TranslateRequestT = Static<typeof TranslateRequest>;
 type ActivityIn = TranslateRequestT["activity"];
+type Language = TranslateRequestT["target_language"];
+const sourceOf = (target: Language): Language => (target === "vi" ? "en" : "vi");
 
 export const TRANSLATION_INVALID = { code: "TRANSLATION_INVALID", message: "Chưa dịch được bài tập này. Vui lòng thử lại." };
 
@@ -40,8 +42,11 @@ interface Slot {
     set: (s: string) => void;
 }
 
-/** Lấy mọi ô chữ cần dịch theo từng loại bài (đường dẫn trong hợp đồng V1, trang 4–6). */
-function slotsOf(a: ActivityIn): Slot[] {
+/**
+ * Lấy mọi ô chữ cần dịch theo từng loại bài (đường dẫn trong hợp đồng V1, trang 4–6). Bỏ luôn khỏi `a` (luôn là bản sao) các cách gõ
+ * server tự thêm cho đáp án ô điền ("luc lap" của "lục lạp", "2.5" của "2,5"): dịch chúng ra trùng bản dịch đáp án gốc, applyTranslations sinh lại.
+ */
+function slotsOf(a: ActivityIn, source: Language): Slot[] {
     const out: Slot[] = [];
     const add = (obj: unknown, key: string | number, max: number, group?: string) => {
         const holder = obj as Record<string | number, unknown> | null;
@@ -51,8 +56,11 @@ function slotsOf(a: ActivityIn): Slot[] {
     const each = (list: unknown, fn: (x: Record<string, unknown>) => void) => {
         if (Array.isArray(list)) for (const x of list) if (x && typeof x === "object") fn(x as Record<string, unknown>);
     };
-    const answersOf = (answers: unknown, group: string) => {
-        if (!Array.isArray(answers)) return;
+    const answersOf = (holder: Record<string, unknown>, group: string) => {
+        const all = holder.answers;
+        if (!Array.isArray(all)) return;
+        const answers = all.filter((x, i) => !all.slice(0, i).some((k) => isTypedFormOf(String(x), String(k), source)));
+        holder.answers = answers;
         // Các đáp án của 1 ô vốn khác nhau thì bản dịch cũng phải khác: "Hà Nội"/"HN" dịch thành "Hanoi"/"Hanoi" làm
         // học sinh gõ "HN" bị chấm sai (test kiểu người thật 2026-11-26).
         const distinct = new Set(answers.map((x) => String(x).trim().toLowerCase())).size === answers.length;
@@ -66,7 +74,7 @@ function slotsOf(a: ActivityIn): Slot[] {
     } else if (a.type === "FILL_BLANK") {
         add(c, "text", 1000);
         let n = 0;
-        each(c.blanks, (b) => answersOf(b.answers, `answer of blank ${++n}`));
+        each(c.blanks, (b) => answersOf(b, `answer of blank ${++n}`));
     } else if (a.type === "MATCH") {
         each(c.pairs, (p) => {
             add(p, "left", 300, "left");
@@ -87,7 +95,7 @@ function slotsOf(a: ActivityIn): Slot[] {
             n++;
             add(q, "prompt", 500);
             each(q.options, (o) => add(o, "text", 300, `options of question ${n}`));
-            answersOf(q.answers, `answer of question ${n}`);
+            answersOf(q, `answer of question ${n}`);
         });
     } else if (a.type === "DIALOGUE") {
         // partnerName là tên riêng: giữ nguyên.
@@ -110,9 +118,9 @@ function slotsOf(a: ActivityIn): Slot[] {
 const placeholders = (s: string) => [...s.matchAll(/\{\{\d+\}\}|_{3,}/g)].map((m) => (m[0].startsWith("_") ? "___" : m[0])).sort().join(",");
 
 /** Gắn bản dịch vào bản sao của activity. Sai luật → throw kèm lý do (gửi lại cho model ở lượt thử lại). */
-export function applyTranslations(activity: ActivityIn, translations: unknown): ActivityIn {
+export function applyTranslations(activity: ActivityIn, translations: unknown, target: Language): ActivityIn {
     const copy = structuredClone(activity);
-    const slots = slotsOf(copy);
+    const slots = slotsOf(copy, sourceOf(target));
     if (!Array.isArray(translations) || translations.length !== slots.length) {
         throw new Error(`"translations" must have exactly ${slots.length} strings, one per input text, in the same order`);
     }
@@ -135,6 +143,13 @@ export function applyTranslations(activity: ActivityIn, translations: unknown): 
         }
         slot.set(s);
     });
+    // Cách gõ của ngôn ngữ đích cho đáp án ô điền ("2.5" ↔ "2,5", bản không dấu khi dịch sang tiếng Việt), như lúc sinh bài.
+    // Bài chính tả dịch đi rồi dịch về vẫn là bài chính tả: kiểm lại theo tiêu đề và chữ của bài (review 09/12).
+    const c = copy.content;
+    const fills = [...(Array.isArray(c.blanks) ? c.blanks : []), ...(Array.isArray(c.questions) ? c.questions : [])].filter((x) => Array.isArray((x as { answers?: unknown } | null)?.answers)) as { answers: string[] }[];
+    const words = [c.text, ...(Array.isArray(c.blocks) ? c.blocks : []).map((b) => (b as { markdown?: unknown } | null)?.markdown)].filter((t) => typeof t === "string").join("\n");
+    const unmarked = acceptsUnmarked({ content_language: target, topic: copy.title }, words, fills.map((x) => x.answers));
+    for (const x of fills) if (x.answers.length) x.answers = withTypedForms(x.answers, target, undefined, unmarked);
     return copy;
 }
 
@@ -143,15 +158,15 @@ export function applyTranslations(activity: ActivityIn, translations: unknown): 
 const CACHE_MAX = 5_000;
 const cache = new Map<string, { translations: string[]; model: string }>();
 const keyOf = (input: TranslateRequestT) =>
-    JSON.stringify([input.target_language, input.activity.type, slotsOf(structuredClone(input.activity)).map((s) => s.value)]);
+    JSON.stringify([input.target_language, input.activity.type, slotsOf(structuredClone(input.activity), sourceOf(input.target_language)).map((s) => s.value)]);
 
 export function cachedTranslation(input: TranslateRequestT) {
     const hit = cache.get(keyOf(input));
-    return hit && { activity: applyTranslations(input.activity, hit.translations), model: hit.model };
+    return hit && { activity: applyTranslations(input.activity, hit.translations, input.target_language), model: hit.model };
 }
 
 export async function translateActivity(input: TranslateRequestT, signal?: AbortSignal) {
-    const texts = slotsOf(structuredClone(input.activity)).map((s) => s.value);
+    const texts = slotsOf(structuredClone(input.activity), sourceOf(input.target_language)).map((s) => s.value);
     const data = {
         source_language: LANGUAGE[input.target_language === "vi" ? "en" : "vi"],
         target_language: LANGUAGE[input.target_language],
@@ -176,7 +191,7 @@ export async function translateActivity(input: TranslateRequestT, signal?: Abort
         usage.completionTokens += result.usage.completionTokens;
         try {
             const translations = (parseJson(result.content) as { translations?: unknown }).translations;
-            const activity = applyTranslations(input.activity, translations);
+            const activity = applyTranslations(input.activity, translations, input.target_language);
             if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
             cache.set(keyOf(input), { translations: (translations as string[]).map((t) => t.trim()), model: result.model });
             return { activity, model: result.model, usage };

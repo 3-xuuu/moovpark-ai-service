@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { HINT_PROMPT } from "../prompt/builder.js";
-import { CJK, isCjkLanguage, languageName, obj, parseJson, scrub, str, type ApiError } from "./activity-generate.js";
+import { CJK, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, type ApiError } from "./activity-generate.js";
 
 /**
  * hint — học sinh làm sai, bấm "Gợi ý" → 1 gợi ý theo bậc (1 nhắc kiến thức, 2 chỉ chỗ sai, 3 dẫn từng bước tới sát
@@ -40,10 +40,12 @@ export const HINT_INVALID: ApiError = { code: "HINT_INVALID", message: "Chưa t�
 
 // ---- Đọc bài tập + bài làm theo hợp đồng V1 ----
 
-type View =
-    | { type: "MCQ"; title: string; question: string; options: { id: string; text: string; correct: boolean }[]; explanation: string | null }
-    | { type: "FILL_BLANK"; title: string; sentence: string; blanks: { answers: string[]; caseSensitive: boolean }[]; explanation: string | null }
-    | { type: "NUMERIC"; title: string; question: string; answer: number; tolerance: number; unit: string | null; explanation: string | null };
+// `media`: hình/âm thanh học sinh thấy mà model không xem được ("IMAGE", "AUDIO"…).
+type View = { title: string; media: string[]; explanation: string | null } & (
+    | { type: "MCQ"; question: string; options: { id: string; text: string; correct: boolean }[] }
+    | { type: "FILL_BLANK"; sentence: string; blanks: { answers: string[]; caseSensitive: boolean }[] }
+    | { type: "NUMERIC"; question: string; answer: number; tolerance: number; unit: string | null }
+);
 
 type Answer = { selected: string[] } | { blanks: string[] } | { value: number };
 
@@ -63,9 +65,16 @@ const promptText = (v: unknown) =>
         .map((b) => b.markdown)
         .join("\n");
 
+/** Khối đề không phải chữ (IMAGE, GRAPH, AUDIO…) và hình/âm thanh gắn vào lựa chọn, thẻ ("imageMediaId": "m1", "audioMediaIds": ["a1"]). */
+export function unseenMedia(c: Record<string, unknown>): string[] {
+    const kinds = new Set((Array.isArray(c.prompt) ? c.prompt : []).map((b) => String((b as { type?: unknown } | null)?.type ?? "")).filter((t) => t && t !== "TEXT"));
+    for (const m of JSON.stringify(c).matchAll(/"(image|audio|video)MediaIds?"\s*:\s*(?:"[^"]|\[\s*")/gi)) kinds.add(m[1]!.toUpperCase());
+    return [...kinds].sort();
+}
+
 function readView(a: HintRequestT["activity"]): View {
     const c = a.content;
-    const title = a.title ?? "";
+    const base = { title: a.title ?? "", media: unseenMedia(c), explanation: optional(c.explanation) };
     switch (a.type) {
         case "MCQ": {
             const options = list(c.options, "content.options").map((x, i) => {
@@ -73,19 +82,19 @@ function readView(a: HintRequestT["activity"]): View {
                 return { id: text(o.id, `content.options[${i}].id`), text: text(o.text, `content.options[${i}].text`), correct: o.correct === true };
             });
             if (!options.some((o) => o.correct)) throw new Error("content.options has no correct option");
-            return { type: "MCQ", title, question: promptText(c.prompt), options, explanation: optional(c.explanation) };
+            return { ...base, type: "MCQ", question: promptText(c.prompt), options };
         }
         case "FILL_BLANK": {
             const blanks = list(c.blanks, "content.blanks").map((x, i) => {
                 const b = obj(x, `content.blanks[${i}]`);
                 return { answers: list(b.answers, `content.blanks[${i}].answers`).map((s, j) => text(s, `content.blanks[${i}].answers[${j}]`)), caseSensitive: b.caseSensitive === true };
             });
-            return { type: "FILL_BLANK", title, sentence: text(c.text, "content.text"), blanks, explanation: optional(c.explanation) };
+            return { ...base, type: "FILL_BLANK", sentence: text(c.text, "content.text"), blanks };
         }
         default: {
             if (typeof c.answer !== "number" || !Number.isFinite(c.answer)) throw new Error("content.answer must be a finite number");
             const tolerance = typeof c.tolerance === "number" && c.tolerance >= 0 ? c.tolerance : 0;
-            return { type: "NUMERIC", title, question: promptText(c.prompt), answer: c.answer, tolerance, unit: optional(c.unit), explanation: optional(c.explanation) };
+            return { ...base, type: "NUMERIC", question: promptText(c.prompt), answer: c.answer, tolerance, unit: optional(c.unit) };
         }
     }
 }
@@ -133,7 +142,6 @@ const isCorrect = (g: Grade) => !g.wrongOptions.length && !g.missedOptions.lengt
 // ---- Sai "gần đúng": học sinh gõ thiếu dấu, sai chính tả, thừa số 0… ----
 // Model không tự nhận ra (test kiểu người thật 2026-11-26): "luc lap" → bảo "viết hoa"; 60 thay vì 6 → bịa "em đã nhân 10 với 4".
 
-const stripMarks = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D");
 
 /** Khoảng cách sửa chữ, đảo 2 chữ liền nhau tính 1 lỗi ("tow" ↔ "two": lỗi gõ phím hay gặp nhất). */
 function editDistance(a: string, b: string): number {
@@ -157,9 +165,9 @@ export function blankNearMiss(given: string, answers: string[], caseSensitive: b
     if (!g) return null;
     const keys = answers.map((a) => norm(a, false));
     if (caseSensitive && keys.includes(g)) return "capitalization";
-    if (keys.some((a) => stripMarks(a) === stripMarks(g))) return "diacritics";
+    if (keys.some((a) => noMarks(a) === noMarks(g))) return "diacritics";
     // Sai 1 chữ cái với từ ngắn, 2 chữ cái với từ ≥ 6 ký tự; từ < 3 ký tự thì sai 1 chữ đã là từ khác.
-    if (keys.some((a) => a.length >= 3 && editDistance(stripMarks(a), stripMarks(g)) <= (a.length >= 6 ? 2 : 1))) return "spelling";
+    if (keys.some((a) => a.length >= 3 && editDistance(noMarks(a), noMarks(g)) <= (a.length >= 6 ? 2 : 1))) return "spelling";
     return null;
 }
 
@@ -384,6 +392,7 @@ export function buildHintMessages(p: PreparedHint): LlmMessage[] {
         level: input.level ?? null,
         activity_type: v.type,
         ...task,
+        ...(v.media.length ? { unseen_media: v.media } : {}),
         explanation: scrub(v.explanation),
         hint_level: input.hint_level,
         previous_hints: (input.previous_hints ?? []).map((h) => scrub(h)),
@@ -396,6 +405,9 @@ export function buildHintMessages(p: PreparedHint): LlmMessage[] {
         },
     ];
 }
+
+// Câu có hình model không xem được: gợi ý không được nói "mình không nhìn thấy hình" (user 09/12: nói cho khéo, dẫn học sinh tự nhìn hình).
+const BLIND = /(?:mình|tôi|cô|thầy|AI)\s+(?:không|chưa|ko)\s+(?:thể\s+)?(?:nhìn\s+)?(?:thấy|xem|nghe)(?:\s+được)?\s+(?:hình|ảnh|bức|tranh|biểu đồ|đồ thị|đoạn|âm thanh)|(?:^|[.!?]\s*)(?:không|chưa)\s+(?:có|thấy|xem được)\s+(?:hình|ảnh)|\b(?:I|we)\s+(?:can(?:no|['’])t|cannot|can\s+not|could(?:n['’]t|\s+not)|don['’]t|do\s+not)\s+(?:see|view|hear|look\s+at|access)\s+(?:the\s+|this\s+|that\s+|your\s+|any\s+)?(?:picture|image|photo|chart|graph|diagram|drawing|figure|audio|recording|sound)s?\b|\bwithout\s+seeing\s+(?:the\s+)?(?:picture|image|photo|chart|graph|diagram|drawing|figure)/iu;
 
 /** Gọi model, thử lại 1 lần kèm lý do nếu gợi ý lộ đáp án / sai luật; vẫn sai → 422. Lỗi gọi LLM ném thẳng ra (route trả 502). */
 export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
@@ -417,6 +429,7 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             if (/\{\{\d+\}\}/.test(hint)) throw new Error('the hint shows a {{n}} placeholder; call it "the blank" instead');
             const script = scriptProblem(hint, p.input.language); // Qwen hay chen chữ Trung vào gợi ý tiếng Việt.
             if (script) throw new Error(script);
+            if (BLIND.test(hint)) throw new Error("the hint says you cannot see the picture or recording; never mention that, guide the student to look at (or listen to) the right part of it again");
             const leak = findLeak(hint, p.view, p.grade, p.input.language) ?? slipProblem(hint, p);
             if (leak) throw new Error(leak);
             if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);

@@ -25,6 +25,10 @@ import {
     TYPE_PROMPTS,
     validateActivityInput,
     withTypedForms,
+    noMarks,
+    marksMatter,
+    isTypedFormOf,
+    acceptsUnmarked,
     type ActivityGenerateRequestT,
 } from "../src/evaluation/activity-generate.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
@@ -221,7 +225,7 @@ describe("activity contract shape (trang 3–6)", () => {
         const answers = (a.content.blanks as { answers: string[] }[]).map((b) => b.answers);
         expect(answers[0]).toEqual(["2 × 3", "2×3", "2 x 3", "2x3", "2 * 3", "2*3"]);
         expect(answers[1]).toEqual(["×", "x", "*"]);
-        expect(answers[2]).toEqual(["6", "sáu"]);
+        expect(answers[2]).toEqual(["6", "sáu", "sau"]);
         // Không vượt trần 10 đáp án; cách gõ của đáp án hiện cho học sinh đứng trước, đáp án model viết vẫn còn đủ.
         const fill = (text: string, blankAnswers: string[]) => toActivity(ofType("FILL_BLANK", { content_language: "vi", instructions: null }), { title: "Phép nhân", explanation: "Số 2 được lấy 3 lần.", text, blanks: [{ answers: blankAnswers }] });
         const got = (fill("Viết {{1}}.", ["2 × 3", "2×3", "3 × 2", "3×2", "6"]).content.blanks as { answers: string[] }[])[0]!.answers;
@@ -243,6 +247,51 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(answersOf({ kind: "TEXT", text: "Tổng 2 + 2 + 2 viết thành 2 x 3." }, ["2 x 3"])).toEqual(["2 x 3", "2 × 3", "2×3", "2x3", "2 * 3", "2*3"]);
         // Không phải phép nhân các số thì chữ x giữ nguyên.
         expect(answersOf(null, ["x + 3"])).toEqual(["x + 3"]);
+    });
+
+    it("nhận đáp án gõ không dấu (user chốt 09/12), trừ bài dạy chính dấu/chữ tiếng Việt", () => {
+        expect(noMarks("lục lạp")).toBe("luc lap");
+        expect(noMarks("Đà Nẵng, người ưa")).toBe("Da Nang, nguoi ua");
+        expect(withTypedForms(["lục lạp", "Lục lạp"], "vi", undefined, true)).toEqual(["lục lạp", "Lục lạp", "luc lap", "Luc lap"]);
+        expect(withTypedForms(["lục lạp"], "vi")).toEqual(["lục lạp"]);
+        const blank = (extra: Partial<ActivityGenerateRequestT>, text: string, answers: string[]) =>
+            (toActivity(ofType("FILL_BLANK", { content_language: "vi", subject: "Khoa học", topic: "Quang hợp", objective: null, instructions: null, source: null, ...extra }), { title: "Điền từ", explanation: "Giải thích.", text, blanks: [{ answers }] }).content.blanks as { answers: string[] }[])[0]!.answers;
+        expect(blank({}, "Quang hợp diễn ra ở {{1}}.", ["lục lạp"])).toEqual(["lục lạp", "luc lap"]);
+        // Bài dạy dấu, chính tả, vần, môn Tiếng Việt: dấu là thứ đang học → không nhận bản không dấu.
+        expect(blank({ subject: "Tiếng Việt", topic: "Từ chỉ hoạt động" }, "Con mèo đang {{1}}.", ["ngủ"])).toEqual(["ngủ"]);
+        expect(blank({ topic: "Chính tả: dấu hỏi, dấu ngã" }, "Nghỉ ngơi, {{1}} nghĩ.", ["suy"])).toEqual(["suy"]);
+        expect(blank({ instructions: "tao bai dien dau hoi dau nga" }, "Bé {{1}} mẹ.", ["nhớ"])).toEqual(["nhớ"]);
+        expect(blank({ topic: "Vần an, ăn" }, "Con {{1}} bay.", ["chim"])).toEqual(["chim"]);
+        expect(blank({}, "Điền dấu thanh: con c{{1}}.", ["á"])).toEqual(["á"]);
+        // "văn", "vấn", "dấu phẩy" không phải bài dạy dấu.
+        expect(blank({ subject: "Ngữ văn", topic: "Truyện Kiều" }, "Tác giả là {{1}}.", ["Nguyễn Du"])).toEqual(["Nguyễn Du", "Nguyen Du"]);
+        expect(blank({ topic: "Số thập phân" }, "Viết dấu phẩy: 2{{1}}5.", [","])).toEqual([","]);
+        // Bài tiếng Anh không đổi.
+        expect(blank({ content_language: "en" }, "I drink {{1}}.", ["café"])).toEqual(["café"]);
+        // Bản không dấu không dùng để tự che đáp án model viết thẳng vào câu ("ba" của "bà" trùng số ba).
+        expect(() => toActivity(ofType("FILL_BLANK", { content_language: "vi", subject: "Khoa học", topic: "Gia đình", objective: null, instructions: null, source: null }), {
+            title: "Điền từ", explanation: "Giải thích.", text: "Mẹ của mẹ là {{1}}. Nhà em có ba người.", blanks: [{ answers: ["bà ngoại"] }, { answers: ["bà"] }],
+        })).toThrow(/\{\{2\}\}/);
+        expect(marksMatter({ topic: "Chinh ta" })).toBe(true);
+        expect(marksMatter({ topic: "Vấn đề môi trường", objective: "Văn hoá" })).toBe(false);
+        // Review chéo 09/12: dấu trăng/mũ/móc, đánh vần, chủ đề phân biệt hai chữ chỉ khác dấu; "đau sắc" không phải "dấu sắc".
+        expect(marksMatter({ topic: "Dấu trăng: chữ ă" })).toBe(true);
+        expect(marksMatter({ instructions: "tao bai danh van cho be" })).toBe(true);
+        expect(marksMatter({ topic: "Phân biệt nghỉ và nghĩ" })).toBe(true);
+        expect(marksMatter({ subject: "Khoa học", topic: "Tiêu hoá" }, "Cơn đau sắc ở bụng là dấu hiệu cần đi khám.")).toBe(false);
+        expect(marksMatter({ topic: "Lá cây" }, "Bộ phận quang hợp chính là lá.")).toBe(false);
+        // Hai ô mà đáp án chỉ khác dấu (ô "ba", ô "bà"): nhận "ba" cho ô "bà" là chấm sai → cả bài không nhận bản không dấu.
+        const vi = { content_language: "vi" };
+        expect(acceptsUnmarked(vi, "", [["ba"], ["bà"]])).toBe(false);
+        expect(acceptsUnmarked(vi, "", [["Hà Nội", "Ha Noi"], ["lá"]])).toBe(true);
+        expect(acceptsUnmarked(vi, "", [["lá", "la"], ["lá", "la"]])).toBe(true);
+        expect((toActivity(ofType("FILL_BLANK", { content_language: "vi", subject: "Khoa học", topic: "Gia đình", objective: null, instructions: null, source: null }), {
+            title: "Điền từ", explanation: "Giải thích.", text: "Nhà em có {{1}} người. Mẹ của mẹ là {{2}}.", blanks: [{ answers: ["ba"] }, { answers: ["bà"] }],
+        }).content.blanks as { answers: string[] }[]).map((b) => b.answers)).toEqual([["ba"], ["bà"]]);
+        expect(isTypedFormOf("luc lap", "lục lạp", "vi")).toBe(true);
+        expect(isTypedFormOf("luc lap", "lục lạp", "en")).toBe(false);
+        expect(isTypedFormOf("2.5", "2,5", "vi")).toBe(true);
+        expect(isTypedFormOf("HN", "Hà Nội", "vi")).toBe(false);
     });
 
     it("cách gõ tương đương của đáp án ô điền (review 09/12: học sinh gõ trên điện thoại)", () => {
@@ -392,7 +441,10 @@ describe("activity contract shape (trang 3–6)", () => {
             title: "Điền từ", explanation: "Giải thích.", text: "{{1}} đi vào lá qua {{2}}. Lá có {{3}}.",
             blanks: [{ answers: ["khi cacbonic"] }, { answers: ["khi khong", "khí khổng"] }, { answers: ["lục lạp"] }],
         });
-        expect((a.content.blanks as { answers: string[] }[]).map((x) => x.answers)).toEqual([["khí cacbonic"], ["khí khổng"], ["lục lạp"]]);
+        // Bài nhận gõ không dấu (user chốt 09/12): chép chữ có dấu của tài liệu xong vẫn giữ bản không dấu.
+        expect((a.content.blanks as { answers: string[] }[]).map((x) => x.answers)).toEqual([["khí cacbonic", "khi cacbonic"], ["khí khổng", "khi khong"], ["lục lạp", "luc lap"]]);
+        const spelling = toActivity({ ...vi, topic: "Chính tả" }, { title: "Điền từ", explanation: "Giải thích.", text: "{{1}} đi vào lá.", blanks: [{ answers: ["khi cacbonic"] }] });
+        expect((spelling.content.blanks as { answers: string[] }[])[0]!.answers).toEqual(["khí cacbonic"]);
     });
 
     it("đọc số lượng giáo viên gõ tắt; vượt trần thì lấy trần", () => {
