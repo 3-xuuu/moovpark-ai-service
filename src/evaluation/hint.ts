@@ -268,13 +268,16 @@ export function findLeak(hint: string, v: View, g: Grade, language = ""): string
 }
 
 /** Kiểu sai gần đúng khi học sinh chỉ sai đúng 1 chỗ (1 ô hoặc đáp số); MCQ không có. */
-function nearMissOf(p: PreparedHint): NearMiss | null {
+/** `allBlanks`: nhiều ô cùng sai một kiểu vẫn tính (câu mẫu dự phòng; bài chính tả 2 ô gõ không dấu trước đây ra 422, eval 09/12). */
+function nearMissOf(p: PreparedHint, allBlanks = false): NearMiss | null {
     const { view: v, answer: a, grade: g } = p;
     if (v.type === "NUMERIC" && "value" in a) return numericNearMiss(a.value, v.answer);
-    if (v.type !== "FILL_BLANK" || !("blanks" in a) || g.wrongBlanks.length !== 1) return null;
-    const n = g.wrongBlanks[0] as number;
-    const b = v.blanks[n - 1];
-    return b ? blankNearMiss(a.blanks[n - 1] ?? "", b.answers, b.caseSensitive) : null;
+    if (v.type !== "FILL_BLANK" || !("blanks" in a) || (g.wrongBlanks.length !== 1 && !allBlanks)) return null;
+    const kinds = new Set(g.wrongBlanks.map((n) => {
+        const b = v.blanks[n - 1];
+        return b ? blankNearMiss(a.blanks[n - 1] ?? "", b.answers, b.caseSensitive) : null;
+    }));
+    return kinds.size === 1 ? ([...kinds][0] ?? null) : null;
 }
 
 // Tên dấu thanh/dấu chữ, hoặc 1 chữ cái đặt trong ngoặc ('u', "a").
@@ -312,7 +315,7 @@ const TEMPLATES: Record<string, Record<NearMiss, string>> = {
 
 /** Câu mẫu cho lỗi gần đúng (chỉ vi/en), dùng khi model 2 lần đều viết lộ đáp án. */
 export function templateHint(p: PreparedHint): string | null {
-    const miss = nearMissOf(p);
+    const miss = nearMissOf(p, true);
     return miss ? (TEMPLATES[p.input.language]?.[miss] ?? null) : null;
 }
 
@@ -409,6 +412,12 @@ export function buildHintMessages(p: PreparedHint): LlmMessage[] {
 // Câu có hình model không xem được: gợi ý không được nói "mình không nhìn thấy hình" (user 09/12: nói cho khéo, dẫn học sinh tự nhìn hình).
 const BLIND = /(?:mình|tôi|cô|thầy|AI)\s+(?:không|chưa|ko)\s+(?:thể\s+)?(?:nhìn\s+)?(?:thấy|xem|nghe)(?:\s+được)?\s+(?:hình|ảnh|bức|tranh|biểu đồ|đồ thị|đoạn|âm thanh)|(?:^|[.!?]\s*)(?:không|chưa)\s+(?:có|thấy|xem được)\s+(?:hình|ảnh)|\b(?:I|we)\s+(?:can(?:no|['’])t|cannot|can\s+not|could(?:n['’]t|\s+not)|don['’]t|do\s+not)\s+(?:see|view|hear|look\s+at|access)\s+(?:the\s+|this\s+|that\s+|your\s+|any\s+)?(?:picture|image|photo|chart|graph|diagram|drawing|figure|audio|recording|sound)s?\b|\bwithout\s+seeing\s+(?:the\s+)?(?:picture|image|photo|chart|graph|diagram|drawing|figure)/iu;
 
+// Gợi ý chính tả hỏi/ngã: model hay "dạy" mẹo giọng đọc sai (prod 09/12: "giọng bị thắt lại ở giữa thì là dấu hỏi", thật ra là ngã;
+// nhiều vùng đọc hỏi/ngã như nhau). Câu nhắc dấu hỏi/ngã mà tả giọng/cách đọc → làm lại.
+const TONE_NAME = /dấu\s+(?:hỏi(?!\s*chấm)|ngã)|(?<!\p{L})(?:hỏi\s*(?:hay|hoặc|\/)\s*ngã|ngã\s*(?:hay|hoặc|\/)\s*hỏi)(?!\p{L})/iu;
+const TONE_VOICE = /(?<!\p{L})(?:giọng|thanh điệu|âm điệu|cao độ|trầm|bổng|gãy|thắt|uốn|vút|luyến|ngắt|lên cao|xuống thấp|đi lên|đi xuống|kéo dài|nghe như|đọc to|đọc lên|đọc thành tiếng|phát âm)(?!\p{L})/iu;
+export const describesToneSound = (hint: string) => TONE_NAME.test(hint.normalize("NFC")) && TONE_VOICE.test(hint.normalize("NFC"));
+
 /** Gọi model, thử lại 1 lần kèm lý do nếu gợi ý lộ đáp án / sai luật; vẫn sai → 422. Lỗi gọi LLM ném thẳng ra (route trả 502). */
 export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
     const messages = buildHintMessages(p);
@@ -430,6 +439,7 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             const script = scriptProblem(hint, p.input.language); // Qwen hay chen chữ Trung vào gợi ý tiếng Việt.
             if (script) throw new Error(script);
             if (BLIND.test(hint)) throw new Error("the hint says you cannot see the picture or recording; never mention that, guide the student to look at (or listen to) the right part of it again");
+            if (describesToneSound(hint)) throw new Error("the hint describes how dấu hỏi or dấu ngã sound (voice, pitch or reading aloud); such tips are often wrong, so never describe the sound of a mark: ask the student to think about what the word means in the sentence and check its mark");
             const leak = findLeak(hint, p.view, p.grade, p.input.language) ?? slipProblem(hint, p);
             if (leak) throw new Error(leak);
             if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
