@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
-import { blankNearMiss, buildHintMessages, findLeak, generateHint, gradeAnswer, HINT_INVALID, numericNearMiss, prepareHint, describesToneSound, scriptProblem, slipProblem, unseenMedia, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
+import { blankNearMiss, buildHintMessages, findLeak, generateHint, gradeAnswer, HINT_INVALID, numericNearMiss, prepareHint, assertsMark, describesToneSound, scriptProblem, slipProblem, unseenMedia, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 
 /** POST /api/moov-app/activities/hint — gợi ý từng bậc khi học sinh làm sai, không lộ đáp án. */
@@ -227,6 +227,7 @@ describe("gợi ý chính tả hỏi/ngã không dạy mẹo giọng đọc (pro
             "Dấu ngã đọc lên cao rồi gãy giọng, em nghe lại nhé.",
             "Từ này hỏi hay ngã? Em phát âm thử xem.",
             "Dấu ngã nghe như giọng bị ngắt quãng.".normalize("NFD"),
+            "Em thử đọc to và xem từ này cần thêm dấu thanh nào để chỉ cái ghế nằm của bà?",
         ]) expect(describesToneSound(bad), bad).toBe(true);
         for (const ok of [
             "Em gần đúng rồi! Em nghĩ xem từ ở chỗ trống nghĩa là gì, rồi kiểm tra lại dấu hỏi hay dấu ngã nhé.",
@@ -235,6 +236,33 @@ describe("gợi ý chính tả hỏi/ngã không dạy mẹo giọng đọc (pro
             "Bạn nhỏ bị ngã, giọng bạn ấy run run. Em chọn từ hợp với câu nhé.",
             "Em muốn làm sạch tay thì dùng từ nào? Kiểm tra dấu hỏi nhé.",
         ]) expect(describesToneSound(ok), ok).toBe(false);
+    });
+
+    it("nói hẳn ô cần dấu/chữ nào = lộ đáp án; hỏi để học sinh chọn thì được", async () => {
+        for (const bad of [
+            "Chỗ trống 2 thiếu dấu hỏi. Chỗ trống 3 là đồ vật để nằm.",
+            "Chỗ trống 2 thiếu dấu hỏi ở cuối. Chỗ trống 3 cần chữ cái đầu là 'v' và có dấu ngã, em thử lại nhé!",
+            "Từ này cần thêm dấu ngã nhé.".normalize("NFD"),
+            "Chỗ trống thứ ba bắt đầu bằng chữ v, em kiểm tra lại nhé.",
+            "Chữ cái đầu là đ nhé.",
+        ]) expect(assertsMark(bad), bad).toBe(true);
+        for (const ok of [
+            "Từ nào cần dấu hỏi, từ nào cần dấu ngã?",
+            "Em đọc kỹ lại câu xem hai từ này cần dấu hỏi hay dấu ngã nhé.",
+            "Em đã chọn đúng từ nhưng bị ngược dấu hỏi và dấu ngã. Hãy xem chỗ nào cần dấu hỏi, chỗ nào cần dấu ngã nhé.",
+            "Em hãy thêm dấu hỏi hoặc dấu ngã vào từng từ nhé.",
+            "Cuối câu hỏi có dấu hỏi chấm.",
+            "Em kiểm tra lại dấu ở chỗ trống thứ hai, chữ \"vong\" nhé.",
+            "Em kiểm tra lại chữ ở chỗ trống thứ hai nhé.",
+        ]) expect(assertsMark(ok), ok).toBe(false);
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (hint: string) => ({ content: JSON.stringify({ hint }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const three = { ...spell, content: { ...spell.content, text: "Em {{1}} (mơ) cửa. Mẹ {{2}} (nghi) trưa trên {{3}} (vong).", blanks: ["mở", "nghỉ", "võng"].map((a) => ({ answers: [a], caseSensitive: false })) } };
+        const good = "Em xem lại chỗ trống thứ hai và thứ ba: mỗi chỗ cần dấu hỏi hay dấu ngã?";
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(reply("Chỗ trống 2 thiếu dấu hỏi nhé.")).mockResolvedValueOnce(reply(good));
+        expect((await generateHint(prep(req(three, { blanks: ["mở", "nghi", "ro"] }, { hint_level: 2 })))).hint).toBe(good);
+        expect(String(spy.mock.calls[1]?.[0].messages.at(-1)?.content)).toMatch(/gives the answer away/);
+        spy.mockRestore();
     });
 
     it("gợi ý tả giọng → làm lại 1 lần với lý do", async () => {
@@ -246,7 +274,7 @@ describe("gợi ý chính tả hỏi/ngã không dạy mẹo giọng đọc (pro
             .mockResolvedValueOnce(reply(good));
         const out = await generateHint(prep(req(spell, { blanks: ["rua"] }, { hint_level: 1 })));
         expect(out.hint).toBe(good);
-        expect(String(spy.mock.calls[1]?.[0].messages.at(-1)?.content)).toMatch(/describes how dấu hỏi or dấu ngã sound/);
+        expect(String(spy.mock.calls[1]?.[0].messages.at(-1)?.content)).toMatch(/describes how a tone mark sounds/);
         spy.mockRestore();
     });
 
@@ -260,15 +288,29 @@ describe("gợi ý chính tả hỏi/ngã không dạy mẹo giọng đọc (pro
         spy.mockRestore();
     });
 
-    it("nhiều ô cùng gõ thiếu dấu, model lộ đáp án 2 lần → câu mẫu; các ô sai khác kiểu → 422", async () => {
+    it("bài luyện dấu (chữ trong ngoặc): model hỏng 2 lần → câu mẫu theo vị trí ô; bài thường sai khác kiểu → 422", async () => {
         const gateway = await import("../src/llm/gateway.js");
         const two = { ...spell, content: { ...spell.content, text: "Em {{1}} (rưa) tay. Bà ngồi {{2}} (vong) ru em.", blanks: [...spell.content.blanks, { answers: ["võng"], caseSensitive: false }] } };
         const leak = { content: JSON.stringify({ hint: "Em viết là rửa và võng nhé." }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" } as never;
         let spy = vi.spyOn(gateway, "streamChat").mockResolvedValue(leak);
-        expect(await generateHint(prep(req(two, { blanks: ["rua", "vong"] })))).toMatchObject({ model: "template", hint: expect.stringMatching(/dấu/) });
+        expect(await generateHint(prep(req(two, { blanks: ["rua", "vong"] })))).toMatchObject({ model: "template", hint: "Em xem lại chỗ trống số 1 và 2 nhé: viết đủ các chữ như từ trong ngoặc, rồi chọn dấu hỏi hay dấu ngã cho đúng." });
+        expect((await generateHint(prep(req(two, { blanks: ["rửa", "ro"] })))).hint).toMatch(/^Em xem lại chỗ trống số 2 nhé/);
         spy.mockRestore();
+        // Không có chữ trong ngoặc: không phải bài luyện dấu; 2 ô cùng thiếu dấu → câu mẫu chung, khác kiểu → 422.
+        const plain = { ...two, content: { ...two.content, text: "Em {{1}} tay. Bà ngồi {{2}} ru em." } };
         spy = vi.spyOn(gateway, "streamChat").mockResolvedValue(leak);
-        await expect(generateHint(prep(req(two, { blanks: ["rua", "ghế"] })))).rejects.toMatchObject({ status: 422 });
+        expect((await generateHint(prep(req(plain, { blanks: ["rua", "vong"] })))).hint).toMatch(/sai dấu/);
+        await expect(generateHint(prep(req(plain, { blanks: ["rua", "ghế"] })))).rejects.toMatchObject({ status: 422 });
+        spy.mockRestore();
+    });
+
+    it("bài luyện dấu: gợi ý giải nghĩa từ trong ngoặc → làm lại", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (hint: string) => ({ content: JSON.stringify({ hint }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const good = "Em xem lại chỗ trống đầu tiên: từ đó cần dấu hỏi hay dấu ngã?";
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(reply("Em xem từ chỉ việc làm sạch tay cần dấu gì nhé.")).mockResolvedValueOnce(reply(good));
+        expect((await generateHint(prep(req(spell, { blanks: ["rua"] }, { hint_level: 2 })))).hint).toBe(good);
+        expect(String(spy.mock.calls[1]?.[0].messages.at(-1)?.content)).toMatch(/explains what the word means/);
         spy.mockRestore();
     });
 });
