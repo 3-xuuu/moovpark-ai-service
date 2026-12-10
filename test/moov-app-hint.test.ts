@@ -288,9 +288,11 @@ describe("gợi ý chính tả hỏi/ngã không dạy mẹo giọng đọc (pro
         const two = { ...spell, content: { ...spell.content, text: "Em {{1}} (rưa) tay. Bà ngồi {{2}} (vong) ru em.", blanks: [{ answers: ["rửa"], caseSensitive: false }, { answers: ["võng"], caseSensitive: false }] } };
         const spy = vi.spyOn(await gateway(), "streamChat").mockResolvedValue(reply("Từ ở chỗ 2 là cái giường nhỏ."));
         const hint = async (typed: string[], hint_level: 1 | 2 | 3, language = "vi") => generateHint(prep(req(two, { blanks: typed }, { hint_level, language })));
-        expect(await hint(["rua", "vong"], 1)).toMatchObject({ model: "template", hint: "Em gần đúng rồi! Em xem lại dấu ở chỗ trống số 1 và 2 nhé.", usage: { promptTokens: 0 } });
-        expect((await hint(["rua", "vong"], 2)).hint).toBe("Em viết đúng chữ rồi, chỉ sai dấu ở chỗ trống số 1 và 2. Mỗi từ cần dấu hỏi hay dấu ngã?");
-        expect((await hint(["rũa", "võng"], 2)).hint).toBe("Em viết đúng chữ rồi, chỉ sai dấu ở chỗ trống số 1. Từ đó cần dấu hỏi hay dấu ngã?");
+        expect(await hint(["rưa", "vong"], 1)).toMatchObject({ model: "template", hint: "Em gần đúng rồi! Em xem lại dấu ở chỗ trống số 1 và 2 nhé.", usage: { promptTokens: 0 } });
+        expect((await hint(["Rưa ", "vong"], 2)).hint).toBe("Em viết đúng chữ rồi, chỉ sai dấu ở chỗ trống số 1 và 2. Mỗi từ cần dấu hỏi hay dấu ngã?");
+        // "rua" thiếu ư: thêm dấu hỏi vẫn ra "rủa" → không nói "đúng chữ rồi".
+        expect((await hint(["rua", "vong"], 2)).hint).toBe("Các chỗ trống số 1 và 2 chưa đúng. Em viết đủ các chữ như từ trong ngoặc, rồi chọn dấu hỏi hay dấu ngã nhé.");
+        expect((await hint(["rữa", "võng"], 2)).hint).toBe("Em viết đúng chữ rồi, chỉ sai dấu ở chỗ trống số 1. Từ đó cần dấu hỏi hay dấu ngã?");
         expect((await hint(["rửa", "ro"], 2)).hint).toBe("Từ ở chỗ trống số 2 chưa đúng. Em viết đủ các chữ như từ trong ngoặc, rồi chọn dấu hỏi hay dấu ngã nhé.");
         expect((await hint(["", "vong"], 1)).hint).toBe("Em xem lại chỗ trống số 1 và 2 nhé.");
         expect((await hint(["rửa", "vong"], 3)).hint).toBe("Em đọc lại cả câu. Ở chỗ trống số 2, em thử cả dấu hỏi và dấu ngã, chọn cách viết em thấy quen mắt nhé.");

@@ -443,8 +443,8 @@ export function toneLessonHint(p: PreparedHint): string | null {
     const ns = g.wrongBlanks;
     const many = ns.length > 1;
     const where = many ? `chỗ trống số ${ns.slice(0, -1).join(", ")} và ${ns.at(-1)}` : `chỗ trống số ${ns[0]}`;
-    // Đúng hết chữ, chỉ sai dấu (gõ không dấu, đảo dấu hai ô) hay còn sai chữ ("ro" cho "võng", ô bỏ trống).
-    const marksOnly = ns.every((n) => blankNearMiss(a.blanks[n - 1] ?? "", v.blanks[n - 1]?.answers ?? [], false) === "diacritics");
+    // Chỉ sai dấu hỏi/ngã ("vong", đảo dấu hai ô) hay còn sai chữ ("ro", ô trống, "rua" thiếu ư của "rửa": thêm hỏi vẫn ra "rủa").
+    const marksOnly = ns.every((n) => (v.blanks[n - 1]?.answers ?? []).some((ans) => dropHoiNga(ans) === dropHoiNga(a.blanks[n - 1] ?? "")));
     if (p.input.hint_level === 1) return marksOnly ? `Em gần đúng rồi! Em xem lại dấu ở ${where} nhé.` : `Em xem lại ${where} nhé.`;
     if (p.input.hint_level === 2) {
         return marksOnly
