@@ -289,9 +289,7 @@ const NAMED_MARK = /dấu\s+(sắc|huyền|hỏi|ngã|nặng|mũ|móc|trăng)|['
  */
 export function slipProblem(hint: string, p: PreparedHint): string | null {
     const miss = nearMissOf(p);
-    // Bài luyện dấu: "cần dấu hỏi hay dấu ngã?" là để học sinh tự chọn, không lộ đáp án.
-    const said = toneLesson(p.view) ? hint.normalize("NFC").replace(MARK_CHOICE, "") : hint;
-    return (miss === "diacritics" || miss === "spelling") && NAMED_MARK.test(said)
+    return (miss === "diacritics" || miss === "spelling") && NAMED_MARK.test(hint)
         ? "the hint names exact tone marks or letters; only ask the student to check the marks or spelling, without saying which"
         : null;
 }
@@ -317,12 +315,6 @@ const TEMPLATES: Record<string, Record<NearMiss, string>> = {
 
 /** Câu mẫu cho lỗi gần đúng (chỉ vi/en), dùng khi model 2 lần đều viết lộ đáp án. */
 export function templateHint(p: PreparedHint): string | null {
-    const { view: v, grade: g } = p;
-    if (p.input.language === "vi" && toneLesson(v) && g.wrongBlanks.length) {
-        const ns = g.wrongBlanks;
-        const where = ns.length === 1 ? `chỗ trống số ${ns[0]}` : `chỗ trống số ${ns.slice(0, -1).join(", ")} và ${ns.at(-1)}`;
-        return `Em xem lại ${where} nhé: viết đủ các chữ như từ trong ngoặc, rồi chọn dấu hỏi hay dấu ngã cho đúng.`;
-    }
     const miss = nearMissOf(p, true);
     return miss ? (TEMPLATES[p.input.language]?.[miss] ?? null) : null;
 }
@@ -429,8 +421,6 @@ export const describesToneSound = (hint: string) => TONE_NAME.test(hint.normaliz
 // còn sót tên dấu hoặc 1 chữ cái trong ngoặc là nói hẳn đáp án (prod 10/12: "chỗ trống 2 thiếu dấu hỏi, chỗ 3 chữ đầu là 'v' và có dấu ngã").
 const MARK_CHOICE = /dấu\s+(?:hỏi|ngã)\s*(?:hay là|hay|hoặc|và|với|\/)\s*(?:dấu\s+)?(?:hỏi|ngã)|(?:nào|gì)\s+(?:cần|có|mang|dùng|là)\s+(?:thêm\s+)?dấu\s+(?:hỏi|ngã)/giu;
 export const assertsMark = (hint: string) => /dấu\s+(?:hỏi(?!\s*chấm)|ngã)/iu.test(hint.normalize("NFC").replace(MARK_CHOICE, ""));
-// Hé 1 chữ cái ("'v'", "chữ cái đầu là v"): chỉ kiểm ở bài luyện dấu, bài khác có thể nói "chữ a" bình thường.
-export const revealsLetter = (hint: string) => /['"‘’“”]\p{L}['"‘’“”]|(?<!\p{L})chữ(?:\s+cái)?(?:\s+(?:đầu|cuối)(?:\s+tiên)?)?(?:\s+là)?\s+[a-zđ](?!\p{L})/iu.test(hint.normalize("NFC"));
 // Chỉ kiểm khi đáp án đúng có chữ mang dấu hỏi/ngã: bài dấu câu ("dấu hỏi ở cuối câu thì đọc lên giọng") là dạy đúng.
 const tonedAnswer = (v: View) => /[\u0309\u0303]/.test(
     (v.type === "FILL_BLANK" ? v.blanks.flatMap((b) => b.answers) : v.type === "MCQ" ? v.options.filter((o) => o.correct).map((o) => o.text) : []).join(" ").normalize("NFD"),
@@ -442,8 +432,27 @@ const toneLesson = (v: View) => v.type === "FILL_BLANK" && v.blanks.every((b, i)
     const shown = new RegExp(`\\{\\{${i + 1}\\}\\}\\s*\\(([^)]+)\\)`).exec(v.sentence)?.[1];
     return shown !== undefined && b.answers.some((a) => /[\u0309\u0303]/.test(a.normalize("NFD")) && dropHoiNga(a) === dropHoiNga(shown));
 });
-// Model hay giải nghĩa sai từ đã có trong ngoặc ("võng" → "chiếc giường nhỏ", eval 10/12).
-const DEFINES = /(?<!\p{L})(?:để\s+chỉ|từ\s+chỉ|chữ\s+chỉ|nghĩa\s+(?:là|của)|có\s+nghĩa|dùng\s+để|là\s+(?:cái|chiếc|con|đồ|việc|hành động|nơi))(?!\p{L})/iu;
+
+/**
+ * Bài luyện dấu (tiếng Việt): server tự viết gợi ý theo vị trí ô, không gọi model. Model nhỏ hay giải nghĩa sai từ trong ngoặc
+ * ("võng" → "cái giường nhỏ", prod 10/12) dù đã cấm và chặn từng kiểu; với bài chỉ chọn dấu, gợi ý đúng chỉ là "ô nào, hỏi hay ngã".
+ */
+export function toneLessonHint(p: PreparedHint): string | null {
+    const { view: v, answer: a, grade: g } = p;
+    if (p.input.language !== "vi" || v.type !== "FILL_BLANK" || !("blanks" in a) || !g.wrongBlanks.length || !toneLesson(v)) return null;
+    const ns = g.wrongBlanks;
+    const many = ns.length > 1;
+    const where = many ? `chỗ trống số ${ns.slice(0, -1).join(", ")} và ${ns.at(-1)}` : `chỗ trống số ${ns[0]}`;
+    // Đúng hết chữ, chỉ sai dấu (gõ không dấu, đảo dấu hai ô) hay còn sai chữ ("ro" cho "võng", ô bỏ trống).
+    const marksOnly = ns.every((n) => blankNearMiss(a.blanks[n - 1] ?? "", v.blanks[n - 1]?.answers ?? [], false) === "diacritics");
+    if (p.input.hint_level === 1) return marksOnly ? `Em gần đúng rồi! Em xem lại dấu ở ${where} nhé.` : `Em xem lại ${where} nhé.`;
+    if (p.input.hint_level === 2) {
+        return marksOnly
+            ? `Em viết đúng chữ rồi, chỉ sai dấu ở ${where}. ${many ? "Mỗi từ" : "Từ đó"} cần dấu hỏi hay dấu ngã?`
+            : `${many ? "Các" : "Từ ở"} ${where} chưa đúng. Em viết đủ các chữ như từ trong ngoặc, rồi chọn dấu hỏi hay dấu ngã nhé.`;
+    }
+    return `Em đọc lại cả câu. Ở ${where}, em ${marksOnly ? "" : "viết đủ các chữ như từ trong ngoặc, rồi "}thử cả dấu hỏi và dấu ngã, chọn cách viết em thấy quen mắt nhé.`;
+}
 const remember = (key: string, value: { hint: string; model: string }) => {
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
     cache.set(key, value);
@@ -451,8 +460,10 @@ const remember = (key: string, value: { hint: string; model: string }) => {
 
 /** Gọi model, thử lại 1 lần kèm lý do nếu gợi ý lộ đáp án / sai luật; vẫn sai → 422. Lỗi gọi LLM ném thẳng ra (route trả 502). */
 export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
-    const messages = buildHintMessages(p);
     const usage = { promptTokens: 0, completionTokens: 0 };
+    const own = toneLessonHint(p);
+    if (own) return { hint: own, model: "template", usage };
+    const messages = buildHintMessages(p);
     let lastError = "";
     let lastOutput = "";
     for (let attempt = 1; attempt <= 2; attempt++) {
@@ -471,8 +482,6 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             if (script) throw new Error(script);
             if (BLIND.test(hint)) throw new Error("the hint says you cannot see the picture or recording; never mention that, guide the student to look at (or listen to) the right part of it again");
             if (tonedAnswer(p.view) && describesToneSound(hint)) throw new Error("the hint describes how a tone mark sounds (voice, pitch or reading aloud); such tips are often wrong, so never describe the sound of a mark: quote the words around the blank and ask the student to check its mark");
-            if (toneLesson(p.view) && DEFINES.test(hint.normalize("NFC"))) throw new Error("the hint explains what the word means; the student already sees the word in brackets, so only point to the blank and ask about its mark");
-            if (toneLesson(p.view) && revealsLetter(hint)) throw new Error("the hint gives away a letter of the answer; point the student to the word in brackets instead");
             if (tonedAnswer(p.view) && assertsMark(hint)) throw new Error("the hint says which mark (dấu hỏi or dấu ngã) or which letter a blank needs, which gives the answer away; ask whether each blank needs dấu hỏi or dấu ngã and let the student choose");
             const leak = findLeak(hint, p.view, p.grade, p.input.language) ?? slipProblem(hint, p);
             if (leak) throw new Error(leak);
