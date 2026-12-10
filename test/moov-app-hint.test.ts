@@ -297,10 +297,20 @@ describe("gợi ý chính tả hỏi/ngã không dạy mẹo giọng đọc (pro
         expect((await hint(["", "vong"], 1)).hint).toBe("Em xem lại chỗ trống số 1 và 2 nhé.");
         expect((await hint(["rửa", "vong"], 3)).hint).toBe("Em đọc lại cả câu. Ở chỗ trống số 2, em thử cả dấu hỏi và dấu ngã, chọn cách viết em thấy quen mắt nhé.");
         expect((await hint(["rửa", "ro"], 3)).hint).toMatch(/^Em đọc lại cả câu\. Ở chỗ trống số 2, em viết đủ các chữ như từ trong ngoặc, rồi thử/);
+        expect((await hint(["rưa", "vong"], 2, "vi-VN")).hint).toMatch(/^Em viết đúng chữ rồi/);
+        expect((await hint(["rưa", "vong"], 2, "en")).hint).toBe("The letters are right; only the mark is wrong in blanks 1 and 2. Does each word need dấu hỏi or dấu ngã?");
+        expect((await hint(["rửa", "ro"], 2, "en")).hint).toBe("Blank 2 is not right yet. Copy the letters from the brackets, then choose dấu hỏi or dấu ngã.");
         expect(spy).not.toHaveBeenCalled();
-        // Học sinh dùng app tiếng Anh: không có câu mẫu tiếng Anh → vẫn gọi model.
-        await hint(["rua", "vong"], 1, "en").catch(() => undefined);
-        expect(spy).toHaveBeenCalled();
+        // Không phải bài chỉ chọn dấu hỏi/ngã → gọi model: ngoặc đã có dấu, ô nhận cả "vòng", bài phân biệt hoa/thường.
+        for (const content of [
+            { ...two.content, text: "Em {{1}} (rửa) tay. Bà ngồi {{2}} (vong) ru em." },
+            { ...two.content, blanks: [two.content.blanks[0]!, { answers: ["võng", "vòng"], caseSensitive: false }] },
+            { ...two.content, blanks: [two.content.blanks[0]!, { answers: ["võng"], caseSensitive: true }] },
+        ]) {
+            spy.mockClear();
+            await generateHint(prep(req({ ...two, content }, { blanks: ["rua", "vong"] }))).catch(() => undefined);
+            expect(spy).toHaveBeenCalled();
+        }
         spy.mockRestore();
     });
 
