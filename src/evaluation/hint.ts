@@ -427,19 +427,23 @@ const TONE_VOICE = /(?<!\p{L})(?:giọng|thanh điệu|âm điệu|cao độ|tr�
 export const describesToneSound = (hint: string) => TONE_NAME.test(hint.normalize("NFC")) && TONE_VOICE.test(hint.normalize("NFC"));
 // Bài luyện hỏi/ngã: bỏ các cụm hỏi để học sinh tự chọn ("dấu hỏi hay dấu ngã", "từ nào cần dấu hỏi", "ngược dấu hỏi và dấu ngã");
 // còn sót tên dấu hoặc 1 chữ cái trong ngoặc là nói hẳn đáp án (prod 10/12: "chỗ trống 2 thiếu dấu hỏi, chỗ 3 chữ đầu là 'v' và có dấu ngã").
-const MARK_CHOICE = /dấu\s+(?:hỏi|ngã)\s*(?:,|hay là|hay|hoặc|và|với|\/)\s*(?:dấu\s+)?(?:hỏi|ngã)|(?:nào|gì)\s+(?:cần|có|mang|dùng|là)\s+(?:thêm\s+)?dấu\s+(?:hỏi|ngã)/giu;
-export const assertsMark = (hint: string) => /dấu\s+(?:hỏi(?!\s*chấm)|ngã)|['"‘’“”]\p{L}['"‘’“”]|(?<!\p{L})chữ(?:\s+cái)?(?:\s+(?:đầu|cuối)(?:\s+tiên)?)?(?:\s+là)?\s+[a-zđ](?!\p{L})/iu.test(hint.normalize("NFC").replace(MARK_CHOICE, ""));
+const MARK_CHOICE = /dấu\s+(?:hỏi|ngã)\s*(?:hay là|hay|hoặc|và|với|\/)\s*(?:dấu\s+)?(?:hỏi|ngã)|(?:nào|gì)\s+(?:cần|có|mang|dùng|là)\s+(?:thêm\s+)?dấu\s+(?:hỏi|ngã)/giu;
+export const assertsMark = (hint: string) => /dấu\s+(?:hỏi(?!\s*chấm)|ngã)/iu.test(hint.normalize("NFC").replace(MARK_CHOICE, ""));
+// Hé 1 chữ cái ("'v'", "chữ cái đầu là v"): chỉ kiểm ở bài luyện dấu, bài khác có thể nói "chữ a" bình thường.
+export const revealsLetter = (hint: string) => /['"‘’“”]\p{L}['"‘’“”]|(?<!\p{L})chữ(?:\s+cái)?(?:\s+(?:đầu|cuối)(?:\s+tiên)?)?(?:\s+là)?\s+[a-zđ](?!\p{L})/iu.test(hint.normalize("NFC"));
 // Chỉ kiểm khi đáp án đúng có chữ mang dấu hỏi/ngã: bài dấu câu ("dấu hỏi ở cuối câu thì đọc lên giọng") là dạy đúng.
 const tonedAnswer = (v: View) => /[\u0309\u0303]/.test(
     (v.type === "FILL_BLANK" ? v.blanks.flatMap((b) => b.answers) : v.type === "MCQ" ? v.options.filter((o) => o.correct).map((o) => o.text) : []).join(" ").normalize("NFD"),
 );
 // Bài luyện dấu server tạo (PR #34): ô nào cũng có chữ bỏ dấu trong ngoặc ngay sau, khớp đáp án → học sinh đã thấy chữ, chỉ cần chọn dấu.
-const toneLesson = (v: View) => v.type === "FILL_BLANK" && tonedAnswer(v) && v.blanks.every((b, i) => {
+// So sau khi bỏ RIÊNG dấu hỏi/ngã: "(do)" cho "đổ" còn thiếu đ và dấu mũ, không phải bài chỉ chọn dấu (review 10/12).
+const dropHoiNga = (w: string) => w.toLowerCase().normalize("NFD").replace(/[\u0309\u0303]/g, "").normalize("NFC").trim();
+const toneLesson = (v: View) => v.type === "FILL_BLANK" && v.blanks.every((b, i) => {
     const shown = new RegExp(`\\{\\{${i + 1}\\}\\}\\s*\\(([^)]+)\\)`).exec(v.sentence)?.[1];
-    return shown !== undefined && b.answers.some((a) => noMarks(a.toLowerCase()) === noMarks(shown.trim().toLowerCase()));
+    return shown !== undefined && b.answers.some((a) => /[\u0309\u0303]/.test(a.normalize("NFD")) && dropHoiNga(a) === dropHoiNga(shown));
 });
 // Model hay giải nghĩa sai từ đã có trong ngoặc ("võng" → "chiếc giường nhỏ", eval 10/12).
-const DEFINES = /(?<!\p{L})(?:để\s+chỉ|từ\s+chỉ|chữ\s+chỉ|nghĩa\s+(?:là|của)|có\s+nghĩa|dùng\s+để)(?!\p{L})/iu;
+const DEFINES = /(?<!\p{L})(?:để\s+chỉ|từ\s+chỉ|chữ\s+chỉ|nghĩa\s+(?:là|của)|có\s+nghĩa|dùng\s+để|là\s+(?:cái|chiếc|con|đồ|việc|hành động|nơi))(?!\p{L})/iu;
 const remember = (key: string, value: { hint: string; model: string }) => {
     if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
     cache.set(key, value);
@@ -468,6 +472,7 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             if (BLIND.test(hint)) throw new Error("the hint says you cannot see the picture or recording; never mention that, guide the student to look at (or listen to) the right part of it again");
             if (tonedAnswer(p.view) && describesToneSound(hint)) throw new Error("the hint describes how a tone mark sounds (voice, pitch or reading aloud); such tips are often wrong, so never describe the sound of a mark: quote the words around the blank and ask the student to check its mark");
             if (toneLesson(p.view) && DEFINES.test(hint.normalize("NFC"))) throw new Error("the hint explains what the word means; the student already sees the word in brackets, so only point to the blank and ask about its mark");
+            if (toneLesson(p.view) && revealsLetter(hint)) throw new Error("the hint gives away a letter of the answer; point the student to the word in brackets instead");
             if (tonedAnswer(p.view) && assertsMark(hint)) throw new Error("the hint says which mark (dấu hỏi or dấu ngã) or which letter a blank needs, which gives the answer away; ask whether each blank needs dấu hỏi or dấu ngã and let the student choose");
             const leak = findLeak(hint, p.view, p.grade, p.input.language) ?? slipProblem(hint, p);
             if (leak) throw new Error(leak);
