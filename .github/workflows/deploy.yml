@@ -55,9 +55,8 @@ jobs:
           context: .
           push: ${{ github.event_name == 'push' }}
           build-args: GIT_SHA=${{ github.sha }}
-          tags: |
-            ${{ secrets.DOCKERHUB_USERNAME }}/moovpark-ai-service:latest
-            ${{ secrets.DOCKERHUB_USERNAME }}/moovpark-ai-service:${{ github.sha }}
+          # PR không cần secret (PR từ fork không có): thẻ cục bộ.
+          tags: ${{ github.event_name == 'push' && format('{0}/moovpark-ai-service:latest,{0}/moovpark-ai-service:{1}', secrets.DOCKERHUB_USERNAME, github.sha) || 'moovpark-ai-service:pr' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -98,10 +97,11 @@ jobs:
             docker pull "$REPO:$SHA"
             docker tag "$REPO:$SHA" "$REPO:latest"
             docker rmi "$REPO:$SHA" > /dev/null
+            # Mỗi lần đo chờ tối đa 5 giây (/healthz treo vì DB thì vẫn hết giờ và quay về được).
             # Khoẻ = /healthz ok (DB chạy) + đúng bản ($1, rỗng thì bỏ qua: bản cũ chưa có version) + code-runner trả lời.
             healthy() {
-              docker exec moovpark-ai-service node -e "fetch('http://127.0.0.1:8090/healthz').then(r=>r.json()).then(j=>process.exit(j.ok&&(!process.argv[1]||j.version===process.argv[1])?0:1),()=>process.exit(1))" "$1" &&
-              docker exec moovpark-code-runner node -e "fetch('http://127.0.0.1:8091/healthz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+              docker exec moovpark-ai-service node -e "fetch('http://127.0.0.1:8090/healthz',{signal:AbortSignal.timeout(5000)}).then(r=>r.json()).then(j=>process.exit(j.ok&&(!process.argv[1]||j.version===process.argv[1])?0:1),()=>process.exit(1))" "$1" &&
+              docker exec moovpark-code-runner node -e "fetch('http://127.0.0.1:8091/healthz',{signal:AbortSignal.timeout(5000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
             }
             wait_healthy() {
               i=0

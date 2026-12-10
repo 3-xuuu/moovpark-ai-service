@@ -296,7 +296,7 @@ export function slipProblem(hint: string, p: PreparedHint): string | null {
 
 const TEMPLATES: Record<string, Record<NearMiss, string>> = {
     vi: {
-        diacritics: "Em gần đúng rồi! Từ em điền còn thiếu hoặc sai dấu thanh, em kiểm tra lại dấu nhé.",
+        diacritics: "Em gần đúng rồi! Chữ em điền còn thiếu hoặc sai dấu, em kiểm tra lại các dấu nhé.",
         spelling: "Em gần đúng rồi! Có một vài chữ cái chưa đúng, em kiểm tra lại chính tả nhé.",
         capitalization: "Em gần đúng rồi! Em kiểm tra lại chữ hoa, chữ thường nhé.",
         place_value: "Em gần đúng rồi! Các chữ số đã đúng, em kiểm tra lại số chữ số 0 hoặc vị trí dấu phẩy nhé.",
@@ -417,6 +417,14 @@ const BLIND = /(?:mình|tôi|cô|thầy|AI)\s+(?:không|chưa|ko)\s+(?:thể\s+)
 const TONE_NAME = /dấu\s+(?:hỏi(?!\s*chấm)|ngã)|(?<!\p{L})(?:hỏi\s*(?:hay|hoặc|\/)\s*ngã|ngã\s*(?:hay|hoặc|\/)\s*hỏi)(?!\p{L})/iu;
 const TONE_VOICE = /(?<!\p{L})(?:giọng|thanh điệu|âm điệu|cao độ|trầm|bổng|gãy|thắt|uốn|vút|luyến|ngắt|lên cao|xuống thấp|đi lên|đi xuống|kéo dài|nghe như|đọc to|đọc lên|đọc thành tiếng|phát âm)(?!\p{L})/iu;
 export const describesToneSound = (hint: string) => TONE_NAME.test(hint.normalize("NFC")) && TONE_VOICE.test(hint.normalize("NFC"));
+// Chỉ kiểm khi đáp án đúng có chữ mang dấu hỏi/ngã: bài dấu câu ("dấu hỏi ở cuối câu thì đọc lên giọng") là dạy đúng.
+const tonedAnswer = (v: View) => /[\u0309\u0303]/.test(
+    (v.type === "FILL_BLANK" ? v.blanks.flatMap((b) => b.answers) : v.type === "MCQ" ? v.options.filter((o) => o.correct).map((o) => o.text) : []).join(" ").normalize("NFD"),
+);
+const remember = (key: string, value: { hint: string; model: string }) => {
+    if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
+    cache.set(key, value);
+};
 
 /** Gọi model, thử lại 1 lần kèm lý do nếu gợi ý lộ đáp án / sai luật; vẫn sai → 422. Lỗi gọi LLM ném thẳng ra (route trả 502). */
 export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
@@ -439,11 +447,10 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             const script = scriptProblem(hint, p.input.language); // Qwen hay chen chữ Trung vào gợi ý tiếng Việt.
             if (script) throw new Error(script);
             if (BLIND.test(hint)) throw new Error("the hint says you cannot see the picture or recording; never mention that, guide the student to look at (or listen to) the right part of it again");
-            if (describesToneSound(hint)) throw new Error("the hint describes how dấu hỏi or dấu ngã sound (voice, pitch or reading aloud); such tips are often wrong, so never describe the sound of a mark: ask the student to think about what the word means in the sentence and check its mark");
+            if (tonedAnswer(p.view) && describesToneSound(hint)) throw new Error("the hint describes how dấu hỏi or dấu ngã sound (voice, pitch or reading aloud); such tips are often wrong, so never describe the sound of a mark: ask the student to think about what the word means in the sentence and check its mark");
             const leak = findLeak(hint, p.view, p.grade, p.input.language) ?? slipProblem(hint, p);
             if (leak) throw new Error(leak);
-            if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
-            cache.set(p.key, { hint, model: result.model });
+            remember(p.key, { hint, model: result.model });
             return { hint, model: result.model, usage };
         } catch (error) {
             lastError = (error as Error).message;
@@ -454,7 +461,7 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
     // Học sinh gõ gần đúng là lúc model hay "sửa giúp" nhất (lộ ~3/5 lượt với "tow"): trả câu mẫu an toàn thay vì báo lỗi.
     const fallback = templateHint(p);
     if (fallback) {
-        cache.set(p.key, { hint: fallback, model: "template" });
+        remember(p.key, { hint: fallback, model: "template" });
         return { hint: fallback, model: "template", usage };
     }
     throw Object.assign(new AiActionError(422, { error: HINT_INVALID }, `hint invalid: ${lastError}`), { usage });
