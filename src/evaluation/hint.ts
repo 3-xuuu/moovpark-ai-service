@@ -313,10 +313,13 @@ const TEMPLATES: Record<string, Record<NearMiss, string>> = {
     },
 };
 
+// "vi-VN" → "vi" (schema nhận mã tới 10 ký tự).
+const primaryLang = (code: string) => code.toLowerCase().split(/[-_]/)[0] ?? "";
+
 /** Câu mẫu cho lỗi gần đúng (chỉ vi/en), dùng khi model 2 lần đều viết lộ đáp án. */
 export function templateHint(p: PreparedHint): string | null {
     const miss = nearMissOf(p, true);
-    return miss ? (TEMPLATES[p.input.language]?.[miss] ?? null) : null;
+    return miss ? (TEMPLATES[primaryLang(p.input.language)]?.[miss] ?? null) : null;
 }
 
 // ---- Chuẩn bị, cache, gọi model ----
@@ -428,9 +431,12 @@ const tonedAnswer = (v: View) => /[\u0309\u0303]/.test(
 // Bài luyện dấu server tạo (PR #34): ô nào cũng có chữ bỏ dấu trong ngoặc ngay sau, khớp đáp án → học sinh đã thấy chữ, chỉ cần chọn dấu.
 // So sau khi bỏ RIÊNG dấu hỏi/ngã: "(do)" cho "đổ" còn thiếu đ và dấu mũ, không phải bài chỉ chọn dấu (review 10/12).
 const dropHoiNga = (w: string) => w.toLowerCase().normalize("NFD").replace(/[\u0309\u0303]/g, "").normalize("NFC").trim();
+const HOI_NGA = /[\u0309\u0303]/;
 const toneLesson = (v: View) => v.type === "FILL_BLANK" && v.blanks.every((b, i) => {
     const shown = new RegExp(`\\{\\{${i + 1}\\}\\}\\s*\\(([^)]+)\\)`).exec(v.sentence)?.[1];
-    return shown !== undefined && b.answers.some((a) => /[\u0309\u0303]/.test(a.normalize("NFD")) && dropHoiNga(a) === dropHoiNga(shown));
+    // Ngoặc chưa có dấu hỏi/ngã, MỌI đáp án mang hỏi/ngã và chỉ khác ngoặc ở dấu đó; bài phân biệt hoa/thường để model lo (review 10/12).
+    return shown !== undefined && !b.caseSensitive && !HOI_NGA.test(shown.normalize("NFD"))
+        && b.answers.every((a) => HOI_NGA.test(a.normalize("NFD")) && dropHoiNga(a) === dropHoiNga(shown));
 });
 
 /**
@@ -439,12 +445,24 @@ const toneLesson = (v: View) => v.type === "FILL_BLANK" && v.blanks.every((b, i)
  */
 export function toneLessonHint(p: PreparedHint): string | null {
     const { view: v, answer: a, grade: g } = p;
-    if (p.input.language !== "vi" || v.type !== "FILL_BLANK" || !("blanks" in a) || !g.wrongBlanks.length || !toneLesson(v)) return null;
+    const lang = primaryLang(p.input.language);
+    if ((lang !== "vi" && lang !== "en") || v.type !== "FILL_BLANK" || !("blanks" in a) || !g.wrongBlanks.length || !toneLesson(v)) return null;
     const ns = g.wrongBlanks;
     const many = ns.length > 1;
-    const where = many ? `chỗ trống số ${ns.slice(0, -1).join(", ")} và ${ns.at(-1)}` : `chỗ trống số ${ns[0]}`;
+    const list = many ? `${ns.slice(0, -1).join(", ")} ${lang === "vi" ? "và" : "and"} ${ns.at(-1)}` : `${ns[0]}`;
     // Chỉ sai dấu hỏi/ngã ("vong", đảo dấu hai ô) hay còn sai chữ ("ro", ô trống, "rua" thiếu ư của "rửa": thêm hỏi vẫn ra "rủa").
     const marksOnly = ns.every((n) => (v.blanks[n - 1]?.answers ?? []).some((ans) => dropHoiNga(ans) === dropHoiNga(a.blanks[n - 1] ?? "")));
+    if (lang === "en") {
+        const where = `blank${many ? "s" : ""} ${list}`;
+        if (p.input.hint_level === 1) return marksOnly ? `You're very close! Check the tone mark in ${where}.` : `Check ${where} again.`;
+        if (p.input.hint_level === 2) {
+            return marksOnly
+                ? `The letters are right; only the mark is wrong in ${where}. Does ${many ? "each word" : "it"} need dấu hỏi or dấu ngã?`
+                : `${where[0]!.toUpperCase()}${where.slice(1)} ${many ? "are" : "is"} not right yet. Copy the letters from the brackets, then choose dấu hỏi or dấu ngã.`;
+        }
+        return `Read the whole sentence again. In ${where}, ${marksOnly ? "" : "copy the letters from the brackets, then "}try both dấu hỏi and dấu ngã and pick the spelling that looks familiar.`;
+    }
+    const where = `chỗ trống số ${list}`;
     if (p.input.hint_level === 1) return marksOnly ? `Em gần đúng rồi! Em xem lại dấu ở ${where} nhé.` : `Em xem lại ${where} nhé.`;
     if (p.input.hint_level === 2) {
         return marksOnly
