@@ -250,6 +250,16 @@ describe("gợi ý chính tả hỏi/ngã không dạy mẹo giọng đọc (pro
         spy.mockRestore();
     });
 
+    it("bài dấu câu (đáp án \"?\") được nói \"dấu hỏi ... lên giọng\"", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const punct = { ...spell, content: { text: "Bạn tên là gì{{1}}", blanks: [{ answers: ["?"], caseSensitive: false }], explanation: "Câu hỏi kết thúc bằng dấu chấm hỏi." } };
+        const ok = "Dấu hỏi ở cuối câu dùng khi em muốn hỏi bạn, lúc đọc em lên giọng nhé.";
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce({ content: JSON.stringify({ hint: ok }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" } as never);
+        expect((await generateHint(prep(req(punct, { blanks: ["."] })))).hint).toBe(ok);
+        expect(spy).toHaveBeenCalledTimes(1);
+        spy.mockRestore();
+    });
+
     it("nhiều ô cùng gõ thiếu dấu, model lộ đáp án 2 lần → câu mẫu; các ô sai khác kiểu → 422", async () => {
         const gateway = await import("../src/llm/gateway.js");
         const two = { ...spell, content: { ...spell.content, text: "Em {{1}} (rưa) tay. Bà ngồi {{2}} (vong) ru em.", blanks: [...spell.content.blanks, { answers: ["võng"], caseSensitive: false }] } };
@@ -295,7 +305,7 @@ describe("POST /api/moov-app/activities/hint", () => {
         // Model lộ đáp án cả 2 lần nhưng học sinh gõ gần đúng → câu mẫu an toàn thay vì lỗi.
         const leakyFill = { ...fill, title: "[leak] Điền từ" };
         const saved = await post(req(leakyFill, { blanks: ["lá", "khi khong"] }));
-        expect(saved.json()).toMatchObject({ hint: expect.stringMatching(/dấu thanh/), meta: { model: "template" } });
+        expect(saved.json()).toMatchObject({ hint: expect.stringMatching(/sai dấu/), meta: { model: "template" } });
         expect((await post(req(leakyFill, { blanks: ["lá", "khi khong"] }, { language: "en" }))).json().hint).toMatch(/accent marks/);
 
         const leaky = { ...numeric, content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "[leak] Dây 10 cm cắt 4 cm?" }] } };
