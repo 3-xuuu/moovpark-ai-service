@@ -618,8 +618,14 @@ describe("activity output validation", () => {
         expect(() => check('Name your sprite "Ball".', ["Ball"])).not.toThrow();
         expect(() => check('Add a sprite called "Ball".', ["Ball"])).not.toThrow();
         expect(() => check('Rename the sprite to "Ball".', ["Ball"])).not.toThrow();
+        expect(() => check('Gọi nhân vật mới là "Bóng".', ["Bóng"])).not.toThrow();
+        expect(() => check('Đặt tên nhân vật là "Mr. Cat".', ["Mr. Cat"])).not.toThrow();
+        expect(() => check('Đặt tên hai nhân vật là "Mr. Dog" và "Cat".', ["Mr. Dog", "Cat"])).not.toThrow();
+        expect(() => check('Đặt tên hai nhân vật là *Mr. Dog* và "Cat".', ["Mr. Dog", "Cat"])).not.toThrow();
+        expect(() => check("Let's name the sprite 'Ball'.", ["Ball"])).not.toThrow();
         expect(() => check('Bấm vào nhân vật "Trống" thì phát âm thanh.', ["Trống"])).toThrow(/never tells the learner to name/);
         expect(() => check('The "Ball" sprite moves.', ["Ball"])).toThrow(/never tells the learner to name/);
+        expect(() => check('Bấm cờ xanh rồi gọi "Bóng" ra sân.', ["Bóng"])).toThrow(/never tells the learner to name/);
     });
 
     it("ScratchJr right/left chặn di chuyển, không chặn xoay tại chỗ", () => {
@@ -630,6 +636,15 @@ describe("activity output validation", () => {
         expect(() => check("The car moves to the right.", ["right"])).toThrow(/use "forward"/);
         expect(() => check("Mèo đi sang phải rồi quay sang trái.", ["forward", "left"])).not.toThrow();
         expect(() => check("Bấm cờ xanh, mèo rẽ sang phải.", ["onflag", "right"])).not.toThrow();
+        expect(() => check("Chạm vào mèo, mèo nhìn sang phải.", ["onclick", "right"])).not.toThrow();
+        expect(() => check("Tap the cat to turn the cat to the right.", ["onclick", "right"])).not.toThrow();
+        expect(() => check("The cat moves right.", ["right"])).toThrow(/use "forward"/);
+        expect(() => check("Tap the cat to turn and move left.", ["onclick", "left"])).toThrow(/use "back"/);
+        expect(() => check("Chạm vào mèo, xoay nhân vật sang phải.", ["onclick", "right"])).not.toThrow();
+        expect(() => check("Tap the cat to turn your sprite to the right.", ["onclick", "right"])).not.toThrow();
+        expect(() => check("Mèo di chuyển theo hướng sang phải.", ["right"])).toThrow(/use "forward"/);
+        expect(() => check("Mèo quay lại rồi đi sang phải.", ["right"])).toThrow(/use "forward"/);
+        expect(() => check("Mèo đi về hướng bên trái.", ["left"])).toThrow(/use "back"/);
     });
 
     it("BLOCK_* minBlocks luôn là số khối bắt buộc và bỏ số model", () => {
@@ -642,6 +657,9 @@ describe("activity output validation", () => {
         expect(() => checkStageRubric({ requiredSprites: [], requiredOpcodes: ["motion_ychangeby"], requiredEvents: ["event_whenflagclicked"] }, "Bấm cờ xanh.", 8)).toThrow(/motion_ychangeby.*is not allowed/);
         expect(checkStageRubric({ requiredSprites: [], requiredOpcodes: ["looks_say", "looks_say"], requiredEvents: ["event_whenflagclicked"] }, "Bấm cờ xanh.", 8).requiredOpcodes).toEqual(["looks_say"]);
         expect(checkStageRubric({ requiredSprites: [], requiredOpcodes: ["event_whenflagclicked", "looks_say"], requiredEvents: ["event_whenflagclicked"] }, "Bấm cờ xanh.", 8).requiredOpcodes).toEqual(["looks_say"]);
+        // Khối mũ để nhầm chỗ bị bỏ, không thành yêu cầu đề không nhắc.
+        expect(checkStageRubric({ requiredSprites: [], requiredOpcodes: ["event_whenthisspriteclicked", "looks_say"], requiredEvents: ["event_whenflagclicked"] }, "Bấm cờ xanh.", 8))
+            .toMatchObject({ requiredOpcodes: ["looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: 2 });
         expect(checkJrRubric({ requiredOpcodes: ["onflag", "caretstart", "hop"] }, "Bấm cờ xanh.", 8).requiredOpcodes).toEqual(["onflag", "hop"]);
         expect(() => checkJrRubric({ requiredOpcodes: ["caretstart"] }, "Bấm cờ xanh.", 8)).toThrow(/caretstart.*is not allowed/);
     });

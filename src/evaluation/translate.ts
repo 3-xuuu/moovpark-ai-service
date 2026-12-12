@@ -3,7 +3,7 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { TRANSLATE_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { acceptsUnmarked, isTypedFormOf, parseJson, scrub, SUPPORTED_TYPES, withTypedForms } from "./activity-generate.js";
-import { blockList, rubricBlocks, withoutBlockList } from "./block-projects.js";
+import { blockList, blockNamePairs, namesSprite, rubricBlocks, withoutBlockList } from "./block-projects.js";
 
 /**
  * translate — bấm 1 nút dịch cả bài tập AI đã sinh (Việt ↔ Anh). Miễn phí như mọi tính năng AI của Moov App.
@@ -167,8 +167,9 @@ export function applyTranslations(activity: ActivityIn, translations: unknown, t
         if (Array.isArray(sprites)) for (const name of sprites) {
             if (typeof name !== "string") continue;
             const normalized = name.normalize("NFC").toLowerCase();
-            if (originalPrompt.includes(normalized) && !translatedPrompt.includes(normalized)) {
-                throw new Error(`keep the sprite name "${name}" exactly as written in the task: the learner must give a sprite that name`);
+            // Giữ cả tên lẫn câu dặn đặt tên: còn tên mà mất câu dặn thì học sinh không biết phải đặt (review 12/12).
+            if ((originalPrompt.includes(normalized) && !translatedPrompt.includes(normalized)) || (namesSprite(originalPrompt, name) && !namesSprite(translatedPrompt, name))) {
+                throw new Error(`keep the sprite name "${name}" exactly as written and in quotes, in a sentence that tells the learner to give a sprite that name`);
             }
         }
     }
@@ -200,6 +201,8 @@ export async function translateActivity(input: TranslateRequestT, signal?: Abort
         source_language: LANGUAGE[input.target_language === "vi" ? "en" : "vi"],
         target_language: LANGUAGE[input.target_language],
         activity_type: input.activity.type,
+        // Lời giải gọi khối bằng tên in trên khối ở ngôn ngữ đích (bat-tr 12/12: "khối glide", "repeat forever" thay vì "forever").
+        ...(input.activity.type === "BLOCK_STAGE" || input.activity.type === "BLOCK_JR" ? { block_names: blockNamePairs(rubricBlocks(input.activity.content.rubric), input.target_language) } : {}),
         texts: texts.map((t) => scrub(t)),
     };
     const messages: LlmMessage[] = [

@@ -127,6 +127,12 @@ describe("ORDER", () => {
         expect(leak("Hai bước đầu đang bị đổi chỗ cho nhau đó.", p)).toMatch(/swapped/);
         expect(leak("Em thử đặt nó lên đầu xem.", p)).toMatch(/position/);
         expect(leak("Try putting it first.", p)).toMatch(/position/);
+        expect(leak("Đặt mở nước lên trên cùng nhé.", p)).toMatch(/first or last/);
+        expect(leak("Put Mở nước above everything else.", p)).toMatch(/first or last/);
+        expect(leak("Try putting it at the top.", p)).toMatch(/position/);
+        expect(leak("That step is wrong. It belongs at the top.", p)).toMatch(/position/);
+        expect(leak("Bước này nên đứng đầu.", p)).toMatch(/position/);
+        expect(leak("Bước này đang đứng đầu, em xem có đúng không?", p)).toBeNull();
         const words = { type: "ORDER", title: "Câu", content: { items: [{ id: "w1", text: "My" }, { id: "w2", text: "cat" }, { id: "w3", text: "is" }] } };
         expect(leak("The word 'My' is not in the right place. Try putting it at the very beginning.", prep(req(words, { itemIds: ["w2", "w1", "w3"] }, { language: "en" })))).toMatch(/position|first or last/);
     });
@@ -136,6 +142,16 @@ describe("ORDER", () => {
         const p = prep(req(numbers, { itemIds: ["n2", "n1", "n3", "n4", "n5"] }, { hint_level: 2 }));
         expect(leak("Số 7 đang đứng trước số 3, nhưng khi xếp từ bé đến lớn thì số nào cần đứng trước nhỉ?", p)).toMatch(/right before or after/);
         expect(leak("Em hãy tìm số nhỏ nhất rồi xếp trước tiên nhé.", p)).toBeNull();
+        // Số tách hàng nghìn trong mục đọc như trong gợi ý.
+        const big = { type: "ORDER", title: "Xếp số", content: { items: ["500", "1.000", "2.500"].map((text, i) => ({ id: `b${i}`, text })) } };
+        expect(leak("Số 1.000 đang đứng trước số 500, số nào nhỏ hơn?", prep(req(big, { itemIds: ["b1", "b0", "b2"] }, { hint_level: 2 })))).toMatch(/right before or after/);
+    });
+
+    it("MATCH phép tính số thập phân", () => {
+        const dec = { type: "MATCH", title: "Nối", content: { pairs: [{ id: "d1", left: "2,5 × 2", right: "5" }, { id: "d2", left: "1,5 + 1", right: "2,5" }] } };
+        const p = prep(req(dec, { pairs: { d1: "d2", d2: "d1" } }, { hint_level: 3 }));
+        expect(leak("2,5 × 2 thì ra 5 đó em.", p)).toMatch(/correct match/);
+        expect(leak("Em tính lại 12,5 × 2 xem.", p)).toBeNull();
     });
 });
 
