@@ -595,12 +595,10 @@ describe("activity output validation", () => {
         ["APP_BUILDER thiếu lời giải mẫu", ofType("APP_BUILDER"), app({ solutionBlocks: [] }), /solutionBlocks must hold/],
         // Bài dự án khối (moov-app 10/12)
         ["BLOCK_STAGE opcode không có thật", ofType("BLOCK_STAGE"), stage({ requiredOpcodes: ["motion_fly"] }), /motion_fly.*is not allowed/],
-        ["BLOCK_STAGE sự kiện nằm trong requiredOpcodes", ofType("BLOCK_STAGE"), stage({ requiredOpcodes: ["event_whenflagclicked", "looks_say"] }), /go in requiredEvents/],
         ["BLOCK_STAGE không có sự kiện", ofType("BLOCK_STAGE"), stage({ requiredEvents: [] }), /at least one event/],
         ["BLOCK_STAGE cờ xanh mà đề không bấm cờ", ofType("BLOCK_STAGE"), { ...stage({}), task: "Cho mèo nói xin chào." }, /never says to click the green flag/],
         ["BLOCK_STAGE đòi tên nhân vật đề không dặn đặt", ofType("BLOCK_STAGE"), stage({ requiredSprites: ["Mèo Tom"] }), /never tells the learner to name/],
         ["BLOCK_STAGE extension không cho phép", ofType("BLOCK_STAGE"), stage({ requiredOpcodes: ["music_playNoteForBeats"] }), /is not allowed/],
-        ["BLOCK_JR khối caret", ofType("BLOCK_JR"), jr({ requiredOpcodes: ["onflag", "caretstart"] }), /caretstart.*is not allowed/],
         ["BLOCK_JR khối của Scratch 3", ofType("BLOCK_JR"), jr({ requiredOpcodes: ["motion_movesteps"] }), /ScratchJr blocks/],
         ["BLOCK_JR số khối bắt buộc quá trần tuổi", ofType("BLOCK_JR", { learner_age: 6 }), jr({ requiredOpcodes: ["forward", "back", "up", "down", "right", "left", "hop", "wait", "grow"], minBlocks: 20 }), /at most 8 blocks/],
         ["BLOCK_JR minPages quá 8", ofType("BLOCK_JR"), jr({ minPages: 9 }), /minPages must be an integer 0-8/],
@@ -637,6 +635,15 @@ describe("activity output validation", () => {
     it("BLOCK_* minBlocks luôn là số khối bắt buộc và bỏ số model", () => {
         expect(checkStageRubric({ requiredSprites: [], requiredOpcodes: ["motion_movesteps", "looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: "bad" }, "Bấm cờ xanh.", 8).minBlocks).toBe(3);
         expect(checkJrRubric({ requiredOpcodes: ["onclick", "hop"], minBlocks: 5000 }, "Chạm vào nhân vật.", 8).minBlocks).toBe(2);
+    });
+
+    it("BLOCK_* bỏ opcode lạ và trùng, nhưng vẫn cần ít nhất một opcode hợp lệ", () => {
+        expect(checkStageRubric({ requiredSprites: [], requiredOpcodes: ["motion_movesteps", "motion_ychangeby"], requiredEvents: ["event_whenflagclicked"] }, "Bấm cờ xanh.", 8).requiredOpcodes).toEqual(["motion_movesteps"]);
+        expect(() => checkStageRubric({ requiredSprites: [], requiredOpcodes: ["motion_ychangeby"], requiredEvents: ["event_whenflagclicked"] }, "Bấm cờ xanh.", 8)).toThrow(/motion_ychangeby.*is not allowed/);
+        expect(checkStageRubric({ requiredSprites: [], requiredOpcodes: ["looks_say", "looks_say"], requiredEvents: ["event_whenflagclicked"] }, "Bấm cờ xanh.", 8).requiredOpcodes).toEqual(["looks_say"]);
+        expect(checkStageRubric({ requiredSprites: [], requiredOpcodes: ["event_whenflagclicked", "looks_say"], requiredEvents: ["event_whenflagclicked"] }, "Bấm cờ xanh.", 8).requiredOpcodes).toEqual(["looks_say"]);
+        expect(checkJrRubric({ requiredOpcodes: ["onflag", "caretstart", "hop"] }, "Bấm cờ xanh.", 8).requiredOpcodes).toEqual(["onflag", "hop"]);
+        expect(() => checkJrRubric({ requiredOpcodes: ["caretstart"] }, "Bấm cờ xanh.", 8)).toThrow(/caretstart.*is not allowed/);
     });
 
     it("đổi id thô và id được trích dẫn theo ngôn ngữ", () => {

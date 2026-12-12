@@ -471,7 +471,7 @@ const has = (hint: string, s: string) => s.trim().length >= 2 && hasWord(hint, s
 const bareNoun = (s: string) => s.trim().replace(/^(?:con|cái|quả|chiếc|cây|bông|tấm|the|a|an)\s+/iu, "");
 const sentences = (s: string) => s.split(/(?<=[.!?;])\s+|\n+/u);
 const ORDINAL = /(?:bước|vị trí|thứ tự|ô|việc)\s*(?:số\s*|thứ\s*)?\d+|thứ\s+(?:\d+|hai|ba|tư|năm|sáu|bảy|tám|chín|mười)(?![\p{L}])|\b(?:step|position|place|number)\s+\d+|\b(?:second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th))\b/iu;
-const SEQUENCE = /(?<![\p{L}])(?:trước|sau|rồi|tiếp theo|tiếp đến|kế tiếp|then|before|after|next|followed)(?![\p{L}])/iu;
+const SEQUENCE = /(?<![\p{L}])(?:trước|sau|rồi|tiếp theo|tiếp đến|kế tiếp|lên trên|xuống dưới|phía trên|phía dưới|bên trên|bên dưới|then|before|after|next|followed|above|below|on top of|underneath)(?![\p{L}])/iu;
 const FIRST_LAST = /(?<![\p{L}])(?:đầu tiên|trước tiên|cuối cùng|sau cùng|đầu câu|cuối câu|đứng đầu|đứng cuối|first|last|finally|beginning|start|end)(?![\p{L}])/iu;
 // "Đặt nó ở vị trí 1", "Try putting it first" (review 12/12: chỉ vị trí bằng đại từ, không nêu tên mục).
 const PLACE_IT = /(?<![\p{L}])(?:đặt|để|xếp|đưa|chuyển|put|place|move|putting|placing|moving)\s+(?:nó|bước (?:này|đó)|việc (?:này|đó)|từ (?:này|đó)|it|this|that)(?![\p{L}])[^.?!]{0,30}?(?:đầu|cuối|lên trước|xuống sau|first|last|beginning|start|end|front)(?![\p{L}])/iu;
@@ -560,7 +560,7 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
             return p ? projectLeak(hint, p) : null;
         case "MATCH":
             // Cả hai vế ĐÚNG của một cặp em nối sai nằm cùng gợi ý = ghép sẵn đáp án.
-            return v.pairs.some((pair) => g.wrong.includes(pair.id) && namedItem(hint, pair.left, language) && [pair.right, bareNoun(pair.right)].some((r) => namedItem(hint, r, language)))
+            return v.pairs.some((pair) => g.wrong.includes(pair.id) && namedItem(hint, pair.left, language) && ([pair.right, bareNoun(pair.right)].some((r) => namedItem(hint, r, language)) || describes(hint, pair.right, [v.title, ...v.pairs.filter((x) => x.id !== pair.id).map((x) => x.right)])))
                 ? "the hint puts an item together with its correct match; name at most the item on the left and let the student find its match"
                 : null;
         case "ORDER": {
@@ -615,6 +615,11 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
 function nearMissOf(p: PreparedHint, allBlanks = false): NearMiss | null {
     const { view: v, answer: a, grade: g } = p;
     if (v.type === "NUMERIC" && "value" in a) return numericNearMiss(a.value, v.answer);
+    if (v.type === "PASSAGE" && "answers" in a) {
+        const q = v.questions.find((x) => x.id === g.focus);
+        const given = q && a.answers[q.id];
+        return q?.kind === "FILL" && given && "text" in given ? blankNearMiss(given.text, q.answers, q.caseSensitive) : null;
+    }
     if (v.type !== "FILL_BLANK" || !("blanks" in a) || (g.wrongBlanks.length !== 1 && !allBlanks)) return null;
     const kinds = new Set(g.wrongBlanks.map((n) => {
         const b = v.blanks[n - 1];
@@ -636,25 +641,6 @@ export function slipProblem(hint: string, p: PreparedHint): string | null {
         ? "the hint names exact tone marks or letters; only ask the student to check the marks or spelling, without saying which"
         : null;
 }
-
-const TEMPLATES: Record<string, Record<NearMiss, string>> = {
-    vi: {
-        diacritics: "Em gần đúng rồi! Chữ em điền còn thiếu hoặc sai dấu, em kiểm tra lại các dấu nhé.",
-        spelling: "Em gần đúng rồi! Có một vài chữ cái chưa đúng, em kiểm tra lại chính tả nhé.",
-        capitalization: "Em gần đúng rồi! Em kiểm tra lại chữ hoa, chữ thường nhé.",
-        place_value: "Em gần đúng rồi! Các chữ số đã đúng, em kiểm tra lại số chữ số 0 hoặc vị trí dấu phẩy nhé.",
-        digit_order: "Em gần đúng rồi! Các chữ số đã đúng nhưng thứ tự chưa đúng, em kiểm tra lại nhé.",
-        sign: "Em gần đúng rồi! Em kiểm tra lại kết quả mang dấu âm hay dương nhé.",
-    },
-    en: {
-        diacritics: "You're very close! Check the accent marks in your answer.",
-        spelling: "You're very close! A letter or two is off, so check your spelling.",
-        capitalization: "You're very close! Check the capital letters.",
-        place_value: "You're very close! The digits are right; check the zeros or where the decimal point goes.",
-        digit_order: "You're very close! The digits are right but in the wrong order.",
-        sign: "You're very close! Check whether the answer should be positive or negative.",
-    },
-};
 
 // "vi-VN" → "vi" (schema nhận mã tới 10 ký tự).
 const primaryLang = (code: string) => code.toLowerCase().split(/[-_]/)[0] ?? "";
@@ -683,12 +669,71 @@ const TYPE_TEMPLATES: Record<string, Partial<Record<View["type"] | "unreadable",
     },
 };
 
-/** Câu mẫu cho lỗi gần đúng hay theo loại bài (chỉ vi/en), dùng khi model 2 lần đều hỏng. */
+/** Câu mẫu an toàn theo loại bài, dùng khi model 2 lần đều hỏng. */
 export function templateHint(p: PreparedHint): string | null {
     const lang = primaryLang(p.input.language);
-    const miss = nearMissOf(p, true);
     // Ngôn ngữ chưa có câu mẫu: câu mẫu tiếng Anh cho loại mới, hơn là lỗi 422 (review 12/12).
-    return miss ? (TEMPLATES[lang]?.[miss] ?? null) : ((TYPE_TEMPLATES[lang] ?? TYPE_TEMPLATES.en)?.[p.view.type] ?? null);
+    return (TYPE_TEMPLATES[lang] ?? TYPE_TEMPLATES.en)?.[p.view.type] ?? null;
+}
+
+const NEAR_MISS_HINTS: Record<"vi" | "en", Record<NearMiss, { L1: string; L2: string; F3: string; P3: string; N3: string }>> = {
+    vi: {
+        diacritics: { L1: "Em gần đúng rồi! Chữ em điền{where} còn thiếu hoặc sai dấu, em kiểm tra lại các dấu nhé.", L2: "Các chữ cái em viết{where} đã đúng, chỉ có dấu là chưa đúng. Em xem lại dấu của từng chữ nhé.", F3: "Em xem từng chữ em điền{where}, chữ nào còn thiếu dấu hoặc sai dấu thì sửa lại cho đúng nhé.", P3: "Em tìm từ đó trong bài đọc rồi so dấu của từng chữ với chữ em điền nhé.", N3: "" },
+        spelling: { L1: "Em gần đúng rồi! Có một vài chữ cái{where} chưa đúng, em kiểm tra lại chính tả nhé.", L2: "Từ em viết{where} gần giống đáp án, chỉ sai một hoặc hai chữ cái. Em đọc thật chậm từng chữ cái nhé.", F3: "Em đánh vần chậm từ em viết{where}, so từng chữ cái với cách viết em đã học, chữ nào khác thì sửa lại nhé.", P3: "Em tìm từ đó trong bài đọc rồi so từng chữ cái với từ em viết, chữ nào khác thì sửa lại nhé.", N3: "" },
+        capitalization: { L1: "Em gần đúng rồi! Em kiểm tra lại chữ hoa, chữ thường{where} nhé.", L2: "Các chữ cái em viết{where} đã đúng, chỉ khác ở chữ hoa và chữ thường. Em xem chữ nào cần viết hoa nhé.", F3: "Em nhớ lại khi nào phải viết hoa, rồi sửa chữ hoa, chữ thường trong từ em viết{where} nhé.", P3: "Em tìm từ đó trong bài đọc rồi so chữ hoa, chữ thường với từ em viết nhé.", N3: "" },
+        place_value: { L1: "Em gần đúng rồi! Các chữ số đã đúng, em kiểm tra lại số chữ số 0 hoặc vị trí dấu phẩy nhé.", L2: "Các chữ số của em đã đúng, nhưng kết quả thừa hoặc thiếu chữ số 0, hoặc đặt dấu phẩy chưa đúng chỗ. Em ước lượng xem kết quả khoảng bao nhiêu nhé.", F3: "", P3: "", N3: "Em làm lại phép tính từng bước, viết từng chữ số vào đúng hàng (đơn vị, chục, trăm…), rồi đếm lại số chữ số 0 nhé." },
+        digit_order: { L1: "Em gần đúng rồi! Các chữ số đã đúng nhưng thứ tự chưa đúng, em kiểm tra lại nhé.", L2: "Kết quả của em có đủ các chữ số nhưng đặt chưa đúng thứ tự. Em xem lại chữ số nào ở hàng đơn vị, chữ số nào ở hàng chục nhé.", F3: "", P3: "", N3: "Em làm lại phép tính từng bước và viết từng chữ số vào đúng hàng của nó, bắt đầu từ hàng đơn vị nhé." },
+        sign: { L1: "Em gần đúng rồi! Em kiểm tra lại kết quả mang dấu âm hay dương nhé.", L2: "Phần số của em đã đúng, chỉ có dấu âm hay dương là chưa đúng. Em xem lại kết quả lớn hơn hay nhỏ hơn 0 nhé.", F3: "", P3: "", N3: "Em làm lại phép tính từng bước, chú ý dấu của từng số, rồi xem kết quả lớn hơn hay nhỏ hơn 0 nhé." },
+    },
+    en: {
+        diacritics: { L1: "You're very close! Some accent marks{where} are missing or wrong; check them again.", L2: "The letters{where} are right; only the accent marks are not. Look at the mark on each letter.", F3: "Go through your word{where} letter by letter and fix any letter whose accent mark is missing or wrong.", P3: "Find that word in the passage and compare its accent marks with your answer, letter by letter.", N3: "" },
+        spelling: { L1: "You're very close! A letter or two{where} is off, so check your spelling.", L2: "Your word{where} is almost right: only one or two letters are wrong. Read it slowly, letter by letter.", F3: "Spell your word{where} out slowly and compare each letter with the spelling you learned; fix the one that is different.", P3: "Find that word in the passage and compare it with your answer letter by letter; fix the one that is different.", N3: "" },
+        capitalization: { L1: "You're very close! Check the capital letters{where}.", L2: "The letters{where} are right; only capital and small letters differ. Which letter needs a capital?", F3: "Think about when a word needs a capital letter, then fix the capitals in your word{where}.", P3: "Find that word in the passage and compare its capital letters with your answer.", N3: "" },
+        place_value: { L1: "You're very close! The digits are right; check the zeros or where the decimal point goes.", L2: "Your digits are right, but there is an extra or missing zero, or the decimal point is in the wrong place. Estimate about how big the answer should be.", F3: "", P3: "", N3: "Work through the calculation again step by step, writing each digit in its place (ones, tens, hundreds...), then count the zeros." },
+        digit_order: { L1: "You're very close! The digits are right but in the wrong order.", L2: "Your answer has all the right digits, but not in the right order. Check which digit is in the ones place and which is in the tens place.", F3: "", P3: "", N3: "Work through the calculation again and write each digit in its place, starting from the ones." },
+        sign: { L1: "You're very close! Check whether the answer should be positive or negative.", L2: "The number part is right; only the sign is wrong. Check whether the result should be above or below zero.", F3: "", P3: "", N3: "Work through the calculation again step by step, watching the sign of each number, then decide whether the result is above or below zero." },
+    },
+};
+
+/** Gợi ý sai gần đúng do server viết để model không tiết lộ đáp án. */
+export function nearMissHint(p: PreparedHint): string | null {
+    const lang = primaryLang(p.input.language);
+    if (lang !== "vi" && lang !== "en") return null;
+    const miss = nearMissOf(p, true);
+    if (!miss) return null;
+    const { view: v, grade: g, input } = p;
+    let where = "";
+    if (v.type === "FILL_BLANK" && v.blanks.length > 1) {
+        const ns = g.wrongBlanks;
+        const list = ns.length > 1 ? `${ns.slice(0, -1).join(", ")} ${lang === "vi" ? "và" : "and"} ${ns.at(-1)}` : `${ns[0]}`;
+        where = lang === "vi" ? ` ở chỗ trống số ${list}` : ` in blank${ns.length > 1 ? "s" : ""} ${list}`;
+    }
+    const hint = NEAR_MISS_HINTS[lang][miss];
+    const key = input.hint_level < 3 ? `L${input.hint_level}` as "L1" | "L2" : v.type === "NUMERIC" ? "N3" : v.type === "PASSAGE" ? "P3" : "F3";
+    const selected = hint[key];
+    return selected ? selected.replace("{where}", where) : null;
+}
+
+/** Gợi ý ORDER/MATCH bậc 2 chỉ nêu một phần sai, không tiết lộ chỗ đúng. */
+export function oneWrongHint(p: PreparedHint): string | null {
+    const lang = primaryLang(p.input.language);
+    if ((lang !== "vi" && lang !== "en") || p.input.hint_level !== 2) return null;
+    const id = p.grade.wrong[0];
+    if (!id) return null;
+    if (p.view.type === "ORDER") {
+        const item = p.view.items.find((x) => x.id === id)?.text;
+        return item ? (lang === "vi" ? `"${item}" chưa đúng chỗ. Em nghĩ xem nó nên đứng ở đâu nhé.` : `"${item}" is not in the right place yet. Think about where it should go.`) : null;
+    }
+    if (p.view.type !== "MATCH" || !("pairs" in p.answer)) return null;
+    const pair = p.view.pairs.find((x) => x.id === id);
+    if (!pair) return null;
+    const matched = p.answer.pairs[pair.id] !== undefined;
+    if (lang === "vi") return matched
+        ? `Cặp của "${pair.left}" chưa khớp. Em đọc lại "${pair.left}" rồi tìm mục hợp với nó hơn nhé.`
+        : `Em chưa nối "${pair.left}". Em đọc lại "${pair.left}" rồi tìm mục hợp với nó nhé.`;
+    return matched
+        ? `The match for "${pair.left}" is not right yet. Read "${pair.left}" again and find the item that fits it better.`
+        : `"${pair.left}" is not matched yet. Read it again and find the item that fits it.`;
 }
 
 /** Dự án moov-app không đọc được: server tự nói em mở lại rồi lưu (không gọi model, không nói dự án trống). */
@@ -934,7 +979,7 @@ const remember = (key: string, value: { hint: string; model: string }) => {
 /** Gọi model, thử lại 1 lần kèm lý do nếu gợi ý lộ đáp án / sai luật; vẫn sai → 422. Lỗi gọi LLM ném thẳng ra (route trả 502). */
 export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
     const usage = { promptTokens: 0, completionTokens: 0 };
-    const own = toneLessonHint(p) ?? unreadableHint(p);
+    const own = toneLessonHint(p) ?? unreadableHint(p) ?? nearMissHint(p) ?? oneWrongHint(p);
     if (own) return { hint: own, model: "template", usage };
     const messages = buildHintMessages(p);
     let lastError = "";

@@ -183,6 +183,16 @@ function names(v: unknown, field: string, max: number, allowed: readonly string[
     if (new Set(out).size !== out.length) throw new Error(`${field} has the same block twice`);
     return out;
 }
+function requiredOpcodes(v: unknown, allowed: readonly string[], hint: string): string[] {
+    if (v == null) return [];
+    if (!Array.isArray(v) || v.length > 20) throw new Error("rubric.requiredOpcodes must be a list of at most 20 items");
+    const out = [...new Set(v.filter((x): x is string => typeof x === "string" && allowed.includes(x)))];
+    if (!out.length && v.length) {
+        const invalid = v.find((x) => typeof x !== "string" || !allowed.includes(x));
+        throw new Error(`rubric.requiredOpcodes: ${JSON.stringify(invalid)} is not allowed; ${hint}`);
+    }
+    return out;
+}
 const int = (v: unknown, field: string, min: number, max: number) => {
     if (!Number.isInteger(v) || (v as number) < min || (v as number) > max) throw new Error(`${field} must be an integer ${min}-${max}`);
     return v as number;
@@ -218,7 +228,7 @@ export function checkStageRubric(raw: unknown, task: string, age: number | null 
         if (!required) throw new Error(`rubric.requiredSprites: the task never tells the learner to name a sprite "${s}"; use [] or say it in the task, for example: đặt tên nhân vật là "${s}"`);
     }
     const events = names(r.requiredEvents, "rubric.requiredEvents", 10, STAGE_EVENTS, `use only ${STAGE_EVENTS.join(", ")}`);
-    const opcodes = names(r.requiredOpcodes, "rubric.requiredOpcodes", 20, STAGE_BLOCKS,
+    const opcodes = requiredOpcodes(r.requiredOpcodes, STAGE_BLOCKS,
         `requiredOpcodes takes blocks from this list only (hat blocks such as event_whenflagclicked go in requiredEvents): ${STAGE_BLOCKS.join(", ")}`);
     if (!events.length) throw new Error("rubric.requiredEvents needs at least one event that starts the script, such as event_whenflagclicked");
     if (!opcodes.length) throw new Error("rubric.requiredOpcodes needs at least one block the learner must use");
@@ -235,7 +245,7 @@ export function checkStageRubric(raw: unknown, task: string, age: number | null 
 /** Rubric Sân khấu Bé (ScratchJr): sự kiện là opcode onflag/onclick/… nằm trong requiredOpcodes. */
 export function checkJrRubric(raw: unknown, task: string, age: number | null | undefined) {
     const r = asObj(raw, "rubric");
-    const opcodes = names(r.requiredOpcodes, "rubric.requiredOpcodes", 20, JR_BLOCKS, `use only ScratchJr blocks: ${JR_BLOCKS.join(", ")}`);
+    const opcodes = requiredOpcodes(r.requiredOpcodes, JR_BLOCKS, `use only ScratchJr blocks: ${JR_BLOCKS.join(", ")}`);
     if (!opcodes.length) throw new Error("rubric.requiredOpcodes needs at least one block the learner must use");
     if (opcodes.includes("onflag") && !FLAG.test(lower(task))) throw new Error("rubric requires onflag but the task never says to tap the green flag; say it in the task or use another start block");
     // Eval 12/12: "mèo chạy sang phải" ra khối right — trong ScratchJr right/left là XOAY, đi sang phải là forward.
