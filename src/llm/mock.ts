@@ -87,6 +87,18 @@ const MOCK_ACTIVITIES: Record<string, unknown> = {
         solutionBlocks: [{ type: "event", component: "Button1", event: "Click", body: [{ type: "set_prop", component: "Label1", prop: "Text", value: { type: "text", value: "đã bấm" } }] }],
         explanation: "Thêm khối \"khi Button1 được bấm\" và trong đó đặt Label1.Text thành \"đã bấm\".",
     },
+    BLOCK_STAGE: {
+        title: "Mèo chào bạn",
+        task: "Làm cho chú mèo đi 10 bước khi bấm cờ xanh, rồi nói \"Xin chào\".",
+        rubric: { requiredSprites: [], requiredOpcodes: ["motion_movesteps", "looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: 3 },
+        explanation: "Khối \"khi bấm cờ xanh\" bắt đầu chương trình, rồi \"di chuyển 10 bước\" và \"nói Xin chào\".",
+    },
+    BLOCK_JR: {
+        title: "Mèo đi và chào",
+        task: "Bấm cờ xanh thì chú mèo đi tới rồi nói xin chào.",
+        rubric: { minSprites: 1, minPages: 1, requiredOpcodes: ["onflag", "forward", "say"], minBlocks: 3 },
+        explanation: "Khối cờ xanh bắt đầu, khối đi tới làm mèo đi, khối nói hiện lời chào.",
+    },
     PASSAGE: {
         title: "Đọc đoạn văn về màu sắc",
         passage: "Tom likes blue. His sister Mia likes yellow because it is the color of the sun.",

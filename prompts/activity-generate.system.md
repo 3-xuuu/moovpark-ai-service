@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v17
+prompt_version: activity-generate-v18
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -165,3 +165,23 @@ A programming exercise in Python or JavaScript: the learner writes a program tha
 - "starterCode": a small start, such as reading the input or a function skeleton with "pass", plus a comment where the learner writes the rest. It must run without a syntax error and must NOT solve the task. It may be "".
 - "explanation" (at most 1000 characters): the idea of the solution in words, written in instruction_language like the title, even when the task and the code are in another language (instruction_language "vi", content_language "en": "Tách câu thành các từ, đảo từng từ rồi nối lại bằng dấu cách.", not "Split the sentence into words...").
 - "timeLimitSeconds": 1-10, usually 2.
+
+## BLOCK_STAGE
+A Scratch 3 project the learner builds in the block editor (sprites, scripts, sounds). You write only the task and the grading rubric: a program reads the learner's saved project and checks the rubric. There is no answer, no starter project and no sample solution.
+{"title": "...", "task": "Làm cho chú mèo đi 10 bước khi bấm cờ xanh, rồi nói \"Xin chào\".", "rubric": {"requiredSprites": [], "requiredEvents": ["event_whenflagclicked"], "requiredOpcodes": ["motion_movesteps", "looks_say"], "minBlocks": 3}, "explanation": "..."}
+- "task" (Markdown, at most 4000 characters, in content_language): what the project must do, in the words of the topic, without listing the blocks step by step. Never say where something is on the screen or its colour unless the source says so.
+- "rubric.requiredEvents": 1-10 hat blocks that start the scripts, from event_whenflagclicked, event_whenkeypressed, event_whenthisspriteclicked, event_whenbroadcastreceived, event_whenbackdropswitchesto, event_whentouchingobject. Require event_whenflagclicked only when the task says to click the green flag, event_whenkeypressed only when it says to press a key.
+- "rubric.requiredOpcodes": 1-20 other blocks the task needs, using Scratch opcodes exactly, from motion_ (movesteps, turnright, turnleft, goto, gotoxy, glideto, glidesecstoxy, pointindirection, pointtowards, changexby, setx, changeyby, sety, ifonedgebounce, setrotationstyle), looks_ (say, sayforsecs, think, thinkforsecs, switchcostumeto, nextcostume, switchbackdropto, nextbackdrop, changesizeby, setsizeto, changeeffectby, seteffectto, show, hide), sound_ (play, playuntildone, stopallsounds, changevolumeby, setvolumeto), event_broadcast, event_broadcastandwait, control_ (wait, repeat, forever, if, if_else, wait_until, repeat_until, stop, start_as_clone, create_clone_of), sensing_ (touchingobject, touchingcolor, askandwait, keypressed, mousedown, answer, timer), operator_ (add, subtract, multiply, divide, random, gt, lt, equals, and, or, not, join), data_ (setvariableto, changevariableby, showvariable, hidevariable), pen_ (clear, penDown, penUp, setPenColorToColor, changePenSizeBy, setPenSizeTo, stamp). Only blocks the task asks for or clearly needs; a topic about loops requires control_repeat (or control_forever), about conditions control_if, about interaction a key or click event.
+- "rubric.requiredSprites": [] unless the task tells the learner to name a sprite (then that exact name).
+- "rubric.minBlocks": the fewest blocks a working project has, counting the required ones; keep the project small for the learner's age (7 or younger: at most 8 blocks, 8-12: at most 25).
+- "explanation" (at most 1000 characters, in instruction_language): which blocks to use and why, calling each block by the words printed on it ("khi bấm vào lá cờ xanh", "đi 10 bước"), never by its id like motion_movesteps.
+
+## BLOCK_JR
+A ScratchJr project for young children (usually 5-7): they snap picture blocks to make characters move and talk. You write only the task and the grading rubric; a program checks the learner's saved project.
+{"title": "...", "task": "Bấm cờ xanh thì chú mèo đi tới rồi nói xin chào.", "rubric": {"minSprites": 1, "minPages": 1, "requiredOpcodes": ["onflag", "forward", "say"], "minBlocks": 3}, "explanation": "..."}
+- "task" (in content_language): at most 3 short steps in words a young child knows, no technical terms. Never say where something is on the screen or its colour unless the source says so.
+- "rubric.requiredOpcodes": 1-20 ScratchJr blocks: start blocks onflag (green flag), onclick (tap the character), ontouch (bump), onmessage; motion forward (move right), back (move left), up, down, right (turn right), left (turn left), home, hop; looks say, show, hide, grow, shrink, same; sound playsnd, playusersnd; control wait, setspeed, repeat, stopmine, message; end forever, gotopage, endstack. Require onflag only when the task says to tap the green flag; a topic about loops requires repeat, about pages gotopage.
+- "rubric.minSprites": 0-8 characters needed on one page; "rubric.minPages": 0-8 pages (usually 1).
+- "rubric.minBlocks": the fewest blocks a working project has, at most 8 for children 7 or younger.
+- Moving and turning are different blocks: to make a character go right use forward, go left back; right and left only turn it around.
+- "explanation" (at most 1000 characters, in instruction_language): a short explanation of the blocks used, calling each block by what it does ("khối bấm cờ xanh", "khối nói"), never by its id.

@@ -127,7 +127,15 @@ describe("bước 2: kế hoạch bài tập", () => {
         expect(data(String(appUser?.content)).activity_types).not.toContain("CODE_GRID");
         const python = { ...base, topic: "Python basics", activity_types: [...OUTLINE_TYPES] };
         const [, pythonUser] = buildPlanMessages(python, toSkeleton(python, skeleton()), [1]);
-        expect(data(String(pythonUser?.content)).activity_types).toEqual(OUTLINE_TYPES);
+        expect(data(String(pythonUser?.content)).activity_types).toEqual(OUTLINE_TYPES.filter((t) => !t.startsWith("BLOCK_")));
+        // Bài dự án khối: Scratch 3 → BLOCK_STAGE, ScratchJr → BLOCK_JR, không lẫn.
+        expect(data(String(user?.content)).activity_types).toContain("BLOCK_STAGE");
+        expect(data(String(user?.content)).activity_types).not.toContain("BLOCK_JR");
+        const jr = { ...scratch, source: { kind: "TEXT" as const, text: "ScratchJr cho bé: kéo khối." } };
+        const [, jrUser] = buildPlanMessages(jr, toSkeleton(jr, skeleton()), [1]);
+        expect(data(String(jrUser?.content)).activity_types).toContain("BLOCK_JR");
+        expect(data(String(jrUser?.content)).activity_types).not.toContain("BLOCK_STAGE");
+        expect(data(String(appUser?.content)).activity_types).not.toContain("BLOCK_STAGE");
         const onlyText = { ...scratch, activity_types: ["CODE_TEXT"] as const };
         const [, onlyTextUser] = buildPlanMessages(onlyText, toSkeleton(onlyText, skeleton()), [1]);
         expect(data(String(onlyTextUser?.content)).activity_types).toEqual(["CODE_TEXT"]);
@@ -136,7 +144,7 @@ describe("bước 2: kế hoạch bài tập", () => {
     it("nhắc thoáng qua (robot, Python) trong giáo trình dài không mở lại dạng lập trình", () => {
         const book = (extra: string) => ({ ...base, activity_types: [...OUTLINE_TYPES], source: { kind: "TEXT" as const, text: `App Inventor là gì? Mở App Inventor. Dự án App Inventor đầu tiên. ${extra}` } });
         // Giáo trình App Inventor BE 07/12: "robot LEGO" đúng 1 lần.
-        expect([...blockedTypes(book("Nhóm LEGO MINDSTORM điều khiển robot LEGO."))].sort()).toEqual(["CODE_GRID", "CODE_TEXT"]);
+        expect([...blockedTypes(book("Nhóm LEGO MINDSTORM điều khiển robot LEGO."))].sort()).toEqual(["BLOCK_JR", "BLOCK_STAGE", "CODE_GRID", "CODE_TEXT"]);
         expect(blockedTypes(book("Lời nói đầu: sau khóa này em có thể học Python.")).has("CODE_TEXT")).toBe(true);
         expect(blockedTypes(book("Robot đi tới. Robot rẽ trái. Lập trình robot.")).has("CODE_GRID")).toBe(false);
         // Giáo viên ghi rõ trong chủ đề thì giữ, dù nguồn chỉ nhắc 1 lần.

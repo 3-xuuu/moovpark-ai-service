@@ -6,6 +6,7 @@ import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURC
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
+import { checkJrRubric, checkStageRubric, rawBlockName } from "./block-projects.js";
 import { codeTextProblem } from "./code-text.js";
 import { recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
@@ -19,13 +20,13 @@ import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProg
  * để lưu và chấm bài, không được tin model. `content` dựng lại từ đúng các trường hợp đồng cho phép
  * (moov-app từ chối trường lạ trong content).
  *
- * Đủ 14 loại. CODE_GRID có lời giải mẫu do server tự tìm (code-grid.ts); APP_BUILDER kiểm như AppProjects (app-builder.ts);
+ * 14 loại hợp đồng V2 + BLOCK_STAGE, BLOCK_JR (moov-app 10/12, block-projects.ts). CODE_GRID có lời giải mẫu do server tự tìm (code-grid.ts); APP_BUILDER kiểm như AppProjects (app-builder.ts);
  * CODE_TEXT chạy lời giải mẫu trên mọi test trong container code-runner riêng (code-text.ts) trước khi trả.
  */
 
 const Nullable = <T extends TSchema>(schema: T) => Type.Optional(Type.Union([schema, Type.Null()]));
 
-export const SUPPORTED_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD", "CONTENT", "NUMERIC", "DIALOGUE", "WRITING", "SPEAKING", "PASSAGE", "CODE_GRID", "APP_BUILDER", "CODE_TEXT"] as const;
+export const SUPPORTED_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD", "CONTENT", "NUMERIC", "DIALOGUE", "WRITING", "SPEAKING", "PASSAGE", "CODE_GRID", "APP_BUILDER", "CODE_TEXT", "BLOCK_STAGE", "BLOCK_JR"] as const;
 type SupportedType = (typeof SUPPORTED_TYPES)[number];
 // Đủ 14 loại của hợp đồng V2; loại nào chưa làm thì để ngoài SUPPORTED_TYPES (trả ACTIVITY_TYPE_NOT_SUPPORTED).
 const ALL_TYPES = SUPPORTED_TYPES;
@@ -235,6 +236,10 @@ export function validateActivityInput(input: ActivityGenerateRequestT): ApiError
     if (input.requested_type === "WRITING" && input.lesson_kind !== "EXAM") {
         return { code: "INVALID_REQUEST", message: "WRITING chỉ dùng trong bài học EXAM." };
     }
+    // Bài dự án khối: moov-app không cho dùng trong đề thi.
+    if (input.requested_type.startsWith("BLOCK_") && input.lesson_kind !== "STANDARD") {
+        return { code: "ACTIVITY_TYPE_NOT_SUPPORTED", message: `${input.requested_type} chỉ dùng trong bài học STANDARD.` };
+    }
     if (input.requested_type.startsWith("CODE_") || input.requested_type === "APP_BUILDER") {
         if (input.lesson_kind !== "STANDARD") return { code: "INVALID_REQUEST", message: `${input.requested_type} chỉ dùng trong bài học STANDARD.` };
     }
@@ -277,7 +282,7 @@ function languageLine(type: string, content: string, instruction: string): strin
     if (type === "CONTENT") return `the title and the explanations in ${instruction}, the words and examples being learned in ${content}`;
     if (type === "SPEAKING") return `the sentences in ${content}, the title and the instruction in ${instruction}`;
     if (type === "WRITING" || type === "CODE_GRID") return `the task in ${content}, the title in ${instruction}`;
-    if (type === "CODE_TEXT" || type === "APP_BUILDER") return `the task in ${content}, the title and explanation in ${instruction}`;
+    if (type === "CODE_TEXT" || type === "APP_BUILDER" || type.startsWith("BLOCK_")) return `the task in ${content}, the title and explanation in ${instruction}`;
     return `what the learner reads and answers in ${content}, the title and explanation in ${instruction}`;
 }
 
@@ -988,6 +993,14 @@ const BUILDERS: Record<SupportedType, Builder> = {
             explanation: str(o.explanation, "explanation", 1000),
         };
     },
+    BLOCK_STAGE(o, _rng, input) {
+        const task = str(o.task, "task", 4000);
+        return { prompt: [{ type: "TEXT", markdown: task }], starterMediaId: null, rubric: checkStageRubric(o.rubric, task, input.learner_age), explanation: str(o.explanation, "explanation", 1000) };
+    },
+    BLOCK_JR(o, _rng, input) {
+        const task = str(o.task, "task", 4000);
+        return { prompt: [{ type: "TEXT", markdown: task }], starterMediaId: null, rubric: checkJrRubric(o.rubric, task, input.learner_age), explanation: str(o.explanation, "explanation", 1000) };
+    },
 };
 
 export interface Activity {
@@ -1022,7 +1035,7 @@ function learnerTexts(type: SupportedType, c: C): string[] {
         case "FLASHCARD": return (c.cards as { front: string }[]).map((x) => x.front);
         // Trang lý thuyết cố ý trộn: giải thích theo instruction_language, ví dụ theo content_language.
         case "CONTENT": return [];
-        case "NUMERIC": case "WRITING": case "CODE_GRID": case "APP_BUILDER": case "CODE_TEXT": return markdown(c.prompt);
+        case "NUMERIC": case "WRITING": case "CODE_GRID": case "APP_BUILDER": case "CODE_TEXT": case "BLOCK_STAGE": case "BLOCK_JR": return markdown(c.prompt);
         case "SPEAKING": return texts(c.sentences);
         case "DIALOGUE": return (c.turns as { text: string | null; options: unknown }[]).flatMap((t) => [t.text ?? "", ...texts(t.options)]);
         case "PASSAGE": return [
@@ -1170,6 +1183,12 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         if (!VI_MARKS.test(title)) return soft('write "title" in Vietnamese (instruction_language "vi"), even when the source and the content are in another language');
         if (typeof c.explanation === "string" && !VI_MARKS.test(c.explanation)) return soft('write "explanation" in Vietnamese (instruction_language "vi"), quoting content-language words when needed');
     }
+    // Eval 12/12: lời giải bài Bé ghi 'onclick', 'say' — trẻ không đọc được tên khối thô.
+    if (type === "BLOCK_STAGE" || type === "BLOCK_JR") {
+        const r = c.rubric as { requiredOpcodes: string[]; requiredEvents?: string[] };
+        const raw = rawBlockName([String(c.explanation ?? ""), ...learnerTexts(type, c)], [...r.requiredOpcodes, ...(r.requiredEvents ?? [])]);
+        if (raw) return soft(`do not write the block id "${raw}" in the task or the explanation; call each block by the words printed on it (for example "move 10 steps", "when green flag clicked", "nói"/"say")`);
+    }
     // Test thật: "3 cho trong" có lúc ra 1–2 ô, "15 chỗ trống" ra 8–10 ô.
     const asked = requestedCount(type, input.instructions);
     const spec = COUNT[type];
@@ -1271,13 +1290,13 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     // Prompt chưa ngăn được cụm này; xóa trực tiếp rẻ hơn gọi model thử lại.
     if (type !== "PASSAGE") {
         if (typeof content.explanation === "string") content.explanation = stripLeadRef(content.explanation);
-        const fields = ["MCQ", "NUMERIC", "WRITING", "CODE_GRID", "APP_BUILDER", "CODE_TEXT"].includes(type) ? ["prompt"] : type === "CONTENT" ? ["blocks"] : [];
+        const fields = ["MCQ", "NUMERIC", "WRITING", "CODE_GRID", "APP_BUILDER", "CODE_TEXT", "BLOCK_STAGE", "BLOCK_JR"].includes(type) ? ["prompt"] : type === "CONTENT" ? ["blocks"] : [];
         for (const field of fields) {
             for (const block of content[field] as { markdown: string }[]) block.markdown = stripLeadRef(block.markdown);
         }
         if (type === "FILL_BLANK" && typeof content.text === "string") content.text = stripLeadRef(content.text);
     }
-    if (!["CODE_TEXT", "CODE_GRID", "APP_BUILDER"].includes(type)) {
+    if (!["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"].includes(type)) {
         if (typeof content.explanation === "string") content.explanation = readable(content.explanation);
         for (const field of ["prompt", "blocks"]) {
             if (Array.isArray(content[field]) && type !== "PASSAGE") for (const block of content[field] as { markdown: string }[]) block.markdown = readable(block.markdown);
@@ -1680,7 +1699,13 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
             const questions = (activity.content.questions as { id: string }[]).filter((q) => !disputed.includes(q.id));
             if (!questions.length) break;
             logger.warn({ disputes }, "PASSAGE TFNG answers still disputed after retry, questions dropped");
-            activity = { ...activity, content: { ...activity.content, questions } };
+            // Lời giải viết cho cả câu đã bỏ → bỏ luôn; kiểm lại số câu giáo viên đòi và luật đủ 3 đáp án TFNG (BE L2).
+            activity = { ...activity, content: { ...activity.content, questions, explanation: null } };
+            const recheck = contentProblem(input, activity.type, activity.title, activity.content);
+            if (recheck) {
+                lastError = `after dropping disputed TFNG questions: ${recheck.message}`;
+                break;
+            }
         }
         const summary = `${activity.title}${answer === null ? "" : ` (answer ${answer})`}: ${learnerTexts(activity.type, activity.content).join(" | ")}`;
         rememberActivity(key, { summary: summary.replace(/\s+/g, " ").slice(0, 200), question: questionOf(activity), answer });
