@@ -176,6 +176,10 @@ export const config = {
         teacherCoachingDeadlineMs: num("TEACHER_COACHING_DEADLINE_MS", 40_000),
         /** Dàn bài cả khóa: output dài (tới vài nghìn token) nên cần lâu hơn. BE phải chờ lâu hơn số này (BE chốt 2026-11-25). */
         courseOutlineDeadlineMs: num("COURSE_OUTLINE_DEADLINE_MS", 90_000),
+        /** Sinh 1 bài (tối đa 3 lượt model + lượt kiểm): moov-app chờ 60 giây (GENERATE_READ_TIMEOUT) → dừng trước đó. */
+        activityGenerateDeadlineMs: num("ACTIVITY_GENERATE_DEADLINE_MS", 55_000),
+        /** Dịch bài và dịch chữ rời của Moov App. */
+        activityTranslateDeadlineMs: num("ACTIVITY_TRANSLATE_DEADLINE_MS", 55_000),
         /** Gợi ý cho học sinh: em đang chờ trên app nên cắt sớm (bình thường 1–3 giây). */
         hintDeadlineMs: num("HINT_DEADLINE_MS", 15_000),
         // moov-app chờ 20 giây (hợp đồng code/debug) → tự dừng sớm hơn.

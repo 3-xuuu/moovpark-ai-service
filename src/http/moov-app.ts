@@ -37,7 +37,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         const issue = validateActivityInput(input);
         if (issue) return reply.code(400).send({ error: issue });
 
-        const result = await runFree(reply, config.chat.reportDraftDeadlineMs, (signal) => generateActivity(input, signal));
+        const result = await runFree(reply, config.chat.activityGenerateDeadlineMs, (signal) => generateActivity(input, signal));
         if (!result) return;
         return {
             activity: result.activity,
@@ -60,7 +60,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
 
         const hit = cachedTranslation(input);
         if (hit) return { activity: hit.activity, cached: true, meta: { model: hit.model, prompt_tokens: 0, completion_tokens: 0 } };
-        const result = await runFree(reply, config.chat.reportDraftDeadlineMs, (signal) => translateActivity(input, signal));
+        const result = await runFree(reply, config.chat.activityTranslateDeadlineMs, (signal) => translateActivity(input, signal));
         if (!result) return;
         return {
             activity: result.activity,
@@ -79,7 +79,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         const input = req.body as TranslateTextsRequestT;
         const issue = validateTextsInput(input);
         if (issue) return reply.code(400).send({ error: issue });
-        const result = await runFree(reply, config.chat.reportDraftDeadlineMs, (signal) => translateTexts(input, signal));
+        const result = await runFree(reply, config.chat.activityTranslateDeadlineMs, (signal) => translateTexts(input, signal));
         if (!result) return;
         return {
             translations: result.translations,

@@ -110,7 +110,9 @@ export function validateOutlineInput(input: CourseOutlineRequestT): ApiError | n
     return null;
 }
 
-const BLOCK_TOOL = /\bscratch(?:\s*jr)?\b|\bapp\s*inventor\b|\bblockly\b|\bmblock\b|\bmakecode\b|\bkodu\b|\btynker\b|\bthunkable\b|\bkodular\b|\bcode\.org\b/u;
+const BLOCK_TOOL = /\bscratch(?:\s*jr)?\b|\bapp\s*inventor\b|\bblockly\b|\bmblock\b|\bmakecode\b|\bkodu\b|\btynker\b|\bthunkable\b|\bkodular\b|\bcode\.org\b|\bturbowarp\b/u;
+const SCRATCH3 = /\bscratch\b(?!\s*jr)|\bturbowarp\b/u;
+const SCRATCH_JR = /\bscratch\s*jr\b/u;
 const TEXT_LANGUAGE = /\b(?:python|javascript|js)\b/u;
 const APP_TOOL = /\bapp\s*inventor\b|\bthunkable\b|\bkodular\b/u;
 const GRID_WORLD = /\brobot\b|rô\s*bốt|rôbốt|mê\s+cung|\bmaze\b/u;
@@ -122,7 +124,8 @@ export function blockedTypes(input: CourseOutlineRequestT): Set<string> {
     const source = lower(input.source?.text ?? "");
     const count = (re: RegExp) => source.match(new RegExp(re.source, "gu"))?.length ?? 0;
     const tools = count(BLOCK_TOOL);
-    if (!tools && !BLOCK_TOOL.test(teacher)) return new Set();
+    // Bài dự án khối chỉ cho khóa dạy đúng phần mềm đó.
+    if (!tools && !BLOCK_TOOL.test(teacher)) return new Set(["BLOCK_STAGE", "BLOCK_JR"]);
     // Nhắc thoáng qua không làm nó thành phần mềm của khóa: giáo trình App Inventor của BE (07/12) nhắc "robot LEGO" 1 lần → lọt 5 bài CODE_GRID.
     // shortcut: đếm số lần nhắc (≥ 3, nguồn ngắn thì ≥ số lần nhắc phần mềm khối); còn lọt thì xin BE gửi tên phần mềm của khóa.
     const taught = (re: RegExp) => re.test(teacher) || count(re) >= Math.min(3, Math.max(tools, 1));
@@ -130,6 +133,8 @@ export function blockedTypes(input: CourseOutlineRequestT): Set<string> {
     if (!taught(TEXT_LANGUAGE)) blocked.add("CODE_TEXT");
     if (!taught(APP_TOOL)) blocked.add("APP_BUILDER");
     if (!taught(GRID_WORLD)) blocked.add("CODE_GRID");
+    if (!taught(SCRATCH3)) blocked.add("BLOCK_STAGE");
+    if (!taught(SCRATCH_JR)) blocked.add("BLOCK_JR");
     return blocked;
 }
 
@@ -294,7 +299,7 @@ export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]
             // Dạng giáo viên cho nhưng không hợp phần mềm của khóa → đổi, không bắt làm lại. Giáo viên chỉ chọn dạng lập trình thì `allowed` giữ nguyên, không đổi.
             // topic đi thẳng vào `topic` của /activities/generate (trần 300) → cùng trần.
             const topic = str(entry.topic, `lesson ${n} plan[${k}].topic`, 300);
-            const fallback = allowed.includes("MCQ") ? "MCQ" : allowed.find((t) => !["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "ORDER"].includes(t));
+            const fallback = allowed.includes("MCQ") ? "MCQ" : allowed.find((t) => !["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR", "ORDER"].includes(t));
             const type = !allowed.includes(entry.type) ? (fallback ?? allowed[0]!) : entry.type === "ORDER" && isListOrder(topic) && fallback ? fallback : entry.type;
             if (type !== entry.type) replacements++;
             return { type: type as ActivityTypeT, topic };

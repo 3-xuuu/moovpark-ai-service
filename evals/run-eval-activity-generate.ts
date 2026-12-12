@@ -77,7 +77,7 @@ function learnerText(a: Activity): string[] {
         case "ORDER": return (c.items as { text: string }[]).map((i) => i.text);
         case "FLASHCARD": return (c.cards as { front: string }[]).map((x) => x.front);
         case "CONTENT": return [];
-        case "NUMERIC": case "WRITING": case "CODE_GRID": case "APP_BUILDER": case "CODE_TEXT": return md(c.prompt);
+        case "NUMERIC": case "WRITING": case "CODE_GRID": case "APP_BUILDER": case "CODE_TEXT": case "BLOCK_STAGE": case "BLOCK_JR": return md(c.prompt);
         case "SPEAKING": return texts(c.sentences);
         case "DIALOGUE": return (c.turns as { text: string | null; options: unknown }[]).flatMap((t) => [t.text ?? "", ...texts(t.options)]).filter(Boolean);
         case "PASSAGE": return [...md(c.blocks), ...(c.questions as { prompt: string; options: unknown }[]).flatMap((q) => [q.prompt, ...texts(q.options)])];
@@ -168,7 +168,7 @@ for (const t of cases) {
         // Chỉ lời giải, câu hỏi, câu điền và chỉ dạng dẫn nguồn: lựa chọn "Sách giáo khoa và bút chì" là nội dung (eval 09/12 bắt nhầm).
         const citing = [String(c.explanation ?? ""), String(c.text ?? ""), ...((c.prompt as { markdown: string }[] | undefined) ?? []).map((b) => b.markdown)];
         if (citing.some((x) => /(?:theo|trong|dựa vào)[^.;]{0,40}(?:sách giáo khoa|\bSGK\b)|chương trình (?:học |môn )?toán|(?:quy ước|quy tắc) (?:của |trong )?(?:môn )?toán lớp/i.test(x))) fail.push("text cites textbooks or the curriculum instead of explaining with the content");
-        if (!["CODE_TEXT", "CODE_GRID", "APP_BUILDER"].includes(a.type) && shownText.some((x) => /\d[ \t]+[xX][ \t]+\d/.test(x))) fail.push("letter x used as a multiplication sign");
+        if (!["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"].includes(a.type) && shownText.some((x) => /\d[ \t]+[xX][ \t]+\d/.test(x))) fail.push("letter x used as a multiplication sign");
         // Kiểm riêng từng trường: gộp title+explanation từng che mất lỗi explanation tiếng Anh (e2e 2026-11-23).
         const expl = (a.content as C).explanation;
         if (t.instruction_language === "vi" && !VI_MARKS.test(a.title)) fail.push("title not in Vietnamese");

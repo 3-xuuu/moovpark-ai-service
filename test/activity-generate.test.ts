@@ -65,6 +65,8 @@ const CONTENT_KEYS: Record<(typeof SUPPORTED_TYPES)[number], string[]> = {
     CODE_GRID: ["allowedBlocks", "explanation", "maxBlocks", "prompt", "rows", "sampleSolution", "starBlocks"],
     APP_BUILDER: ["audioMediaIds", "blocks", "design", "explanation", "imageMediaIds", "prompt", "rubric"],
     CODE_TEXT: ["explanation", "language", "prompt", "sampleSolution", "starterCode", "tests", "timeLimitSeconds"],
+    BLOCK_STAGE: ["explanation", "prompt", "rubric", "starterMediaId"],
+    BLOCK_JR: ["explanation", "prompt", "rubric", "starterMediaId"],
 };
 // WRITING chỉ dùng trong bài học EXAM.
 const forType = (type: (typeof SUPPORTED_TYPES)[number]) => ofType(type, type === "WRITING" ? { lesson_kind: "EXAM", section: "Writing" } : {});
@@ -506,6 +508,14 @@ describe("activity output validation", () => {
     const dialogue = (turns: unknown[]) => ({ title: "Tiêu đề", partnerName: "Anna", turns, explanation: "Giải thích." });
     const passage = (questions: unknown[]) => ({ title: "Tiêu đề", passage: "Tom likes blue.", questions, explanation: "Giải thích." });
     const grid = (over: Record<string, unknown>) => ({ title: "Tiêu đề", task: "Go to the flag.", rows: [">..o*"], allowedBlocks: ["FORWARD", "PICK", "REPEAT"], maxBlocks: 6, ...over });
+    const stage = (rubric: Record<string, unknown>) => ({
+        title: "Mèo chào", task: "Bấm cờ xanh thì mèo đi 10 bước rồi nói xin chào.", explanation: "x",
+        rubric: { requiredSprites: [], requiredOpcodes: ["motion_movesteps", "looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: 3, ...rubric },
+    });
+    const jr = (rubric: Record<string, unknown>) => ({
+        title: "Mèo chào", task: "Bấm cờ xanh thì mèo đi tới rồi nói xin chào.", explanation: "x",
+        rubric: { minSprites: 1, minPages: 1, requiredOpcodes: ["onflag", "forward", "say"], minBlocks: 3, ...rubric },
+    });
     const app = (over: Record<string, unknown>) => ({
         title: "Tiêu đề", task: "Make an app.", explanation: "Giải thích.",
         design: { components: [{ id: "Button1", type: "Button", parent: null, props: { Text: "Bấm" } }] },
@@ -561,6 +571,20 @@ describe("activity output validation", () => {
         ["APP_BUILDER thuộc tính sai khoảng", ofType("APP_BUILDER"), app({ design: { components: [{ id: "Label1", type: "Label", parent: null, props: { FontSize: 99 } }] } }), /FontSize must be an integer 8-48/],
         ["APP_BUILDER Timer trong khối xếp", ofType("APP_BUILDER"), app({ design: { components: [{ id: "Row1", type: "HorizontalArrangement", parent: null, props: {} }, { id: "Timer1", type: "Timer", parent: "Row1", props: {} }] } }), /must stay at the root/],
         ["APP_BUILDER thiếu lời giải mẫu", ofType("APP_BUILDER"), app({ solutionBlocks: [] }), /solutionBlocks must hold/],
+        // Bài dự án khối (moov-app 10/12)
+        ["BLOCK_STAGE opcode không có thật", ofType("BLOCK_STAGE"), stage({ requiredOpcodes: ["motion_fly"] }), /motion_fly.*is not allowed/],
+        ["BLOCK_STAGE sự kiện nằm trong requiredOpcodes", ofType("BLOCK_STAGE"), stage({ requiredOpcodes: ["event_whenflagclicked", "looks_say"] }), /go in requiredEvents/],
+        ["BLOCK_STAGE không có sự kiện", ofType("BLOCK_STAGE"), stage({ requiredEvents: [] }), /at least one event/],
+        ["BLOCK_STAGE cờ xanh mà đề không bấm cờ", ofType("BLOCK_STAGE"), { ...stage({}), task: "Cho mèo nói xin chào." }, /never says to click the green flag/],
+        ["BLOCK_STAGE đòi tên nhân vật đề không nói", ofType("BLOCK_STAGE"), stage({ requiredSprites: ["Mèo Tom"] }), /not named in the task/],
+        ["BLOCK_STAGE extension không cho phép", ofType("BLOCK_STAGE"), stage({ requiredOpcodes: ["music_playNoteForBeats"] }), /is not allowed/],
+        ["BLOCK_JR khối caret", ofType("BLOCK_JR"), jr({ requiredOpcodes: ["onflag", "caretstart"] }), /caretstart.*is not allowed/],
+        ["BLOCK_JR khối của Scratch 3", ofType("BLOCK_JR"), jr({ requiredOpcodes: ["motion_movesteps"] }), /ScratchJr blocks/],
+        ["BLOCK_JR minBlocks quá trần tuổi", ofType("BLOCK_JR", { learner_age: 6 }), jr({ minBlocks: 20 }), /at most 8 blocks/],
+        ["BLOCK_JR minPages quá 8", ofType("BLOCK_JR"), jr({ minPages: 9 }), /minPages must be an integer 0-8/],
+        ["BLOCK_JR đi sang phải mà dùng khối xoay", ofType("BLOCK_JR"), { ...jr({ requiredOpcodes: ["onflag", "right"] }), task: "Bấm cờ xanh thì mèo chạy sang phải." }, /use "forward"/],
+        ["BLOCK_STAGE lời giải ghi tên khối thô", ofType("BLOCK_STAGE"), { ...stage({}), explanation: "Dùng khối motion_movesteps để mèo đi." }, /block id "motion_movesteps"/],
+        ["BLOCK_JR lời giải ghi tên khối thô", ofType("BLOCK_JR"), { ...jr({}), explanation: "Nối khối 'onflag' với khối đi tới." }, /block id "onflag"/],
     ];
     for (const [name, input, raw, reason] of cases) {
         it(`từ chối: ${name}`, () => expect(() => toActivity(input, raw)).toThrow(reason));
@@ -1028,9 +1052,14 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         calls = llm.mock.calls.length;
         const { activity } = await generateActivity(ofType("PASSAGE", { instructions: "[tfng-dispute]" }));
         expect((activity.content.questions as { id: string }[]).map((q) => q.id)).toEqual(["q1", "q3"]);
+        expect(activity.content.explanation).toBeNull();
         expect(llm.mock.calls.length - calls).toBe(4);
         const retry = llm.mock.calls.at(-2)?.[0].messages.at(-1)?.content;
         expect(String(retry)).toMatch(/different answer for TFNG question q2/);
+    });
+
+    it("PASSAGE: bỏ câu TFNG làm thiếu số câu giáo viên đòi → 422, không trả bài thiếu", async () => {
+        await expect(generateActivity(ofType("PASSAGE", { instructions: "[tfng-dispute] 3 câu hỏi" }))).rejects.toMatchObject({ status: 422, body: { error: GENERATION_INVALID } });
     });
 
     it("WRITING: giáo viên gõ số từ thì lấy đúng số đó làm maxWords", () => {
@@ -1069,6 +1098,18 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(three).toMatchObject({ rows: [">ooo*"], sampleSolution: [{ type: "REPEAT", times: 3, body: [{ type: "FORWARD" }, { type: "PICK" }] }, { type: "FORWARD" }] });
         // Không ghi maxBlocks → mốc 3 sao + 3.
         expect(toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi" }), { ...raw, maxBlocks: null }).content.maxBlocks).toBe(7);
+    });
+
+    it("BLOCK_STAGE/BLOCK_JR: đề + rubric, không file mẫu; minBlocks nâng cho đủ khối bắt buộc", () => {
+        const s = toActivity(ofType("BLOCK_STAGE", { learner_age: 10, content_language: "vi" }), { title: "Mèo", task: "Bấm cờ xanh thì mèo đi 10 bước rồi nói xin chào.", explanation: "Dùng khối cờ xanh, khối đi và khối nói.",
+            rubric: { requiredOpcodes: ["motion_movesteps", "looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: 1 } });
+        expect(s.content).toMatchObject({ starterMediaId: null, rubric: { requiredSprites: [], minBlocks: 3 }, prompt: [{ type: "TEXT" }] });
+        const j = toActivity(ofType("BLOCK_JR", { learner_age: 6, content_language: "vi" }), { title: "Mèo", task: "Chạm vào mèo thì mèo nhảy lên.", explanation: "Dùng khối chạm và khối nhảy.", rubric: { requiredOpcodes: ["onclick", "hop"] } });
+        expect(j.content.rubric).toEqual({ minSprites: 1, minPages: 1, requiredOpcodes: ["onclick", "hop"], minBlocks: 2 });
+    });
+
+    it("BLOCK_*: không dùng trong đề thi → ACTIVITY_TYPE_NOT_SUPPORTED", () => {
+        expect(validateActivityInput(ofType("BLOCK_JR", { lesson_kind: "EXAM", section: "A" }))?.code).toBe("ACTIVITY_TYPE_NOT_SUPPORTED");
     });
 
     it("APP_BUILDER: minBlocks không vượt số khối lời giải mẫu (đếm như AppProjects), không có khối và media", () => {
