@@ -128,8 +128,10 @@ describe("POST /api/moov-app/activities/translate", () => {
             },
         } as Activity;
         expect(() => applyTranslations(stage, ["Activity", 'Name the sprite "Ball".', "Explanation"], "en"))
-            .toThrow('keep the sprite name "Bóng" exactly as written in the task: the learner must give a sprite that name');
+            .toThrow('keep the sprite name "Bóng" exactly as written and in quotes, in a sentence that tells the learner to give a sprite that name');
         expect(() => applyTranslations(stage, ["Activity", 'Name the sprite "Bóng".', "Explanation"], "en")).not.toThrow();
+        // Còn tên mà mất câu dặn đặt tên: học sinh không biết phải đặt tên đó.
+        expect(() => applyTranslations(stage, ["Activity", 'Make "Bóng" move when clicked.', "Explanation"], "en")).toThrow(/keep the sprite name "Bóng"/);
     });
 
     it("BLOCK_*: dòng tên khối không gửi model dịch, viết lại bằng ngôn ngữ đích", () => {
@@ -150,6 +152,16 @@ describe("POST /api/moov-app/activities/translate", () => {
         // Đề không có dòng đó (giáo viên đã xoá) thì không tự thêm.
         const plain = { ...jr, content: { ...jr.content, prompt: [{ type: "TEXT", markdown: "Chạm vào mèo thì mèo nhảy." }] } } as Activity;
         expect((applyTranslations(plain, ["Cat hops", "Tap the cat and it hops.", "Explanation."], "en").content.prompt as { markdown: string }[])[0]!.markdown).toBe("Tap the cat and it hops.");
+    });
+
+    it("BLOCK_*: gửi kèm tên in trên các khối của rubric ở hai ngôn ngữ", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        const { translateActivity } = await import("../src/evaluation/translate.js");
+        const stage = { type: "BLOCK_STAGE", title: "Mèo", content: { prompt: [{ type: "TEXT", markdown: "Bấm cờ xanh thì mèo đi mãi." }], explanation: "Dùng khối \"liên tục\".", rubric: { requiredSprites: [], requiredOpcodes: ["control_forever"], requiredEvents: ["event_whenflagclicked"], minBlocks: 2 } } };
+        await translateActivity({ activity: stage, target_language: "en" } as never).catch(() => undefined);
+        const user = String(llm.mock.calls.at(-1)?.[0].messages.at(-1)?.content);
+        expect(user).toContain('"block_names":[["khi bấm cờ xanh","when green flag clicked"],["liên tục","forever"]]');
     });
 
     it("che SĐT/email và không cho chữ thoát khỏi khối <data>", async () => {

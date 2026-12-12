@@ -383,6 +383,9 @@ const numbersIn = (s: string, language = "") => {
     const group = language.startsWith("vi") ? "." : language.startsWith("en") ? "," : null;
     return [...s.replace(/\\[dt]?frac\{(\d+)\}\{(\d+)\}/g, (_m, a: string, b: string) => ` ${Number(a) / Number(b)} `).matchAll(/(?<![\p{L}\p{N}])-?\d+(?:[.,]\d+)*/gu)].flatMap((m) => {
         const raw = m[0];
+        // Có cả tách nghìn lẫn phần thập phân: "1,000.5" (en), "1.000,5" (vi).
+        const mixed = /^-?\d{1,3}([.,])\d{3}(?:\1\d{3})*(?!\1)[.,]\d+$/.exec(raw);
+        if (mixed) return group === null || group === mixed[1] ? [Number(raw.split(mixed[1]!).join("").replace(",", "."))] : [];
         const grouped = /^-?\d{1,3}(?:[.,]\d{3})+$/.test(raw);
         const decimal = /^-?\d+(?:[.,]\d+)?$/.test(raw);
         if (grouped && (group === null || !raw.includes(group === "." ? "," : "."))) {
@@ -392,14 +395,16 @@ const numbersIn = (s: string, language = "") => {
         return decimal ? [Number(raw.replace(",", "."))] : [];
     });
 };
-const asNumber = (s: string) => (/^-?\d+(?:[.,]\d+)?$/.test(s.trim()) ? Number(s.trim().replace(",", ".")) : null);
+// Chữ chỉ gồm một số → giá trị đọc theo đúng cách numbersIn đọc gợi ý ("1.000" tiếng Việt là 1000, không phải 1; review 12/12).
+const numberValues = (s: string, language: string) => (/^-?\d+(?:[.,]\d+)*$/u.test(s.trim()) ? numbersIn(s.trim(), language) : []);
 const compactMath = (s: string) => s.normalize("NFC").replace(/\$/g, "").replace(/\\(?:times|cdot)/giu, "×").replace(/(\d)\s*[xX*]\s*(?=\d)/gu, "$1×").replace(/[−–]/gu, "-").replace(/(\d)\s*[:÷]\s*(?=\d)/gu, "$1÷").replace(/\s+/gu, "");
 const namedItem = (hint: string, item: string, language: string) => {
-    const number = asNumber(item);
-    if (number !== null) return numbersIn(hint, language).some((n) => Math.abs(n - number) < 1e-9);
+    const values = numberValues(item, language);
+    if (values.length) return numbersIn(hint, language).some((n) => values.some((x) => Math.abs(n - x) < 1e-9));
     const math = compactMath(item);
-    if (/^[+-]?\d+(?:[+\-×÷:/]\d+)+$/u.test(math)) {
-        return new RegExp(`(?<!\\d)${escapeRe(math)}(?!\\d)`, "u").test(compactMath(hint));
+    if (/^[+-]?\d+(?:[.,]\d+)?(?:[+\-×÷:/]\d+(?:[.,]\d+)?)+$/u.test(math)) {
+        // "2,5×2" không khớp trong "12,5×2" hay "2,5×2,5".
+        return new RegExp(`(?<!\\d)(?<!\\d[.,])${escapeRe(math)}(?![.,]?\\d)`, "u").test(compactMath(hint));
     }
     return has(hint, item);
 };
@@ -422,10 +427,12 @@ function concluded(hint: string, n: number, tolerance: number, language: string)
 }
 
 function mentions(hint: string, target: string | number, visible: string, caseSensitive = false, tolerance = 0, language = ""): boolean {
-    const n = typeof target === "number" ? target : asNumber(target);
-    if (n !== null) {
-        const near = (s: string) => numbersIn(s, language).some((x) => Math.abs(x - n) <= Math.max(tolerance, 1e-9));
-        return near(hint) && (!near(visible) || concluded(hint, n, tolerance, language));
+    const values = typeof target === "number" ? [target] : numberValues(target, language);
+    if (values.length) {
+        return values.some((n) => {
+            const near = (s: string) => numbersIn(s, language).some((x) => Math.abs(x - n) <= Math.max(tolerance, 1e-9));
+            return near(hint) && (!near(visible) || concluded(hint, n, tolerance, language));
+        });
     }
     const t = String(target).trim();
     return t.length >= 2 && hasWord(hint, t, caseSensitive) && !hasWord(visible, t, caseSensitive);
@@ -472,10 +479,12 @@ const bareNoun = (s: string) => s.trim().replace(/^(?:con|cái|quả|chiếc|câ
 const sentences = (s: string) => s.split(/(?<=[.!?;])\s+|\n+/u);
 const ORDINAL = /(?:bước|vị trí|thứ tự|ô|việc)\s*(?:số\s*|thứ\s*)?\d+|thứ\s+(?:\d+|hai|ba|tư|năm|sáu|bảy|tám|chín|mười)(?![\p{L}])|\b(?:step|position|place|number)\s+\d+|\b(?:second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th))\b/iu;
 const SEQUENCE = /(?<![\p{L}])(?:trước|sau|rồi|tiếp theo|tiếp đến|kế tiếp|lên trên|xuống dưới|phía trên|phía dưới|bên trên|bên dưới|then|before|after|next|followed|above|below|on top of|underneath)(?![\p{L}])/iu;
-const FIRST_LAST = /(?<![\p{L}])(?:đầu tiên|trước tiên|cuối cùng|sau cùng|đầu câu|cuối câu|đứng đầu|đứng cuối|first|last|finally|beginning|start|end)(?![\p{L}])/iu;
+const FIRST_LAST = /(?<![\p{L}])(?:đầu tiên|trước tiên|cuối cùng|sau cùng|đầu câu|cuối câu|đứng đầu|đứng cuối|trên cùng|dưới cùng|first|last|finally|beginning|start|end|(?:at|to) the (?:top|bottom)|(?:above|below) (?:everything|all|the (?:others|rest)))(?![\p{L}])/iu;
 // "Đặt nó ở vị trí 1", "Try putting it first" (review 12/12: chỉ vị trí bằng đại từ, không nêu tên mục).
-const PLACE_IT = /(?<![\p{L}])(?:đặt|để|xếp|đưa|chuyển|put|place|move|putting|placing|moving)\s+(?:nó|bước (?:này|đó)|việc (?:này|đó)|từ (?:này|đó)|it|this|that)(?![\p{L}])[^.?!]{0,30}?(?:đầu|cuối|lên trước|xuống sau|first|last|beginning|start|end|front)(?![\p{L}])/iu;
+const PLACE_IT = /(?<![\p{L}])(?:đặt|để|xếp|đưa|chuyển|put|place|move|putting|placing|moving)\s+(?:nó|bước (?:này|đó)|việc (?:này|đó)|từ (?:này|đó)|it|this|that)(?![\p{L}])[^.?!]{0,30}?(?:đầu|cuối|lên trước|xuống sau|trên cùng|dưới cùng|first|last|beginning|start|end|front|top|bottom)(?![\p{L}])/iu;
 // "Hai bước đầu bị đổi chỗ cho nhau" = nói luôn cách sửa (eval 12/12).
+// Vị trí nói qua đại từ: "It belongs at the top", "Bước này nên đứng đầu" (review 12/12).
+const IT_GOES = /(?<![\p{L}])(?:nó|bước (?:này|đó)|việc (?:này|đó)|từ (?:này|đó)|it|this (?:one|step|item|word)|that (?:one|step|item|word))\s+(?:(?:phải|nên|cần)\s+(?:đứng|xếp|ở)|goes|belongs|should (?:go|be|come)|must (?:go|be|come)|comes)\s+(?:(?:ở|at|in|to)\s+)?(?:the\s+(?:very\s+)?)?(?:đầu|cuối|trên cùng|dưới cùng|first|last|top|bottom|beginning|end|start|front)(?![\p{L}])/iu;
 const SWAPPED = /(?<![\p{L}])(?:đổi chỗ|hoán đổi|đảo chỗ|đảo ngược|swapp?(?:ed)?|switched|the wrong way round)(?![\p{L}])/iu;
 const TFNG_VERDICT = /\b(?:true|false|not[\s_-]*given)\b|(?<![\p{L}])(?:bài(?: đọc)?|đoạn văn|tác giả)\s+(?:có|không|chưa)\s+(?:hề\s+)?(?:nói|nhắc|đề cập|viết)|không có thông tin|không được (?:nhắc|nói|đề cập)|(?:câu|ý) (?:này|đó) (?:đúng|sai)(?![\p{L}])/iu;
 const words = (s: string) => s.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
@@ -566,7 +575,7 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
         case "ORDER": {
             if (SWAPPED.test(hint)) return "the hint says which items are swapped, which tells how to fix the order; say only that an item is not in the right place";
             // Vị trí và đầu/cuối xét cả gợi ý: câu sau hay nói bằng đại từ ("Try putting it at the beginning", eval 12/12).
-            if (ORDINAL.test(hint) || PLACE_IT.test(hint)) return "the hint says at which position an item goes; say only that an item is in the wrong place";
+            if (ORDINAL.test(hint) || PLACE_IT.test(hint) || IT_GOES.test(hint)) return "the hint says at which position an item goes; say only that an item is in the wrong place";
             const named = v.items.filter((it) => namedItem(hint, it.text, language));
             if (!named.length) return null;
             if (ORDINAL.test(hint)) return "the hint says at which position an item goes; say only that an item is in the wrong place";
@@ -1011,7 +1020,7 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
         }
     }
     logger.warn({ type: p.view.type, level: p.input.hint_level, reason: lastError, usage, output: lastOutput.slice(0, 300) }, "hint invalid after retry");
-    // Học sinh gõ gần đúng là lúc model hay "sửa giúp" nhất (lộ ~3/5 lượt với "tow"): trả câu mẫu an toàn thay vì báo lỗi.
+    // Model hỏng 2 lần: câu mẫu theo loại bài (nếu loại đó có) thay vì báo lỗi; bài gần đúng vi/en đã được server viết từ đầu.
     const fallback = templateHint(p);
     if (fallback) {
         remember(p.key, { hint: fallback, model: "template" });

@@ -139,6 +139,12 @@ describe("chặn lộ đáp án", () => {
         expect(leak(p, "Khí đi vào qua Khí Khổng nhé.")).toMatch(/answer of blank 2/);
         expect(leak(p, "Ô 1 em đúng rồi: lá. Ô 2 hãy nghĩ tới những lỗ nhỏ trên mặt lá.")).toBeNull();
         expect(leak(p, "Không phải rễ đâu, khí khổngx")).toBeNull();
+        // Đáp án số tách hàng nghìn đọc như số trong gợi ý: "1.000" tiếng Việt là 1000.
+        const km = { ...fill, content: { text: "1 km = {{1}} m.", blanks: [{ answers: ["1.000"], caseSensitive: false }], explanation: "1 km = 1.000 m." } };
+        expect(leak(prep(req(km, { blanks: ["100"] })), "Em nhớ 1 km bằng 1.000 m nhé.")).toMatch(/answer of blank 1/);
+        expect(leak(prep(req(km, { blanks: ["100"] })), "Em nhớ lại 1 km bằng bao nhiêu mét nhé.")).toBeNull();
+        const half = { ...fill, content: { text: "Price: {{1}} dollars.", blanks: [{ answers: ["1,000.5"], caseSensitive: false }], explanation: "x" } };
+        expect(leak(prep(req(half, { blanks: ["100"] }, { language: "en" })), "The answer is 1000.5.")).toMatch(/answer of blank 1/);
     });
 
     it("MCQ: lựa chọn đúng dài bị kể lại bằng lời khác → lộ; chỉ nói vì sao lựa chọn sai → không", () => {

@@ -206,6 +206,18 @@ function minBlocks(required: number, age: number | null | undefined): number {
 const lower = (s: string) => s.normalize("NFC").toLowerCase();
 const FLAG = /cờ|flag/u;
 const KEY = /phím|bàn phím|\bkey/u;
+// Chữ dặn đặt tên: "tên", "gọi/đặt … là" ngay trước tên, name/rename/call.
+const NAMING = /(?<!\p{L})tên(?!\p{L})|(?<!\p{L})(?:gọi|đặt)(?!\p{L})[^.!?\n]{0,40}(?<!\p{L})là\s*$|\b(?:re)?named?\b|\bcall(?:ed|s)?\b/u;
+/**
+ * Đề có dặn đặt tên nhân vật là `name` không: tên trong ngoặc và trước nó, cùng câu, có chữ dặn đặt tên (tránh nhầm tên
+ * thư viện thành yêu cầu). Dùng cả khi kiểm bản dịch.
+ */
+export function namesSprite(task: string, name: string): boolean {
+    const t = lower(task);
+    const quoted = new RegExp(`["“'‘*]${lower(name.trim()).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["”'’*]`, "gu");
+    // Tên khác trong ngoặc bỏ trước khi tìm đầu câu: dấu chấm của "Mr. Dog" không phải hết câu. Không bỏ '…' thẳng: dễ lẫn với "let's".
+    return [...t.matchAll(quoted)].some((m) => NAMING.test(t.slice(0, m.index).replace(/["“][^"”\n]*["”]|‘[^’\n]*’|\*[^*\n]*\*/gu, " ").split(/[.!?\n]/u).at(-1)!));
+}
 
 /** Rubric Sân khấu Khối. `task` để kiểm tên nhân vật và sự kiện có trong đề. */
 export function checkStageRubric(raw: unknown, task: string, age: number | null | undefined) {
@@ -218,15 +230,9 @@ export function checkStageRubric(raw: unknown, task: string, age: number | null 
         if (typeof s !== "string" || !s.trim() || s.length > 100) throw new Error("rubric.requiredSprites: each name is non-empty text up to 100 characters");
         if (seen.has(lower(s.trim()))) throw new Error(`rubric.requiredSprites has ${s} twice`);
         seen.add(lower(s.trim()));
-        // Tên trong ngoặc chỉ bắt buộc khi cùng câu còn dặn đặt tên, tránh nhầm tên thư viện thành yêu cầu.
-        const quoted = new RegExp(`["“'‘*]${lower(s.trim()).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["”'’*]`, "u");
-        const naming = /(?<!\p{L})tên(?!\p{L})|\b(?:re)?named?\b|\bcall(?:ed|s)?\b/u;
-        const required = task.split(/[.!?\n]/u).some((sentence) => {
-            const match = quoted.exec(lower(sentence));
-            return match !== null && naming.test(lower(sentence).slice(0, match.index));
-        });
-        if (!required) throw new Error(`rubric.requiredSprites: the task never tells the learner to name a sprite "${s}"; use [] or say it in the task, for example: đặt tên nhân vật là "${s}"`);
+        if (!namesSprite(task, s)) throw new Error(`rubric.requiredSprites: the task never tells the learner to name a sprite "${s}"; use [] or say it in the task, for example: đặt tên nhân vật là "${s}"`);
     }
+    // Khối mũ model để nhầm trong requiredOpcodes bị bỏ như opcode lạ: chuyển sang requiredEvents thì có thể bắt khối đề không nhắc (review 12/12).
     const events = names(r.requiredEvents, "rubric.requiredEvents", 10, STAGE_EVENTS, `use only ${STAGE_EVENTS.join(", ")}`);
     const opcodes = requiredOpcodes(r.requiredOpcodes, STAGE_BLOCKS,
         `requiredOpcodes takes blocks from this list only (hat blocks such as event_whenflagclicked go in requiredEvents): ${STAGE_BLOCKS.join(", ")}`);
@@ -249,8 +255,14 @@ export function checkJrRubric(raw: unknown, task: string, age: number | null | u
     if (!opcodes.length) throw new Error("rubric.requiredOpcodes needs at least one block the learner must use");
     if (opcodes.includes("onflag") && !FLAG.test(lower(task))) throw new Error("rubric requires onflag but the task never says to tap the green flag; say it in the task or use another start block");
     // Eval 12/12: "mèo chạy sang phải" ra khối right — trong ScratchJr right/left là XOAY, đi sang phải là forward.
-    const directions = lower(task).replace(/(?:quay|xoay|rẽ)(?:\s+(?:người|mặt|đầu))?\s+sang\s+(?:bên\s+)?(?:phải|trái)|\b(?:turn|turns|turning|rotate|rotates)\s+(?:to\s+(?:the\s+)?)?(?:right|left)\b/giu, " ");
-    for (const [turn, move, side] of [["right", "forward", /sang (?:bên )?phải|to the right|move right/u], ["left", "back", /sang (?:bên )?trái|to the left|move left/u]] as const) {
+    // Bỏ các cụm xoay/nhìn ("nhìn sang phải", "turn the cat to the right") trước khi tìm cụm đi sang một bên.
+    // Giữa động từ xoay và hướng cho tối đa 3 chữ ("xoay nhân vật sang phải", "turn your sprite to the right") nhưng không qua "rồi/và/đi…"; "theo hướng" là đi.
+    const directions = lower(task).replace(/(?:quay|xoay|rẽ|nhìn|(?<!theo\s)hướng)(?:\s+(?!(?:rồi|và|đi|chạy|thì|sang|về)(?!\p{L}))\p{L}+){0,3}?\s+(?:sang|về)\s+(?:phía\s+)?(?:bên\s+)?(?:phải|trái)|\b(?:turn|turns|turning|rotate|rotates|face|faces|facing|look|looks|looking)\s+(?:(?!(?:and|then|to|towards?)\b)\p{L}+\s+){0,3}?(?:to(?:wards?)?\s+(?:the\s+)?)?(?:right|left)\b/giu, " ");
+    const goes = "\\b(?:move|moves|moving|go|goes|walk|walks|run|runs)";
+    for (const [turn, move, side] of [
+        ["right", "forward", new RegExp(`(?:sang|về) (?:phía |hướng )?(?:bên )?phải|to the right|${goes} right\\b`, "u")],
+        ["left", "back", new RegExp(`(?:sang|về) (?:phía |hướng )?(?:bên )?trái|to the left|${goes} left\\b`, "u")],
+    ] as const) {
         if (opcodes.includes(turn) && !opcodes.includes(move) && side.test(directions)) throw new Error(`the task moves the character ${turn} but "${turn}" only turns it around; use "${move}" to move ${turn}`);
     }
     return {
@@ -289,6 +301,13 @@ export function blockList(ids: readonly string[], lang: string): string {
     const vi = lang.toLowerCase().split(/[-_]/u)[0] === "vi";
     const names = [...new Set(ids.map((id) => `"${BLOCK_NAMES[id]?.[vi ? "vi" : "en"] ?? id}"`))].join(", ");
     return vi ? `Em cần dùng các khối: ${names}.` : `Use these blocks: ${names}.`;
+}
+/** Tên in trên các khối `ids` ở hai ngôn ngữ, [nguồn, đích], gửi kèm lượt dịch bài khối. */
+export function blockNamePairs(ids: readonly string[], target: string): [string, string][] {
+    return [...new Set(ids)].flatMap((id): [string, string][] => {
+        const n = BLOCK_NAMES[id];
+        return n ? [target === "vi" ? [n.en, n.vi] : [n.vi, n.en]] : [];
+    });
 }
 /** Tên in trên từng khối, gửi kèm prompt bài khối: model tự đặt tên ("lặp mãi mãi") lệch dòng tên khối cuối đề (đo 12/12). */
 export function blockNamesPrompt(type: string, lang: string): string {
