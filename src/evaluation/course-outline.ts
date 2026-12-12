@@ -146,7 +146,10 @@ function effectiveTypes(input: CourseOutlineRequestT): readonly string[] {
     const teacher = teacherTypes(input);
     const blocked = blockedTypes(input);
     const effective = teacher.filter((type) => !blocked.has(type));
-    return effective.length ? effective : teacher;
+    // Lọc hết thì giữ lựa chọn giáo viên, trừ bài dự án khối sai phần mềm (khoá Scratch 3 mà chỉ chọn BLOCK_JR): bài đó học sinh không làm được.
+    if (effective.length) return effective;
+    const kept = teacher.filter((type) => !(type.startsWith("BLOCK_") && blocked.has(type)));
+    return kept.length ? kept : ["MCQ"];
 }
 
 /** Phần input chung của 2 bước (đã che SĐT/email). */

@@ -78,6 +78,8 @@ describe("bài dự án (APP_BUILDER, BLOCK_STAGE, BLOCK_JR)", () => {
         const jp = prep(req(jr, { project: { blocks: 1, sprites: 1, pages: 1, opcodes: { onflag: 1 }, checks: [{ kind: "BLOCK", name: "say", ok: false }] } }));
         expect(leak("Em nối thêm khối say sau khối onflag nhé.", jp)).toMatch(/block id/);
         expect(leak("Em nối thêm khối nói sau khối cờ xanh nhé.", jp)).toBeNull();
+        expect(leak("Use onflag, then add the say block.", prep(req(jr, { project: { opcodes: {}, checks: [{ kind: "BLOCK", name: "onflag", ok: false }] } }, { language: "en" })))).toMatch(/block id "onflag"/);
+        expect(leak("Add the block that makes the cat say hello.", prep(req(jr, { project: { opcodes: {}, checks: [{ kind: "BLOCK", name: "say", ok: false }] } }, { language: "en" })))).toBeNull();
     });
 });
 
@@ -98,6 +100,7 @@ describe("MATCH", () => {
         expect(leak("Cặp của 'cat' chưa khớp, cat là mèo đó.", p)).toMatch(/correct match/);
         expect(leak("Cặp của 'cat' chưa khớp, em nghĩ lại nhé.", p)).toBeNull();
         expect(leak("Fish là cá, em làm đúng rồi.", p)).toBeNull(); // cặp đúng sẵn
+        expect(leak("Cat nghĩa là mèo đó em.", prep(req({ ...match, content: { pairs: [{ id: "a1", left: "cat", right: "con mèo" }, { id: "b2", left: "dog", right: "con chó" }] } }, { pairs: { a1: "b2", b2: "a1" } })))).toMatch(/correct match/);
         expect(data(p).wrong).toEqual(["cat", "dog"]);
     });
 });
@@ -122,8 +125,10 @@ describe("ORDER", () => {
         expect(leak("Bước \"Xoa xà phòng\" chưa đúng chỗ. Việc đầu tiên khi rửa tay là gì?", p)).toBeNull();
         expect(leak("Việc đầu tiên khi rửa tay là gì?", p)).toBeNull();
         expect(leak("Hai bước đầu đang bị đổi chỗ cho nhau đó.", p)).toMatch(/swapped/);
+        expect(leak("Em thử đặt nó lên đầu xem.", p)).toMatch(/position/);
+        expect(leak("Try putting it first.", p)).toMatch(/position/);
         const words = { type: "ORDER", title: "Câu", content: { items: [{ id: "w1", text: "My" }, { id: "w2", text: "cat" }, { id: "w3", text: "is" }] } };
-        expect(leak("The word 'My' is not in the right place. Try putting it at the very beginning.", prep(req(words, { itemIds: ["w2", "w1", "w3"] }, { language: "en" })))).toMatch(/first or last/);
+        expect(leak("The word 'My' is not in the right place. Try putting it at the very beginning.", prep(req(words, { itemIds: ["w2", "w1", "w3"] }, { language: "en" })))).toMatch(/position|first or last/);
     });
 });
 
@@ -159,7 +164,9 @@ describe("PASSAGE", () => {
         expect(d.question).toEqual({ kind: "TFNG", prompt: "Children can borrow five books every week." });
         expect(d.answer_key).toBe("FALSE");
         expect(leak("Câu này sai đó em.", p)).toMatch(/verdict/);
-        expect(leak("Bài đọc có nói về năm cuốn sách không?", p)).toMatch(/verdict/);
+        expect(leak("Em tìm xem bài đọc có nhắc tới năm cuốn sách không nhé.", p)).toBeNull();
+        expect(leak("Bài đọc không nói về điều đó nhé.", p)).toMatch(/verdict/);
+        expect(leak("Is it true or false?", p)).toMatch(/verdict/);
         expect(leak("It is false.", p)).toMatch(/verdict/);
         expect(leak("Em tìm câu nói về việc mượn sách nhé.", p)).toBeNull();
         expect(leak("Em đọc câu: the city library opens at nine in the morning nhé.", p)).toMatch(/copies/);
@@ -206,6 +213,8 @@ describe("ngôn ngữ gợi ý", () => {
     it("language en mà viết tiếng Việt → làm lại; chữ trích trong ngoặc và café thì được", async () => {
         const { vietnameseProblem } = await import("../src/evaluation/hint.js");
         expect(vietnameseProblem("Em hãy nhìn kỹ con vật nhé.", "en")).toMatch(/Vietnamese/);
+        expect(vietnameseProblem("Nối với nhau.", "en")).toMatch(/Vietnamese/);
+        expect(vietnameseProblem("C'est une fête au café.", "fr")).toBeNull();
         expect(vietnameseProblem("Which word means 'con mèo'? Look for a café.", "en")).toBeNull();
         expect(vietnameseProblem("Em hãy nhìn kỹ con vật nhé.", "vi")).toBeNull();
     });
@@ -227,5 +236,8 @@ describe("L3, L5", () => {
         expect(leak("Vậy kết quả là 10 điểm.", p)).toMatch(/final result/);
         expect(leak("Em làm phép tính = 10 nhé.", p)).toMatch(/final result/);
         expect(leak("Bài có 10 câu, mỗi câu được mấy điểm?", p)).toBeNull();
+        expect(leak("Số câu trong bài là 10, em tính tổng thế nào?", p)).toBeNull();
+        expect(leak("10 is the answer.", { ...p, input: { ...p.input, language: "en" } })).toMatch(/final result/);
+        expect(leak("Em sẽ được 10 điểm.", p)).toMatch(/final result/);
     });
 });

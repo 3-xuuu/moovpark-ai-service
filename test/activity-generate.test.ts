@@ -585,6 +585,10 @@ describe("activity output validation", () => {
         ["BLOCK_JR đi sang phải mà dùng khối xoay", ofType("BLOCK_JR"), { ...jr({ requiredOpcodes: ["onflag", "right"] }), task: "Bấm cờ xanh thì mèo chạy sang phải." }, /use "forward"/],
         ["BLOCK_STAGE lời giải ghi tên khối thô", ofType("BLOCK_STAGE"), { ...stage({}), explanation: "Dùng khối motion_movesteps để mèo đi." }, /block id "motion_movesteps"/],
         ["BLOCK_JR lời giải ghi tên khối thô", ofType("BLOCK_JR"), { ...jr({}), explanation: "Nối khối 'onflag' với khối đi tới." }, /block id "onflag"/],
+        ["BLOCK_STAGE id nhiều dấu gạch dưới", ofType("BLOCK_STAGE"), { ...stage({}), explanation: "Dùng control_if_else để chọn." }, /block id "control_if_else"/],
+        ["BLOCK_STAGE id ngoặc vẫn phải đúng tên", ofType("BLOCK_STAGE"), { ...stage({ requiredSprites: ["Bóng"] }), task: "Bấm cờ xanh thì nhân vật tên \"Bong\" đi 10 bước rồi nói xin chào." }, /not named in the task/],
+        ["BLOCK_STAGE đòi tên nhân vật đề không đặt", ofType("BLOCK_STAGE"), stage({ requiredSprites: ["mèo"] }), /not named in the task/],
+        ["BLOCK_JR lời giải ghi id trần", ofType("BLOCK_JR"), { ...jr({}), explanation: "Nối khối onflag với khối đi tới." }, /block id "onflag"/],
     ];
     for (const [name, input, raw, reason] of cases) {
         it(`từ chối: ${name}`, () => expect(() => toActivity(input, raw)).toThrow(reason));

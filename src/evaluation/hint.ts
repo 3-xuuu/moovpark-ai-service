@@ -4,7 +4,7 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { HINT_PROMPT } from "../prompt/builder.js";
 import { CJK, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, type ApiError } from "./activity-generate.js";
-import { APP_NAMES, BLOCK_NAMES } from "./block-projects.js";
+import { APP_NAMES, BLOCK_NAMES, JR_IDS } from "./block-projects.js";
 
 /**
  * hint — học sinh làm sai, bấm "Gợi ý" → 1 gợi ý theo bậc (1 nhắc kiến thức, 2 chỉ chỗ sai, 3 dẫn từng bước tới sát
@@ -399,13 +399,14 @@ const asNumber = (s: string) => (/^-?\d+(?:[.,]\d+)?$/.test(s.trim()) ? Number(s
  * Bỏ qua khi chính đề bài đã có số/chữ đó (nhắc lại đề không phải lộ đáp án), và chữ 1 ký tự (quá dễ trùng nhầm).
  */
 // Số có trong đề vẫn là lộ khi gợi ý chốt nó làm kết quả trong khoảng 3 từ ("kết quả là 10", "= 10"; BE L5).
-const CONCLUDE = /(?:^|[^\p{L}])(?:=|bằng|là|kết quả|đáp số|đáp án|equals?|is|answer)(?![\p{L}])/iu;
+// Không tính "là"/"is" trần: "Số câu trong bài là 10" là nhắc lại đề (review 12/12).
+const CONCLUDE = /(?:^|[^\p{L}])(?:=|bằng|kết quả(?: là)?|đáp số(?: là)?|đáp án(?: là)?|sẽ được|sẽ là|được tất cả|tổng cộng|tất cả là|còn lại|equals?|the answer is|answer is|will be|will get|total|altogether)(?![\p{L}])/iu;
 function concluded(hint: string, n: number, tolerance: number, language: string): boolean {
     for (const m of hint.matchAll(/(?<![\p{L}\p{N}])-?\d+(?:[.,]\d+)*/gu)) {
         if (!numbersIn(m[0], language).some((x) => Math.abs(x - n) <= Math.max(tolerance, 1e-9))) continue;
         const before = hint.slice(0, m.index).split(/\s+/).slice(-4).join(" ");
         const after = hint.slice(m.index + m[0].length).split(/\s+/).slice(0, 4).join(" ");
-        if (CONCLUDE.test(before) || /^\s*(?:\S+\s+)?(?:là|=)\s*(?:đáp số|kết quả|đáp án|the answer)/iu.test(after)) return true;
+        if (CONCLUDE.test(before) || /^\s*(?:\S+\s+)?(?:là|=|is)\s*(?:đáp số|kết quả|đáp án|the answer|the result)/iu.test(after)) return true;
     }
     return false;
 }
@@ -421,12 +422,13 @@ function mentions(hint: string, target: string | number, visible: string, caseSe
 }
 
 // Chữ chỉ tiếng Việt có (é, à… cũng có trong "café", tiếng Pháp).
-const VI_ONLY = /[ăâđêôơưạảãầẩẫậằẳẵặẹẻẽềểễệỉĩịọỏõồổỗộờởỡợụủũừửữựỳỷỹỵ]/iu;
+// So trên NFD: đ, dấu trăng, móc (ơ ư), nặng, hỏi gần như chỉ tiếng Việt có (bản NFC liệt kê từng chữ bỏ sót "ố", "ớ"; review 12/12).
+const VI_ONLY = /[đĐ\u0306\u031B\u0323\u0309]/u;
 /** Gợi ý ngôn ngữ khác mà viết tiếng Việt (eval 12/12: bài nối từ en↔vi, language "en" ra gợi ý tiếng Việt); chữ trong ngoặc là trích nội dung bài. */
 export function vietnameseProblem(hint: string, language: string): string | null {
     if (primaryLang(language) === "vi") return null;
     const own = hint.replace(/(['"‘“])[^'"‘’“”]*['"’”]/gu, " ");
-    return VI_ONLY.test(own) ? `the hint is in Vietnamese; write it in ${languageName(language)}, quoting words of the exercise only when needed` : null;
+    return VI_ONLY.test(own.normalize("NFD")) ? `the hint is in Vietnamese; write it in ${languageName(language)}, quoting words of the exercise only when needed` : null;
 }
 
 /** Gợi ý chớ chen chữ Trung/Nhật/Hàn (Qwen hay làm với câu tiếng Việt); zh/ja/ko thì bỏ qua vì đó là ngôn ngữ đích. */
@@ -455,10 +457,14 @@ function describes(hint: string, option: string, others: string[]): boolean {
 
 // Có nhắc tới chữ `s` (cả cụm, không phân biệt hoa/thường; 1 ký tự thì bỏ: quá dễ trùng nhầm).
 const has = (hint: string, s: string) => s.trim().length >= 2 && hasWord(hint, s.trim(), false);
+// "con mèo" → "mèo", "the cat" → "cat": gợi ý hay bỏ từ chỉ loại/mạo từ (review 12/12).
+const bareNoun = (s: string) => s.trim().replace(/^(?:con|cái|quả|chiếc|cây|bông|tấm|the|a|an)\s+/iu, "");
 const sentences = (s: string) => s.split(/(?<=[.!?;])\s+|\n+/u);
 const ORDINAL = /(?:bước|vị trí|thứ tự|ô|việc)\s*(?:số\s*|thứ\s*)?\d+|thứ\s+(?:\d+|hai|ba|tư|năm|sáu|bảy|tám|chín|mười)(?![\p{L}])|\b(?:step|position|place|number)\s+\d+|\b(?:second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th))\b/iu;
 const SEQUENCE = /(?<![\p{L}])(?:trước|sau|rồi|tiếp theo|tiếp đến|kế tiếp|then|before|after|next|followed)(?![\p{L}])/iu;
 const FIRST_LAST = /(?<![\p{L}])(?:đầu tiên|trước tiên|cuối cùng|sau cùng|đầu câu|cuối câu|đứng đầu|đứng cuối|first|last|finally|beginning|start|end)(?![\p{L}])/iu;
+// "Đặt nó ở vị trí 1", "Try putting it first" (review 12/12: chỉ vị trí bằng đại từ, không nêu tên mục).
+const PLACE_IT = /(?<![\p{L}])(?:đặt|để|xếp|đưa|chuyển|put|place|move|putting|placing|moving)\s+(?:nó|bước (?:này|đó)|việc (?:này|đó)|từ (?:này|đó)|it|this|that)(?![\p{L}])[^.?!]{0,30}?(?:đầu|cuối|lên trước|xuống sau|first|last|beginning|start|end|front)(?![\p{L}])/iu;
 // "Hai bước đầu bị đổi chỗ cho nhau" = nói luôn cách sửa (eval 12/12).
 const SWAPPED = /(?<![\p{L}])(?:đổi chỗ|hoán đổi|đảo chỗ|đảo ngược|swapp?(?:ed)?|switched|the wrong way round)(?![\p{L}])/iu;
 const TFNG_VERDICT = /\b(?:true|false|not[\s_-]*given)\b|(?<![\p{L}])(?:bài(?: đọc)?|đoạn văn|tác giả)\s+(?:có|không|chưa)\s+(?:hề\s+)?(?:nói|nhắc|đề cập|viết)|không có thông tin|không được (?:nhắc|nói|đề cập)|(?:câu|ý) (?:này|đó) (?:đúng|sai)(?![\p{L}])/iu;
@@ -500,7 +506,7 @@ function projectLeak(hint: string, p: PreparedHint): string | null {
     const vi = primaryLang(p.input.language) === "vi";
     const ids = [...checks.map((c) => c.name), ...used];
     const raw = /\b(?:motion|looks|sound|event|control|sensing|operator|data|pen)_[a-z_]+\b/u.exec(hint)?.[0]
-        ?? ids.find((id) => /^[a-z]+$/.test(id) && id in BLOCK_NAMES && (vi ? hasWord(hint, id, true) : new RegExp(`['"\`‘“]${id}['"\`’”]`, "u").test(hint)));
+        ?? ids.find((id) => /^[a-z]+$/.test(id) && id in BLOCK_NAMES && (vi || JR_IDS.test(id) ? hasWord(hint, id, false) : new RegExp(`['"\`‘“]${id}['"\`’”]`, "u").test(hint)));
     if (raw) return `the hint writes the block id "${raw}"; call the block by the words on it instead`;
     if (p.input.hint_level < 3) {
         const missing = checks.filter((c) => !c.ok && /^(?:BLOCK|EVENT|component|event)$/.test(c.kind));
@@ -544,12 +550,13 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
             return p ? projectLeak(hint, p) : null;
         case "MATCH":
             // Cả hai vế ĐÚNG của một cặp em nối sai nằm cùng gợi ý = ghép sẵn đáp án.
-            return v.pairs.some((pair) => g.wrong.includes(pair.id) && has(hint, pair.left) && has(hint, pair.right))
+            return v.pairs.some((pair) => g.wrong.includes(pair.id) && has(hint, pair.left) && [pair.right, bareNoun(pair.right)].some((r) => has(hint, r)))
                 ? "the hint puts an item together with its correct match; name at most the item on the left and let the student find its match"
                 : null;
         case "ORDER": {
             if (SWAPPED.test(hint)) return "the hint says which items are swapped, which tells how to fix the order; say only that an item is not in the right place";
             // Vị trí và đầu/cuối xét cả gợi ý: câu sau hay nói bằng đại từ ("Try putting it at the beginning", eval 12/12).
+            if (ORDINAL.test(hint) || PLACE_IT.test(hint)) return "the hint says at which position an item goes; say only that an item is in the wrong place";
             const named = v.items.filter((it) => has(hint, it.text));
             if (!named.length) return null;
             if (ORDINAL.test(hint)) return "the hint says at which position an item goes; say only that an item is in the wrong place";
@@ -575,7 +582,9 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
                 const leak = optionLeak(hint, q.options, q.prompt, language);
                 if (leak) return leak;
             }
-            if (q.kind === "TFNG" && TFNG_VERDICT.test(hint.normalize("NFC"))) {
+            // Câu hỏi dẫn dắt "Em tìm xem bài có nhắc tới … không?" là đúng kiểu gợi ý cần (review 12/12); khẳng định mới là lộ.
+            const statements = sentences(hint.normalize("NFC")).filter((x) => !/(?:\?|(?<![\p{L}])(?:không|chưa)\s*(?:nhé|nha|nhỉ)?\s*[.!]?)\s*$/iu.test(x.trim()) || /\b(?:true|false|not[\s_-]*given)\b/iu.test(x));
+            if (q.kind === "TFNG" && statements.some((x) => TFNG_VERDICT.test(x))) {
                 return "the hint gives the verdict (true, false, not given, or whether the passage says it); only send the student to look for that idea in the passage";
             }
             return quotesPassage(hint, v.passage, visible) ? "the hint copies a long piece of the passage; point to where to look in your own words" : null;
@@ -666,7 +675,8 @@ const TYPE_TEMPLATES: Record<string, Partial<Record<View["type"] | "unreadable",
 export function templateHint(p: PreparedHint): string | null {
     const lang = primaryLang(p.input.language);
     const miss = nearMissOf(p, true);
-    return miss ? (TEMPLATES[lang]?.[miss] ?? null) : (TYPE_TEMPLATES[lang]?.[p.view.type] ?? null);
+    // Ngôn ngữ chưa có câu mẫu: câu mẫu tiếng Anh cho loại mới, hơn là lỗi 422 (review 12/12).
+    return miss ? (TEMPLATES[lang]?.[miss] ?? null) : ((TYPE_TEMPLATES[lang] ?? TYPE_TEMPLATES.en)?.[p.view.type] ?? null);
 }
 
 /** Dự án moov-app không đọc được: server tự nói em mở lại rồi lưu (không gọi model, không nói dự án trống). */
