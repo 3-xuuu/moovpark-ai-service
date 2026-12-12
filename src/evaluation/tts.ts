@@ -1,0 +1,64 @@
+import { Type, type Static } from "@sinclair/typebox";
+import { config } from "../config.js";
+import { speak, type SpeakResult } from "../llm/tts.js";
+
+/**
+ * POST /api/moov-app/tts — đọc to (BE 12/12 mục 8.1): hướng dẫn/câu hỏi khoá Scratch Jr (moov-app dựng một lần lúc xuất bản rồi
+ * lưu) và extension `text2speech` của Sân khấu Khối (từng câu ngắn lúc em chạy dự án). moov-app chỉ gửi chữ thuần và mã ngôn ngữ.
+ */
+export const TtsRequest = Type.Object(
+    {
+        text: Type.String({ minLength: 1, maxLength: 1000 }),
+        language: Type.String({ minLength: 1, maxLength: 16 }),
+        voice: Type.Optional(Type.Union([Type.String({ maxLength: 100 }), Type.Null()])),
+        speed: Type.Optional(Type.Union([Type.Number({ minimum: 0.5, maximum: 1.5 }), Type.Null()])),
+    },
+    { additionalProperties: false },
+);
+export type TtsRequestT = Static<typeof TtsRequest>;
+
+/** Theo setting `stage_ai.languages` của moov-app. */
+export const TTS_LANGS = ["vi", "en", "ja", "ko", "zh"] as const;
+/** Giọng của qwen-audio-3.1-tts-flash đọc được tiếng Việt (vùng Singapore): 4 giọng đa ngữ + 1 giọng chỉ tiếng Việt (nam). */
+export const TTS_VOICES = ["qwen-audio-3.1-tts-flash-may_vi", "longanhuan_v3.1", "longanlingxin_v3.1", "longanfengyue_v3.1", "xunanchuan_v3.1"];
+// Trẻ nhỏ nghe chậm hơn một chút; moov-app gửi 0.9.
+const DEFAULT_SPEED = 0.9;
+
+export type PreparedTts = { text: string; language: string; voice: string; rate: number };
+
+/** Lỗi đầu vào theo hợp đồng (400). "vi-VN" tính là "vi". */
+export function prepareTts(input: TtsRequestT): PreparedTts | { error: { code: string; message: string } } {
+    const text = input.text.replace(/\s+/gu, " ").trim();
+    if (!text) return { error: { code: "INVALID_REQUEST", message: "text không được để trống." } };
+    const language = input.language.toLowerCase().split(/[-_]/u)[0]!;
+    if (!(TTS_LANGS as readonly string[]).includes(language)) return { error: { code: "LANGUAGE_NOT_SUPPORTED", message: `Chưa đọc được ngôn ngữ "${input.language}" (có: ${TTS_LANGS.join(", ")}).` } };
+    const voice = input.voice?.trim() || (language === "vi" ? config.tts.voiceVi : config.tts.voice);
+    if (!TTS_VOICES.includes(voice)) return { error: { code: "VOICE_NOT_FOUND", message: `Không có giọng "${voice}".` } };
+    return { text, language, voice, rate: input.speed ?? DEFAULT_SPEED };
+}
+
+// Cùng câu đọc lại nhiều lần (em chạy lại dự án, nhiều em cùng khoá) → cache theo (chữ, ngôn ngữ, giọng, tốc độ).
+// shortcut: cache trong RAM, giới hạn theo tổng byte, mất khi restart và không chia sẻ giữa nhiều instance; chạy nhiều instance thì chuyển sang object storage.
+const CACHE_MAX_BYTES = 64 * 1024 * 1024;
+const cache = new Map<string, SpeakResult>();
+let cacheBytes = 0;
+const keyOf = (p: PreparedTts) => JSON.stringify([config.tts.model, p.voice, p.rate, p.language, p.text]);
+
+export async function synthesize(p: PreparedTts, signal?: AbortSignal): Promise<SpeakResult & { cached: boolean }> {
+    const key = keyOf(p);
+    const hit = cache.get(key);
+    if (hit) {
+        cache.delete(key);
+        cache.set(key, hit);
+        return { ...hit, cached: true };
+    }
+    const result = await speak(p, signal);
+    cache.set(key, result);
+    cacheBytes += result.audio.length;
+    for (const [k, v] of cache) {
+        if (cacheBytes <= CACHE_MAX_BYTES) break;
+        cache.delete(k);
+        cacheBytes -= v.audio.length;
+    }
+    return { ...result, cached: false };
+}
