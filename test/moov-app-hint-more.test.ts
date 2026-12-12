@@ -1,0 +1,231 @@
+import { describe, expect, it, vi } from "vitest";
+import { buildHintMessages, findLeak, generateHint, prepareHint, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
+
+/** Gợi ý đợt 2 (BE 10/12): bài dự án, MATCH, ORDER, PASSAGE, DIALOGUE + L3, L5. */
+
+const req = (activity: object, student_answer: object, extra: Partial<HintRequestT> = {}): HintRequestT =>
+    ({ activity, student_answer, hint_level: 1, language: "vi", ...extra }) as HintRequestT;
+const prep = (r: HintRequestT): PreparedHint => {
+    const p = prepareHint(r);
+    if ("error" in p) throw new Error(p.error.code);
+    return p;
+};
+const code = (r: HintRequestT) => {
+    const p = prepareHint(r);
+    return "error" in p ? p.error.code : "ok";
+};
+const data = (p: PreparedHint) => JSON.parse(/<data type="hint_input">(.*)<\/data>/s.exec(String(buildHintMessages(p)[1]?.content))![1]!) as Record<string, unknown>;
+const leak = (hint: string, p: PreparedHint) => findLeak(hint, p.view, p.grade, p.input.language, p);
+
+const stage = {
+    type: "BLOCK_STAGE", title: "Mèo chào bạn",
+    content: {
+        prompt: "Làm cho chú mèo đi 10 bước khi bấm cờ xanh, rồi nói \"Xin chào\".",
+        rubric: { requiredSprites: [], requiredOpcodes: ["motion_movesteps", "looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: 3 },
+    },
+};
+const stageAnswer = (checks: { kind: string; name: string; ok: boolean }[]) => ({ project: { blocks: 2, sprites: 1, opcodes: { event_whenflagclicked: 1, motion_movesteps: 1 }, checks } });
+const missingSay = stageAnswer([
+    { kind: "BLOCK", name: "motion_movesteps", ok: true },
+    { kind: "BLOCK", name: "looks_say", ok: false },
+    { kind: "EVENT", name: "event_whenflagclicked", ok: true },
+    { kind: "MIN_BLOCKS", name: "3", ok: false },
+]);
+
+describe("bài dự án (APP_BUILDER, BLOCK_STAGE, BLOCK_JR)", () => {
+    it("chấm theo checks: đúng hết → ANSWER_IS_CORRECT, checks rỗng → INVALID_REQUEST", () => {
+        expect(code(req(stage, stageAnswer([{ kind: "BLOCK", name: "looks_say", ok: true }])))).toBe("ANSWER_IS_CORRECT");
+        expect(code(req(stage, stageAnswer([])))).toBe("INVALID_REQUEST");
+        expect(code(req(stage, { project: { unreadable: true, checks: [] } }))).toBe("ok");
+        expect(code(req({ ...stage, content: { prompt: "" } }, missingSay))).toBe("INVALID_REQUEST");
+    });
+
+    it("trọng tâm là tiêu chí sai đầu tiên, gửi model tên trên khối, không opcode, không số khối", () => {
+        const d = data(prep(req(stage, missingSay)));
+        expect(d.focus).toEqual({ need: "missing_block", name: "nói" });
+        expect(d.student_used).toEqual(["khi bấm cờ xanh", "di chuyển … bước"]);
+        expect(JSON.stringify(d)).not.toMatch(/looks_say|motion_movesteps|"3"/);
+        const minOnly = data(prep(req(stage, stageAnswer([{ kind: "BLOCK", name: "looks_say", ok: true }, { kind: "MIN_BLOCKS", name: "3", ok: false }]))));
+        expect(minOnly.focus).toEqual({ need: "more_blocks", name: null });
+        const app = {
+            type: "APP_BUILDER", title: "Bấm nút",
+            content: { prompt: [{ type: "TEXT", markdown: "Bấm nút thì chữ đổi." }], rubric: { requiredComponents: ["Button"], requiredEvents: ["Button.Click"], minBlocks: 2 } },
+        };
+        const appData = data(prep(req(app, { project: { blocks: 0, componentTypes: ["Button"], events: [], checks: [{ kind: "component", name: "Button", ok: true }, { kind: "event", name: "Button.Click", ok: false }] } })));
+        expect(appData.focus).toEqual({ need: "missing_event_block", name: 'khối "khi bấm" của Nút (Button)' });
+    });
+
+    it("dự án không đọc được: server nói mở lại rồi lưu, không gọi model", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        const calls = llm.mock.calls.length;
+        const r = await generateHint(prep(req(stage, { project: { unreadable: true, checks: [] } })));
+        expect(r).toMatchObject({ model: "template", hint: expect.stringMatching(/mở lại dự án.*Lưu/) });
+        expect(llm.mock.calls.length).toBe(calls);
+    });
+
+    it("chặn id khối thô và kể nhiều khối còn thiếu một lúc (bậc 1–2)", () => {
+        const two = stageAnswer([{ kind: "BLOCK", name: "motion_movesteps", ok: false }, { kind: "BLOCK", name: "looks_say", ok: false }]);
+        const p = prep(req(stage, two, { hint_level: 2 }));
+        expect(leak("Em thêm khối motion_movesteps nhé.", p)).toMatch(/block id/);
+        expect(leak("Em còn thiếu khối di chuyển 10 bước và khối nói nhé.", p)).toMatch(/several missing/);
+        expect(leak("Em còn thiếu khối di chuyển 10 bước, em tìm trong nhóm Chuyển động nhé.", p)).toBeNull();
+        expect(leak("Em còn thiếu khối di chuyển 10 bước và khối nói nhé.", prep(req(stage, two, { hint_level: 3 })))).toBeNull();
+        const jr = {
+            type: "BLOCK_JR", title: "Mèo chào",
+            content: { prompt: [{ type: "TEXT", markdown: "Bấm cờ xanh thì mèo nói xin chào." }], rubric: { minSprites: 1, minPages: 1, requiredOpcodes: ["onflag", "say"], minBlocks: 2 } },
+        };
+        const jp = prep(req(jr, { project: { blocks: 1, sprites: 1, pages: 1, opcodes: { onflag: 1 }, checks: [{ kind: "BLOCK", name: "say", ok: false }] } }));
+        expect(leak("Em nối thêm khối say sau khối onflag nhé.", jp)).toMatch(/block id/);
+        expect(leak("Em nối thêm khối nói sau khối cờ xanh nhé.", jp)).toBeNull();
+    });
+});
+
+const match = {
+    type: "MATCH", title: "Nối con vật",
+    content: { pairs: [{ id: "a1", left: "cat", right: "mèo" }, { id: "b2", left: "dog", right: "chó" }, { id: "c3", left: "fish", right: "cá" }], explanation: "cat là mèo." },
+};
+describe("MATCH", () => {
+    it("chấm theo id cặp; nối thiếu = sai; id lạ → INVALID_REQUEST", () => {
+        expect(code(req(match, { pairs: { a1: "a1", b2: "b2", c3: "c3" } }))).toBe("ANSWER_IS_CORRECT");
+        expect(prep(req(match, { pairs: { a1: "b2", b2: "a1", c3: "c3" } })).grade.wrong).toEqual(["a1", "b2"]);
+        expect(prep(req(match, { pairs: { a1: "a1" } })).grade.wrong).toEqual(["b2", "c3"]);
+        expect(code(req(match, { pairs: { a1: "zz" } }))).toBe("INVALID_REQUEST");
+    });
+
+    it("ghép vế trái với vế phải đúng của cặp sai = lộ; chỉ gọi tên vế trái thì được", () => {
+        const p = prep(req(match, { pairs: { a1: "b2", b2: "a1", c3: "c3" } }, { hint_level: 2 }));
+        expect(leak("Cặp của 'cat' chưa khớp, cat là mèo đó.", p)).toMatch(/correct match/);
+        expect(leak("Cặp của 'cat' chưa khớp, em nghĩ lại nhé.", p)).toBeNull();
+        expect(leak("Fish là cá, em làm đúng rồi.", p)).toBeNull(); // cặp đúng sẵn
+        expect(data(p).wrong).toEqual(["cat", "dog"]);
+    });
+});
+
+const order = {
+    type: "ORDER", title: "Rửa tay",
+    content: { items: [{ id: "i1", text: "Mở nước" }, { id: "i2", text: "Xoa xà phòng" }, { id: "i3", text: "Rửa sạch" }, { id: "i4", text: "Lau khô" }] },
+};
+describe("ORDER", () => {
+    it("chấm từng vị trí; thiếu/thừa id → INVALID_REQUEST", () => {
+        expect(code(req(order, { itemIds: ["i1", "i2", "i3", "i4"] }))).toBe("ANSWER_IS_CORRECT");
+        expect(prep(req(order, { itemIds: ["i2", "i1", "i3", "i4"] })).grade.wrong).toEqual(["i1", "i2"]);
+        expect(code(req(order, { itemIds: ["i1", "i2", "i3"] }))).toBe("INVALID_REQUEST");
+        expect(code(req(order, { itemIds: ["i1", "i1", "i3", "i4"] }))).toBe("INVALID_REQUEST");
+    });
+
+    it("chặn nói vị trí, nói bước liền trước/sau, nói bước đầu/cuối", () => {
+        const p = prep(req(order, { itemIds: ["i2", "i1", "i3", "i4"] }, { hint_level: 2 }));
+        expect(leak("Mở nước phải là bước thứ 1 nhé.", p)).toMatch(/position/);
+        expect(leak("Em mở nước rồi mới xoa xà phòng.", p)).toMatch(/before or after/);
+        expect(leak("Mở nước là việc đầu tiên.", p)).toMatch(/first or last/);
+        expect(leak("Bước \"Xoa xà phòng\" chưa đúng chỗ. Việc đầu tiên khi rửa tay là gì?", p)).toBeNull();
+        expect(leak("Việc đầu tiên khi rửa tay là gì?", p)).toBeNull();
+        expect(leak("Hai bước đầu đang bị đổi chỗ cho nhau đó.", p)).toMatch(/swapped/);
+        const words = { type: "ORDER", title: "Câu", content: { items: [{ id: "w1", text: "My" }, { id: "w2", text: "cat" }, { id: "w3", text: "is" }] } };
+        expect(leak("The word 'My' is not in the right place. Try putting it at the very beginning.", prep(req(words, { itemIds: ["w2", "w1", "w3"] }, { language: "en" })))).toMatch(/first or last/);
+    });
+});
+
+const passage = {
+    type: "PASSAGE", title: "Thư viện",
+    content: {
+        blocks: [{ type: "TEXT", markdown: "The city library opens at nine in the morning and closes at six in the evening. Children can borrow three books every week." }],
+        questions: [
+            { id: "q1", kind: "MCQ", prompt: "When does the library open?", options: [{ id: "a", text: "At nine", correct: true }, { id: "b", text: "At six", correct: false }], multiple: false },
+            { id: "q2", kind: "TFNG", prompt: "Children can borrow five books every week.", answer: "FALSE" },
+            { id: "q3", kind: "FILL", prompt: "Children can borrow ___ books every week.", answers: ["three"], caseSensitive: false },
+        ],
+        explanation: "Đọc giờ mở cửa và số sách.",
+    },
+};
+describe("PASSAGE", () => {
+    it("chấm từng câu con; câu chưa trả lời = sai; focus_question_id chọn câu", () => {
+        const all = { answers: { q1: { optionIds: ["a"] }, q2: { value: "false" }, q3: { text: " Three" } } };
+        expect(code(req(passage, all))).toBe("ANSWER_IS_CORRECT");
+        const p = prep(req(passage, { answers: { q1: { optionIds: ["a"] }, q3: { text: "five" } } }));
+        expect(p.grade.wrong).toEqual(["q2", "q3"]);
+        expect(p.grade.focus).toBe("q2");
+        expect(prep(req(passage, { answers: { q1: { optionIds: ["a"] }, q3: { text: "five" } } }, { focus_question_id: "q3" })).grade.focus).toBe("q3");
+        // Câu học sinh hỏi đã đúng → gợi ý câu sai đầu tiên.
+        expect(prep(req(passage, { answers: { q3: { text: "five" } } }, { focus_question_id: "q1" })).grade.focus).toBe("q1");
+        expect(prep(req(passage, { answers: { q1: { optionIds: ["a"] } } }, { focus_question_id: "q1" })).grade.focus).toBe("q2");
+        expect(code(req(passage, { answers: { q1: { optionIds: ["zz"] } } }))).toBe("INVALID_REQUEST");
+    });
+
+    it("chỉ gửi model câu đang gợi ý; chặn TFNG nói kết luận, chép bài đọc, viết đáp án FILL", () => {
+        const p = prep(req(passage, { answers: { q1: { optionIds: ["a"] }, q2: { value: "TRUE" }, q3: { text: "five" } } }));
+        const d = data(p);
+        expect(d.question).toEqual({ kind: "TFNG", prompt: "Children can borrow five books every week." });
+        expect(d.answer_key).toBe("FALSE");
+        expect(leak("Câu này sai đó em.", p)).toMatch(/verdict/);
+        expect(leak("Bài đọc có nói về năm cuốn sách không?", p)).toMatch(/verdict/);
+        expect(leak("It is false.", p)).toMatch(/verdict/);
+        expect(leak("Em tìm câu nói về việc mượn sách nhé.", p)).toBeNull();
+        expect(leak("Em đọc câu: the city library opens at nine in the morning nhé.", p)).toMatch(/copies/);
+        const fillP = prep(req(passage, { answers: { q1: { optionIds: ["a"] }, q2: { value: "FALSE" }, q3: { text: "five" } } }));
+        expect(leak("The answer is three.", fillP)).toMatch(/missing word/);
+        expect(leak("Em tìm con số trong câu nói về mượn sách nhé.", fillP)).toBeNull();
+    });
+
+    it("trần content 60.000 ký tự riêng cho PASSAGE", () => {
+        const long = (n: number) => ({ ...passage, content: { ...passage.content, blocks: [{ type: "TEXT", markdown: `${"a ".repeat(n)}` }] } });
+        expect(code(req(long(20_000), { answers: {} }))).toBe("ok");
+        expect(code(req(long(31_000), { answers: {} }))).toBe("INVALID_REQUEST");
+        expect(code(req({ ...match, content: { ...match.content, explanation: "x".repeat(33_000) } }, { pairs: {} }))).toBe("INVALID_REQUEST");
+    });
+});
+
+const dialogue = {
+    type: "DIALOGUE", title: "Chào hỏi",
+    content: {
+        partnerName: "Anna",
+        turns: [
+            { id: "t1", speaker: "PARTNER", text: "How old are you?" },
+            { id: "t2", speaker: "STUDENT", text: null, options: [{ id: "o1", text: "I am seven years old.", correct: true }, { id: "o2", text: "I like apples.", correct: false }] },
+        ],
+        explanation: "Anna hỏi tuổi.",
+    },
+};
+describe("DIALOGUE", () => {
+    it("chấm lượt STUDENT; chặn nêu/kể lại câu trả lời đúng", () => {
+        expect(code(req(dialogue, { choices: { t2: "o1" } }))).toBe("ANSWER_IS_CORRECT");
+        const p = prep(req(dialogue, { choices: { t2: "o2" } }, { hint_level: 2 }));
+        expect(data(p).conversation).toEqual([{ speaker: "PARTNER", text: "How old are you?" }]);
+        expect(leak("Em chọn \"I am seven years old.\" nhé.", p)).toMatch(/correct option/);
+        expect(leak("Anna hỏi em bao nhiêu tuổi, câu em chọn có nói về tuổi không?", p)).toBeNull();
+    });
+
+    it("model lộ 2 lần → câu mẫu theo loại bài thay vì 422", async () => {
+        const r = await generateHint(prep(req({ ...dialogue, title: "[leak] Chào hỏi" }, { choices: { t2: "o2" } })));
+        expect(r).toMatchObject({ model: "template", hint: expect.stringMatching(/câu bạn vừa nói/) });
+    });
+});
+
+describe("ngôn ngữ gợi ý", () => {
+    it("language en mà viết tiếng Việt → làm lại; chữ trích trong ngoặc và café thì được", async () => {
+        const { vietnameseProblem } = await import("../src/evaluation/hint.js");
+        expect(vietnameseProblem("Em hãy nhìn kỹ con vật nhé.", "en")).toMatch(/Vietnamese/);
+        expect(vietnameseProblem("Which word means 'con mèo'? Look for a café.", "en")).toBeNull();
+        expect(vietnameseProblem("Em hãy nhìn kỹ con vật nhé.", "vi")).toBeNull();
+    });
+});
+
+describe("L3, L5", () => {
+    it("khoá cache có previous_hints", () => {
+        const a = prep(req(match, { pairs: {} }, { hint_level: 2, previous_hints: ["Gợi ý A"] }));
+        const b = prep(req(match, { pairs: {} }, { hint_level: 2, previous_hints: ["Gợi ý B"] }));
+        expect(a.key).not.toBe(b.key);
+    });
+
+    it("số đã có trong đề vẫn là lộ khi gợi ý chốt nó làm kết quả", () => {
+        const numeric = {
+            type: "NUMERIC", title: "Điểm",
+            content: { prompt: [{ type: "TEXT", markdown: "Bài có 10 câu, mỗi câu 1 điểm. Làm đúng hết được mấy điểm?" }], answer: 10, tolerance: 0, unit: null },
+        };
+        const p = prep(req(numeric, { value: 9 }));
+        expect(leak("Vậy kết quả là 10 điểm.", p)).toMatch(/final result/);
+        expect(leak("Em làm phép tính = 10 nhé.", p)).toMatch(/final result/);
+        expect(leak("Bài có 10 câu, mỗi câu được mấy điểm?", p)).toBeNull();
+    });
+});

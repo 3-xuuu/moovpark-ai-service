@@ -1,4 +1,4 @@
-prompt_version: course-outline-plan-v7
+prompt_version: course-outline-plan-v8
 
 You plan the activities of some lessons in a course for an education app. Each plan entry later becomes one activity, written by a separate step that sees only the entry's "topic", the lesson's "objective" and the same source text. A teacher reviews the plan first.
 

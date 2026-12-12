@@ -140,6 +140,25 @@ export const BLOCK_NAMES: Record<string, { vi: string; en: string }> = {
     gotopage: { vi: "chuyển trang", en: "go to page" },
 };
 
+/** Tên thành phần và sự kiện Xưởng App (App Inventor) cho gợi ý; tên gốc giữ trong ngoặc vì màn hình Xưởng App hiện tên đó. */
+export const APP_NAMES: Record<string, { vi: string; en: string }> = {
+    Button: { vi: "Nút (Button)", en: "Button" },
+    Label: { vi: "Nhãn chữ (Label)", en: "Label" },
+    Image: { vi: "Hình ảnh (Image)", en: "Image" },
+    TextBox: { vi: "Ô nhập chữ (TextBox)", en: "TextBox" },
+    HorizontalArrangement: { vi: "Khung xếp ngang (HorizontalArrangement)", en: "HorizontalArrangement" },
+    VerticalArrangement: { vi: "Khung xếp dọc (VerticalArrangement)", en: "VerticalArrangement" },
+    Sound: { vi: "Âm thanh (Sound)", en: "Sound" },
+    Timer: { vi: "Đồng hồ hẹn giờ (Timer)", en: "Timer" },
+    ShakeSensor: { vi: "Cảm biến lắc (ShakeSensor)", en: "ShakeSensor" },
+    Screen: { vi: "Màn hình (Screen)", en: "Screen" },
+    Click: { vi: "khi bấm", en: "when clicked" },
+    Tick: { vi: "khi đồng hồ điểm", en: "when the timer ticks" },
+    Shaking: { vi: "khi lắc máy", en: "when the phone is shaken" },
+    Initialize: { vi: "khi mở màn hình", en: "when the screen opens" },
+    TextChanged: { vi: "khi chữ thay đổi", en: "when the text changes" },
+};
+
 /** Trần minBlocks theo tuổi (gợi ý của moov-app): trẻ nhỏ làm dự án nhỏ. */
 export const maxBlocksForAge = (age: number | null | undefined) => (age != null && age <= 7 ? 8 : age != null && age <= 12 ? 25 : 60);
 

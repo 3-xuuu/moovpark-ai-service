@@ -4,10 +4,12 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { HINT_PROMPT } from "../prompt/builder.js";
 import { CJK, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, type ApiError } from "./activity-generate.js";
+import { APP_NAMES, BLOCK_NAMES } from "./block-projects.js";
 
 /**
  * hint — học sinh làm sai, bấm "Gợi ý" → 1 gợi ý theo bậc (1 nhắc kiến thức, 2 chỉ chỗ sai, 3 dẫn từng bước tới sát
- * đáp số). Không bao giờ lộ đáp án: hết 3 bậc thì app hiện `explanation` có sẵn. Đợt 1: MCQ, FILL_BLANK, NUMERIC.
+ * đáp số). Không bao giờ lộ đáp án: hết 3 bậc thì app hiện `explanation` có sẵn. Đợt 1: MCQ, FILL_BLANK, NUMERIC; đợt 2 (BE 10/12):
+ * bài dự án APP_BUILDER/BLOCK_STAGE/BLOCK_JR, MATCH, ORDER, PASSAGE, DIALOGUE.
  *
  * Server tự chấm bài (luật hợp đồng V1) và nói cho model biết phần nào sai — model không tự chấm. Gợi ý model trả
  * được kiểm bằng code: nhắc tới đáp án đúng → thử lại kèm lý do, vẫn lộ → 422.
@@ -29,25 +31,47 @@ export const HintRequest = Type.Object(
         language: Type.String({ minLength: 2, maxLength: 10 }),
         learner_age: Nullable(Type.Integer({ minimum: 2, maximum: 99 })),
         level: Nullable(Type.String({ maxLength: 40 })),
+        // PASSAGE: câu con học sinh đang hỏi; vắng thì server chọn câu sai đầu tiên.
+        focus_question_id: Nullable(Type.String({ maxLength: 40 })),
     },
     { additionalProperties: false },
 );
 export type HintRequestT = Static<typeof HintRequest>;
 
-export const HINT_TYPES = ["MCQ", "FILL_BLANK", "NUMERIC"] as const;
+export const HINT_TYPES = ["MCQ", "FILL_BLANK", "NUMERIC", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR", "MATCH", "ORDER", "PASSAGE", "DIALOGUE"] as const;
+type ProjectType = "APP_BUILDER" | "BLOCK_STAGE" | "BLOCK_JR";
 export const HINT_MAX_CHARS = 400;
 export const HINT_INVALID: ApiError = { code: "HINT_INVALID", message: "Chưa tạo được gợi ý cho câu này. Vui lòng thử lại." };
 
 // ---- Đọc bài tập + bài làm theo hợp đồng V1 ----
 
 // `media`: hình/âm thanh học sinh thấy mà model không xem được ("IMAGE", "AUDIO"…).
+type Option = { id: string; text: string; correct: boolean };
+type SubQuestion = { id: string; kind: "MCQ" | "TFNG" | "FILL"; prompt: string; options: Option[]; answer: string | null; answers: string[]; caseSensitive: boolean };
+type Turn = { id: string; student: boolean; text: string; options: Option[] };
 type View = { title: string; media: string[]; explanation: string | null } & (
-    | { type: "MCQ"; question: string; options: { id: string; text: string; correct: boolean }[] }
+    | { type: "MCQ"; question: string; options: Option[] }
     | { type: "FILL_BLANK"; sentence: string; blanks: { answers: string[]; caseSensitive: boolean }[] }
     | { type: "NUMERIC"; question: string; answer: number; tolerance: number; unit: string | null }
+    | { type: ProjectType; task: string }
+    | { type: "MATCH"; pairs: { id: string; left: string; right: string }[] }
+    | { type: "ORDER"; items: { id: string; text: string }[] }
+    | { type: "PASSAGE"; passage: string; questions: SubQuestion[] }
+    | { type: "DIALOGUE"; partnerName: string; turns: Turn[] }
 );
 
-type Answer = { selected: string[] } | { blanks: string[] } | { value: number };
+/** Một tiêu chí moov-app đã chấm trên dự án em nộp (không có file dự án, không có chữ em gõ). */
+type Check = { kind: string; name: string; ok: boolean };
+type SubAnswer = { optionIds: string[] } | { value: string } | { text: string };
+type Answer =
+    | { selected: string[] }
+    | { blanks: string[] }
+    | { value: number }
+    | { project: { unreadable: boolean; checks: Check[]; used: string[] } }
+    | { pairs: Record<string, string> }
+    | { itemIds: string[] }
+    | { answers: Record<string, SubAnswer> }
+    | { choices: Record<string, string> };
 
 const text = (v: unknown, field: string): string => {
     if (typeof v !== "string") throw new Error(`${field} must be a string`);
@@ -72,57 +96,209 @@ export function unseenMedia(c: Record<string, unknown>): string[] {
     return [...kinds].sort();
 }
 
+const options = (v: unknown, field: string): Option[] =>
+    list(v, field).map((x, i) => {
+        const o = obj(x, `${field}[${i}]`);
+        return { id: text(o.id, `${field}[${i}].id`), text: text(o.text, `${field}[${i}].text`), correct: o.correct === true };
+    });
+const answerList = (v: unknown, field: string) => list(v, field).map((s, j) => text(s, `${field}[${j}]`));
+const uniqueIds = (ids: string[], field: string) => {
+    if (new Set(ids).size !== ids.length) throw new Error(`${field} has the same id twice`);
+};
+
 function readView(a: HintRequestT["activity"]): View {
     const c = a.content;
     const base = { title: a.title ?? "", media: unseenMedia(c), explanation: optional(c.explanation) };
     switch (a.type) {
         case "MCQ": {
-            const options = list(c.options, "content.options").map((x, i) => {
-                const o = obj(x, `content.options[${i}]`);
-                return { id: text(o.id, `content.options[${i}].id`), text: text(o.text, `content.options[${i}].text`), correct: o.correct === true };
-            });
-            if (!options.some((o) => o.correct)) throw new Error("content.options has no correct option");
-            return { ...base, type: "MCQ", question: promptText(c.prompt), options };
+            const opts = options(c.options, "content.options");
+            if (!opts.some((o) => o.correct)) throw new Error("content.options has no correct option");
+            return { ...base, type: "MCQ", question: promptText(c.prompt), options: opts };
         }
         case "FILL_BLANK": {
             const blanks = list(c.blanks, "content.blanks").map((x, i) => {
                 const b = obj(x, `content.blanks[${i}]`);
-                return { answers: list(b.answers, `content.blanks[${i}].answers`).map((s, j) => text(s, `content.blanks[${i}].answers[${j}]`)), caseSensitive: b.caseSensitive === true };
+                return { answers: answerList(b.answers, `content.blanks[${i}].answers`), caseSensitive: b.caseSensitive === true };
             });
             return { ...base, type: "FILL_BLANK", sentence: text(c.text, "content.text"), blanks };
         }
-        default: {
+        case "NUMERIC": {
             if (typeof c.answer !== "number" || !Number.isFinite(c.answer)) throw new Error("content.answer must be a finite number");
             const tolerance = typeof c.tolerance === "number" && c.tolerance >= 0 ? c.tolerance : 0;
             return { ...base, type: "NUMERIC", question: promptText(c.prompt), answer: c.answer, tolerance, unit: optional(c.unit) };
         }
+        case "APP_BUILDER":
+        case "BLOCK_STAGE":
+        case "BLOCK_JR": {
+            // Đề lưu ở `prompt` (khối TEXT hay chuỗi, ví dụ của BE) hoặc `task`.
+            const task = typeof c.prompt === "string" ? c.prompt : promptText(c.prompt) || (typeof c.task === "string" ? c.task : "");
+            if (!task.trim()) throw new Error("content.prompt must have the task text");
+            return { ...base, type: a.type, task };
+        }
+        case "MATCH": {
+            const pairs = list(c.pairs, "content.pairs").map((x, i) => {
+                const p = obj(x, `content.pairs[${i}]`);
+                return { id: text(p.id, `content.pairs[${i}].id`), left: text(p.left, `content.pairs[${i}].left`), right: text(p.right, `content.pairs[${i}].right`) };
+            });
+            uniqueIds(pairs.map((p) => p.id), "content.pairs");
+            return { ...base, type: "MATCH", pairs };
+        }
+        case "ORDER": {
+            const items = list(c.items, "content.items").map((x, i) => {
+                const it = obj(x, `content.items[${i}]`);
+                return { id: text(it.id, `content.items[${i}].id`), text: text(it.text, `content.items[${i}].text`) };
+            });
+            uniqueIds(items.map((it) => it.id), "content.items");
+            return { ...base, type: "ORDER", items };
+        }
+        case "PASSAGE": {
+            const questions = list(c.questions, "content.questions").map((x, i): SubQuestion => {
+                const q = obj(x, `content.questions[${i}]`);
+                const f = `content.questions[${i}]`;
+                const out = { id: text(q.id, `${f}.id`), prompt: text(q.prompt, `${f}.prompt`), options: [] as Option[], answer: null as string | null, answers: [] as string[], caseSensitive: q.caseSensitive === true };
+                if (q.kind === "MCQ") {
+                    out.options = options(q.options, `${f}.options`);
+                    if (!out.options.some((o) => o.correct)) throw new Error(`${f}.options has no correct option`);
+                    return { ...out, kind: "MCQ" };
+                }
+                if (q.kind === "TFNG") {
+                    if (q.answer !== "TRUE" && q.answer !== "FALSE" && q.answer !== "NOT_GIVEN") throw new Error(`${f}.answer must be TRUE, FALSE or NOT_GIVEN`);
+                    return { ...out, kind: "TFNG", answer: q.answer };
+                }
+                if (q.kind === "FILL") return { ...out, kind: "FILL", answers: answerList(q.answers, `${f}.answers`) };
+                throw new Error(`${f}.kind must be MCQ, TFNG or FILL`);
+            });
+            uniqueIds(questions.map((q) => q.id), "content.questions");
+            const passage = promptText(c.blocks);
+            if (!passage.trim()) throw new Error("content.blocks must have the passage text");
+            return { ...base, type: "PASSAGE", passage, questions };
+        }
+        case "DIALOGUE": {
+            const turns = list(c.turns, "content.turns").map((x, i): Turn => {
+                const t = obj(x, `content.turns[${i}]`);
+                const student = t.speaker === "STUDENT";
+                if (!student && t.speaker !== "PARTNER") throw new Error(`content.turns[${i}].speaker must be PARTNER or STUDENT`);
+                const opts = student ? options(t.options, `content.turns[${i}].options`) : [];
+                if (student && !opts.some((o) => o.correct)) throw new Error(`content.turns[${i}].options has no correct option`);
+                return { id: text(t.id, `content.turns[${i}].id`), student, text: typeof t.text === "string" ? t.text : "", options: opts };
+            });
+            uniqueIds(turns.map((t) => t.id), "content.turns");
+            if (!turns.some((t) => t.student)) throw new Error("content.turns has no STUDENT turn");
+            return { ...base, type: "DIALOGUE", partnerName: typeof c.partnerName === "string" ? c.partnerName : "", turns };
+        }
+        default:
+            // HINT_TYPES chặn trước; loại mới quên viết nhánh thì báo rõ thay vì đọc nhầm thành NUMERIC (BE L6).
+            throw new Error(`unsupported activity type ${a.type}`);
     }
 }
 
+const record = (v: unknown, field: string): Record<string, unknown> => {
+    if (!v || typeof v !== "object" || Array.isArray(v)) throw new Error(`${field} must be an object`);
+    return v as Record<string, unknown>;
+};
+
 function readAnswer(v: View, a: Record<string, unknown>): Answer {
-    if (v.type === "MCQ") {
-        const ids = new Set(v.options.map((o) => o.id));
-        const selected = list(a.selected, "student_answer.selected").map((s, i) => text(s, `student_answer.selected[${i}]`));
-        if (selected.some((s) => !ids.has(s))) throw new Error("student_answer.selected has an id that is not an option");
-        return { selected: [...new Set(selected)] };
+    switch (v.type) {
+        case "MCQ": {
+            const ids = new Set(v.options.map((o) => o.id));
+            const selected = list(a.selected, "student_answer.selected").map((s, i) => text(s, `student_answer.selected[${i}]`));
+            if (selected.some((s) => !ids.has(s))) throw new Error("student_answer.selected has an id that is not an option");
+            return { selected: [...new Set(selected)] };
+        }
+        case "FILL_BLANK": {
+            const blanks = list(a.blanks, "student_answer.blanks").map((s, i) => text(s, `student_answer.blanks[${i}]`).slice(0, 200));
+            if (blanks.length !== v.blanks.length) throw new Error(`student_answer.blanks must have ${v.blanks.length} entries`);
+            return { blanks };
+        }
+        case "NUMERIC":
+            if (typeof a.value !== "number" || !Number.isFinite(a.value)) throw new Error("student_answer.value must be a finite number");
+            return { value: a.value };
+        case "APP_BUILDER":
+        case "BLOCK_STAGE":
+        case "BLOCK_JR": {
+            const p = record(a.project, "student_answer.project");
+            const raw = Array.isArray(p.checks) ? p.checks : null;
+            if (!raw || raw.length > 100) throw new Error("student_answer.project.checks must be an array of at most 100 checks");
+            const checks = raw.map((x, i) => {
+                const c = obj(x, `student_answer.project.checks[${i}]`);
+                if (typeof c.ok !== "boolean") throw new Error(`student_answer.project.checks[${i}].ok must be a boolean`);
+                return { kind: text(c.kind, `student_answer.project.checks[${i}].kind`).slice(0, 40), name: text(c.name, `student_answer.project.checks[${i}].name`).slice(0, 100), ok: c.ok };
+            });
+            // Khối/thành phần em đã dùng: chỉ là tên loại (opcode, Button…), không phải chữ em gõ.
+            const opcodes = p.opcodes && typeof p.opcodes === "object" && !Array.isArray(p.opcodes) ? Object.keys(p.opcodes) : [];
+            const names = (x: unknown) => (Array.isArray(x) ? x.filter((y): y is string => typeof y === "string") : []);
+            const used = [...new Set([...opcodes, ...names(p.componentTypes), ...names(p.events)])].slice(0, 60).map((s) => s.slice(0, 60));
+            if (p.unreadable !== true && !checks.length) throw new Error("student_answer.project.checks is empty");
+            return { project: { unreadable: p.unreadable === true, checks, used } };
+        }
+        case "MATCH": {
+            const raw = record(a.pairs, "student_answer.pairs");
+            const ids = new Set(v.pairs.map((p) => p.id));
+            const pairs: Record<string, string> = {};
+            for (const [left, right] of Object.entries(raw)) {
+                if (!ids.has(left) || typeof right !== "string" || !ids.has(right)) throw new Error("student_answer.pairs must map pair ids to pair ids");
+                pairs[left] = right;
+            }
+            return { pairs };
+        }
+        case "ORDER": {
+            const itemIds = list(a.itemIds, "student_answer.itemIds").map((s, i) => text(s, `student_answer.itemIds[${i}]`));
+            const ids = v.items.map((it) => it.id);
+            if (itemIds.length !== ids.length || new Set(itemIds).size !== ids.length || itemIds.some((id) => !ids.includes(id))) {
+                throw new Error("student_answer.itemIds must list every item id once");
+            }
+            return { itemIds };
+        }
+        case "PASSAGE": {
+            const raw = record(a.answers, "student_answer.answers");
+            const answers: Record<string, SubAnswer> = {};
+            for (const q of v.questions) {
+                const x = raw[q.id];
+                if (x == null) continue; // câu chưa trả lời = sai
+                const o = record(x, `student_answer.answers.${q.id}`);
+                if (q.kind === "MCQ") {
+                    const ids = answerList(o.optionIds, `student_answer.answers.${q.id}.optionIds`);
+                    if (ids.some((id) => !q.options.some((op) => op.id === id))) throw new Error(`student_answer.answers.${q.id}.optionIds has an id that is not an option`);
+                    answers[q.id] = { optionIds: [...new Set(ids)] };
+                } else if (q.kind === "TFNG") answers[q.id] = { value: text(o.value, `student_answer.answers.${q.id}.value`).slice(0, 20) };
+                else answers[q.id] = { text: text(o.text, `student_answer.answers.${q.id}.text`).slice(0, 200) };
+            }
+            return { answers };
+        }
+        case "DIALOGUE": {
+            const raw = record(a.choices, "student_answer.choices");
+            const choices: Record<string, string> = {};
+            for (const t of v.turns.filter((x) => x.student)) {
+                const id = raw[t.id];
+                if (id == null) continue;
+                if (typeof id !== "string" || !t.options.some((o) => o.id === id)) throw new Error(`student_answer.choices.${t.id} is not an option of that turn`);
+                choices[t.id] = id;
+            }
+            return { choices };
+        }
     }
-    if (v.type === "FILL_BLANK") {
-        const blanks = list(a.blanks, "student_answer.blanks").map((s, i) => text(s, `student_answer.blanks[${i}]`).slice(0, 200));
-        if (blanks.length !== v.blanks.length) throw new Error(`student_answer.blanks must have ${v.blanks.length} entries`);
-        return { blanks };
-    }
-    if (typeof a.value !== "number" || !Number.isFinite(a.value)) throw new Error("student_answer.value must be a finite number");
-    return { value: a.value };
 }
 
 const norm = (s: string, caseSensitive: boolean) => {
     const t = s.normalize("NFC").trim().replace(/\s+/g, " ");
     return caseSensitive ? t : t.toLowerCase();
 };
+const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
 
-/** Chấm tất định theo luật hợp đồng V1. Trả phần sai (rỗng = học sinh làm đúng). */
-export function gradeAnswer(v: View, a: Answer): { wrongOptions: string[]; missedOptions: string[]; wrongBlanks: number[]; wrongValue: boolean } {
-    const out = { wrongOptions: [] as string[], missedOptions: [] as string[], wrongBlanks: [] as number[], wrongValue: false };
+function subCorrect(q: SubQuestion, a: SubAnswer | undefined): boolean {
+    if (!a) return false;
+    if (q.kind === "MCQ") return "optionIds" in a && sameSet(a.optionIds, q.options.filter((o) => o.correct).map((o) => o.id));
+    if (q.kind === "TFNG") return "value" in a && a.value.trim().toUpperCase().replace(/[\s-]+/g, "_") === q.answer;
+    return "text" in a && q.answers.some((ans) => norm(ans, q.caseSensitive) === norm(a.text, q.caseSensitive));
+}
+
+/**
+ * Chấm tất định theo luật hợp đồng (moov-app ActivityScorer). Trả phần sai (rỗng = học sinh làm đúng).
+ * `wrong`: id phần sai của các loại mới (cặp MATCH theo id bên trái, mục ORDER đứng sai chỗ, câu con PASSAGE, lượt DIALOGUE,
+ * vị trí tiêu chí dự án chưa đạt); `focus`: phần gợi ý nói tới (mỗi gợi ý một chỗ).
+ */
+export function gradeAnswer(v: View, a: Answer, focusId?: string | null) {
+    const out = { wrongOptions: [] as string[], missedOptions: [] as string[], wrongBlanks: [] as number[], wrongValue: false, wrong: [] as string[], focus: null as string | null };
     if (v.type === "MCQ" && "selected" in a) {
         out.wrongOptions = a.selected.filter((id) => !v.options.find((o) => o.id === id)?.correct);
         out.missedOptions = v.options.filter((o) => o.correct && !a.selected.includes(o.id)).map((o) => o.id);
@@ -133,11 +309,23 @@ export function gradeAnswer(v: View, a: Answer): { wrongOptions: string[]; misse
         });
     } else if (v.type === "NUMERIC" && "value" in a) {
         out.wrongValue = Math.abs(a.value - v.answer) > v.tolerance;
+    } else if ("project" in a) {
+        // Dự án moov-app không đọc được (luật mới chặt hơn lúc nộp): server nói em mở lại rồi lưu, không gọi model.
+        out.wrong = a.project.unreadable ? ["unreadable"] : a.project.checks.flatMap((c, i) => (c.ok ? [] : [String(i)]));
+    } else if (v.type === "MATCH" && "pairs" in a) {
+        out.wrong = v.pairs.filter((p) => a.pairs[p.id] !== p.id).map((p) => p.id);
+    } else if (v.type === "ORDER" && "itemIds" in a) {
+        out.wrong = v.items.filter((it, i) => a.itemIds[i] !== it.id).map((it) => it.id);
+    } else if (v.type === "PASSAGE" && "answers" in a) {
+        out.wrong = v.questions.filter((q) => !subCorrect(q, a.answers[q.id])).map((q) => q.id);
+    } else if (v.type === "DIALOGUE" && "choices" in a) {
+        out.wrong = v.turns.filter((t) => t.student && !t.options.find((o) => o.id === a.choices[t.id])?.correct).map((t) => t.id);
     }
+    out.focus = focusId && out.wrong.includes(focusId) ? focusId : (out.wrong[0] ?? null);
     return out;
 }
 type Grade = ReturnType<typeof gradeAnswer>;
-const isCorrect = (g: Grade) => !g.wrongOptions.length && !g.missedOptions.length && !g.wrongBlanks.length && !g.wrongValue;
+const isCorrect = (g: Grade) => !g.wrongOptions.length && !g.missedOptions.length && !g.wrongBlanks.length && !g.wrongValue && !g.wrong.length;
 
 // ---- Sai "gần đúng": học sinh gõ thiếu dấu, sai chính tả, thừa số 0… ----
 // Model không tự nhận ra (test kiểu người thật 2026-11-26): "luc lap" → bảo "viết hoa"; 60 thay vì 6 → bịa "em đã nhân 10 với 4".
@@ -210,14 +398,35 @@ const asNumber = (s: string) => (/^-?\d+(?:[.,]\d+)?$/.test(s.trim()) ? Number(s
  * Gợi ý có nhắc tới đáp án `target` không. Đáp án là số → so giá trị (± tolerance) với mọi số trong gợi ý; là chữ → so cả từ.
  * Bỏ qua khi chính đề bài đã có số/chữ đó (nhắc lại đề không phải lộ đáp án), và chữ 1 ký tự (quá dễ trùng nhầm).
  */
+// Số có trong đề vẫn là lộ khi gợi ý chốt nó làm kết quả trong khoảng 3 từ ("kết quả là 10", "= 10"; BE L5).
+const CONCLUDE = /(?:^|[^\p{L}])(?:=|bằng|là|kết quả|đáp số|đáp án|equals?|is|answer)(?![\p{L}])/iu;
+function concluded(hint: string, n: number, tolerance: number, language: string): boolean {
+    for (const m of hint.matchAll(/(?<![\p{L}\p{N}])-?\d+(?:[.,]\d+)*/gu)) {
+        if (!numbersIn(m[0], language).some((x) => Math.abs(x - n) <= Math.max(tolerance, 1e-9))) continue;
+        const before = hint.slice(0, m.index).split(/\s+/).slice(-4).join(" ");
+        const after = hint.slice(m.index + m[0].length).split(/\s+/).slice(0, 4).join(" ");
+        if (CONCLUDE.test(before) || /^\s*(?:\S+\s+)?(?:là|=)\s*(?:đáp số|kết quả|đáp án|the answer)/iu.test(after)) return true;
+    }
+    return false;
+}
+
 function mentions(hint: string, target: string | number, visible: string, caseSensitive = false, tolerance = 0, language = ""): boolean {
     const n = typeof target === "number" ? target : asNumber(target);
     if (n !== null) {
         const near = (s: string) => numbersIn(s, language).some((x) => Math.abs(x - n) <= Math.max(tolerance, 1e-9));
-        return near(hint) && !near(visible);
+        return near(hint) && (!near(visible) || concluded(hint, n, tolerance, language));
     }
     const t = String(target).trim();
     return t.length >= 2 && hasWord(hint, t, caseSensitive) && !hasWord(visible, t, caseSensitive);
+}
+
+// Chữ chỉ tiếng Việt có (é, à… cũng có trong "café", tiếng Pháp).
+const VI_ONLY = /[ăâđêôơưạảãầẩẫậằẳẵặẹẻẽềểễệỉĩịọỏõồổỗộờởỡợụủũừửữựỳỷỹỵ]/iu;
+/** Gợi ý ngôn ngữ khác mà viết tiếng Việt (eval 12/12: bài nối từ en↔vi, language "en" ra gợi ý tiếng Việt); chữ trong ngoặc là trích nội dung bài. */
+export function vietnameseProblem(hint: string, language: string): string | null {
+    if (primaryLang(language) === "vi") return null;
+    const own = hint.replace(/(['"‘“])[^'"‘’“”]*['"’”]/gu, " ");
+    return VI_ONLY.test(own) ? `the hint is in Vietnamese; write it in ${languageName(language)}, quoting words of the exercise only when needed` : null;
 }
 
 /** Gợi ý chớ chen chữ Trung/Nhật/Hàn (Qwen hay làm với câu tiếng Việt); zh/ja/ko thì bỏ qua vì đó là ngôn ngữ đích. */
@@ -244,27 +453,140 @@ function describes(hint: string, option: string, others: string[]): boolean {
     return used >= 3 && used * 2 >= own.length;
 }
 
-export function findLeak(hint: string, v: View, g: Grade, language = ""): string | null {
-    if (v.type === "MCQ") {
-        const visible = `${v.title}\n${v.question}`;
-        const named = v.options.find((o) => g.missedOptions.includes(o.id) && mentions(hint, o.text, visible, false, 0, language));
-        if (named) return "the hint names the correct option; remove it and guide the student without naming it";
-        return v.options.some((o) => g.missedOptions.includes(o.id) && describes(hint, o.text, [visible, ...v.options.filter((x) => !g.missedOptions.includes(x.id)).map((x) => x.text)]))
-            ? "the hint describes the correct option in other words; say only why the student's choice does not fit, without describing the right one"
-            : null;
+// Có nhắc tới chữ `s` (cả cụm, không phân biệt hoa/thường; 1 ký tự thì bỏ: quá dễ trùng nhầm).
+const has = (hint: string, s: string) => s.trim().length >= 2 && hasWord(hint, s.trim(), false);
+const sentences = (s: string) => s.split(/(?<=[.!?;])\s+|\n+/u);
+const ORDINAL = /(?:bước|vị trí|thứ tự|ô|việc)\s*(?:số\s*|thứ\s*)?\d+|thứ\s+(?:\d+|hai|ba|tư|năm|sáu|bảy|tám|chín|mười)(?![\p{L}])|\b(?:step|position|place|number)\s+\d+|\b(?:second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th))\b/iu;
+const SEQUENCE = /(?<![\p{L}])(?:trước|sau|rồi|tiếp theo|tiếp đến|kế tiếp|then|before|after|next|followed)(?![\p{L}])/iu;
+const FIRST_LAST = /(?<![\p{L}])(?:đầu tiên|trước tiên|cuối cùng|sau cùng|đầu câu|cuối câu|đứng đầu|đứng cuối|first|last|finally|beginning|start|end)(?![\p{L}])/iu;
+// "Hai bước đầu bị đổi chỗ cho nhau" = nói luôn cách sửa (eval 12/12).
+const SWAPPED = /(?<![\p{L}])(?:đổi chỗ|hoán đổi|đảo chỗ|đảo ngược|swapp?(?:ed)?|switched|the wrong way round)(?![\p{L}])/iu;
+const TFNG_VERDICT = /\b(?:true|false|not[\s_-]*given)\b|(?<![\p{L}])(?:bài(?: đọc)?|đoạn văn|tác giả)\s+(?:có|không|chưa)\s+(?:hề\s+)?(?:nói|nhắc|đề cập|viết)|không có thông tin|không được (?:nhắc|nói|đề cập)|(?:câu|ý) (?:này|đó) (?:đúng|sai)(?![\p{L}])/iu;
+const words = (s: string) => s.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+/** Gợi ý chép ≥ 7 từ liền nhau của bài đọc mà câu hỏi không có sẵn (BE: không trích câu chứa đáp án). */
+function quotesPassage(hint: string, passage: string, visible: string): boolean {
+    const h = words(hint);
+    const p = ` ${words(passage).join(" ")} `;
+    const seen = ` ${words(visible).join(" ")} `;
+    for (let i = 0; i + 7 <= h.length; i++) {
+        const run = ` ${h.slice(i, i + 7).join(" ")} `;
+        if (p.includes(run) && !seen.includes(run)) return true;
     }
-    if (v.type === "FILL_BLANK") {
-        const visible = `${v.title}\n${v.sentence.replace(/\{\{\d+\}\}/g, " ")}`;
-        for (const n of g.wrongBlanks) {
-            const b = v.blanks[n - 1];
-            const given = b?.answers.find((ans) => mentions(hint, ans, visible, b.caseSensitive, 0, language));
-            if (given) return `the hint writes the answer of blank ${n}; remove that word and point at the slip without writing the word`;
-        }
-        return null;
-    }
-    return mentions(hint, v.answer, `${v.title}\n${v.question}`, false, v.tolerance, language)
-        ? "the hint states the final result; stop one step before it and let the student finish"
+    return false;
+}
+function optionLeak(hint: string, opts: Option[], visible: string, language: string, chosen: string[] = []): string | null {
+    const right = opts.filter((o) => o.correct && !chosen.includes(o.id));
+    if (right.some((o) => mentions(hint, o.text, visible, false, 0, language))) return "the hint names the correct option; remove it and guide the student without naming it";
+    const others = [visible, ...opts.filter((o) => !o.correct).map((o) => o.text)];
+    return right.some((o) => describes(hint, o.text, others))
+        ? "the hint describes the correct option in other words; say only why the student's choice does not fit, without describing the right one"
         : null;
+}
+
+/** Tên trên khối/thành phần cho opcode hay "Button.Click"; null khi bảng chưa có (gợi ý nói theo đề). */
+export function displayName(name: string, type: ProjectType): { vi: string; en: string } | null {
+    if (type !== "APP_BUILDER") return BLOCK_NAMES[name] ?? null;
+    const [comp, event] = name.split(".");
+    const c = APP_NAMES[comp ?? ""];
+    if (!event) return c ?? null;
+    const e = APP_NAMES[event];
+    return c && e ? { vi: `khối "${e.vi}" của ${c.vi}`, en: `the "${c.en}.${event}" event block` } : null;
+}
+
+/** Bài dự án: id khối thô và kể nhiều khối còn thiếu một lúc. */
+function projectLeak(hint: string, p: PreparedHint): string | null {
+    if (!("project" in p.answer)) return null;
+    const { checks, used } = p.answer.project;
+    const vi = primaryLang(p.input.language) === "vi";
+    const ids = [...checks.map((c) => c.name), ...used];
+    const raw = /\b(?:motion|looks|sound|event|control|sensing|operator|data|pen)_[a-z_]+\b/u.exec(hint)?.[0]
+        ?? ids.find((id) => /^[a-z]+$/.test(id) && id in BLOCK_NAMES && (vi ? hasWord(hint, id, true) : new RegExp(`['"\`‘“]${id}['"\`’”]`, "u").test(hint)));
+    if (raw) return `the hint writes the block id "${raw}"; call the block by the words on it instead`;
+    if (p.input.hint_level < 3) {
+        const missing = checks.filter((c) => !c.ok && /^(?:BLOCK|EVENT|component|event)$/.test(c.kind));
+        const named = missing.filter((c) => {
+            const n = displayName(c.name, p.view.type as ProjectType);
+            // "di chuyển … bước": mọi mảnh quanh "…" đều có trong gợi ý.
+            const low = hint.toLowerCase();
+            return [n?.vi, n?.en, c.name].some((x) => x && x.length >= 3 && x.toLowerCase().split("…").map((y) => y.trim()).filter(Boolean).every((y) => low.includes(y)));
+        });
+        if (named.length >= 2) return "the hint names several missing blocks at once; talk about only one thing the project still needs";
+    }
+    return null;
+}
+
+export function findLeak(hint: string, v: View, g: Grade, language = "", p?: PreparedHint): string | null {
+    switch (v.type) {
+        case "MCQ": {
+            const visible = `${v.title}\n${v.question}`;
+            const named = v.options.find((o) => g.missedOptions.includes(o.id) && mentions(hint, o.text, visible, false, 0, language));
+            if (named) return "the hint names the correct option; remove it and guide the student without naming it";
+            return v.options.some((o) => g.missedOptions.includes(o.id) && describes(hint, o.text, [visible, ...v.options.filter((x) => !g.missedOptions.includes(x.id)).map((x) => x.text)]))
+                ? "the hint describes the correct option in other words; say only why the student's choice does not fit, without describing the right one"
+                : null;
+        }
+        case "FILL_BLANK": {
+            const visible = `${v.title}\n${v.sentence.replace(/\{\{\d+\}\}/g, " ")}`;
+            for (const n of g.wrongBlanks) {
+                const b = v.blanks[n - 1];
+                const given = b?.answers.find((ans) => mentions(hint, ans, visible, b.caseSensitive, 0, language));
+                if (given) return `the hint writes the answer of blank ${n}; remove that word and point at the slip without writing the word`;
+            }
+            return null;
+        }
+        case "NUMERIC":
+            return mentions(hint, v.answer, `${v.title}\n${v.question}`, false, v.tolerance, language)
+                ? "the hint states the final result; stop one step before it and let the student finish"
+                : null;
+        case "APP_BUILDER":
+        case "BLOCK_STAGE":
+        case "BLOCK_JR":
+            return p ? projectLeak(hint, p) : null;
+        case "MATCH":
+            // Cả hai vế ĐÚNG của một cặp em nối sai nằm cùng gợi ý = ghép sẵn đáp án.
+            return v.pairs.some((pair) => g.wrong.includes(pair.id) && has(hint, pair.left) && has(hint, pair.right))
+                ? "the hint puts an item together with its correct match; name at most the item on the left and let the student find its match"
+                : null;
+        case "ORDER": {
+            if (SWAPPED.test(hint)) return "the hint says which items are swapped, which tells how to fix the order; say only that an item is not in the right place";
+            // Vị trí và đầu/cuối xét cả gợi ý: câu sau hay nói bằng đại từ ("Try putting it at the beginning", eval 12/12).
+            const named = v.items.filter((it) => has(hint, it.text));
+            if (!named.length) return null;
+            if (ORDINAL.test(hint)) return "the hint says at which position an item goes; say only that an item is in the wrong place";
+            if (v.items.length > 2 && FIRST_LAST.test(hint) && (named.includes(v.items[0]!) || named.includes(v.items.at(-1)!))) {
+                return "the hint says which item is first or last; ask the student to find it instead";
+            }
+            for (const s of sentences(hint)) {
+                const inS = v.items.filter((it) => has(s, it.text));
+                if (SEQUENCE.test(s) && v.items.some((it, i) => i > 0 && inS.includes(it) && inS.includes(v.items[i - 1]!))) {
+                    return "the hint says which step comes right before or after another; let the student work out the order";
+                }
+            }
+            return null;
+        }
+        case "PASSAGE": {
+            const q = v.questions.find((x) => x.id === g.focus);
+            if (!q) return null;
+            const visible = `${v.title}\n${q.prompt}\n${q.options.map((o) => o.text).join("\n")}`;
+            if (q.kind === "FILL" && q.answers.some((ans) => mentions(hint, ans, q.prompt, q.caseSensitive, 0, language))) {
+                return "the hint writes the missing word; point to the part of the passage without writing the word";
+            }
+            if (q.kind === "MCQ") {
+                const leak = optionLeak(hint, q.options, q.prompt, language);
+                if (leak) return leak;
+            }
+            if (q.kind === "TFNG" && TFNG_VERDICT.test(hint.normalize("NFC"))) {
+                return "the hint gives the verdict (true, false, not given, or whether the passage says it); only send the student to look for that idea in the passage";
+            }
+            return quotesPassage(hint, v.passage, visible) ? "the hint copies a long piece of the passage; point to where to look in your own words" : null;
+        }
+        case "DIALOGUE": {
+            const i = v.turns.findIndex((t) => t.id === g.focus);
+            const t = v.turns[i];
+            if (!t) return null;
+            return optionLeak(hint, t.options, `${v.title}\n${v.turns.slice(0, i).map((x) => x.text).join("\n")}`, language);
+        }
+    }
 }
 
 /** Kiểu sai gần đúng khi học sinh chỉ sai đúng 1 chỗ (1 ô hoặc đáp số); MCQ không có. */
@@ -316,10 +638,42 @@ const TEMPLATES: Record<string, Record<NearMiss, string>> = {
 // "vi-VN" → "vi" (schema nhận mã tới 10 ký tự).
 const primaryLang = (code: string) => code.toLowerCase().split(/[-_]/)[0] ?? "";
 
-/** Câu mẫu cho lỗi gần đúng (chỉ vi/en), dùng khi model 2 lần đều viết lộ đáp án. */
+// Câu mẫu theo loại bài (BE 10/12): model hỏng 2 lần thì học sinh vẫn có gợi ý an toàn thay vì lỗi 422.
+const TYPE_TEMPLATES: Record<string, Partial<Record<View["type"] | "unreadable", string>>> = {
+    vi: {
+        APP_BUILDER: "Em đọc lại đề bài và thử thêm khối còn thiếu nhé.",
+        BLOCK_STAGE: "Em đọc lại đề bài và thử thêm khối còn thiếu nhé.",
+        BLOCK_JR: "Em đọc lại đề bài và thử thêm khối còn thiếu nhé.",
+        MATCH: "Em xem lại từng cặp đã nối, cặp nào chưa hợp nhau thì thử nối lại nhé.",
+        ORDER: "Em nghĩ xem việc nào phải làm trước tiên, rồi xếp lại từng bước nhé.",
+        PASSAGE: "Em đọc lại đoạn trong bài nói về ý của câu hỏi này rồi so thật kỹ nhé.",
+        DIALOGUE: "Em đọc lại câu bạn vừa nói và chọn câu trả lời đúng điều bạn ấy hỏi nhé.",
+        unreadable: "Em mở lại dự án của mình, bấm Lưu rồi bấm Gợi ý lần nữa nhé.",
+    },
+    en: {
+        APP_BUILDER: "Read the task again and try adding the missing block.",
+        BLOCK_STAGE: "Read the task again and try adding the missing block.",
+        BLOCK_JR: "Read the task again and try adding the missing block.",
+        MATCH: "Look at each pair you made again; if two do not go together, try another match.",
+        ORDER: "Think about what has to happen first, then put the steps in order one by one.",
+        PASSAGE: "Read the part of the passage about this question again and compare carefully.",
+        DIALOGUE: "Read what your partner just said again and pick the reply that answers it.",
+        unreadable: "Open your project again, save it, then tap Hint again.",
+    },
+};
+
+/** Câu mẫu cho lỗi gần đúng hay theo loại bài (chỉ vi/en), dùng khi model 2 lần đều hỏng. */
 export function templateHint(p: PreparedHint): string | null {
+    const lang = primaryLang(p.input.language);
     const miss = nearMissOf(p, true);
-    return miss ? (TEMPLATES[primaryLang(p.input.language)]?.[miss] ?? null) : null;
+    return miss ? (TEMPLATES[lang]?.[miss] ?? null) : (TYPE_TEMPLATES[lang]?.[p.view.type] ?? null);
+}
+
+/** Dự án moov-app không đọc được: server tự nói em mở lại rồi lưu (không gọi model, không nói dự án trống). */
+export function unreadableHint(p: PreparedHint): string | null {
+    if (!("project" in p.answer) || !p.answer.project.unreadable) return null;
+    const lang = primaryLang(p.input.language);
+    return (TYPE_TEMPLATES[lang] ?? TYPE_TEMPLATES.en)!.unreadable!;
 }
 
 // ---- Chuẩn bị, cache, gọi model ----
@@ -337,8 +691,9 @@ export function prepareHint(input: HintRequestT): PreparedHint | { error: ApiErr
     if (!(HINT_TYPES as readonly string[]).includes(input.activity.type)) {
         return { error: { code: "HINT_TYPE_NOT_SUPPORTED", message: `Chưa có gợi ý cho loại ${input.activity.type}. Hiện có: ${HINT_TYPES.join(", ")}.` } };
     }
-    // Trần content 32.000 ký tự theo hợp đồng V1: bài đúng hợp đồng không bao giờ vượt.
-    if (JSON.stringify(input.activity.content).length > 32_000) return { error: { code: "INVALID_REQUEST", message: "activity.content vượt 32.000 ký tự." } };
+    // Trần content 32.000 ký tự theo hợp đồng V1; PASSAGE (bài đọc dài + 15 câu con) 60.000.
+    const cap = input.activity.type === "PASSAGE" ? 60_000 : 32_000;
+    if (JSON.stringify(input.activity.content).length > cap) return { error: { code: "INVALID_REQUEST", message: `activity.content vượt ${cap.toLocaleString("vi-VN")} ký tự.` } };
     let view: View;
     let answer: Answer;
     try {
@@ -347,11 +702,12 @@ export function prepareHint(input: HintRequestT): PreparedHint | { error: ApiErr
     } catch (e) {
         return { error: { code: "INVALID_REQUEST", message: (e as Error).message } };
     }
-    const grade = gradeAnswer(view, answer);
+    const grade = gradeAnswer(view, answer, input.focus_question_id);
     if (isCorrect(grade)) return { error: { code: "ANSWER_IS_CORRECT", message: "Bài làm này đã đúng, không cần gợi ý." } };
     // Bài làm chuẩn hoá vào key: "Vàng " và "vàng" là cùng một lỗi sai → cùng gợi ý.
     const normAnswer = "blanks" in answer && view.type === "FILL_BLANK" ? answer.blanks.map((s, i) => norm(s, view.blanks[i]?.caseSensitive ?? false)) : answer;
-    const key = JSON.stringify([view, normAnswer, input.hint_level, input.language, input.learner_age ?? null, input.level ?? null]);
+    // Có cả previous_hints: bậc 2 viết sau một bậc 1 khác thì là gợi ý khác (BE L3); có focus: PASSAGE hỏi câu khác.
+    const key = JSON.stringify([view, normAnswer, input.hint_level, input.language, input.learner_age ?? null, input.level ?? null, input.previous_hints ?? [], grade.focus]);
     return { input, view, answer, grade, key };
 }
 
@@ -362,11 +718,88 @@ const cache = new Map<string, { hint: string; model: string }>();
 
 export const cachedHint = (p: PreparedHint) => cache.get(p.key);
 
+const PROJECT_FOCUS: Record<string, string> = {
+    BLOCK: "missing_block", EVENT: "missing_start_block", event: "missing_event_block", component: "missing_component",
+    SPRITE: "missing_character", SPRITES: "more_characters", PAGES: "more_pages", MIN_BLOCKS: "more_blocks", blocks: "more_blocks",
+};
+
+/** Dữ liệu gửi model cho các loại đợt 2; null với MCQ/FILL_BLANK/NUMERIC. */
+function extraTask(p: PreparedHint): Record<string, unknown> | null {
+    const { view: v, answer: a, grade: g } = p;
+    const lang = primaryLang(p.input.language) === "vi" ? "vi" : "en";
+    switch (v.type) {
+        case "APP_BUILDER":
+        case "BLOCK_STAGE":
+        case "BLOCK_JR": {
+            if (!("project" in a)) return null;
+            const check = a.project.checks[Number(g.focus)];
+            const kind = PROJECT_FOCUS[check?.kind ?? ""] ?? "other";
+            // Tên khối theo chữ in trên khối; không gửi số (không nói em còn thiếu mấy khối) và không gửi opcode.
+            const name = check && !/^(?:MIN_BLOCKS|blocks|SPRITES|PAGES)$/.test(check.kind) ? (displayName(check.name, v.type)?.[lang] ?? (check.kind === "SPRITE" ? check.name : null)) : null;
+            return {
+                question: scrub(v.task),
+                focus: { need: kind, name },
+                student_used: a.project.used.map((u) => displayName(u, v.type)?.[lang]).filter(Boolean),
+            };
+        }
+        case "MATCH": {
+            if (!("pairs" in a)) return null;
+            const right = (id: string | undefined) => v.pairs.find((x) => x.id === id)?.right ?? null;
+            return {
+                question: scrub(v.title),
+                pairs: v.pairs.map((x) => ({ left: x.left, right: x.right })),
+                student_answer: v.pairs.map((x) => ({ left: x.left, matched_with: right(a.pairs[x.id]) })),
+                wrong: v.pairs.filter((x) => g.wrong.includes(x.id)).map((x) => x.left),
+            };
+        }
+        case "ORDER": {
+            if (!("itemIds" in a)) return null;
+            const label = (id: string) => v.items.find((x) => x.id === id)?.text;
+            return {
+                question: scrub(v.title),
+                answer_key: v.items.map((x) => x.text),
+                student_answer: a.itemIds.map(label),
+                wrong: { misplaced: v.items.filter((x) => g.wrong.includes(x.id)).map((x) => x.text) },
+            };
+        }
+        case "PASSAGE": {
+            const q = v.questions.find((x) => x.id === g.focus);
+            if (!q || !("answers" in a)) return null;
+            const given = a.answers[q.id];
+            const student = !given ? null : "optionIds" in given ? given.optionIds.map((id) => q.options.find((o) => o.id === id)?.text) : "value" in given ? given.value : scrub(given.text);
+            return {
+                passage: scrub(v.passage),
+                question: { kind: q.kind, prompt: scrub(q.prompt), ...(q.kind === "MCQ" ? { options: q.options.map((o) => ({ text: o.text, correct: o.correct })) } : {}) },
+                answer_key: q.kind === "MCQ" ? q.options.filter((o) => o.correct).map((o) => o.text) : q.kind === "TFNG" ? q.answer : q.answers,
+                student_answer: student,
+                wrong: { near_miss: q.kind === "FILL" && given && "text" in given ? blankNearMiss(given.text, q.answers, q.caseSensitive) : null },
+            };
+        }
+        case "DIALOGUE": {
+            const i = v.turns.findIndex((t) => t.id === g.focus);
+            const t = v.turns[i];
+            if (!t || !("choices" in a)) return null;
+            const said = (x: Turn) => (x.student ? (x.options.find((o) => o.correct)?.text ?? "") : x.text);
+            return {
+                question: scrub(v.title),
+                partner_name: v.partnerName,
+                conversation: v.turns.slice(0, i).map((x) => ({ speaker: x.student ? "STUDENT" : "PARTNER", text: scrub(said(x)) })),
+                options: t.options.map((o) => ({ text: o.text, correct: o.correct })),
+                answer_key: t.options.filter((o) => o.correct).map((o) => o.text),
+                student_answer: t.options.find((o) => o.id === a.choices[t.id])?.text ?? null,
+            };
+        }
+        default:
+            return null;
+    }
+}
+
 export function buildHintMessages(p: PreparedHint): LlmMessage[] {
     const { view: v, answer: a, grade: g, input } = p;
     const optionText = (id: string) => (v.type === "MCQ" ? v.options.find((o) => o.id === id)?.text : undefined);
     const task =
-        v.type === "MCQ"
+        extraTask(p) ??
+        (v.type === "MCQ"
             ? {
                   question: scrub(v.question || v.title),
                   options: v.options.map((o) => ({ text: o.text, correct: o.correct })),
@@ -386,12 +819,12 @@ export function buildHintMessages(p: PreparedHint): LlmMessage[] {
                         return { blank: n, near_miss: b ? blankNearMiss(given, b.answers, b.caseSensitive) : null };
                     }),
                 }
-              : {
+              : v.type === "NUMERIC" && {
                     question: scrub(v.question || v.title),
                     answer_key: { answer: v.answer, tolerance: v.tolerance, unit: v.unit },
                     student_answer: { value: "value" in a ? a.value : null, unit: v.unit },
-                    wrong: { value: true, near_miss: "value" in a ? numericNearMiss(a.value, v.answer) : null },
-                };
+                    wrong: { value: true, near_miss: "value" in a && v.type === "NUMERIC" ? numericNearMiss(a.value, v.answer) : null },
+                });
     const data = {
         language: input.language,
         learner_age: input.learner_age ?? null,
@@ -479,7 +912,7 @@ const remember = (key: string, value: { hint: string; model: string }) => {
 /** Gọi model, thử lại 1 lần kèm lý do nếu gợi ý lộ đáp án / sai luật; vẫn sai → 422. Lỗi gọi LLM ném thẳng ra (route trả 502). */
 export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
     const usage = { promptTokens: 0, completionTokens: 0 };
-    const own = toneLessonHint(p);
+    const own = toneLessonHint(p) ?? unreadableHint(p);
     if (own) return { hint: own, model: "template", usage };
     const messages = buildHintMessages(p);
     let lastError = "";
@@ -496,12 +929,12 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             const hint = str(obj(parseJson(result.content), "output").hint, "hint", HINT_MAX_CHARS);
             // Học sinh không được thấy ô giữ chỗ {{1}} (test thật: gợi ý chép nguyên câu đề có {{1}}).
             if (/\{\{\d+\}\}/.test(hint)) throw new Error('the hint shows a {{n}} placeholder; call it "the blank" instead');
-            const script = scriptProblem(hint, p.input.language); // Qwen hay chen chữ Trung vào gợi ý tiếng Việt.
+            const script = scriptProblem(hint, p.input.language) ?? vietnameseProblem(hint, p.input.language); // Qwen hay chen chữ Trung vào gợi ý tiếng Việt.
             if (script) throw new Error(script);
             if (BLIND.test(hint)) throw new Error("the hint says you cannot see the picture or recording; never mention that, guide the student to look at (or listen to) the right part of it again");
             if (tonedAnswer(p.view) && describesToneSound(hint)) throw new Error("the hint describes how a tone mark sounds (voice, pitch or reading aloud); such tips are often wrong, so never describe the sound of a mark: quote the words around the blank and ask the student to check its mark");
             if (tonedAnswer(p.view) && assertsMark(hint)) throw new Error("the hint says which mark (dấu hỏi or dấu ngã) or which letter a blank needs, which gives the answer away; ask whether each blank needs dấu hỏi or dấu ngã and let the student choose");
-            const leak = findLeak(hint, p.view, p.grade, p.input.language) ?? slipProblem(hint, p);
+            const leak = findLeak(hint, p.view, p.grade, p.input.language, p) ?? slipProblem(hint, p);
             if (leak) throw new Error(leak);
             remember(p.key, { hint, model: result.model });
             return { hint, model: result.model, usage };

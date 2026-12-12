@@ -214,6 +214,13 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   nó thuộc Moov App, ăn `MOOV_APP_MODEL`). Miễn phí (`runFree` tách ra `src/http/run-free.ts`), hạn `CONTENT_TRANSLATE_DEADLINE_MS` 60s (BE đọc 70s). Engine dùng chung `src/translation/engine.ts`
   (translate-texts cũng chạy trên đó). Ô >4000 ký tự cắt theo đoạn/câu/thẻ đóng khối rồi nối lại; kiểm giữ `{placeholder}` + số thẻ HTML. Test: `test/content-translate.test.ts`.
 
+  **2026-12-12 — bài dự án khối + gợi ý đợt 2 (nhánh `feat/block-projects-and-hints`)**: việc BE `AI_SERVICE_YEU_CAU_SINH_BAI_VA_HINT.md`.
+  Sinh BLOCK_STAGE (Scratch 3) và BLOCK_JR (ScratchJr): `src/evaluation/block-projects.ts` chép danh sách opcode của moov-app (BE đổi danh sách
+  thì chép lại), rubric kiểm bằng code, `BLOCK_NAMES`/`APP_NAMES` = tên in trên khối cho gợi ý. Dàn bài chỉ cho BLOCK_STAGE với khoá Scratch 3,
+  BLOCK_JR với khoá ScratchJr. Gợi ý thêm APP_BUILDER/BLOCK_STAGE/BLOCK_JR (moov-app gửi `checks` đã chấm, không có file dự án), MATCH, ORDER,
+  PASSAGE (`focus_question_id`), DIALOGUE: server chọn một chỗ sai, `findLeak` theo từng loại, câu mẫu theo loại khi model hỏng 2 lần.
+  ScratchJr: `right`/`left` là XOAY, đi sang phải là `forward` (model hay nhầm).
+
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
   (plan §4). 2 app FE (web, family-web) parse đúng shape này. Thêm field = OK, đổi/xoá = KHÔNG.

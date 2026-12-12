@@ -4,11 +4,11 @@ import { recentActivities, rememberActivity } from "../src/evaluation/recent-act
 describe("nhớ bài vừa sinh theo đề", () => {
     const item = (n: number) => ({ summary: `bài ${n}`, question: `câu ${n}`, answer: n });
 
-    it("hết hạn sau 10 phút kể từ bài cuối, giữ 10 bài gần nhất", () => {
-        for (let n = 1; n <= 12; n++) rememberActivity("đề", item(n), 1_000 + n);
-        expect(recentActivities("đề", 2_000).map((x) => x.summary)).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 11, 12].map((n) => `bài ${n}`));
-        expect(recentActivities("đề", 1_012 + 10 * 60_000)).toHaveLength(10);
-        expect(recentActivities("đề", 1_013 + 10 * 60_000)).toEqual([]);
+    it("hết hạn sau 10 phút kể từ bài cuối, giữ 30 bài gần nhất (1 bài học tới 30 bài tập)", () => {
+        for (let n = 1; n <= 32; n++) rememberActivity("đề", item(n), 1_000 + n);
+        expect(recentActivities("đề", 2_000).map((x) => x.answer)).toEqual(Array.from({ length: 30 }, (_, i) => i + 3));
+        expect(recentActivities("đề", 1_032 + 10 * 60_000)).toHaveLength(30);
+        expect(recentActivities("đề", 1_033 + 10 * 60_000)).toEqual([]);
     });
 
     it("quá 500 đề thì bỏ đề lâu nhất", () => {

@@ -13,7 +13,9 @@ export interface RecentActivity {
 }
 
 const TTL_MS = 10 * 60_000;
-const PER_KEY = 10;
+// moov-app cho 1 bài học tới 30 bài tập (content.max_activities_per_lesson): kiểm trùng bằng code trên cả 30, prompt chỉ nhận 10 tóm tắt mới nhất.
+const PER_KEY = 30;
+export const PROMPT_RECENT = 10;
 const MAX_KEYS = 500;
 const store = new Map<string, { at: number; items: RecentActivity[] }>();
 

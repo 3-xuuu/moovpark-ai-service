@@ -57,7 +57,7 @@ describe("chấm bài (luật hợp đồng V1)", () => {
 
     it("input sai → lỗi rõ ràng, trước khi gọi AI", () => {
         const code = (r: HintRequestT) => (prepareHint(r) as { error: { code: string; message: string } }).error;
-        expect(code(req({ ...mcq, type: "MATCH" }, { pairs: [] })).code).toBe("HINT_TYPE_NOT_SUPPORTED");
+        expect(code(req({ ...mcq, type: "WRITING" }, { text: "x" })).code).toBe("HINT_TYPE_NOT_SUPPORTED");
         expect(code(req(mcq, { selected: ["z"] })).message).toMatch(/not an option/);
         expect(code(req(fill, { blanks: ["lá"] })).message).toMatch(/must have 2 entries/);
         expect(code(req(numeric, { value: "6" })).message).toMatch(/finite number/);
@@ -345,7 +345,7 @@ describe("POST /api/moov-app/activities/hint", () => {
         for (const [payload, code] of [
             [{ ...req(numeric, { value: 4 }), hint_level: 4 }, "INVALID_REQUEST"],
             [{ ...req(numeric, { value: 4 }), extra: 1 }, "INVALID_REQUEST"],
-            [req({ ...numeric, type: "ORDER" }, { order: [] }), "HINT_TYPE_NOT_SUPPORTED"],
+            [req({ ...numeric, type: "WRITING" }, { text: "x" }), "HINT_TYPE_NOT_SUPPORTED"],
             [req(numeric, { value: 6 }), "ANSWER_IS_CORRECT"],
         ] as const) {
             const r = await post(payload);

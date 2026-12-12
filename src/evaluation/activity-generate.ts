@@ -8,7 +8,7 @@ import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
 import { checkJrRubric, checkStageRubric, rawBlockName } from "./block-projects.js";
 import { codeTextProblem } from "./code-text.js";
-import { recentActivities, rememberActivity } from "./recent-activities.js";
+import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
 
 /**
@@ -1534,7 +1534,7 @@ export const sameQuestion = (a: string, b: string) => plainText(a) === plainText
 export async function generateActivity(input: ActivityGenerateRequestT, signal?: AbortSignal) {
     const key = recentKey(input);
     const recent = recentActivities(key);
-    const messages = buildActivityMessages(input, recent.map((r) => r.summary));
+    const messages = buildActivityMessages(input, recent.slice(-PROMPT_RECENT).map((r) => r.summary));
     const usage = { promptTokens: 0, completionTokens: 0 };
     await screenSource(input, usage, signal);
     let lastError = "";
