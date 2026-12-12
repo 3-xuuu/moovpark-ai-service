@@ -1205,6 +1205,13 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(blockList(["right", "right", "left"], "vi-VN")).toBe('Em cần dùng các khối: "xoay phải", "xoay trái".');
     });
 
+    it("prompt bài khối kèm tên in trên khối theo ngôn ngữ lời giải; loại khác không có", () => {
+        const system = (type: string, lang: string) => String(buildActivityMessages(ofType(type, { instruction_language: lang }))[0]!.content);
+        expect(system("BLOCK_STAGE", "vi")).toContain('control_forever "liên tục"');
+        expect(system("BLOCK_JR", "en")).toContain('onflag "start on green flag"');
+        expect(system("MCQ", "vi")).not.toContain("printed on it:");
+    });
+
     it("BLOCK_*: không dùng trong đề thi → ACTIVITY_TYPE_NOT_SUPPORTED", () => {
         expect(validateActivityInput(ofType("BLOCK_JR", { lesson_kind: "EXAM", section: "A" }))?.code).toBe("ACTIVITY_TYPE_NOT_SUPPORTED");
     });

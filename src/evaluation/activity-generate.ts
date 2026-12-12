@@ -6,7 +6,7 @@ import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURC
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
-import { blockList, checkJrRubric, checkStageRubric, nameBlocks, rawBlockName, rubricBlocks } from "./block-projects.js";
+import { blockList, blockNamesPrompt, checkJrRubric, checkStageRubric, nameBlocks, rawBlockName, rubricBlocks } from "./block-projects.js";
 import { codeTextProblem } from "./code-text.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
@@ -322,7 +322,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     };
     const languages = languageLine(input.requested_type, languageName(input.content_language), languageName(input.instruction_language));
     return [
-        { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}` },
+        { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.instruction_language)}` },
         {
             role: "user",
             content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite one ${input.requested_type} activity: ${languages}. Return only the JSON object.`,
