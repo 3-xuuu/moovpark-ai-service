@@ -61,6 +61,15 @@ export const SOURCE_REF = new RegExp(
     "iu",
 );
 const SOURCE_REF_ALL = new RegExp(SOURCE_REF.source, "giu");
+/**
+ * Câu thi nhắc tới câu/phần khác: "câu 2", "câu hỏi trước", "như câu trên", "phần 1", "the previous question", "question 3".
+ * Không bắt "các câu sau", "câu nào sau đây", "the following question" (nói về chính câu đó). "câu trên" một mình có thể là câu văn trong đề → chỉ bắt sau "như/ở/theo".
+ */
+export const OTHER_QUESTION = new RegExp(
+    String.raw`(?<!\p{L})(?:câu(?:\s+hỏi)?\s+(?:số\s+)?\d+|câu(?:\s+hỏi)?\s+(?:trước|phía trên|ở trên)|câu\s+hỏi\s+trên|(?:như|ở|theo)\s+câu\s+trên|phần\s+(?:\d+|[IVX]+))(?![\p{L}\p{N}])` +
+        String.raw`|\b(?:previous|above|preceding|earlier)\s+(?:question|exercise|problem|part)s?\b|\b(?:question|exercise|problem|part)\s+(?:\d+|[IVX]+)\b|\bquestion\s+above\b`,
+    "iu",
+);
 const REF_NOUN = /mục\s+lục|văn\s+bản|tài\s+liệu|đoạn\s+văn|đoạn\s+trích|table\s+of\s+contents/giu;
 
 const LEAD_REF_NOUN_VI = String.raw`(?:bài\s+học|tài\s+liệu|đoạn\s+văn|đoạn\s+trích|văn\s+bản|giáo\s+trình|bài\s+đọc|sách|bài\s+\d+(?:\.\d+)*|phần\s+\d+(?:\.\d+)*)`;
@@ -130,6 +139,9 @@ export const ActivityGenerateRequest = Type.Object(
         objective: Nullable(Type.String({ maxLength: 1000 })),
         source: Nullable(Type.Object({ kind: Type.Literal("TEXT"), text: Type.String({ maxLength: SOURCE_MAX_CHARS }) }, { additionalProperties: false })),
         instructions: Nullable(Type.String({ maxLength: 2000 })),
+        // Ngân hàng câu thi (BE 12/12 mục 7): độ khó và đề các câu đã có trong ngân hàng. Vắng = như trước.
+        difficulty: Nullable(Type.Union([Type.Literal("EASY"), Type.Literal("MEDIUM"), Type.Literal("HARD")])),
+        avoid: Nullable(Type.Array(Type.String({ minLength: 1, maxLength: 200 }), { maxItems: 30 })),
         points: Nullable(Type.Integer({ minimum: 0, maximum: 1000 })),
         section: Nullable(Type.String({ maxLength: 60 })),
         // Nhận để BE gửi đúng hợp đồng; đợt 1 (5 loại chỉ có chữ) chưa dùng, mọi mediaId trả về là null.
@@ -318,6 +330,8 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         instructions: scrub(input.instructions),
         source_text: scrubSource(input.source?.text),
         already_written: alreadyWritten.length ? alreadyWritten : undefined,
+        difficulty: input.difficulty ?? undefined,
+        avoid: input.avoid?.length ? input.avoid.map((q) => scrub(q)) : undefined,
         tone_words: toneWords(input),
     };
     const languages = languageLine(input.requested_type, languageName(input.content_language), languageName(input.instruction_language));
@@ -502,6 +516,72 @@ export function shiftLastNumber(text: string, taken: number[], avoid: number[] =
         if (value !== null && !taken.some((v) => Math.abs(v - value) < 1e-9)) return { text: next, value };
     }
     return null;
+}
+
+/**
+ * Số của một lựa chọn MCQ: công thức ("$3 \times 4$" → 12) hoặc số kèm đơn vị ("360 cái bút", "25.000 đồng", "$1,250", "28,27 cm²").
+ * Giờ, tỉ số ("8:15", "3:4") và số ghép ("3 giờ 15 phút") → null: không so được với một phép tính.
+ */
+export function optionNumber(text: string, vi: boolean): number | null {
+    const t = (vi ? text : text.replace(/(\d),(?=\d{3}(?!\d))/g, "$1")).replace(/−/g, "-");
+    if (/\d:\d/.test(t)) return null;
+    // Đơn vị viết bằng LaTeX ("864 $m^2$", "$1035 \text{ m}^2$", eval 12/12) → chữ thường trước khi tách số.
+    const bare = t.replace(/\$/g, "").replace(/\\text\{([^{}]*)\}/g, "$1").replace(/(\p{L}\s*)\^\{?\d\}?/gu, "$1");
+    const unit = /^\s*(-?\d[\d.,]*)\s*[\p{L}%°][\p{L}\p{M}%°²³\s./]*$/u.exec(bare);
+    return mathValue(t, vi) ?? (unit ? mathValue(unit[1]!, vi) : null);
+}
+// Vế đầu tiên tính được của phép tính model ghi: model hay ghi cả kết quả ("24 * 15 = 360") hoặc tên ẩn ("x = 24 * 15").
+const calculation = (e: string) => e.split("=").find((p) => mathValue(p) !== null) ?? null;
+const sameNumber = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
+/**
+ * Lựa chọn đánh dấu đúng của MCQ sai so với phép tính (lỗi cứng). Eval đề thi 12/12: "24 hộp × 15" đánh dấu 375, "Tính giá trị của biểu
+ * thức $25 \times 14$" đánh dấu 340 dù lời giải tính đúng. Model ghi `answer_expression` (phép tính ra đáp án đúng) → server tự tính, so với
+ * lựa chọn đánh dấu đúng (làm tròn theo số chữ số lựa chọn ghi). Đáp án không phải một số, hay phép tính không đọc được → không so.
+ * Không có phép tính thì còn cách cũ: câu hỏi thẳng kết quả của đúng một cụm "$…$" (eval 08/12: "$28 + 5$ là bao nhiêu?" đánh dấu 32).
+ */
+function wrongMcqAnswer(c: C, vi: boolean): string | null {
+    const options = (c.options as { text: string; correct: boolean }[]).map((o) => ({ ...o, value: optionNumber(o.text, vi) }));
+    const right = options.find((o) => o.correct)!;
+    const expression = typeof c.answer_expression === "string" ? calculation(c.answer_expression) : null;
+    const computed = expression === null ? null : mathValue(expression);
+    if (!c.multiple && right.value !== null && computed !== null) {
+        const exact = options.find((o) => o.value !== null && sameNumber(computed, o.value));
+        const decimals = (String(right.value).split(".")[1] ?? "").length;
+        if (exact ? exact.correct : Math.abs(computed - right.value) <= 0.5 * 10 ** -decimals + 1e-9 * Math.max(1, Math.abs(right.value))) return null;
+        const shown = `answer_expression "${String(c.answer_expression).trim()}" equals ${+computed.toPrecision(12)}`;
+        return exact
+            ? `${shown}, which is the option "${exact.text}", but "${right.text}" is marked correct; check the calculation against the question again, then mark only the option equal to its result as correct and make the explanation agree`
+            : `${shown}, but the option marked correct is "${right.text}" and no option has that value; work the calculation out again step by step, make exactly one option equal to the result, mark only it correct and make the explanation agree`;
+    }
+    const question = (c.prompt as { markdown: string }[]).map((b) => b.markdown).join(" ");
+    const sums = [...question.matchAll(/\$([^$]+)\$/g)].map((m) => m[1]!.replace(/=\s*\?*\s*$/, "")).filter((e) => /[+\-−×÷:*/]|\\times|\\div|\\cdot/.test(e.replace(/^\s*-/, "")));
+    const direct = /kết quả|bằng bao nhiêu|là bao nhiêu|tính|giá trị|result|what is|equal|calculate|compute|evaluate|work out/i.test(question) && !/lớn|bé|nhỏ|gần|không|greater|less|small|large|close|near|not/i.test(question);
+    const value = sums.length === 1 && direct ? mathValue(sums[0]!, vi) : null;
+    if (value !== null && options.every((o) => o.value !== null) && options.some((o) => sameNumber(value, o.value!)) && !options.some((o) => o.correct && sameNumber(value, o.value!))) {
+        return `$${sums[0]}$ equals ${value}, but the option marked correct has another value; mark the option equal to ${value} as the only correct one and make the explanation agree`;
+    }
+    return null;
+}
+// Số phép tính được dùng dù đề không ghi: nửa, chu vi/diện tích, đổi đơn vị, phần trăm, số pi.
+const COMMON_NUMBERS = [0.5, 1, 2, 3, 4, 7, 10, 12, 24, 60, 100, 365, 1000, 3600, 3.14];
+// Số viết bằng chữ trong đề ("năm quả táo", "a dozen eggs") cũng tính là đề có ghi.
+const NUMBER_WORDS: Record<string, number> = {
+    một: 1, hai: 2, ba: 3, bốn: 4, tư: 4, năm: 5, sáu: 6, bảy: 7, tám: 8, chín: 9, mười: 10, chục: 10, trăm: 100, nghìn: 1000, ngàn: 1000,
+    one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, dozen: 12, hundred: 100, thousand: 1000,
+};
+/**
+ * Số trong phép tính MCQ/NUMERIC mà đề (và tài liệu) không có: model lập phép tính cho một đề khác (eval 12/12: đề "24 hộp", đáp án 375 = 25 × 15)
+ * → lỗi mềm, làm lại 1 lần. Phép tính dưới 2 số là số đọc thẳng (năm 1945, nhiệt độ sôi 100) → không xét.
+ */
+export function strayNumber(c: C, source: string | null | undefined, vi: boolean): number | null {
+    const expression = typeof c.answer_expression === "string" ? calculation(c.answer_expression) : null;
+    const used = (expression?.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+    if (used.length < 2) return null;
+    const text = [...(c.prompt as { markdown: string }[]).map((b) => b.markdown), source ?? ""].join(" ").normalize("NFC");
+    // Bài tiếng Việt: "1.200" là 1200, "2,5" là 2,5; tiếng Anh: "1,200" là 1200.
+    const written = (text.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => Number(vi ? n.replace(/\.(?=\d{3}(?!\d))/g, "").replace(",", ".") : n.replace(/,(?=\d{3}(?!\d))/g, "")));
+    const given = [...COMMON_NUMBERS, ...written, ...(text.toLowerCase().match(/\p{L}+/gu) ?? []).flatMap((w) => NUMBER_WORDS[w] ?? [])];
+    return used.find((n) => !given.some((g) => sameNumber(n, g))) ?? null;
 }
 
 // Máy chấm phát âm chấm theo đúng câu mẫu: URL, công thức, ký hiệu, emoji không đọc to được (hợp đồng V2 trang 10).
@@ -716,6 +796,8 @@ const BUILDERS: Record<SupportedType, Builder> = {
             options: choices(o.options, "options", 2, 8, multiple, rng),
             multiple,
             explanation: str(o.explanation, "explanation", 1000),
+            // Chỉ để contentProblem kiểm đáp số (không bắt buộc); toActivity xoá trước khi trả BE.
+            answer_expression: multiple ? null : typeof o.answer_expression === "number" ? String(o.answer_expression) : typeof o.answer_expression === "string" ? o.answer_expression.slice(0, 300) : null,
         };
     },
     FILL_BLANK(o, _rng, input) {
@@ -826,6 +908,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
             tolerance,
             unit: optionalStr(o.unit, "unit", 20),
             explanation: str(o.explanation, "explanation", 1000),
+            answer_expression: expression,
         };
     },
     DIALOGUE(o, rng) {
@@ -1172,6 +1255,9 @@ export function requestedCount(type: SupportedType, instructions: string | null 
 function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, title: string, c: C): { message: string; soft: boolean } | null {
     // Sai ngôn ngữ = "mềm": thử lại 1 lần, vẫn sai thì vẫn trả bài (chặn cứng làm 45/120 lượt test thật thành 422).
     const soft = (message: string) => ({ message, soft: true });
+    // Đáp số sai là lỗi cứng: kiểm trước mọi lỗi mềm, kẻo lượt cuối vướng lỗi mềm báo trước thì bài sai đáp án vẫn được trả.
+    const wrong = type === "MCQ" ? wrongMcqAnswer(c, input.content_language === "vi") : null;
+    if (wrong) return { message: wrong, soft: false };
     // Qwen thỉnh thoảng chen chữ Trung/Nhật/Hàn vào bài không phải ngôn ngữ đó → chặn trước luật title tiếng Việt.
     if (!isCjkLanguage(input.instruction_language) && (CJK.test(title) || (typeof c.explanation === "string" && CJK.test(c.explanation)))) {
         return soft(`write the title and explanation only in ${languageName(input.instruction_language)}, without Chinese, Japanese or Korean characters`);
@@ -1239,14 +1325,6 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
             if (vi) fixMulOrder(type, c, input.source?.text);
             return soft(message);
         }
-        // Eval 08/12: "$28 + 5$ là bao nhiêu?" đánh dấu 32, lời giải ghi 33. Chỉ xét câu hỏi thẳng kết quả của đúng một phép tính ("số nào bé hơn 28 + 5" thì không).
-        const question = (c.prompt as { markdown: string }[]).map((b) => b.markdown).join(" ");
-        const sums = [...question.matchAll(/\$([^$]+)\$/g)].map((m) => m[1]!.replace(/=\s*\?*\s*$/, "")).filter((e) => /[+\-−×÷:*/]|\\times|\\div|\\cdot/.test(e.replace(/^\s*-/, "")));
-        const direct = /kết quả|bằng bao nhiêu|là bao nhiêu|result|what is|equal/i.test(question) && !/lớn|bé|nhỏ|gần|không|greater|less|small|large|close|near|not/i.test(question);
-        const value = sums.length === 1 && direct ? mathValue(sums[0]!, vi) : null;
-        if (value !== null && options.every((o) => o.value !== null) && options.some((o) => Math.abs((o.value as number) - value) < 1e-9) && !right.some((v) => Math.abs(v - value) < 1e-9)) {
-            return { message: `$${sums[0]}$ equals ${value}, but the option marked correct has another value; mark the option equal to ${value} as the only correct one and make the explanation agree`, soft: false };
-        }
     }
     const latexBlank = type === "FILL_BLANK" ? blankInMath(String(c.text))[0] : undefined;
     if (latexBlank !== undefined) return soft(`put every {{n}} outside $...$ math (found "$${latexBlank}$"): the app draws the blank separately, so write the expression around a blank as plain text, for example "2 × {{1}} = 6"`);
@@ -1255,6 +1333,11 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         // Lượt cuối trả bài này: sửa sẵn thứ tự cho đúng sách thay vì trả bài viết ngược.
         fixMulOrder(type, c, input.source?.text);
         return soft(mulOrder);
+    }
+    // Đề thi bốc ngẫu nhiên từ ngân hàng câu → câu không được nhắc tới câu/phần khác (BE 12/12 mục 7). PASSAGE gồm nhiều câu của cùng bài đọc nên được.
+    if (input.lesson_kind === "EXAM" && type !== "PASSAGE") {
+        const ref = [...learnerTexts(type, c), ...(typeof c.explanation === "string" ? [c.explanation] : [])].map((t) => OTHER_QUESTION.exec(t.normalize("NFC"))?.[0]).find(Boolean);
+        if (ref) return soft(`this is an exam question drawn at random, so it must stand alone: do not refer to another question or part (found "${ref}"); restate whatever it needs inside this question`);
     }
     if (type !== "PASSAGE") {
         const texts = [title, ...(typeof c.explanation === "string" ? [c.explanation] : []), ...learnerTexts(type, c), ...(type === "CONTENT" ? (c.blocks as { markdown: string }[]).map((b) => b.markdown) : [])];
@@ -1280,6 +1363,9 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
             return { message: `the first answer of blank ${missing.join(", ")} does not appear in source_text; the first answer of every blank must be copied exactly from the source (same spelling and tone marks), other spellings may follow it. Keep the same number of blanks and change only those answers`, soft: false };
         }
     }
+    // Lỗi mềm này đứng cuối để không che lỗi cứng nào ở trên.
+    const stray = type === "MCQ" || type === "NUMERIC" ? strayNumber(c, input.source?.text, input.content_language === "vi") : null;
+    if (stray !== null) return soft(`answer_expression uses ${stray}, a number the question does not give: build the calculation only from the numbers in the question (unit conversions such as 60 or 1000 are fine), and make the question, the answer and the explanation agree`);
     return null;
 }
 
@@ -1317,6 +1403,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     const wordLimit = type === "WRITING" ? /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu.exec((input.instructions ?? "").normalize("NFC")) : null;
     if (wordLimit && Number(wordLimit[1]) >= 1) content.maxWords = Math.min(Number(wordLimit[1]), 2000);
     const problem = contentProblem(input, type, title, content as C);
+    delete content.answer_expression;
     // Sau lượt kiểm: tên khối có chữ "cờ xanh", "sang phải" mà luật màu/hướng không được bắt.
     if (type === "BLOCK_STAGE" || type === "BLOCK_JR") {
         const task = (content.prompt as { markdown: string }[]).at(-1)!;
@@ -1674,7 +1761,11 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         const answer = answerOf(activity);
         // Lượt 1 và 2 đều kiểm (đo 09/12: làm lại vì trùng câu thì lượt 2 hay ra câu mới mà trùng đáp số); còn trùng ở lượt 2 thì có lượt 3.
         const check = fresh && attempt <= 2;
-        const repeated = check && question !== null ? recent.find((r) => r.question !== null && sameQuestion(r.question, question)) : undefined;
+        // Câu trong `avoid` (ngân hàng đề thi) tính như câu đã viết; BE cắt đề dài ở 200 ký tự nên đề dài so phần đầu.
+        const banked = (input.avoid ?? []).map((q) => ({ summary: q, question: q, answer: null }));
+        const repeated = check && question !== null
+            ? [...recent, ...banked].find((r) => r.question !== null && (sameQuestion(r.question, question) || (r.question.length >= 150 && plainText(question).startsWith(plainText(r.question)))))
+            : undefined;
         // Cùng đáp số với câu trước của job (prod 09/12: 3/5 câu cộng có nhớ cùng ra 83, cùng bộ lựa chọn 73/82/93/83).
         const sameAnswer = check && !repeated && answer !== null ? recent.find((r) => r.answer !== null && Math.abs(r.answer - answer) < 1e-9) : undefined;
         if (repeated || sameAnswer) {

@@ -44,7 +44,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         if (!result) return;
         return {
             activity: result.activity,
-            meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+            meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens, ...(input.difficulty ? { difficulty: input.difficulty } : {}) },
         };
     });
 
