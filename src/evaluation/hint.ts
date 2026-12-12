@@ -423,7 +423,7 @@ function mentions(hint: string, target: string | number, visible: string, caseSe
 
 // Chữ chỉ tiếng Việt có (é, à… cũng có trong "café", tiếng Pháp).
 // So trên NFD: đ, dấu trăng, móc (ơ ư), nặng, hỏi gần như chỉ tiếng Việt có (bản NFC liệt kê từng chữ bỏ sót "ố", "ớ"; review 12/12).
-const VI_ONLY = /[đĐ\u0306\u031B\u0323\u0309]/u;
+const VI_ONLY = /đ|Đ|\u0306|\u031B|\u0323|\u0309/u;
 /** Gợi ý ngôn ngữ khác mà viết tiếng Việt (eval 12/12: bài nối từ en↔vi, language "en" ra gợi ý tiếng Việt); chữ trong ngoặc là trích nội dung bài. */
 export function vietnameseProblem(hint: string, language: string): string | null {
     if (primaryLang(language) === "vi") return null;
