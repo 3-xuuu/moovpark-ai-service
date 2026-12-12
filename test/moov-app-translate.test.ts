@@ -154,6 +154,29 @@ describe("POST /api/moov-app/activities/translate", () => {
         expect((applyTranslations(plain, ["Cat hops", "Tap the cat and it hops.", "Explanation."], "en").content.prompt as { markdown: string }[])[0]!.markdown).toBe("Tap the cat and it hops.");
     });
 
+    it("BLOCK_*: moov-app chỉ gửi prompt + explanation (không rubric) vẫn viết lại đúng dòng tên khối", async () => {
+        // BE 12/12 mục 8.3: dự án mẫu, rubric, id ở lại moov-app.
+        const stage = {
+            type: "BLOCK_STAGE",
+            title: "Mèo chào",
+            content: {
+                prompt: [{ type: "TEXT", markdown: 'Bấm cờ xanh thì mèo nói "Xin chào".\n\nEm cần dùng các khối: "khi bấm cờ xanh", "nói", "khối lạ".' }],
+                explanation: "Giải thích.",
+            },
+        } as Activity;
+        const en = applyTranslations(stage, ["Cat says hi", 'Click the green flag and the cat says "Xin chào".', "Explanation."], "en");
+        expect((en.content.prompt as { markdown: string }[])[0]!.markdown).toBe('Click the green flag and the cat says "Xin chào".\n\nUse these blocks: "when green flag clicked", "say", "khối lạ".');
+        expect(en.content.rubric).toBeUndefined();
+        // Tên "nói" của Sân khấu Bé là khối "say" của JR, không lẫn với Stage.
+        const jr = { type: "BLOCK_JR", title: "Mèo", content: { prompt: [{ type: "TEXT", markdown: 'Mèo nói.\n\nEm cần dùng các khối: "bắt đầu khi bấm cờ xanh", "nói".' }], explanation: null } } as Activity;
+        expect((applyTranslations(jr, ["Cat", "The cat talks."], "en").content.prompt as { markdown: string }[])[0]!.markdown).toBe('The cat talks.\n\nUse these blocks: "start on green flag", "say".');
+        const gateway = await import("../src/llm/gateway.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        const { translateActivity } = await import("../src/evaluation/translate.js");
+        await translateActivity({ activity: stage, target_language: "en" } as never).catch(() => undefined);
+        expect(String(llm.mock.calls.at(-1)?.[0].messages.at(-1)?.content)).toContain('"block_names":[["khi bấm cờ xanh","when green flag clicked"],["nói","say"]]');
+    });
+
     it("BLOCK_*: gửi kèm tên in trên các khối của rubric ở hai ngôn ngữ", async () => {
         const gateway = await import("../src/llm/gateway.js");
         const llm = vi.spyOn(gateway, "streamChat");

@@ -10,7 +10,8 @@ import { TRANSLATION_INVALID } from "./translate.js";
  */
 export const TranslateTextsRequest = Type.Object(
     {
-        target_language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
+        // ja/ko/zh: khối "dịch" của Sân khấu Khối và Translator của Xưởng App (BE 12/12 mục 8.4); dịch khoá chỉ dùng vi/en.
+        target_language: Type.Union(["vi", "en", "ja", "ko", "zh"].map((l) => Type.Literal(l))),
         texts: Type.Array(
             Type.Object(
                 {
@@ -31,7 +32,8 @@ export type TranslateTextsRequestT = Static<typeof TranslateTextsRequest>;
 /** Tổng chữ gửi trong một lượt: khóa đúng hợp đồng (tên + mô tả + vài trăm tên bài) không bao giờ vượt, quá thì chắc chắn gửi nhầm. */
 export const TEXTS_TOTAL_MAX_CHARS = 30_000;
 const DEFAULT_MAX = 200;
-const LANGUAGE = { vi: "Vietnamese", en: "English" } as const;
+const UNTRANSLATABLE = "[untranslatable]";
+const LANGUAGE: Record<string, string> = { vi: "Vietnamese", en: "English", ja: "Japanese", ko: "Korean", zh: "Simplified Chinese" };
 
 /** Lỗi đầu vào theo hợp đồng (400), null nếu hợp lệ. */
 export function validateTextsInput(input: TranslateTextsRequestT): { code: string; message: string } | null {
@@ -90,8 +92,9 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
     const opts: EngineOptions = {
         purpose: "translate",
         prompt: TRANSLATE_TEXTS_PROMPT,
-        sourceName: LANGUAGE[target === "vi" ? "en" : "vi"],
-        targetName: LANGUAGE[target],
+        // Chữ em gõ trong dự án có thể là bất kỳ ngôn ngữ nào: model tự nhận ra, chỉ gợi ý ngôn ngữ hay gặp.
+        sourceName: `${target === "vi" ? "English" : target === "en" ? "Vietnamese" : "Vietnamese, English"} or another language (detect it from each text)`,
+        targetName: LANGUAGE[target]!,
         batchItems: BATCH_ITEMS,
         batchChars: BATCH_CHARS,
         maxTokens: 4000,
@@ -101,11 +104,12 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
     const skipped: string[] = [];
     for (const t of input.texts) {
         const hit = fresh(t.text, maxOf(t));
-        if (hit) translations.push({ key: t.key, text: hit.text });
+        // Chữ vô nghĩa model đánh dấu không dịch được: vào skipped để moov-app báo "không dịch được" (BE 12/12 mục 8.4); vẫn cache dấu này.
+        if (hit && hit.text !== UNTRANSLATABLE) translations.push({ key: t.key, text: hit.text });
         else skipped.push(t.key);
     }
-    // Không ô nào dịch được (model hỏng, không phải một ô khó): lỗi 422 như các tính năng dịch khác.
-    if (translations.length === 0) {
+    // Không ô nào dịch được (model hỏng, không phải một ô khó): lỗi 422 như các tính năng dịch khác. Ô vô nghĩa không phải model hỏng.
+    if (translations.length === 0 && !input.texts.some((t) => fresh(t.text, maxOf(t))?.text === UNTRANSLATABLE)) {
         throw Object.assign(new AiActionError(422, { error: TRANSLATION_INVALID }, `translation invalid: ${lastError}`), { usage });
     }
     return { translations, skipped, model, usage, calls };

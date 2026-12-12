@@ -331,6 +331,21 @@ export function blockNamesPrompt(type: string, lang: string): string {
 }
 /** Đề bỏ dòng tên khối (để dịch rồi viết lại dòng đó bằng ngôn ngữ đích). */
 export const withoutBlockList = (markdown: string) => markdown.replace(BLOCK_LIST, "");
+/**
+ * Khối của bài, để viết lại dòng tên khối khi dịch: lấy theo rubric; moov-app dịch bài khối chỉ gửi `prompt` và `explanation`
+ * (không rubric, BE 12/12 mục 8.3) → đọc lại tên trong dòng tên khối, đổi về id theo đúng công cụ; tên lạ giữ nguyên chữ.
+ */
+export function blocksOf(type: "BLOCK_STAGE" | "BLOCK_JR", content: Record<string, unknown>): string[] {
+    const fromRubric = rubricBlocks(content.rubric);
+    if (fromRubric.length) return fromRubric;
+    const last = (Array.isArray(content.prompt) ? content.prompt : []).at(-1) as { markdown?: unknown } | undefined;
+    const line = typeof last?.markdown === "string" ? BLOCK_LIST.exec(last.markdown)?.[0] ?? "" : "";
+    const ids: readonly string[] = type === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAGE_BLOCKS] : JR_BLOCKS;
+    return [...line.matchAll(/"([^"]+)"/gu)].map(([, name]) => {
+        const n = name!.normalize("NFC").toLowerCase();
+        return ids.find((id) => [BLOCK_NAMES[id]?.vi, BLOCK_NAMES[id]?.en].some((x) => x?.toLowerCase() === n)) ?? name!;
+    });
+}
 
 /** Đổi opcode thành đúng tên in trên khối trước khi học sinh đọc đề/lời giải. */
 export function nameBlocks(text: string, lang: string, type?: "BLOCK_STAGE" | "BLOCK_JR"): string {
