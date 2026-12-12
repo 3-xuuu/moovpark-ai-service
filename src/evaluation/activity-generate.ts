@@ -6,7 +6,7 @@ import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURC
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
-import { checkJrRubric, checkStageRubric, rawBlockName } from "./block-projects.js";
+import { checkJrRubric, checkStageRubric, nameBlocks, rawBlockName } from "./block-projects.js";
 import { codeTextProblem } from "./code-text.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
@@ -1287,6 +1287,10 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     const type = input.requested_type as SupportedType;
     const o = obj(raw, "output");
     const content = BUILDERS[type](o, rng, input);
+    if (type === "BLOCK_STAGE" || type === "BLOCK_JR") {
+        for (const block of content.prompt as { markdown: string }[]) block.markdown = nameBlocks(block.markdown, input.content_language, type);
+        content.explanation = nameBlocks(String(content.explanation), input.instruction_language, type);
+    }
     // Prompt chưa ngăn được cụm này; xóa trực tiếp rẻ hơn gọi model thử lại.
     if (type !== "PASSAGE") {
         if (typeof content.explanation === "string") content.explanation = stripLeadRef(content.explanation);

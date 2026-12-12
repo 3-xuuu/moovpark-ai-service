@@ -156,6 +156,33 @@ describe("bước 2: kế hoạch bài tập", () => {
         expect(blockedTypes({ ...book(""), topic: "App Inventor và Python" }).has("CODE_TEXT")).toBe(false);
     });
 
+    it("phân biệt Scratch 3 với ScratchJr theo tên khóa và số lần nhắc trong nguồn", () => {
+        const make = (topic: string | null, source: string | null) => blockedTypes({
+            ...base,
+            topic,
+            source: source === null ? null : { kind: "TEXT", text: source },
+        });
+        const junior = make("Lập trình Scratch Junior cho bé", null);
+        expect(junior.has("BLOCK_STAGE")).toBe(true);
+        expect(junior.has("BLOCK_JR")).toBe(false);
+
+        const jrHeavy = make(null, `${"Scratch Jr ".repeat(5)}${"chú mèo Scratch ".repeat(4)}`);
+        expect(jrHeavy.has("BLOCK_STAGE")).toBe(true);
+        expect(jrHeavy.has("BLOCK_JR")).toBe(false);
+
+        expect(make(null, `${"Scratch 3.0 ".repeat(6)}ScratchJr`).has("BLOCK_JR")).toBe(true);
+        const stage = make("Scratch 3.0", `${"Scratch Jr ".repeat(5)}${"chú mèo Scratch ".repeat(4)}`);
+        expect(stage.has("BLOCK_STAGE")).toBe(false);
+
+        // "Scratch" trơn của giáo viên chưa đủ chặn JR khi giáo trình là ScratchJr.
+        const loose = make("Lập trình Scratch cho bé", `${"ScratchJr ".repeat(11)}${"chú mèo Scratch ".repeat(5)}${"Scratch 3.0 ".repeat(2)}`);
+        expect(loose.has("BLOCK_JR")).toBe(false);
+        // Giáo viên ghi ScratchJr: nguồn nhắc mèo Scratch nhiều hơn cũng không mở Scratch 3.
+        const named = make("ScratchJr cho bé 6 tuổi", `${"ScratchJr ".repeat(2)}${"chú mèo Scratch ".repeat(6)}`);
+        expect(named.has("BLOCK_STAGE")).toBe(true);
+        expect(named.has("BLOCK_JR")).toBe(false);
+    });
+
     it("thay CODE_TEXT không phù hợp bằng MCQ mà giữ nguyên topic", () => {
         const input = { ...base, source: { kind: "TEXT" as const, text: "Scratch 3.0 uses blocks." }, activity_types: [...OUTLINE_TYPES] };
         const raw = { lessons: [{ n: 1, plan: [entry("CODE_TEXT", "Python variables"), entry("MCQ", "colors"), entry("MATCH", "fruits")] }] };
