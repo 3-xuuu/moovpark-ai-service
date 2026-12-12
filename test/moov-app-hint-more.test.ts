@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildHintMessages, findLeak, generateHint, prepareHint, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
+import { buildHintMessages, findLeak, generateHint, nearMissHint, oneWrongHint, prepareHint, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
 
 /** Gợi ý đợt 2 (BE 10/12): bài dự án, MATCH, ORDER, PASSAGE, DIALOGUE + L3, L5. */
 
@@ -256,6 +256,104 @@ describe("ngôn ngữ gợi ý", () => {
         expect(vietnameseProblem("C'est une fête au café.", "fr")).toBeNull();
         expect(vietnameseProblem("Which word means 'con mèo'? Look for a café.", "en")).toBeNull();
         expect(vietnameseProblem("Em hãy nhìn kỹ con vật nhé.", "vi")).toBeNull();
+    });
+});
+
+describe("gợi ý gần đúng do server viết", () => {
+    const fill = (answers: string[], text = "Word: {{1}}.") => ({ type: "FILL_BLANK", title: "Fill", content: { text, blanks: answers.map((answer) => ({ answers: [answer], caseSensitive: false })) } });
+    const passageFill = {
+        type: "PASSAGE", title: "Read", content: {
+            blocks: [{ type: "TEXT", markdown: "I have five apples." }],
+            questions: [{ id: "q", kind: "FILL", prompt: "I have ___ apples.", answers: ["five"], caseSensitive: false }],
+        },
+    };
+    const passage = (language: string, level: number) => prep(req(passageFill, { answers: { q: { text: "fiv" } } }, { language, hint_level: level, focus_question_id: "q" }));
+
+    it("writes PASSAGE near misses at every level in Vietnamese and English without calling the model", async () => {
+        const viExpected = [
+            "Em gần đúng rồi! Có một vài chữ cái chưa đúng, em kiểm tra lại chính tả nhé.",
+            "Từ em viết gần giống đáp án, chỉ sai một hoặc hai chữ cái. Em đọc thật chậm từng chữ cái nhé.",
+            "Em tìm từ đó trong bài đọc rồi so từng chữ cái với từ em viết, chữ nào khác thì sửa lại nhé.",
+        ];
+        const enExpected = [
+            "You're very close! A letter or two is off, so check your spelling.",
+            "Your word is almost right: only one or two letters are wrong. Read it slowly, letter by letter.",
+            "Find that word in the passage and compare it with your answer letter by letter; fix the one that is different.",
+        ];
+        const gateway = await import("../src/llm/gateway.js");
+        const spy = vi.spyOn(gateway, "streamChat");
+        for (const [language, expected] of [["vi", viExpected], ["en", enExpected]] as const) {
+            for (let level = 1; level <= 3; level++) {
+                const p = passage(language, level);
+                expect(nearMissHint(p)).toBe(expected[level - 1]);
+                expect(await generateHint(p)).toMatchObject({ hint: expected[level - 1], model: "template", usage: { promptTokens: 0, completionTokens: 0 } });
+                expect(leak(expected[level - 1]!, p)).toBeNull();
+            }
+        }
+        expect(spy).not.toHaveBeenCalled();
+        spy.mockRestore();
+    });
+
+    it("adds blank location and supports numeric, while unsupported or mixed misses stay on model path", () => {
+        const two = prep(req(fill(["one", "three"]), { blanks: ["one", "thre"] }, { language: "en" }));
+        expect(nearMissHint(two)).toBe("You're very close! A letter or two in blank 2 is off, so check your spelling.");
+        const single = prep(req(fill(["lục lạp"]), { blanks: ["luc lap"] }));
+        expect(nearMissHint(single)).toBe("Em gần đúng rồi! Chữ em điền còn thiếu hoặc sai dấu, em kiểm tra lại các dấu nhé.");
+        const numeric = {
+            type: "NUMERIC", title: "Multiply", content: { prompt: [{ type: "TEXT", markdown: "6 × 1" }], answer: 6 },
+        };
+        expect(nearMissHint(prep(req(numeric, { value: 60 }, { language: "en", hint_level: 3 })))).toBe("Work through the calculation again step by step, writing each digit in its place (ones, tens, hundreds...), then count the zeros.");
+        expect(nearMissHint(passage("fr", 1))).toBeNull();
+        expect(nearMissHint(prep(req(fill(["two", "apple"]), { blanks: ["tow", "pear"] })))).toBeNull();
+        for (const hint of [nearMissHint(two)!, nearMissHint(single)!]) expect(leak(hint, two)).toBeNull();
+    });
+
+    it("all near-miss kinds and levels produce leak-free templates", () => {
+        const cases: [object, object, string][] = [
+            [fill(["lục lạp"]), { blanks: ["luc lap"] }, "vi"],
+            [fill(["five"]), { blanks: ["fiv"] }, "en"],
+            [{ ...fill(["London"]), content: { ...fill(["London"]).content, blanks: [{ answers: ["London"], caseSensitive: true }] } }, { blanks: ["london"] }, "en"],
+            [{ type: "NUMERIC", title: "Math", content: { prompt: [{ type: "TEXT", markdown: "6 × 1" }], answer: 6 } }, { value: 60 }, "en"],
+            [{ type: "NUMERIC", title: "Math", content: { prompt: [{ type: "TEXT", markdown: "42" }], answer: 42 } }, { value: 24 }, "en"],
+            [{ type: "NUMERIC", title: "Math", content: { prompt: [{ type: "TEXT", markdown: "6" }], answer: 6 } }, { value: -6 }, "en"],
+        ];
+        for (const [activity, answer, language] of cases) {
+            for (let level = 1; level <= 3; level++) {
+                const p = prep(req(activity, answer, { language, hint_level: level }));
+                const hint = nearMissHint(p);
+                expect(hint).not.toBeNull();
+                expect(leak(hint!, p)).toBeNull();
+            }
+        }
+    });
+});
+
+describe("gợi ý ORDER/MATCH bậc 2 do server viết và rò rỉ", () => {
+    const numbers = { type: "ORDER", title: "Xếp số", content: { items: ["3", "7", "12", "25", "40"].map((text, i) => ({ id: `n${i}`, text })) } };
+    it("chỉ nêu một mục sai ở ORDER và MATCH", () => {
+        const p = prep(req(numbers, { itemIds: ["n1", "n0", "n2", "n3", "n4"] }, { hint_level: 2 }));
+        expect(oneWrongHint(p)).toBe('"3" chưa đúng chỗ. Em nghĩ xem nó nên đứng ở đâu nhé.');
+        expect(oneWrongHint(prep(req(numbers, { itemIds: ["n1", "n0", "n2", "n3", "n4"] }, { hint_level: 1 })))).toBeNull();
+        expect(oneWrongHint(prep(req(numbers, { itemIds: ["n1", "n0", "n2", "n3", "n4"] }, { hint_level: 3 })))).toBeNull();
+        const pairs = { type: "MATCH", title: "Nối", content: { pairs: [{ id: "a", left: "cat", right: "mèo" }, { id: "b", left: "dog", right: "chó" }] } };
+        expect(oneWrongHint(prep(req(pairs, { pairs: { a: "b" } }, { hint_level: 2 })))).toBe('Cặp của "cat" chưa khớp. Em đọc lại "cat" rồi tìm mục hợp với nó hơn nhé.');
+        expect(oneWrongHint(prep(req(pairs, { pairs: {} }, { hint_level: 2 })))).toBe('Em chưa nối "cat". Em đọc lại "cat" rồi tìm mục hợp với nó nhé.');
+    });
+
+    it("chặn chỉ dẫn thứ tự tương đối và diễn giải vế MATCH đúng", () => {
+        const orderActivity = { type: "ORDER", title: "Vòng đời", content: { items: ["Tưới nước cho hạt", "Hạt nảy mầm", "Cây lớn lên"].map((text, i) => ({ id: `s${i}`, text })) } };
+        const orderP = prep(req(orderActivity, { itemIds: ["s1", "s0", "s2"] }, { hint_level: 3 }));
+        expect(leak("Em thử đặt 'Tưới nước cho hạt' lên trên 'Hạt nảy mầm' xem sao.", orderP)).toMatch(/right before or after/);
+        expect(leak("Em tìm số nhỏ nhất trước nhé.", prep(req(numbers, { itemIds: ["n1", "n0", "n2", "n3", "n4"] })))).toBeNull();
+
+        const science = { type: "MATCH", title: "Nối quá trình với mô tả", content: { pairs: [
+            { id: "p1", left: "Quang hợp", right: "Cây dùng ánh sáng mặt trời để tạo ra chất dinh dưỡng" },
+            { id: "p2", left: "Hô hấp", right: "Cây lấy khí ô-xi và thải ra khí các-bô-níc" },
+            { id: "p3", left: "Thoát hơi nước", right: "Nước bay hơi qua lá cây" },
+        ] } };
+        const matchP = prep(req(science, { pairs: { p1: "p2", p2: "p1", p3: "p3" } }, { hint_level: 2 }));
+        expect(leak("Em xem lại cặp của 'Quang hợp' nhé. Quang hợp cần ánh sáng để tạo chất dinh dưỡng, chứ không phải lấy khí ô-xi.", matchP)).toMatch(/describes the correct match|correct match/);
+        expect(leak("'Quang hợp' liên quan đến ánh sáng, em thử nối lại xem?", prep(req(science, { pairs: { p1: "p2", p2: "p1", p3: "p3" } }, { hint_level: 3 })))).toBeNull();
     });
 });
 

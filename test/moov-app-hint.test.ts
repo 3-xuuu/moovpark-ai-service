@@ -264,14 +264,11 @@ describe("gợi ý chính tả hỏi/ngã không dạy mẹo giọng đọc (pro
         spy.mockRestore();
     });
 
-    it("gợi ý tả giọng → làm lại 1 lần với lý do", async () => {
-        const good = "Em gần đúng rồi! Em nghĩ xem việc làm sạch tay là từ gì, rồi kiểm tra lại dấu nhé.";
-        const spy = vi.spyOn(await gateway(), "streamChat")
-            .mockResolvedValueOnce(reply("Khi nói, giọng của em có bị thắt lại ở giữa không? Nếu có thì đó là dấu hỏi."))
-            .mockResolvedValueOnce(reply(good));
+    it("near-miss dấu được server viết, không hỏi model về dấu cụ thể", async () => {
+        const spy = vi.spyOn(await gateway(), "streamChat");
         const out = await generateHint(prep(req(spell, { blanks: ["rua"] }, { hint_level: 1 })));
-        expect(out.hint).toBe(good);
-        expect(String(spy.mock.calls[1]?.[0].messages.at(-1)?.content)).toMatch(/describes how a tone mark sounds/);
+        expect(out).toMatchObject({ model: "template", hint: "Em gần đúng rồi! Chữ em điền còn thiếu hoặc sai dấu, em kiểm tra lại các dấu nhé.", usage: { promptTokens: 0, completionTokens: 0 } });
+        expect(spy).not.toHaveBeenCalled();
         spy.mockRestore();
     });
 
@@ -301,31 +298,46 @@ describe("gợi ý chính tả hỏi/ngã không dạy mẹo giọng đọc (pro
         expect((await hint(["rưa", "vong"], 2, "en")).hint).toBe("The letters are right; only the mark is wrong in blanks 1 and 2. Does each word need dấu hỏi or dấu ngã?");
         expect((await hint(["rửa", "ro"], 2, "en")).hint).toBe("Blank 2 is not right yet. Copy the letters from the brackets, then choose dấu hỏi or dấu ngã.");
         expect(spy).not.toHaveBeenCalled();
-        // Không phải bài chỉ chọn dấu hỏi/ngã → gọi model: ngoặc đã có dấu, ô nhận cả "vòng", bài phân biệt hoa/thường.
+        // Các dạng lỗi gần đúng khác cũng do server viết; lỗi sai hẳn vẫn đi qua model.
         for (const content of [
             { ...two.content, text: "Em {{1}} (rửa) tay. Bà ngồi {{2}} (vong) ru em." },
             { ...two.content, blanks: [two.content.blanks[0]!, { answers: ["võng", "vòng"], caseSensitive: false }] },
             { ...two.content, blanks: [two.content.blanks[0]!, { answers: ["võng"], caseSensitive: true }] },
         ]) {
             spy.mockClear();
-            await generateHint(prep(req({ ...two, content }, { blanks: ["rua", "vong"] }))).catch(() => undefined);
-            expect(spy).toHaveBeenCalled();
+            expect((await generateHint(prep(req({ ...two, content }, { blanks: ["rua", "vong"] })))).model).toBe("template");
+            expect(spy).not.toHaveBeenCalled();
         }
+        spy.mockClear();
+        const mixed = { ...spell, content: { ...spell.content, text: "Em {{1}} tay. Bà ngồi {{2}} ru em.", blanks: [{ answers: ["rửa"], caseSensitive: false }, { answers: ["võng"], caseSensitive: false }] } };
+        await generateHint(prep(req(mixed, { blanks: ["rua", "ghế"] })));
+        expect(spy).toHaveBeenCalled();
         spy.mockRestore();
     });
 
-    it("bài không có chữ trong ngoặc: 2 ô cùng thiếu dấu, model lộ 2 lần → câu mẫu chung; sai khác kiểu → 422", async () => {
+    it("bài không có chữ trong ngoặc:near-miss cùng kiểu do server viết; near-miss lẫn kiểu vẫn gọi model", async () => {
         const plain = { ...spell, content: { ...spell.content, text: "Em {{1}} tay. Bà ngồi {{2}} ru em.", blanks: [{ answers: ["rửa"], caseSensitive: false }, { answers: ["võng"], caseSensitive: false }] } };
         const spy = vi.spyOn(await gateway(), "streamChat").mockResolvedValue(reply("Em viết là rửa và võng nhé."));
-        expect((await generateHint(prep(req(plain, { blanks: ["rua", "vong"] })))).hint).toMatch(/sai dấu/);
-        await expect(generateHint(prep(req(plain, { blanks: ["rua", "ghế"] })))).rejects.toMatchObject({ status: 422 });
+        expect((await generateHint(prep(req(plain, { blanks: ["rưa", "vong"] })))).hint).toBe("Em gần đúng rồi! Chữ em điền ở chỗ trống số 1 và 2 còn thiếu hoặc sai dấu, em kiểm tra lại các dấu nhé.");
+        expect(spy).not.toHaveBeenCalled();
+        await expect(generateHint(prep(req(plain, { blanks: ["rưa", "ghế"] })))).rejects.toMatchObject({ status: 422 });
+        expect(spy).toHaveBeenCalledTimes(2);
         spy.mockRestore();
     });
 
-    it("chỉ bài chọn dấu hỏi/ngã mới do server viết: \"(do)\" cho \"đổ\", ô đáp án dấu nặng → vẫn gọi model", async () => {
+    it("mọi near-miss cùng kiểu đều do server viết; sai kiểu khác vẫn gọi model", async () => {
         const spy = vi.spyOn(await gateway(), "streamChat").mockResolvedValue(reply("Em viết là đổ và mẹ nhé."));
-        const missingD = { ...spell, content: { ...spell.content, text: "Em {{1}} (do) nước vào cốc.", blanks: [{ answers: ["đổ"], caseSensitive: false }] } };
-        expect((await generateHint(prep(req(missingD, { blanks: ["do"] })))).hint).not.toMatch(/dấu hỏi hay dấu ngã/);
+        const toneTwo = { ...spell, content: { ...spell.content, text: "Em {{1}} (rưa) tay. Bà ngồi {{2}} (vong) ru em.", blanks: [{ answers: ["rửa"], caseSensitive: false }, { answers: ["võng"], caseSensitive: false }] } };
+        for (const content of [
+            { ...toneTwo.content, text: "Em {{1}} (rửa) tay. Bà ngồi {{2}} (vong) ru em." },
+            { ...toneTwo.content, blanks: [toneTwo.content.blanks[0]!, { answers: ["võng", "vòng"], caseSensitive: false }] },
+            { ...toneTwo.content, blanks: [toneTwo.content.blanks[0]!, { answers: ["võng"], caseSensitive: true }] },
+        ]) {
+            spy.mockClear();
+            const result = await generateHint(prep(req({ ...toneTwo, content }, { blanks: ["rua", "vong"] })));
+            expect(result.model).toBe("template");
+            expect(spy).not.toHaveBeenCalled();
+        }
         const heavy = { ...spell, content: { ...spell.content, text: "{{1}} (me) ngồi trên {{2}} (vong).", blanks: [{ answers: ["mẹ"], caseSensitive: false }, { answers: ["võng"], caseSensitive: false }] } };
         await expect(generateHint(prep(req(heavy, { blanks: ["moi", "võng"] })))).rejects.toMatchObject({ status: 422 });
         expect(spy).toHaveBeenCalled();
@@ -362,7 +374,7 @@ describe("POST /api/moov-app/activities/hint", () => {
             expect(again.json()).toMatchObject({ hint: first.json().hint, cached: true, meta: { prompt_tokens: 0 } });
         }
 
-        // Model lộ đáp án cả 2 lần nhưng học sinh gõ gần đúng → câu mẫu an toàn thay vì lỗi.
+        // Near-miss được server viết trực tiếp thay vì để model lộ đáp án.
         const leakyFill = { ...fill, title: "[leak] Điền từ" };
         const saved = await post(req(leakyFill, { blanks: ["lá", "khi khong"] }));
         expect(saved.json()).toMatchObject({ hint: expect.stringMatching(/sai dấu/), meta: { model: "template" } });
