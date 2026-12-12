@@ -280,6 +280,12 @@ export function blockList(ids: readonly string[], lang: string): string {
     const names = [...new Set(ids.map((id) => `"${BLOCK_NAMES[id]?.[vi ? "vi" : "en"] ?? id}"`))].join(", ");
     return vi ? `Em cần dùng các khối: ${names}.` : `Use these blocks: ${names}.`;
 }
+/** Tên in trên từng khối, gửi kèm prompt bài khối: model tự đặt tên ("lặp mãi mãi") lệch dòng tên khối cuối đề (đo 12/12). */
+export function blockNamesPrompt(type: string, lang: string): string {
+    const ids = type === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAGE_BLOCKS] : type === "BLOCK_JR" ? JR_BLOCKS : [];
+    const language = lang.toLowerCase().split(/[-_]/u)[0] === "vi" ? "vi" : "en";
+    return ids.length ? `\n\nThe name of each block, as printed on it: ${ids.map((id) => `${id} "${BLOCK_NAMES[id]![language]}"`).join(", ")}.` : "";
+}
 /** Đề bỏ dòng tên khối (để dịch rồi viết lại dòng đó bằng ngôn ngữ đích). */
 export const withoutBlockList = (markdown: string) => markdown.replace(BLOCK_LIST, "");
 
