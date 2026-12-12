@@ -6,7 +6,7 @@ import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURC
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
-import { checkJrRubric, checkStageRubric, nameBlocks, rawBlockName } from "./block-projects.js";
+import { blockList, checkJrRubric, checkStageRubric, nameBlocks, rawBlockName, rubricBlocks } from "./block-projects.js";
 import { codeTextProblem } from "./code-text.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
@@ -1317,6 +1317,11 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     const wordLimit = type === "WRITING" ? /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu.exec((input.instructions ?? "").normalize("NFC")) : null;
     if (wordLimit && Number(wordLimit[1]) >= 1) content.maxWords = Math.min(Number(wordLimit[1]), 2000);
     const problem = contentProblem(input, type, title, content as C);
+    // Sau lượt kiểm: tên khối có chữ "cờ xanh", "sang phải" mà luật màu/hướng không được bắt.
+    if (type === "BLOCK_STAGE" || type === "BLOCK_JR") {
+        const task = (content.prompt as { markdown: string }[]).at(-1)!;
+        task.markdown = `${task.markdown.trimEnd()}\n\n${blockList(rubricBlocks(content.rubric), input.content_language)}`;
+    }
     const activity: Activity = {
         type,
         title,
