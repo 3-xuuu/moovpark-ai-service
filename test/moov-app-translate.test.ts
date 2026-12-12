@@ -132,6 +132,26 @@ describe("POST /api/moov-app/activities/translate", () => {
         expect(() => applyTranslations(stage, ["Activity", 'Name the sprite "Bóng".', "Explanation"], "en")).not.toThrow();
     });
 
+    it("BLOCK_*: dòng tên khối không gửi model dịch, viết lại bằng ngôn ngữ đích", () => {
+        const jr = {
+            type: "BLOCK_JR",
+            title: "Mèo nhảy",
+            content: {
+                prompt: [{ type: "TEXT", markdown: 'Chạm vào mèo thì mèo nhảy.\n\nEm cần dùng các khối: "bắt đầu khi chạm vào nhân vật", "nhảy lên".' }],
+                explanation: "Giải thích.",
+                rubric: { minSprites: 1, minPages: 1, requiredOpcodes: ["onclick", "hop"], minBlocks: 2 },
+            },
+        } as Activity;
+        // Model chỉ thấy 3 ô: tiêu đề, đề KHÔNG có dòng tên khối, lời giải.
+        const en = applyTranslations(jr, ["Cat hops", "Tap the cat and it hops.", "Explanation."], "en");
+        expect((en.content.prompt as { markdown: string }[])[0]!.markdown).toMatch(/^Tap the cat and it hops\.\n\nUse these blocks: "[^"]+", "[^"]+"\.$/);
+        const back = applyTranslations(en, ["Mèo nhảy", "Chạm vào mèo thì mèo nhảy.", "Giải thích."], "vi");
+        expect((back.content.prompt as { markdown: string }[])[0]!.markdown).toBe((jr.content.prompt as { markdown: string }[])[0]!.markdown);
+        // Đề không có dòng đó (giáo viên đã xoá) thì không tự thêm.
+        const plain = { ...jr, content: { ...jr.content, prompt: [{ type: "TEXT", markdown: "Chạm vào mèo thì mèo nhảy." }] } } as Activity;
+        expect((applyTranslations(plain, ["Cat hops", "Tap the cat and it hops.", "Explanation."], "en").content.prompt as { markdown: string }[])[0]!.markdown).toBe("Tap the cat and it hops.");
+    });
+
     it("che SĐT/email và không cho chữ thoát khỏi khối <data>", async () => {
         const gateway = await import("../src/llm/gateway.js");
         const llm = vi.spyOn(gateway, "streamChat");

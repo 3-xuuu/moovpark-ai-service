@@ -36,7 +36,7 @@ import {
     listedBlanks,
     type ActivityGenerateRequestT,
 } from "../src/evaluation/activity-generate.js";
-import { checkJrRubric, checkStageRubric, nameBlocks } from "../src/evaluation/block-projects.js";
+import { BLOCK_NAMES, blockList, checkJrRubric, checkStageRubric, JR_BLOCKS, nameBlocks, STAGE_BLOCKS, STAGE_EVENTS, withoutBlockList } from "../src/evaluation/block-projects.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 
 // Input đúng ví dụ trang 2 hợp đồng Moov App V1 (miễn phí: không root_id/partner_id).
@@ -1186,6 +1186,23 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(s.content).toMatchObject({ starterMediaId: null, rubric: { requiredSprites: [], minBlocks: 3 }, prompt: [{ type: "TEXT" }] });
         const j = toActivity(ofType("BLOCK_JR", { learner_age: 6, content_language: "vi" }), { title: "Mèo", task: "Chạm vào mèo thì mèo nhảy lên.", explanation: "Dùng khối chạm và khối nhảy.", rubric: { requiredOpcodes: ["onclick", "hop"], minBlocks: 4 } });
         expect(j.content.rubric).toEqual({ minSprites: 1, minPages: 1, requiredOpcodes: ["onclick", "hop"], minBlocks: 2 });
+    });
+
+    it("BLOCK_*: cuối đề có đúng tên các khối rubric đòi, khối mũ trước", () => {
+        const s = toActivity(ofType("BLOCK_STAGE", { learner_age: 10, content_language: "vi" }), { title: "Mèo", task: "Bấm cờ xanh thì mèo đi 10 bước rồi nói xin chào.", explanation: "Dùng khối cờ xanh, khối đi và khối nói.",
+            rubric: { requiredOpcodes: ["motion_movesteps", "looks_say"], requiredEvents: ["event_whenflagclicked"] } });
+        expect((s.content.prompt as { markdown: string }[])[0]!.markdown).toBe('Bấm cờ xanh thì mèo đi 10 bước rồi nói xin chào.\n\nEm cần dùng các khối: "khi bấm cờ xanh", "di chuyển … bước", "nói".');
+        const j = toActivity(ofType("BLOCK_JR", { learner_age: 6, content_language: "en", instruction_language: "en" }), { title: "Cat", task: "Tap the cat and it hops.", explanation: "Use the tap block and the hop block.", rubric: { requiredOpcodes: ["onclick", "hop"] } });
+        expect((j.content.prompt as { markdown: string }[])[0]!.markdown).toMatch(/\n\nUse these blocks: "[^"]+", "[^"]+"\.$/);
+        expect(withoutBlockList((j.content.prompt as { markdown: string }[])[0]!.markdown)).toBe("Tap the cat and it hops.");
+    });
+
+    it("mọi khối được phép đều có tên in trên khối (vi, en) để ghi vào đề", () => {
+        for (const id of [...STAGE_EVENTS, ...STAGE_BLOCKS, ...JR_BLOCKS]) {
+            expect(BLOCK_NAMES[id]?.vi, id).toBeTruthy();
+            expect(BLOCK_NAMES[id]?.en, id).toBeTruthy();
+        }
+        expect(blockList(["right", "right", "left"], "vi-VN")).toBe('Em cần dùng các khối: "xoay phải", "xoay trái".');
     });
 
     it("BLOCK_*: không dùng trong đề thi → ACTIVITY_TYPE_NOT_SUPPORTED", () => {

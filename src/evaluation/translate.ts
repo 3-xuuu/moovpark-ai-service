@@ -3,6 +3,7 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { TRANSLATE_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { acceptsUnmarked, isTypedFormOf, parseJson, scrub, SUPPORTED_TYPES, withTypedForms } from "./activity-generate.js";
+import { blockList, rubricBlocks, withoutBlockList } from "./block-projects.js";
 
 /**
  * translate — bấm 1 nút dịch cả bài tập AI đã sinh (Việt ↔ Anh). Miễn phí như mọi tính năng AI của Moov App.
@@ -105,6 +106,12 @@ function slotsOf(a: ActivityIn, source: Language): Slot[] {
             add(t, "text", 300);
             each(t.options, (o) => add(o, "text", 300, `replies of turn ${n}`));
         });
+    } else if (a.type === "BLOCK_STAGE" || a.type === "BLOCK_JR") {
+        // Dòng tên khối do server viết theo rubric: không dịch, applyTranslations viết lại bằng ngôn ngữ đích.
+        each(c.prompt, (p) => {
+            if (p.type === "TEXT" && typeof p.markdown === "string") p.markdown = withoutBlockList(p.markdown);
+            add(p, "markdown", 4000);
+        });
     } else {
         // NUMERIC, WRITING, SPEAKING. SPEAKING chỉ dịch lời dặn: câu đọc to là bài luyện nói, máy chấm phát âm chấm đúng câu đó.
         each(c.prompt, (p) => p.type === "TEXT" && add(p, "markdown", 4000));
@@ -143,6 +150,13 @@ export function applyTranslations(activity: ActivityIn, translations: unknown, t
         }
         slot.set(s);
     });
+    if (activity.type === "BLOCK_STAGE" || activity.type === "BLOCK_JR") {
+        const before = (activity.content.prompt as { type?: unknown; markdown?: unknown }[] | undefined)?.at(-1);
+        const after = (copy.content.prompt as { type?: unknown; markdown?: unknown }[] | undefined)?.at(-1);
+        if (typeof before?.markdown === "string" && typeof after?.markdown === "string" && withoutBlockList(before.markdown) !== before.markdown) {
+            after.markdown = `${after.markdown.trimEnd()}\n\n${blockList(rubricBlocks(activity.content.rubric), target)}`;
+        }
+    }
     if (activity.type === "BLOCK_STAGE") {
         const prompt = (content: Record<string, unknown>) => (Array.isArray(content.prompt) ? content.prompt : [])
             .filter((block): block is { type: "TEXT"; markdown: string } => !!block && typeof block === "object" && (block as { type?: unknown }).type === "TEXT" && typeof (block as { markdown?: unknown }).markdown === "string")

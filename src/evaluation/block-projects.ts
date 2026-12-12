@@ -5,9 +5,9 @@
  * không bao giờ đạt → ở đây chỉ nhận opcode trong danh sách cho phép.
  */
 
-const STAGE_EVENTS = ["event_whenflagclicked", "event_whenkeypressed", "event_whenthisspriteclicked", "event_whenbroadcastreceived", "event_whenbackdropswitchesto", "event_whentouchingobject"];
+export const STAGE_EVENTS = ["event_whenflagclicked", "event_whenkeypressed", "event_whenthisspriteclicked", "event_whenbroadcastreceived", "event_whenbackdropswitchesto", "event_whentouchingobject"];
 // Chỉ extension pen (và music) được phép trong dự án (Sb3Inspector); khối music không đưa vào rubric cho gọn.
-const STAGE_BLOCKS = [
+export const STAGE_BLOCKS = [
     "event_broadcast", "event_broadcastandwait",
     "motion_movesteps", "motion_turnright", "motion_turnleft", "motion_goto", "motion_gotoxy", "motion_glideto", "motion_glidesecstoxy", "motion_pointindirection",
     "motion_pointtowards", "motion_changexby", "motion_setx", "motion_changeyby", "motion_sety", "motion_ifonedgebounce", "motion_setrotationstyle",
@@ -24,7 +24,7 @@ const STAGE_BLOCKS = [
     "pen_clear", "pen_penDown", "pen_penUp", "pen_setPenColorToColor", "pen_changePenSizeBy", "pen_setPenSizeTo", "pen_stamp",
 ];
 // JrInspector.OPCODES trừ 4 khối caret* (điểm chèn nội bộ của trình soạn).
-const JR_BLOCKS = ["onflag", "onmessage", "onclick", "ontouch", "message", "repeat", "forward", "back", "up", "down", "right", "left", "home", "hop", "wait",
+export const JR_BLOCKS = ["onflag", "onmessage", "onclick", "ontouch", "message", "repeat", "forward", "back", "up", "down", "right", "left", "home", "hop", "wait",
     "setspeed", "stopmine", "say", "show", "hide", "grow", "shrink", "same", "playsnd", "playusersnd", "endstack", "forever", "gotopage"];
 
 /** Tên hiển thị của khối cho gợi ý (không in opcode thô cho trẻ). Khối vắng thì gợi ý nói theo đề. */
@@ -264,6 +264,24 @@ export function rawBlockName(texts: string[], opcodes: readonly string[]): strin
 }
 /** Id ScratchJr không phải từ tiếng Anh thường. */
 export const JR_IDS = /^(?:onflag|onclick|ontouch|onmessage|playsnd|playusersnd|setspeed|stopmine|gotopage|endstack)$/;
+
+/** Khối rubric đòi, theo thứ tự rubric: khối mũ trước. */
+export const rubricBlocks = (rubric: unknown): string[] => {
+    const r = (rubric ?? {}) as { requiredEvents?: unknown; requiredOpcodes?: unknown };
+    return [r.requiredEvents, r.requiredOpcodes].flatMap((list) => (Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []));
+};
+const BLOCK_LIST = /\n*(?:Em cần dùng các khối|Use these blocks): [^\n]*$/u;
+/**
+ * Dòng cuối đề, server viết: đúng tên in trên các khối rubric đòi. Model hay đòi khối mà đề không bắt buộc (~1/5 bài, 12/12)
+ * → học sinh làm cách khác bị chấm sai; user chốt 12/12: rubric đòi khối nào thì đề nói khối đó.
+ */
+export function blockList(ids: readonly string[], lang: string): string {
+    const vi = lang.toLowerCase().split(/[-_]/u)[0] === "vi";
+    const names = [...new Set(ids.map((id) => `"${BLOCK_NAMES[id]?.[vi ? "vi" : "en"] ?? id}"`))].join(", ");
+    return vi ? `Em cần dùng các khối: ${names}.` : `Use these blocks: ${names}.`;
+}
+/** Đề bỏ dòng tên khối (để dịch rồi viết lại dòng đó bằng ngôn ngữ đích). */
+export const withoutBlockList = (markdown: string) => markdown.replace(BLOCK_LIST, "");
 
 /** Đổi opcode thành đúng tên in trên khối trước khi học sinh đọc đề/lời giải. */
 export function nameBlocks(text: string, lang: string, type?: "BLOCK_STAGE" | "BLOCK_JR"): string {
