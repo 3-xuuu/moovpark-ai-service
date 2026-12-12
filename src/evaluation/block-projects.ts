@@ -206,6 +206,18 @@ function minBlocks(required: number, age: number | null | undefined): number {
 const lower = (s: string) => s.normalize("NFC").toLowerCase();
 const FLAG = /cờ|flag/u;
 const KEY = /phím|bàn phím|\bkey/u;
+// Bấm vào nhân vật: bỏ cụm bấm cờ xanh trước; "chạm vào" ở Scratch 3 là hai nhân vật chạm nhau, không tính.
+const FLAG_CLICK = /(?:bấm|nhấp|nhấn)(?:\s+chuột)?(?:\s+(?:vào|lên))?\s+(?:lá\s+)?cờ(?:\s+xanh)?|(?:lá\s+)?cờ(?:\s+xanh)?\s+được\s+(?:bấm|nhấp|nhấn)|\b(?:click|clicks|clicked|clicking|tap|taps|tapped|tapping)\s+(?:on\s+)?(?:the\s+)?green\s+flag|\bgreen\s+flag\s+(?:is\s+|was\s+)?(?:clicked|tapped)/gu;
+const CLICK = /(?:bấm|nhấp|nhấn)(?:\s+chuột)?\s+(?:vào|lên)|được\s+(?:bấm|nhấp|nhấn)|\b(?:click|clicks|clicked|clicking|tap|taps|tapped|tapping)\b/u;
+/** Khối mũ chỉ bắt buộc khi đề nói tới việc kích hoạt nó (prod 12/12: đề "khi Mèo chạm vào Bóng" mà rubric đòi "khi bấm vào nhân vật này"). */
+const EVENT_WORDS: Record<string, [(t: string) => boolean, string]> = {
+    event_whenflagclicked: [(t) => FLAG.test(t), "says to click the green flag"],
+    event_whenkeypressed: [(t) => KEY.test(t), "mentions pressing a key"],
+    event_whenthisspriteclicked: [(t) => CLICK.test(t.replace(FLAG_CLICK, " ")), "says to click the sprite"],
+    event_whenbroadcastreceived: [(t) => /tin nhắn|thông điệp|tín hiệu|nhận\s+(?:được\s+)?tin(?!\p{L})|message|broadcast/u.test(t), "mentions a message"],
+    event_whenbackdropswitchesto: [(t) => /phông|(?<!\p{L})(?:nền|cảnh)(?!\p{L})|backdrop|background|scene/u.test(t), "mentions the backdrop"],
+    event_whentouchingobject: [(t) => /chạm|touch|đụng|va vào/u.test(t), "mentions touching"],
+};
 // Chữ dặn đặt tên: "tên", "gọi/đặt … là" ngay trước tên, name/rename/call.
 const NAMING = /(?<!\p{L})tên(?!\p{L})|(?<!\p{L})(?:gọi|đặt)(?!\p{L})[^.!?\n]{0,40}(?<!\p{L})là\s*$|\b(?:re)?named?\b|\bcall(?:ed|s)?\b/u;
 /**
@@ -238,8 +250,10 @@ export function checkStageRubric(raw: unknown, task: string, age: number | null 
         `requiredOpcodes takes blocks from this list only (hat blocks such as event_whenflagclicked go in requiredEvents): ${STAGE_BLOCKS.join(", ")}`);
     if (!events.length) throw new Error("rubric.requiredEvents needs at least one event that starts the script, such as event_whenflagclicked");
     if (!opcodes.length) throw new Error("rubric.requiredOpcodes needs at least one block the learner must use");
-    if (events.includes("event_whenflagclicked") && !FLAG.test(t)) throw new Error("rubric requires event_whenflagclicked but the task never says to click the green flag; say it in the task or use another event");
-    if (events.includes("event_whenkeypressed") && !KEY.test(t)) throw new Error("rubric requires event_whenkeypressed but the task never mentions pressing a key");
+    for (const e of events) {
+        const [said, what] = EVENT_WORDS[e]!;
+        if (!said(t)) throw new Error(`rubric requires ${e} but the task never ${what}; say it in the task or use another event`);
+    }
     return {
         requiredSprites: sprites.map((s) => (s as string).trim()),
         requiredOpcodes: opcodes,

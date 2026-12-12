@@ -611,7 +611,7 @@ describe("activity output validation", () => {
     }
 
     it("chỉ yêu cầu tên nhân vật khi câu dặn đặt tên đó", () => {
-        const check = (task: string, sprites: string[]) => checkStageRubric({ requiredSprites: sprites, requiredOpcodes: ["looks_say"], requiredEvents: ["event_whenthisspriteclicked"] }, task, 8);
+        const check = (task: string, sprites: string[]) => checkStageRubric({ requiredSprites: sprites, requiredOpcodes: ["looks_say"], requiredEvents: ["event_whenthisspriteclicked"] }, `${task}\nBấm vào nhân vật thì nó nói xin chào.`, 8);
         expect(() => check('Tạo nhân vật tên "Bóng".', ["Bóng"])).not.toThrow();
         expect(() => check('Đặt tên hai nhân vật là "Bóng" và "Vợt".', ["Bóng", "Vợt"])).not.toThrow();
         expect(() => check('Trong dự án có hai nhân vật tên là "Bóng" và "Vợt".', ["Bóng", "Vợt"])).not.toThrow();
@@ -626,6 +626,27 @@ describe("activity output validation", () => {
         expect(() => check('Bấm vào nhân vật "Trống" thì phát âm thanh.', ["Trống"])).toThrow(/never tells the learner to name/);
         expect(() => check('The "Ball" sprite moves.', ["Ball"])).toThrow(/never tells the learner to name/);
         expect(() => check('Bấm cờ xanh rồi gọi "Bóng" ra sân.', ["Bóng"])).toThrow(/never tells the learner to name/);
+    });
+
+    it("BLOCK_STAGE: khối mũ chỉ bắt buộc khi đề nói tới việc kích hoạt nó", () => {
+        const check = (task: string, requiredEvents: string[]) => checkStageRubric({ requiredSprites: [], requiredOpcodes: ["looks_say"], requiredEvents }, task, 8);
+        // Prod 12/12: đề chỉ nói hai nhân vật chạm nhau.
+        expect(() => check('Khi Mèo chạm vào nhân vật "Bóng", Mèo nói "Ối!".', ["event_whenthisspriteclicked"])).toThrow(/never says to click the sprite/);
+        expect(() => check("Khi bấm cờ xanh, mèo nói xin chào.", ["event_whenflagclicked", "event_whenthisspriteclicked"])).toThrow(/never says to click the sprite/);
+        expect(() => check("When the green flag is clicked, the cat says hello.", ["event_whenthisspriteclicked"])).toThrow(/never says to click the sprite/);
+        expect(() => check("Khi bấm vào mèo, mèo nói xin chào.", ["event_whenthisspriteclicked"])).not.toThrow();
+        expect(() => check("Click the green flag, then click the cat to make it talk.", ["event_whenflagclicked", "event_whenthisspriteclicked"])).not.toThrow();
+        expect(() => check("Mèo nói xin chào.", ["event_whenbroadcastreceived"])).toThrow(/never mentions a message/);
+        expect(() => check("Khi nhận tin nhắn, mèo nói xin chào.", ["event_whenbroadcastreceived"])).not.toThrow();
+        expect(() => check("Mèo nói xin chào.", ["event_whenbackdropswitchesto"])).toThrow(/never mentions the backdrop/);
+        expect(() => check("Khi phông nền đổi sang bãi biển, mèo nói xin chào.", ["event_whenbackdropswitchesto"])).not.toThrow();
+        expect(() => check("Mèo nói xin chào.", ["event_whentouchingobject"])).toThrow(/never mentions touching/);
+        expect(() => check("Khi mèo chạm vào bóng, mèo nói xin chào.", ["event_whentouchingobject"])).not.toThrow();
+        // Review: bấm cờ dạng bị động / "lên cờ" không được tính là bấm vào nhân vật; "nhận tin", "chuyển cảnh" là có nói tới sự kiện.
+        expect(() => check("Khi cờ xanh được bấm, mèo nói xin chào.", ["event_whenflagclicked", "event_whenthisspriteclicked"])).toThrow(/never says to click the sprite/);
+        expect(() => check("Khi bấm chuột lên cờ xanh, mèo nói xin chào.", ["event_whenflagclicked", "event_whenthisspriteclicked"])).toThrow(/never says to click the sprite/);
+        expect(() => check("Bấm cờ xanh để gửi tin; khi nhận tin, mèo nói xin chào.", ["event_whenflagclicked", "event_whenbroadcastreceived"])).not.toThrow();
+        expect(() => check("Bấm cờ xanh; khi chuyển cảnh sang Rừng, mèo nói xin chào.", ["event_whenflagclicked", "event_whenbackdropswitchesto"])).not.toThrow();
     });
 
     it("ScratchJr right/left chặn di chuyển, không chặn xoay tại chỗ", () => {
