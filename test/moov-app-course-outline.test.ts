@@ -139,6 +139,11 @@ describe("bước 2: kế hoạch bài tập", () => {
         const onlyText = { ...scratch, activity_types: ["CODE_TEXT"] as const };
         const [, onlyTextUser] = buildPlanMessages(onlyText, toSkeleton(onlyText, skeleton()), [1]);
         expect(data(String(onlyTextUser?.content)).activity_types).toEqual(["CODE_TEXT"]);
+        // Bài dự án khối sai phần mềm thì không giữ dù giáo viên chỉ chọn mỗi loại đó.
+        const onlyJr = { ...scratch, activity_types: ["BLOCK_JR", "MCQ"] as const };
+        expect(data(String(buildPlanMessages(onlyJr, toSkeleton(onlyJr, skeleton()), [1])[1]?.content)).activity_types).toEqual(["MCQ"]);
+        const jrOnly = { ...scratch, activity_types: ["BLOCK_JR"] as const };
+        expect(data(String(buildPlanMessages(jrOnly, toSkeleton(jrOnly, skeleton()), [1])[1]?.content)).activity_types).toEqual(["MCQ"]);
     });
 
     it("nhắc thoáng qua (robot, Python) trong giáo trình dài không mở lại dạng lập trình", () => {

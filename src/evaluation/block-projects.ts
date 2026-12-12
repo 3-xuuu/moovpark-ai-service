@@ -204,7 +204,8 @@ export function checkStageRubric(raw: unknown, task: string, age: number | null 
         if (seen.has(lower(s.trim()))) throw new Error(`rubric.requiredSprites has ${s} twice`);
         seen.add(lower(s.trim()));
         // Em tự đặt tên nhân vật: chỉ đòi tên khi đề bảo đặt đúng tên đó.
-        if (!t.includes(lower(s.trim()))) throw new Error(`rubric.requiredSprites: "${s}" is not named in the task; require a sprite name only when the task tells the learner to name the sprite that way, otherwise use []`);
+        // Tên phải được đề đặt trong ngoặc ("Bóng"): "chú mèo" trong câu không có nghĩa nhân vật phải tên "mèo" (review 12/12).
+        if (!new RegExp(`["“'‘*]${lower(s.trim()).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["”'’*]`, "u").test(t)) throw new Error(`rubric.requiredSprites: "${s}" is not named in the task; require a sprite name only when the task tells the learner to name the sprite that way, otherwise use []`);
     }
     const events = names(r.requiredEvents, "rubric.requiredEvents", 10, STAGE_EVENTS, `use only ${STAGE_EVENTS.join(", ")}`);
     const opcodes = names(r.requiredOpcodes, "rubric.requiredOpcodes", 20, STAGE_BLOCKS,
@@ -242,10 +243,13 @@ export function checkJrRubric(raw: unknown, task: string, age: number | null | u
 /** Tên khối thô (motion_movesteps, 'onclick') trong chữ học sinh/giáo viên đọc — phải gọi bằng tên trên khối. */
 export function rawBlockName(texts: string[], opcodes: readonly string[]): string | null {
     for (const t of texts) {
-        const snake = /\b(?:motion|looks|sound|event|control|sensing|operator|data|pen)_[a-z]+\b/u.exec(t);
+        const snake = /\b(?:motion|looks|sound|event|control|sensing|operator|data|pen)_[A-Za-z_]+\b/u.exec(t);
         if (snake) return snake[0];
-        const quoted = opcodes.find((o) => new RegExp(`['"\`‘“(]${o}['"\`’”)]`, "u").test(t));
-        if (quoted) return quoted;
+        // Id không phải từ thường (onflag, playsnd…) viết trần cũng là id; "say", "hop" chỉ tính khi đặt trong ngoặc (review 12/12).
+        const raw = opcodes.find((o) => (JR_IDS.test(o) && new RegExp(`\\b${o}\\b`, "iu").test(t)) || new RegExp(`['"\`‘“(]${o}['"\`’”)]`, "u").test(t));
+        if (raw) return raw;
     }
     return null;
 }
+/** Id ScratchJr không phải từ tiếng Anh thường. */
+export const JR_IDS = /^(?:onflag|onclick|ontouch|onmessage|playsnd|playusersnd|setspeed|stopmine|gotopage|endstack)$/;
