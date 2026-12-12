@@ -143,6 +143,21 @@ export function applyTranslations(activity: ActivityIn, translations: unknown, t
         }
         slot.set(s);
     });
+    if (activity.type === "BLOCK_STAGE") {
+        const prompt = (content: Record<string, unknown>) => (Array.isArray(content.prompt) ? content.prompt : [])
+            .filter((block): block is { type: "TEXT"; markdown: string } => !!block && typeof block === "object" && (block as { type?: unknown }).type === "TEXT" && typeof (block as { markdown?: unknown }).markdown === "string")
+            .map((block) => block.markdown.normalize("NFC").toLowerCase()).join("\n");
+        const sprites = (activity.content.rubric as { requiredSprites?: unknown } | undefined)?.requiredSprites;
+        const originalPrompt = prompt(activity.content);
+        const translatedPrompt = prompt(copy.content);
+        if (Array.isArray(sprites)) for (const name of sprites) {
+            if (typeof name !== "string") continue;
+            const normalized = name.normalize("NFC").toLowerCase();
+            if (originalPrompt.includes(normalized) && !translatedPrompt.includes(normalized)) {
+                throw new Error(`keep the sprite name "${name}" exactly as written in the task: the learner must give a sprite that name`);
+            }
+        }
+    }
     // Cách gõ của ngôn ngữ đích cho đáp án ô điền ("2.5" ↔ "2,5", bản không dấu khi dịch sang tiếng Việt), như lúc sinh bài.
     // Bài chính tả dịch đi rồi dịch về vẫn là bài chính tả: kiểm lại theo tiêu đề và chữ của bài (review 09/12).
     const c = copy.content;

@@ -36,6 +36,7 @@ import {
     listedBlanks,
     type ActivityGenerateRequestT,
 } from "../src/evaluation/activity-generate.js";
+import { checkJrRubric, checkStageRubric, nameBlocks } from "../src/evaluation/block-projects.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 
 // Input đúng ví dụ trang 2 hợp đồng Moov App V1 (miễn phí: không root_id/partner_id).
@@ -478,6 +479,27 @@ describe("activity contract shape (trang 3–6)", () => {
         spy.mockRestore();
     });
 
+    it("BLOCK_STAGE đổi control_forever trong đề trước lượt kiểm, chỉ gọi model một lần", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = {
+            content: JSON.stringify({
+                title: "Mèo vui",
+                task: "Bấm cờ xanh, dùng control_forever để nhân vật đi 10 bước.",
+                explanation: "Khối control_forever giúp lặp lại thao tác.",
+                rubric: { requiredOpcodes: ["control_forever", "motion_movesteps"], requiredEvents: ["event_whenflagclicked"], minBlocks: 5 },
+            }),
+            usage: { promptTokens: 10, completionTokens: 5 }, model: "test",
+        };
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue(reply as never);
+        try {
+            const result = await generateActivity(ofType("BLOCK_STAGE", { content_language: "vi", source: null, instructions: null }));
+            expect(spy).toHaveBeenCalledTimes(1);
+            expect(JSON.stringify({ prompt: result.activity.content.prompt, explanation: result.activity.content.explanation })).not.toContain("control_forever");
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
     it("tài liệu: che giấy tờ cá nhân trước khi gửi AI; câu lệnh cuối nhắc tên ngôn ngữ", () => {
         const src = "CURRICULUM VITAE - Lan. Address: 12 Tran Hung Dao, Hanoi. Date of birth: 03/04/1995. CCCD: 001195012345. Địa chỉ: 5 Lê Lợi\nSkills: Excel.";
         const user = String(buildActivityMessages(ofType("MCQ", { source: { kind: "TEXT", text: src } }))[1]?.content);
@@ -576,23 +598,77 @@ describe("activity output validation", () => {
         ["BLOCK_STAGE sự kiện nằm trong requiredOpcodes", ofType("BLOCK_STAGE"), stage({ requiredOpcodes: ["event_whenflagclicked", "looks_say"] }), /go in requiredEvents/],
         ["BLOCK_STAGE không có sự kiện", ofType("BLOCK_STAGE"), stage({ requiredEvents: [] }), /at least one event/],
         ["BLOCK_STAGE cờ xanh mà đề không bấm cờ", ofType("BLOCK_STAGE"), { ...stage({}), task: "Cho mèo nói xin chào." }, /never says to click the green flag/],
-        ["BLOCK_STAGE đòi tên nhân vật đề không nói", ofType("BLOCK_STAGE"), stage({ requiredSprites: ["Mèo Tom"] }), /not named in the task/],
+        ["BLOCK_STAGE đòi tên nhân vật đề không dặn đặt", ofType("BLOCK_STAGE"), stage({ requiredSprites: ["Mèo Tom"] }), /never tells the learner to name/],
         ["BLOCK_STAGE extension không cho phép", ofType("BLOCK_STAGE"), stage({ requiredOpcodes: ["music_playNoteForBeats"] }), /is not allowed/],
         ["BLOCK_JR khối caret", ofType("BLOCK_JR"), jr({ requiredOpcodes: ["onflag", "caretstart"] }), /caretstart.*is not allowed/],
         ["BLOCK_JR khối của Scratch 3", ofType("BLOCK_JR"), jr({ requiredOpcodes: ["motion_movesteps"] }), /ScratchJr blocks/],
-        ["BLOCK_JR minBlocks quá trần tuổi", ofType("BLOCK_JR", { learner_age: 6 }), jr({ minBlocks: 20 }), /at most 8 blocks/],
+        ["BLOCK_JR số khối bắt buộc quá trần tuổi", ofType("BLOCK_JR", { learner_age: 6 }), jr({ requiredOpcodes: ["forward", "back", "up", "down", "right", "left", "hop", "wait", "grow"], minBlocks: 20 }), /at most 8 blocks/],
         ["BLOCK_JR minPages quá 8", ofType("BLOCK_JR"), jr({ minPages: 9 }), /minPages must be an integer 0-8/],
         ["BLOCK_JR đi sang phải mà dùng khối xoay", ofType("BLOCK_JR"), { ...jr({ requiredOpcodes: ["onflag", "right"] }), task: "Bấm cờ xanh thì mèo chạy sang phải." }, /use "forward"/],
-        ["BLOCK_STAGE lời giải ghi tên khối thô", ofType("BLOCK_STAGE"), { ...stage({}), explanation: "Dùng khối motion_movesteps để mèo đi." }, /block id "motion_movesteps"/],
-        ["BLOCK_JR lời giải ghi tên khối thô", ofType("BLOCK_JR"), { ...jr({}), explanation: "Nối khối 'onflag' với khối đi tới." }, /block id "onflag"/],
-        ["BLOCK_STAGE id nhiều dấu gạch dưới", ofType("BLOCK_STAGE"), { ...stage({}), explanation: "Dùng control_if_else để chọn." }, /block id "control_if_else"/],
-        ["BLOCK_STAGE id ngoặc vẫn phải đúng tên", ofType("BLOCK_STAGE"), { ...stage({ requiredSprites: ["Bóng"] }), task: "Bấm cờ xanh thì nhân vật tên \"Bong\" đi 10 bước rồi nói xin chào." }, /not named in the task/],
-        ["BLOCK_STAGE đòi tên nhân vật đề không đặt", ofType("BLOCK_STAGE"), stage({ requiredSprites: ["mèo"] }), /not named in the task/],
-        ["BLOCK_JR lời giải ghi id trần", ofType("BLOCK_JR"), { ...jr({}), explanation: "Nối khối onflag với khối đi tới." }, /block id "onflag"/],
+        ["BLOCK_STAGE id ngoặc vẫn phải đúng tên", ofType("BLOCK_STAGE"), { ...stage({ requiredSprites: ["Bóng"] }), task: "Bấm cờ xanh thì nhân vật tên \"Bong\" đi 10 bước rồi nói xin chào." }, /never tells the learner to name/],
+        ["BLOCK_STAGE đòi tên nhân vật đề không dặn đặt", ofType("BLOCK_STAGE"), stage({ requiredSprites: ["mèo"] }), /never tells the learner to name/],
     ];
     for (const [name, input, raw, reason] of cases) {
         it(`từ chối: ${name}`, () => expect(() => toActivity(input, raw)).toThrow(reason));
     }
+
+    it("chỉ yêu cầu tên nhân vật khi câu dặn đặt tên đó", () => {
+        const check = (task: string, sprites: string[]) => checkStageRubric({ requiredSprites: sprites, requiredOpcodes: ["looks_say"], requiredEvents: ["event_whenthisspriteclicked"] }, task, 8);
+        expect(() => check('Tạo nhân vật tên "Bóng".', ["Bóng"])).not.toThrow();
+        expect(() => check('Đặt tên hai nhân vật là "Bóng" và "Vợt".', ["Bóng", "Vợt"])).not.toThrow();
+        expect(() => check('Trong dự án có hai nhân vật tên là "Bóng" và "Vợt".', ["Bóng", "Vợt"])).not.toThrow();
+        expect(() => check('Name your sprite "Ball".', ["Ball"])).not.toThrow();
+        expect(() => check('Add a sprite called "Ball".', ["Ball"])).not.toThrow();
+        expect(() => check('Rename the sprite to "Ball".', ["Ball"])).not.toThrow();
+        expect(() => check('Bấm vào nhân vật "Trống" thì phát âm thanh.', ["Trống"])).toThrow(/never tells the learner to name/);
+        expect(() => check('The "Ball" sprite moves.', ["Ball"])).toThrow(/never tells the learner to name/);
+    });
+
+    it("ScratchJr right/left chặn di chuyển, không chặn xoay tại chỗ", () => {
+        const check = (task: string, requiredOpcodes: string[]) => checkJrRubric({ requiredOpcodes }, task, 8);
+        expect(() => check("Bé chạm vào chú mèo. Mèo quay sang phải rồi quay sang trái.", ["onclick", "right", "left"])).not.toThrow();
+        expect(() => check("Xe chạy sang phải.", ["right"])).toThrow(/use "forward"/);
+        expect(() => check("The cat turns to the right.", ["right"])).not.toThrow();
+        expect(() => check("The car moves to the right.", ["right"])).toThrow(/use "forward"/);
+        expect(() => check("Mèo đi sang phải rồi quay sang trái.", ["forward", "left"])).not.toThrow();
+        expect(() => check("Bấm cờ xanh, mèo rẽ sang phải.", ["onflag", "right"])).not.toThrow();
+    });
+
+    it("BLOCK_* minBlocks luôn là số khối bắt buộc và bỏ số model", () => {
+        expect(checkStageRubric({ requiredSprites: [], requiredOpcodes: ["motion_movesteps", "looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: "bad" }, "Bấm cờ xanh.", 8).minBlocks).toBe(3);
+        expect(checkJrRubric({ requiredOpcodes: ["onclick", "hop"], minBlocks: 5000 }, "Chạm vào nhân vật.", 8).minBlocks).toBe(2);
+    });
+
+    it("đổi id thô và id được trích dẫn theo ngôn ngữ", () => {
+        expect(nameBlocks("control_forever", "vi-VN")).toBe('"liên tục"');
+        expect(nameBlocks('"control_if_else"', "en")).toBe('"if … then … else"');
+        expect(nameBlocks("onflag", "vi")).toBe('"bắt đầu khi bấm cờ xanh"');
+        expect(nameBlocks('"hop" and `forward` (say)', "vi")).toBe('"nhảy lên" and `đi sang phải` (nói)');
+        expect(nameBlocks('control_unknown and "unknown"', "en")).toBe('control_unknown and "unknown"');
+        expect(nameBlocks('"say" block', "en")).toBe('"say" block');
+        // Bài Scratch 3 chỉ đổi id Scratch 3: phím "right" không thành khối xoay của ScratchJr.
+        expect(nameBlocks('Press the "right" arrow key, then control_forever.', "en", "BLOCK_STAGE")).toBe('Press the "right" arrow key, then "forever".');
+        expect(nameBlocks('Khối "right" rồi onflag, motion_movesteps.', "vi", "BLOCK_JR")).toBe('Khối "xoay phải" rồi "bắt đầu khi bấm cờ xanh", motion_movesteps.');
+    });
+
+    it("BLOCK_* chuyển tên khối trong prompt và explanation trước khi kiểm tra", () => {
+        const stage = toActivity(ofType("BLOCK_STAGE", { content_language: "vi" }), {
+            title: "Mèo vui", task: "Bấm cờ xanh, dùng control_forever để nhân vật đi 10 bước.",
+            explanation: "Khối control_forever giúp lặp lại thao tác.",
+            rubric: { requiredOpcodes: ["control_forever", "motion_movesteps"], requiredEvents: ["event_whenflagclicked"] },
+        });
+        expect(stage.content.prompt).toMatchObject([{ markdown: expect.not.stringContaining("control_forever") }]);
+        expect(stage.content.explanation).not.toContain("control_forever");
+
+        const jr = toActivity(ofType("BLOCK_JR", { content_language: "vi" }), {
+            title: "Mèo vui", task: "Bấm cờ xanh rồi mèo nhảy lên.",
+            explanation: "Nối khối onflag với khối \"hop\".",
+            rubric: { requiredOpcodes: ["onflag", "hop"] },
+        });
+        expect(jr.content.prompt).toMatchObject([{ markdown: expect.not.stringContaining("onflag") }]);
+        expect(jr.content.explanation).not.toContain("onflag");
+        expect(jr.content.explanation).not.toContain("hop");
+    });
 
     it("output hỏng 2 lần → 422 đúng hợp đồng", async () => {
         await expect(generateActivity({ ...base, instructions: "[invalid]" })).rejects.toMatchObject({ status: 422, body: { error: GENERATION_INVALID } });
@@ -1104,11 +1180,11 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi" }), { ...raw, maxBlocks: null }).content.maxBlocks).toBe(7);
     });
 
-    it("BLOCK_STAGE/BLOCK_JR: đề + rubric, không file mẫu; minBlocks nâng cho đủ khối bắt buộc", () => {
+    it("BLOCK_STAGE/BLOCK_JR: đề + rubric, minBlocks lấy đúng số khối bắt buộc", () => {
         const s = toActivity(ofType("BLOCK_STAGE", { learner_age: 10, content_language: "vi" }), { title: "Mèo", task: "Bấm cờ xanh thì mèo đi 10 bước rồi nói xin chào.", explanation: "Dùng khối cờ xanh, khối đi và khối nói.",
-            rubric: { requiredOpcodes: ["motion_movesteps", "looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: 1 } });
+            rubric: { requiredOpcodes: ["motion_movesteps", "looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: 5 } });
         expect(s.content).toMatchObject({ starterMediaId: null, rubric: { requiredSprites: [], minBlocks: 3 }, prompt: [{ type: "TEXT" }] });
-        const j = toActivity(ofType("BLOCK_JR", { learner_age: 6, content_language: "vi" }), { title: "Mèo", task: "Chạm vào mèo thì mèo nhảy lên.", explanation: "Dùng khối chạm và khối nhảy.", rubric: { requiredOpcodes: ["onclick", "hop"] } });
+        const j = toActivity(ofType("BLOCK_JR", { learner_age: 6, content_language: "vi" }), { title: "Mèo", task: "Chạm vào mèo thì mèo nhảy lên.", explanation: "Dùng khối chạm và khối nhảy.", rubric: { requiredOpcodes: ["onclick", "hop"], minBlocks: 4 } });
         expect(j.content.rubric).toEqual({ minSprites: 1, minPages: 1, requiredOpcodes: ["onclick", "hop"], minBlocks: 2 });
     });
 

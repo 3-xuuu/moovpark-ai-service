@@ -393,6 +393,16 @@ const numbersIn = (s: string, language = "") => {
     });
 };
 const asNumber = (s: string) => (/^-?\d+(?:[.,]\d+)?$/.test(s.trim()) ? Number(s.trim().replace(",", ".")) : null);
+const compactMath = (s: string) => s.normalize("NFC").replace(/\$/g, "").replace(/\\(?:times|cdot)/giu, "×").replace(/(\d)\s*[xX*]\s*(?=\d)/gu, "$1×").replace(/[−–]/gu, "-").replace(/(\d)\s*[:÷]\s*(?=\d)/gu, "$1÷").replace(/\s+/gu, "");
+const namedItem = (hint: string, item: string, language: string) => {
+    const number = asNumber(item);
+    if (number !== null) return numbersIn(hint, language).some((n) => Math.abs(n - number) < 1e-9);
+    const math = compactMath(item);
+    if (/^[+-]?\d+(?:[+\-×÷:/]\d+)+$/u.test(math)) {
+        return new RegExp(`(?<!\\d)${escapeRe(math)}(?!\\d)`, "u").test(compactMath(hint));
+    }
+    return has(hint, item);
+};
 
 /**
  * Gợi ý có nhắc tới đáp án `target` không. Đáp án là số → so giá trị (± tolerance) với mọi số trong gợi ý; là chữ → so cả từ.
@@ -550,21 +560,21 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
             return p ? projectLeak(hint, p) : null;
         case "MATCH":
             // Cả hai vế ĐÚNG của một cặp em nối sai nằm cùng gợi ý = ghép sẵn đáp án.
-            return v.pairs.some((pair) => g.wrong.includes(pair.id) && has(hint, pair.left) && [pair.right, bareNoun(pair.right)].some((r) => has(hint, r)))
+            return v.pairs.some((pair) => g.wrong.includes(pair.id) && namedItem(hint, pair.left, language) && [pair.right, bareNoun(pair.right)].some((r) => namedItem(hint, r, language)))
                 ? "the hint puts an item together with its correct match; name at most the item on the left and let the student find its match"
                 : null;
         case "ORDER": {
             if (SWAPPED.test(hint)) return "the hint says which items are swapped, which tells how to fix the order; say only that an item is not in the right place";
             // Vị trí và đầu/cuối xét cả gợi ý: câu sau hay nói bằng đại từ ("Try putting it at the beginning", eval 12/12).
             if (ORDINAL.test(hint) || PLACE_IT.test(hint)) return "the hint says at which position an item goes; say only that an item is in the wrong place";
-            const named = v.items.filter((it) => has(hint, it.text));
+            const named = v.items.filter((it) => namedItem(hint, it.text, language));
             if (!named.length) return null;
             if (ORDINAL.test(hint)) return "the hint says at which position an item goes; say only that an item is in the wrong place";
             if (v.items.length > 2 && FIRST_LAST.test(hint) && (named.includes(v.items[0]!) || named.includes(v.items.at(-1)!))) {
                 return "the hint says which item is first or last; ask the student to find it instead";
             }
             for (const s of sentences(hint)) {
-                const inS = v.items.filter((it) => has(s, it.text));
+                const inS = v.items.filter((it) => namedItem(s, it.text, language));
                 if (SEQUENCE.test(s) && v.items.some((it, i) => i > 0 && inS.includes(it) && inS.includes(v.items[i - 1]!))) {
                     return "the hint says which step comes right before or after another; let the student work out the order";
                 }
@@ -579,7 +589,9 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
                 return "the hint writes the missing word; point to the part of the passage without writing the word";
             }
             if (q.kind === "MCQ") {
-                const leak = optionLeak(hint, q.options, q.prompt, language);
+                const selected = p && "answers" in p.answer ? p.answer.answers[q.id] : undefined;
+                const chosen = selected && "optionIds" in selected ? selected.optionIds : [];
+                const leak = optionLeak(hint, q.options, q.prompt, language, chosen);
                 if (leak) return leak;
             }
             // Câu hỏi dẫn dắt "Em tìm xem bài có nhắc tới … không?" là đúng kiểu gợi ý cần (review 12/12); khẳng định mới là lộ.

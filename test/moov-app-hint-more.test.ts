@@ -130,6 +130,32 @@ describe("ORDER", () => {
         const words = { type: "ORDER", title: "Câu", content: { items: [{ id: "w1", text: "My" }, { id: "w2", text: "cat" }, { id: "w3", text: "is" }] } };
         expect(leak("The word 'My' is not in the right place. Try putting it at the very beginning.", prep(req(words, { itemIds: ["w2", "w1", "w3"] }, { language: "en" })))).toMatch(/position|first or last/);
     });
+
+    it("nhận diện số một chữ số và phát hiện cặp liền kề bị nêu ra", () => {
+        const numbers = { type: "ORDER", title: "Xếp số", content: { items: ["3", "7", "12", "25", "40"].map((text, i) => ({ id: `n${i + 1}`, text })) } };
+        const p = prep(req(numbers, { itemIds: ["n2", "n1", "n3", "n4", "n5"] }, { hint_level: 2 }));
+        expect(leak("Số 7 đang đứng trước số 3, nhưng khi xếp từ bé đến lớn thì số nào cần đứng trước nhỉ?", p)).toMatch(/right before or after/);
+        expect(leak("Em hãy tìm số nhỏ nhất rồi xếp trước tiên nhé.", p)).toBeNull();
+    });
+});
+
+describe("MATCH công thức ngắn", () => {
+    const mathMatch = {
+        type: "MATCH", title: "Nối phép tính với kết quả",
+        content: { pairs: [
+            { id: "p1", left: "3 × 4", right: "12" },
+            { id: "p2", left: "2 × 3", right: "6" },
+            { id: "p3", left: "5 + 4", right: "9" },
+            { id: "p4", left: "10 − 7", right: "3" },
+        ] },
+    };
+
+    it("nhận diện cách gõ công thức và số kết quả", () => {
+        const p = prep(req(mathMatch, { pairs: { p1: "p2", p2: "p1", p3: "p4", p4: "p3" } }, { hint_level: 2 }));
+        expect(leak("Cặp của $2 \\times 3$ chưa khớp.", p)).toBeNull();
+        expect(leak("$2 \\times 3$ = 6 nhé", p)).toMatch(/correct match/);
+        expect(leak("2x3 nối với 6", p)).toMatch(/correct match/);
+    });
 });
 
 const passage = {
@@ -173,6 +199,19 @@ describe("PASSAGE", () => {
         const fillP = prep(req(passage, { answers: { q1: { optionIds: ["a"] }, q2: { value: "FALSE" }, q3: { text: "five" } } }));
         expect(leak("The answer is three.", fillP)).toMatch(/missing word/);
         expect(leak("Em tìm con số trong câu nói về mượn sách nhé.", fillP)).toBeNull();
+    });
+
+    it("bỏ qua đáp án đúng mà học sinh đã chọn trong câu nhiều đáp án", () => {
+        const multi = {
+            ...passage,
+            content: { ...passage.content, questions: [{
+                id: "q1", kind: "MCQ", prompt: "Which animals live in the forest?",
+                options: [{ id: "a", text: "Lions", correct: true }, { id: "b", text: "Tigers", correct: true }, { id: "c", text: "Bears", correct: false }], multiple: true,
+            }] },
+        };
+        const p = prep(req(multi, { answers: { q1: { optionIds: ["a", "c"] } } }, { hint_level: 2 }));
+        expect(leak("Em chọn đúng Lions rồi, nhưng hãy nghĩ tiếp nhé.", p)).toBeNull();
+        expect(leak("Tigers là đáp án em còn thiếu.", p)).toMatch(/correct option/);
     });
 
     it("trần content 60.000 ký tự riêng cho PASSAGE", () => {

@@ -11,12 +11,13 @@ const STAGE_BLOCKS = [
     "event_broadcast", "event_broadcastandwait",
     "motion_movesteps", "motion_turnright", "motion_turnleft", "motion_goto", "motion_gotoxy", "motion_glideto", "motion_glidesecstoxy", "motion_pointindirection",
     "motion_pointtowards", "motion_changexby", "motion_setx", "motion_changeyby", "motion_sety", "motion_ifonedgebounce", "motion_setrotationstyle",
+    "motion_xposition", "motion_yposition",
     "looks_say", "looks_sayforsecs", "looks_think", "looks_thinkforsecs", "looks_switchcostumeto", "looks_nextcostume", "looks_switchbackdropto", "looks_nextbackdrop",
     "looks_changesizeby", "looks_setsizeto", "looks_changeeffectby", "looks_seteffectto", "looks_show", "looks_hide",
     "sound_play", "sound_playuntildone", "sound_stopallsounds", "sound_changevolumeby", "sound_setvolumeto",
     "control_wait", "control_repeat", "control_forever", "control_if", "control_if_else", "control_wait_until", "control_repeat_until", "control_stop",
-    "control_start_as_clone", "control_create_clone_of",
-    "sensing_touchingobject", "sensing_touchingcolor", "sensing_askandwait", "sensing_keypressed", "sensing_mousedown", "sensing_answer", "sensing_timer",
+    "control_start_as_clone", "control_create_clone_of", "control_delete_this_clone",
+    "sensing_touchingobject", "sensing_touchingcolor", "sensing_askandwait", "sensing_keypressed", "sensing_mousedown", "sensing_answer", "sensing_timer", "sensing_mousex", "sensing_mousey",
     "operator_add", "operator_subtract", "operator_multiply", "operator_divide", "operator_random", "operator_gt", "operator_lt", "operator_equals",
     "operator_and", "operator_or", "operator_not", "operator_join",
     "data_setvariableto", "data_changevariableby", "data_showvariable", "data_hidevariable",
@@ -43,19 +44,21 @@ export const BLOCK_NAMES: Record<string, { vi: string; en: string }> = {
     motion_gotoxy: { vi: "đi tới x, y", en: "go to x, y" },
     motion_glideto: { vi: "lướt tới", en: "glide to" },
     motion_glidesecstoxy: { vi: "lướt trong … giây tới x, y", en: "glide … secs to x, y" },
-    motion_pointindirection: { vi: "hướng về phía", en: "point in direction" },
-    motion_pointtowards: { vi: "hướng về", en: "point towards" },
+    motion_pointindirection: { vi: "đặt hướng bằng", en: "point in direction" },
+    motion_pointtowards: { vi: "hướng về phía đối tượng", en: "point towards" },
     motion_changexby: { vi: "thay đổi x một lượng", en: "change x by" },
     motion_setx: { vi: "đặt x bằng", en: "set x to" },
     motion_changeyby: { vi: "thay đổi y một lượng", en: "change y by" },
     motion_sety: { vi: "đặt y bằng", en: "set y to" },
-    motion_ifonedgebounce: { vi: "nếu chạm cạnh thì bật lại", en: "if on edge, bounce" },
+    motion_ifonedgebounce: { vi: "bật lại nếu chạm cạnh", en: "if on edge, bounce" },
     motion_setrotationstyle: { vi: "đặt kiểu xoay", en: "set rotation style" },
+    motion_xposition: { vi: "tọa độ x", en: "x position" },
+    motion_yposition: { vi: "tọa độ y", en: "y position" },
     looks_say: { vi: "nói", en: "say" },
     looks_sayforsecs: { vi: "nói … trong … giây", en: "say … for … seconds" },
     looks_think: { vi: "nghĩ", en: "think" },
     looks_thinkforsecs: { vi: "nghĩ … trong … giây", en: "think … for … seconds" },
-    looks_switchcostumeto: { vi: "chuyển trang phục thành", en: "switch costume to" },
+    looks_switchcostumeto: { vi: "chuyển sang trang phục", en: "switch costume to" },
     looks_nextcostume: { vi: "trang phục kế tiếp", en: "next costume" },
     looks_switchbackdropto: { vi: "đổi phông nền thành", en: "switch backdrop to" },
     looks_nextbackdrop: { vi: "phông nền tiếp theo", en: "next backdrop" },
@@ -65,9 +68,9 @@ export const BLOCK_NAMES: Record<string, { vi: string; en: string }> = {
     looks_seteffectto: { vi: "đặt hiệu ứng", en: "set effect to" },
     looks_show: { vi: "hiện", en: "show" },
     looks_hide: { vi: "ẩn", en: "hide" },
-    sound_play: { vi: "phát âm thanh", en: "start sound" },
+    sound_play: { vi: "bắt đầu âm thanh", en: "start sound" },
     sound_playuntildone: { vi: "phát âm thanh đến hết", en: "play sound until done" },
-    sound_stopallsounds: { vi: "dừng mọi âm thanh", en: "stop all sounds" },
+    sound_stopallsounds: { vi: "ngừng mọi âm thanh", en: "stop all sounds" },
     sound_changevolumeby: { vi: "thay đổi âm lượng", en: "change volume by" },
     sound_setvolumeto: { vi: "đặt âm lượng", en: "set volume to" },
     control_wait: { vi: "đợi … giây", en: "wait … seconds" },
@@ -80,6 +83,7 @@ export const BLOCK_NAMES: Record<string, { vi: string; en: string }> = {
     control_stop: { vi: "dừng", en: "stop" },
     control_start_as_clone: { vi: "khi tôi bắt đầu là một bản sao", en: "when I start as a clone" },
     control_create_clone_of: { vi: "tạo bản sao của", en: "create clone of" },
+    control_delete_this_clone: { vi: "xóa bản sao này", en: "delete this clone" },
     sensing_touchingobject: { vi: "đang chạm", en: "touching" },
     sensing_touchingcolor: { vi: "đang chạm màu", en: "touching color" },
     sensing_askandwait: { vi: "hỏi và đợi", en: "ask and wait" },
@@ -87,6 +91,8 @@ export const BLOCK_NAMES: Record<string, { vi: string; en: string }> = {
     sensing_mousedown: { vi: "chuột được nhấn", en: "mouse down" },
     sensing_answer: { vi: "trả lời", en: "answer" },
     sensing_timer: { vi: "đồng hồ bấm giờ", en: "timer" },
+    sensing_mousex: { vi: "tọa độ x con trỏ chuột", en: "mouse x" },
+    sensing_mousey: { vi: "tọa độ y con trỏ chuột", en: "mouse y" },
     operator_add: { vi: "phép cộng", en: "add" },
     operator_subtract: { vi: "phép trừ", en: "subtract" },
     operator_multiply: { vi: "phép nhân", en: "multiply" },
@@ -103,13 +109,13 @@ export const BLOCK_NAMES: Record<string, { vi: string; en: string }> = {
     data_changevariableby: { vi: "thay đổi biến một lượng", en: "change variable by" },
     data_showvariable: { vi: "hiện biến", en: "show variable" },
     data_hidevariable: { vi: "ẩn biến", en: "hide variable" },
-    pen_clear: { vi: "xoá tất cả", en: "erase all" },
+    pen_clear: { vi: "xóa tất cả", en: "erase all" },
     pen_penDown: { vi: "đặt bút", en: "pen down" },
     pen_penUp: { vi: "nhấc bút", en: "pen up" },
-    pen_setPenColorToColor: { vi: "đặt màu bút", en: "set pen color" },
-    pen_changePenSizeBy: { vi: "thay đổi cỡ bút", en: "change pen size by" },
-    pen_setPenSizeTo: { vi: "đặt cỡ bút", en: "set pen size to" },
-    pen_stamp: { vi: "đóng dấu", en: "stamp" },
+    pen_setPenColorToColor: { vi: "chọn bút màu", en: "set pen color to" },
+    pen_changePenSizeBy: { vi: "thay đổi độ dày của nét bút", en: "change pen size by" },
+    pen_setPenSizeTo: { vi: "đặt kích thước bút vẽ bằng", en: "set pen size to" },
+    pen_stamp: { vi: "in hình", en: "stamp" },
     onflag: { vi: "bắt đầu khi bấm cờ xanh", en: "start on green flag" },
     onmessage: { vi: "bắt đầu khi nhận tin nhắn", en: "start on message" },
     onclick: { vi: "bắt đầu khi chạm vào nhân vật", en: "start on tap" },
@@ -181,12 +187,11 @@ const int = (v: unknown, field: string, min: number, max: number) => {
     if (!Number.isInteger(v) || (v as number) < min || (v as number) > max) throw new Error(`${field} must be an integer ${min}-${max}`);
     return v as number;
 };
-/** minBlocks: ít nhất 1 khối cho mỗi khối bắt buộc, không vượt trần theo tuổi. Model đặt thấp hơn thì nâng lên (khỏi làm lại vì chuyện nhỏ). */
-function minBlocks(v: unknown, required: number, age: number | null | undefined): number {
+/** minBlocks phản ánh đúng số khối bắt buộc, không lấy con số ước lượng của model. */
+function minBlocks(required: number, age: number | null | undefined): number {
     const cap = maxBlocksForAge(age);
-    const n = Math.max(int(v ?? 0, "rubric.minBlocks", 0, 5000), required);
-    if (n > cap) throw new Error(`rubric.minBlocks is ${n}, too many for learners aged ${age ?? "unknown"}: keep the project at most ${cap} blocks (fewer required blocks or a smaller task)`);
-    return n;
+    if (required > cap) throw new Error(`rubric.minBlocks is ${required}, too many for learners aged ${age ?? "unknown"}: keep the project at most ${cap} blocks (fewer required blocks or a smaller task)`);
+    return required;
 }
 const lower = (s: string) => s.normalize("NFC").toLowerCase();
 const FLAG = /cờ|flag/u;
@@ -203,9 +208,14 @@ export function checkStageRubric(raw: unknown, task: string, age: number | null 
         if (typeof s !== "string" || !s.trim() || s.length > 100) throw new Error("rubric.requiredSprites: each name is non-empty text up to 100 characters");
         if (seen.has(lower(s.trim()))) throw new Error(`rubric.requiredSprites has ${s} twice`);
         seen.add(lower(s.trim()));
-        // Em tự đặt tên nhân vật: chỉ đòi tên khi đề bảo đặt đúng tên đó.
-        // Tên phải được đề đặt trong ngoặc ("Bóng"): "chú mèo" trong câu không có nghĩa nhân vật phải tên "mèo" (review 12/12).
-        if (!new RegExp(`["“'‘*]${lower(s.trim()).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["”'’*]`, "u").test(t)) throw new Error(`rubric.requiredSprites: "${s}" is not named in the task; require a sprite name only when the task tells the learner to name the sprite that way, otherwise use []`);
+        // Tên trong ngoặc chỉ bắt buộc khi cùng câu còn dặn đặt tên, tránh nhầm tên thư viện thành yêu cầu.
+        const quoted = new RegExp(`["“'‘*]${lower(s.trim()).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}["”'’*]`, "u");
+        const naming = /(?<!\p{L})tên(?!\p{L})|\b(?:re)?named?\b|\bcall(?:ed|s)?\b/u;
+        const required = task.split(/[.!?\n]/u).some((sentence) => {
+            const match = quoted.exec(lower(sentence));
+            return match !== null && naming.test(lower(sentence).slice(0, match.index));
+        });
+        if (!required) throw new Error(`rubric.requiredSprites: the task never tells the learner to name a sprite "${s}"; use [] or say it in the task, for example: đặt tên nhân vật là "${s}"`);
     }
     const events = names(r.requiredEvents, "rubric.requiredEvents", 10, STAGE_EVENTS, `use only ${STAGE_EVENTS.join(", ")}`);
     const opcodes = names(r.requiredOpcodes, "rubric.requiredOpcodes", 20, STAGE_BLOCKS,
@@ -218,7 +228,7 @@ export function checkStageRubric(raw: unknown, task: string, age: number | null 
         requiredSprites: sprites.map((s) => (s as string).trim()),
         requiredOpcodes: opcodes,
         requiredEvents: events,
-        minBlocks: minBlocks(r.minBlocks, opcodes.length + events.length, age),
+        minBlocks: minBlocks(opcodes.length + events.length, age),
     };
 }
 
@@ -229,14 +239,15 @@ export function checkJrRubric(raw: unknown, task: string, age: number | null | u
     if (!opcodes.length) throw new Error("rubric.requiredOpcodes needs at least one block the learner must use");
     if (opcodes.includes("onflag") && !FLAG.test(lower(task))) throw new Error("rubric requires onflag but the task never says to tap the green flag; say it in the task or use another start block");
     // Eval 12/12: "mèo chạy sang phải" ra khối right — trong ScratchJr right/left là XOAY, đi sang phải là forward.
+    const directions = lower(task).replace(/(?:quay|xoay|rẽ)(?:\s+(?:người|mặt|đầu))?\s+sang\s+(?:bên\s+)?(?:phải|trái)|\b(?:turn|turns|turning|rotate|rotates)\s+(?:to\s+(?:the\s+)?)?(?:right|left)\b/giu, " ");
     for (const [turn, move, side] of [["right", "forward", /sang (?:bên )?phải|to the right|move right/u], ["left", "back", /sang (?:bên )?trái|to the left|move left/u]] as const) {
-        if (opcodes.includes(turn) && !opcodes.includes(move) && side.test(lower(task))) throw new Error(`the task moves the character ${turn} but "${turn}" only turns it around; use "${move}" to move ${turn}`);
+        if (opcodes.includes(turn) && !opcodes.includes(move) && side.test(directions)) throw new Error(`the task moves the character ${turn} but "${turn}" only turns it around; use "${move}" to move ${turn}`);
     }
     return {
         minSprites: int(r.minSprites ?? 1, "rubric.minSprites", 0, 8),
         minPages: int(r.minPages ?? 1, "rubric.minPages", 0, 8),
         requiredOpcodes: opcodes,
-        minBlocks: minBlocks(r.minBlocks, opcodes.length, age),
+        minBlocks: minBlocks(opcodes.length, age),
     };
 }
 
@@ -253,3 +264,25 @@ export function rawBlockName(texts: string[], opcodes: readonly string[]): strin
 }
 /** Id ScratchJr không phải từ tiếng Anh thường. */
 export const JR_IDS = /^(?:onflag|onclick|ontouch|onmessage|playsnd|playusersnd|setspeed|stopmine|gotopage|endstack)$/;
+
+/** Đổi opcode thành đúng tên in trên khối trước khi học sinh đọc đề/lời giải. */
+export function nameBlocks(text: string, lang: string, type?: "BLOCK_STAGE" | "BLOCK_JR"): string {
+    const language = lang.toLowerCase().split(/[-_]/u)[0] === "vi" ? "vi" : "en";
+    const allowed: readonly string[] = type === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAGE_BLOCKS] : type === "BLOCK_JR" ? JR_BLOCKS : Object.keys(BLOCK_NAMES);
+    const ids = allowed.filter((id) => id in BLOCK_NAMES).sort((a, b) => b.length - a.length);
+    if (!ids.length) return text;
+    const alternatives = ids.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    const quoted = new RegExp("(['\"`])(" + alternatives + ")\\1|([‘“])(" + alternatives + ")([’”])|\\((" + alternatives + ")\\)", "giu");
+    const name = (id: string) => { const key = ids.find((k) => k.toLowerCase() === id.toLowerCase()); return key ? BLOCK_NAMES[key]![language] : undefined; };
+    let result = text.replace(quoted, (_match, quote: string | undefined, quotedId: string | undefined, open: string | undefined, curlyId: string | undefined, close: string | undefined, parenId: string | undefined) => {
+        if (quotedId) return `${quote}${name(quotedId) ?? quotedId}${quote}`;
+        if (curlyId) return `${open}${name(curlyId) ?? curlyId}${close}`;
+        return `(${name(parenId ?? "") ?? parenId})`;
+    });
+    result = result.replace(/\b(?:motion|looks|sound|event|control|sensing|operator|data|pen)_[A-Za-z_]+\b/gu, (id) => {
+        const block = name(id);
+        return block ? `"${block}"` : id;
+    });
+    const jr = ids.filter((id) => JR_IDS.test(id)).map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+    return jr ? result.replace(new RegExp(`\\b(?:${jr})\\b`, "giu"), (id) => `"${name(id) ?? id}"`) : result;
+}

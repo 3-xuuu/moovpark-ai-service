@@ -117,6 +117,21 @@ describe("POST /api/moov-app/activities/translate", () => {
         expect(mcq.title).not.toBe("t0");
     });
 
+    it("BLOCK_STAGE giữ nguyên tên nhân vật bắt buộc trong đề đã dịch", () => {
+        const stage = {
+            type: "BLOCK_STAGE",
+            title: "Bài tập",
+            content: {
+                prompt: [{ type: "TEXT", markdown: 'Đặt tên nhân vật là "Bóng".' }],
+                explanation: "Giải thích.",
+                rubric: { requiredSprites: ["Bóng"], requiredOpcodes: ["motion_movesteps"], requiredEvents: ["event_whenthisspriteclicked"] },
+            },
+        } as Activity;
+        expect(() => applyTranslations(stage, ["Activity", 'Name the sprite "Ball".', "Explanation"], "en"))
+            .toThrow('keep the sprite name "Bóng" exactly as written in the task: the learner must give a sprite that name');
+        expect(() => applyTranslations(stage, ["Activity", 'Name the sprite "Bóng".', "Explanation"], "en")).not.toThrow();
+    });
+
     it("che SĐT/email và không cho chữ thoát khỏi khối <data>", async () => {
         const gateway = await import("../src/llm/gateway.js");
         const llm = vi.spyOn(gateway, "streamChat");
