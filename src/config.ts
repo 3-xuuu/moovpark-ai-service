@@ -145,6 +145,18 @@ export const config = {
         url: str("CODE_RUNNER_URL", "http://code-runner:8091"),
     },
 
+    /**
+     * Đọc to cho Moov App (DashScope qwen-audio-3.1-tts-flash, cùng key với LLM): model duy nhất ở vùng Singapore có giọng Việt (12/12/2026).
+     * Giọng đổi bằng env, không sửa code. Giá theo token (bảng giá quốc tế), dùng để log chi phí.
+     */
+    tts: {
+        baseUrl: str("TTS_BASE_URL", "https://dashscope-intl.aliyuncs.com/api/v1"),
+        model: str("TTS_MODEL", "qwen-audio-3.1-tts-flash"),
+        voiceVi: str("TTS_VOICE_VI", "qwen-audio-3.1-tts-flash-may_vi"),
+        voice: str("TTS_VOICE", "longanhuan_v3.1"),
+        inPerM: num("TTS_PRICE_IN_PER_M", 0.23),
+        outPerM: num("TTS_PRICE_OUT_PER_M", 1.87),
+    },
     oralEval: {
         appKey: str("ORAL_EVAL_APP_KEY", ""),
         appSecret: str("ORAL_EVAL_APP_SECRET", ""),
@@ -186,6 +198,8 @@ export const config = {
         codeDebugDeadlineMs: num("CODE_DEBUG_DEADLINE_MS", 15_000),
         /** Chấm phát âm (xin vé + viết nhận xét): người học đang chờ trên app. */
         pronunciationDeadlineMs: num("PRONUNCIATION_DEADLINE_MS", 15_000),
+        /** Đọc to (TTS): moov-app chờ 30 giây mỗi lượt → dừng sớm hơn. */
+        ttsDeadlineMs: num("TTS_DEADLINE_MS", 25_000),
         /** Dịch nội dung moovOS (BE đọc tối đa 70s): chừa 10s cho transport như growthProfile. */
         contentTranslateDeadlineMs: num("CONTENT_TRANSLATE_DEADLINE_MS", 60_000),
         profileCacheMs: 5 * 60_000,

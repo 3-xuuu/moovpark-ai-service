@@ -1,0 +1,65 @@
+import Fastify from "fastify";
+import { describe, expect, it, vi } from "vitest";
+import { registerMoovAppRoutes } from "../src/http/moov-app.js";
+import { config } from "../src/config.js";
+
+/** POST /api/moov-app/tts — đọc to (BE 12/12 mục 8.1). LLM_MODE=mock: máy đọc trả một khung MP3 im lặng. */
+describe("POST /api/moov-app/tts", () => {
+    const url = "/api/moov-app/tts";
+    const headers = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };
+    const setup = async () => {
+        const app = Fastify();
+        registerMoovAppRoutes(app);
+        const tts = await import("../src/llm/tts.js");
+        const speak = vi.spyOn(tts, "speak");
+        const post = (payload: object, h: Record<string, string> = headers) => app.inject({ method: "POST", url, headers: h, payload });
+        return { app, speak, post };
+    };
+
+    it("trả byte mp3, giọng mặc định theo ngôn ngữ, tốc độ mặc định 0.9; câu đã đọc lấy từ cache", async () => {
+        const { app, speak, post } = await setup();
+        speak.mockClear();
+        const res = await post({ text: "Chào em, hôm nay mình học về con mèo.", language: "vi", speed: 0.9 });
+        expect(res.statusCode).toBe(200);
+        expect(res.headers["content-type"]).toBe("audio/mpeg");
+        expect(res.headers["x-tts-cached"]).toBe("false");
+        expect([res.rawPayload[0], res.rawPayload[1]! & 0xe0]).toEqual([0xff, 0xe0]);
+        expect(speak.mock.calls.at(-1)?.[0]).toEqual({ text: "Chào em, hôm nay mình học về con mèo.", language: "vi", voice: config.tts.voiceVi, rate: 0.9 });
+        const again = await post({ text: "  Chào em,   hôm nay mình học về con mèo. ", language: "vi-VN", speed: 0.9 });
+        expect([again.statusCode, again.headers["x-tts-cached"]]).toEqual([200, "true"]);
+        expect(speak).toHaveBeenCalledTimes(1);
+        await post({ text: "Hello, cat!", language: "en" });
+        expect(speak.mock.calls.at(-1)?.[0]).toEqual({ text: "Hello, cat!", language: "en", voice: config.tts.voice, rate: 0.9 });
+        await post({ text: "Hello, cat!", language: "en", voice: "xunanchuan_v3.1", speed: 1.2 });
+        expect(speak.mock.calls.at(-1)?.[0]).toMatchObject({ voice: "xunanchuan_v3.1", rate: 1.2 });
+        await app.close();
+    });
+
+    it("401, 400 đúng mã theo hợp đồng, 422 khi máy đọc từ chối", async () => {
+        const { app, speak, post } = await setup();
+        speak.mockClear();
+        expect((await post({ text: "xin chào", language: "vi" }, {})).statusCode).toBe(401);
+        for (const [bad, code] of [
+            [{ text: "", language: "vi" }, "INVALID_REQUEST"],
+            [{ text: "   ", language: "vi" }, "INVALID_REQUEST"],
+            [{ text: "a".repeat(1001), language: "vi" }, "INVALID_REQUEST"],
+            [{ text: "xin chào" }, "INVALID_REQUEST"],
+            [{ text: "xin chào", language: "vi", speed: 1.6 }, "INVALID_REQUEST"],
+            [{ text: "xin chào", language: "vi", speed: 0.4 }, "INVALID_REQUEST"],
+            [{ text: "xin chào", language: "vi", ssml: true }, "INVALID_REQUEST"],
+            [{ text: "bonjour", language: "fr" }, "LANGUAGE_NOT_SUPPORTED"],
+            [{ text: "xin chào", language: "vie" }, "LANGUAGE_NOT_SUPPORTED"],
+            [{ text: "xin chào", language: "vi", voice: "giọng lạ" }, "VOICE_NOT_FOUND"],
+        ] as const) {
+            const r = await post(bad);
+            expect([r.statusCode, r.json().error.code]).toEqual([400, code]);
+        }
+        expect(speak).not.toHaveBeenCalled();
+        // voice null hoặc rỗng = giọng mặc định.
+        expect((await post({ text: "xin chào bạn nhỏ", language: "vi", voice: null, speed: null })).statusCode).toBe(200);
+        expect((await post({ text: "xin chào bạn nhỏ", language: "vi", voice: "" })).statusCode).toBe(200);
+        const failed = await post({ text: "[tts-fail] chữ lạ", language: "vi" });
+        expect([failed.statusCode, failed.json().error.code]).toEqual([422, "TTS_FAILED"]);
+        await app.close();
+    });
+});

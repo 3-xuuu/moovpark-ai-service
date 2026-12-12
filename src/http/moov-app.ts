@@ -6,6 +6,7 @@ import { ActivityGenerateRequest, generateActivity, SOURCE_MAX_CHARS, validateAc
 import { CourseOutlineRequest, generateOutline, validateOutlineInput, type CourseOutlineRequestT } from "../evaluation/course-outline.js";
 import { cachedHint, generateHint, HintRequest, prepareHint, type HintRequestT } from "../evaluation/hint.js";
 import { CodeDebugRequest, debugCode, type CodeDebugRequestT } from "../evaluation/code-debug.js";
+import { prepareTts, synthesize, TtsRequest, type TtsRequestT } from "../evaluation/tts.js";
 import {
     cachedFeedback,
     generateFeedback,
@@ -127,6 +128,20 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             line: result.line,
             meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
         };
+    });
+
+    /**
+     * POST /api/moov-app/tts — đọc to (BE 12/12 mục 8.1). Thành công trả BYTE audio mp3 (mono, 22 kHz), không phải JSON; lỗi vẫn là
+     * JSON `{ error: { code, message } }`. Câu đã đọc lấy từ cache (header `x-tts-cached: true`), không gọi lại máy đọc.
+     */
+    app.post<{ Body: unknown }>("/api/moov-app/tts", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(TtsRequest, req.body)) return invalidBody(reply, TtsRequest, req.body);
+        const prepared = prepareTts(req.body as TtsRequestT);
+        if ("error" in prepared) return reply.code(400).send({ error: prepared.error });
+        const result = await runFree(reply, config.chat.ttsDeadlineMs, (signal) => synthesize(prepared, signal));
+        if (!result) return;
+        return reply.header("content-type", result.contentType).header("x-tts-cached", String(result.cached)).header("x-tts-model", result.model).send(result.audio);
     });
 
     /**
