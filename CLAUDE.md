@@ -226,6 +226,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   khối là cách sửa (user chốt). minBlocks = số khối bắt buộc; requiredSprites chỉ khi câu dặn đặt tên (`namesSprite`, dùng cả lúc dịch); `nameBlocks` theo đúng
   công cụ (Stage và JR trùng chữ như "say"). Gợi ý bài gần đúng (vi/en) và ORDER/MATCH bậc 2 do server viết (`nearMissHint`, `oneWrongHint`), không gọi model.
   Dàn bài: `blockedTypes` cho phần mềm được nguồn nhắc nhiều hơn, giáo viên ghi ScratchJr thì không ra BLOCK_STAGE. Dịch bài khối gửi `block_names`.
+  Khối mũ Stage chỉ bắt buộc khi đề nói việc kích hoạt nó (`EVENT_WORDS`; "chạm vào" ở Scratch 3 là hai nhân vật chạm nhau, không phải bấm).
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
