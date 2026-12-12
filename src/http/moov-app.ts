@@ -7,6 +7,8 @@ import { CourseOutlineRequest, generateOutline, validateOutlineInput, type Cours
 import { cachedHint, generateHint, HintRequest, prepareHint, type HintRequestT } from "../evaluation/hint.js";
 import { CodeDebugRequest, debugCode, type CodeDebugRequestT } from "../evaluation/code-debug.js";
 import { prepareTts, synthesize, TtsRequest, type TtsRequestT } from "../evaluation/tts.js";
+import { askBuddy, BuddyRequest, type BuddyRequestT } from "../evaluation/buddy.js";
+import { BUDDY_PROMPT_VERSION } from "../prompt/builder.js";
 import {
     cachedFeedback,
     generateFeedback,
@@ -127,6 +129,20 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             explanation: result.explanation,
             line: result.line,
             meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+        };
+    });
+
+    /** POST /api/moov-app/code/buddy — trẻ hỏi tự do về dự án khối; Buddy gợi mở để em tự làm. */
+    app.post<{ Body: unknown }>("/api/moov-app/code/buddy", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(BuddyRequest, req.body)) return invalidBody(reply, BuddyRequest, req.body);
+        const input = req.body as BuddyRequestT;
+        if (!input.question.trim()) return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "question không được để trống." } });
+        const result = await runFree(reply, config.chat.hintDeadlineMs, (signal) => askBuddy(input, signal));
+        if (!result) return;
+        return {
+            answer: result.answer,
+            meta: { model: result.model, prompt_version: BUDDY_PROMPT_VERSION, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
         };
     });
 

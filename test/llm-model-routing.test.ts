@@ -24,6 +24,7 @@ describe("routing purpose → model", () => {
         expect(defaultModel({ purpose: "course-outline" })).toBe("moov-app-x");
         expect(defaultModel({ purpose: "pronunciation" })).toBe("moov-app-x");
         expect(defaultModel({ purpose: "code-debug" })).toBe("moov-app-x");
+        expect(defaultModel({ purpose: "buddy" })).toBe("moov-app-x");
         expect(defaultModel({ purpose: "source-check" })).toBe("moov-app-x");
     });
 
