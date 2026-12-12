@@ -55,6 +55,9 @@ interface GoldenCase {
     expect_answer?: number;
     /** WRITING: giới hạn từ giáo viên gõ. */
     expect_max_words?: number;
+    /** BLOCK_STAGE/BLOCK_JR: khối chủ đề dạy phải có trong rubric / khối đề không cần không được đòi (test 12/12). */
+    expect_opcodes?: string[];
+    expect_not_opcodes?: string[];
 }
 
 const VI_MARKS = /[ăâđêôơưàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/i;
@@ -133,6 +136,10 @@ for (const t of cases) {
         const c = a.content as C;
         if (t.expect_answer !== undefined && Math.abs(Number(c.answer) - t.expect_answer) > 1e-6) fail.push(`answer ${String(c.answer)}, expected ${t.expect_answer}`);
         if (t.expect_max_words && c.maxWords !== t.expect_max_words) fail.push(`maxWords ${String(c.maxWords)}, expected ${t.expect_max_words}`);
+        const rubric = (c.rubric ?? {}) as { requiredOpcodes?: string[]; requiredEvents?: string[] };
+        const required = [...(rubric.requiredOpcodes ?? []), ...(rubric.requiredEvents ?? [])];
+        for (const op of t.expect_opcodes ?? []) if (!required.includes(op)) fail.push(`rubric lacks ${op}`);
+        for (const op of t.expect_not_opcodes ?? []) if (required.includes(op)) fail.push(`rubric requires ${op}, which the task does not need`);
         // Hợp đồng V2 trang 10: dưới 12 tuổi máy chấm dùng chế độ trẻ em → câu ngắn.
         if (a.type === "SPEAKING" && (t.learner_age ?? 99) < 12) {
             const long = texts(c.sentences).filter((x) => x.split(/\s+/).length > 12);
