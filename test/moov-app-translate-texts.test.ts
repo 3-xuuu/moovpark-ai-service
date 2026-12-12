@@ -17,6 +17,29 @@ describe("POST /api/moov-app/texts/translate", () => {
         return { app, llm, post };
     };
 
+    it("nhận ja/ko/zh làm ngôn ngữ đích và để model tự nhận ra ngôn ngữ nguồn (khối dịch của Sân khấu Khối)", async () => {
+        const { llm, post } = await setup();
+        for (const [lang, name] of [["ja", "Japanese"], ["ko", "Korean"], ["zh", "Simplified Chinese"]]) {
+            llm.mockClear();
+            const res = await post({ target_language: lang, texts: [{ key: "t", text: `con mèo ${lang}`, max: 300 }] });
+            expect(res.statusCode).toBe(200);
+            expect(res.json().translations).toEqual([{ key: "t", text: `[${name}] con mèo ${lang}` }]);
+            const user = String(llm.mock.calls.at(-1)?.[0].messages.at(-1)?.content);
+            expect(user).toContain(`"target_language":"${name}"`);
+            expect(user).toMatch(/"source_language":"[^"]*detect it from each text\)"/);
+        }
+    });
+
+    it("chữ vô nghĩa vào skipped (200, không 422), ô khác vẫn dịch; lần sau lấy từ cache", async () => {
+        const { llm, post } = await setup();
+        llm.mockClear();
+        const one = await post({ target_language: "vi", texts: [{ key: "t", text: "[gibberish] asdfgh" }] });
+        expect([one.statusCode, one.json().translations, one.json().skipped]).toEqual([200, [], ["t"]]);
+        const mixed = await post({ target_language: "vi", texts: [{ key: "a", text: "hello" }, { key: "t", text: "[gibberish] asdfgh" }] });
+        expect([mixed.json().translations, mixed.json().skipped]).toEqual([[{ key: "a", text: "[Vietnamese] hello" }], ["t"]]);
+        expect(llm.mock.calls.length).toBe(2);
+    });
+
     it("trả bản dịch đủ key, đúng thứ tự; ô đã dịch lấy từ cache, chữ giống nhau chỉ dịch một lần", async () => {
         const { app, llm, post } = await setup();
         llm.mockClear();

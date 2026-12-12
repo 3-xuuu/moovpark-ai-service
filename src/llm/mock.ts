@@ -258,10 +258,10 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const raw = /<data type="translate_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { texts?: string[]; target_language?: string };
-        // "[invalid]" trong một ô chữ → output luôn hỏng, để test nhánh 422.
+        // "[invalid]" trong một ô chữ → output luôn hỏng, để test nhánh 422; "[gibberish]" → model đánh dấu không dịch được.
         visible = input.texts?.some((t) => t.includes("[invalid]"))
             ? "not json"
-            : JSON.stringify({ translations: (input.texts ?? []).map((t) => `[${input.target_language}] ${t}`) });
+            : JSON.stringify({ translations: (input.texts ?? []).map((t) => (t.includes("[gibberish]") ? "[untranslatable]" : `[${input.target_language}] ${t}`)) });
         meta = {};
     } else if (p.purpose === "course-outline") {
         // 2 bước cùng purpose, phân biệt bằng thẻ data: khung khóa (course_outline_input) / kế hoạch bài tập (course_plan_input).
