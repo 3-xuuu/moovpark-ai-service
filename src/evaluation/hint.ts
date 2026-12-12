@@ -730,7 +730,7 @@ export const cachedHint = (p: PreparedHint) => cache.get(p.key);
 
 const PROJECT_FOCUS: Record<string, string> = {
     BLOCK: "missing_block", EVENT: "missing_start_block", event: "missing_event_block", component: "missing_component",
-    SPRITE: "missing_character", SPRITES: "more_characters", PAGES: "more_pages", MIN_BLOCKS: "more_blocks", blocks: "more_blocks",
+    SPRITE: "name_character", SPRITES: "more_characters", PAGES: "more_pages", MIN_BLOCKS: "more_blocks", blocks: "more_blocks",
 };
 
 /** Dữ liệu gửi model cho các loại đợt 2; null với MCQ/FILL_BLANK/NUMERIC. */
