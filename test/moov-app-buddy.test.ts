@@ -149,4 +149,36 @@ describe("POST /api/moov-app/code/buddy", () => {
         expect(buddyProblem('Use "say", "hop", "wait", "show" and "hide" blocks.', jr)).toMatch(/more than 4 blocks/);
         expect(buddyProblem('Em dùng khối "nói" rồi gõ "Xin chào" vào ô nhé.', base)).toBeNull();
     });
+
+    it("review 12/12: kiểm lộ lời giải không phụ thuộc kiểu ngoặc; nháy đơn cũng tính vào trần 4 khối", () => {
+        const three = { ...base, project_summary: null, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps", "looks_say"] } };
+        expect(buddyProblem("Em dùng khối 'khi bấm cờ xanh', khối 'di chuyển 10 bước', rồi khối 'nói xin chào'.", three)).toMatch(/whole solution/);
+        expect(buddyProblem("Em đặt khi bấm cờ xanh lên đầu, rồi di chuyển 10 bước, cuối cùng nói xin chào nhé.", three)).toMatch(/whole solution/);
+        const jr = { ...base, tool: "BLOCK_JR" as const, language: "en" };
+        expect(buddyProblem("Use the 'say' block, the 'hop' block, the 'wait' block, the 'show' block and the 'hide' block.", jr)).toMatch(/more than 4 blocks/);
+    });
+
+    it("review 12/12: so tên theo đúng vị trí chỗ điền, không nhận tên có chữ đứng trước", () => {
+        const en = { ...base, language: "en" };
+        expect(buddyProblem('Put the block "say hello for 2 seconds" under the green flag.', en)).toBeNull();
+        expect(buddyProblem('Add a "wait 1 second" block between them.', en)).toBeNull();
+        expect(buddyProblem('Em thử khối "bay di chuyển 10 bước" nhé.', base)).toMatch(/does not exist/);
+        // Thứ tự tiếng Anh: tên đứng trước chữ "block".
+        expect(buddyProblem('Try the "fly to the moon" block.', en)).toMatch(/does not exist/);
+        expect(buddyProblem("Let's try the 'move 10 steps' block, it's fun!", en)).toBeNull();
+        const app = { ...base, tool: "APP_BUILDER" as const, rubric: null };
+        expect(buddyProblem('Em kéo thành phần "Nút" vào màn hình nhé.', app)).toBeNull();
+        expect(buddyProblem('Em kéo thành phần "Nút (Button)" vào màn hình nhé.', app)).toBeNull();
+    });
+
+    it("review 12/12: câu trả lời phải đúng ngôn ngữ được hỏi", () => {
+        expect(buddyProblem('Em thử block "move 10 steps" nhé.', { ...base, language: "en" })).toMatch(/whole answer in English/);
+        expect(buddyProblem('Try the "move 10 steps" block.', base)).toMatch(/whole answer in Vietnamese/);
+    });
+
+    it("eval 12/12: tiếng Việt xưng em/Buddy, không xưng bạn/mình/tôi (\"tự mình làm\", \"bạn mèo\" vẫn được)", () => {
+        expect(buddyProblem("Buddy không biết nhà của bạn ở đâu. Bạn muốn con mèo di chuyển hay nói chuyện?", base)).toMatch(/never "bạn"/);
+        expect(buddyProblem("Mình chỉ giúp em làm dự án Scratch thôi nhé.", base)).toMatch(/never "bạn"/);
+        expect(buddyProblem('Buddy muốn em tự mình làm nhé. Em cho bạn mèo nói "xin chào" bằng khối "nói" thử xem.', base)).toBeNull();
+    });
 });

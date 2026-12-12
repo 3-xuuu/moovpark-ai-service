@@ -16,6 +16,32 @@ const HINTED = new Set(["vi", "ja", "ko"]);
 
 const isMp3 = (b: Buffer) => b.length > 3 && (b.toString("latin1", 0, 3) === "ID3" || (b[0] === 0xff && (b[1]! & 0xe0) === 0xe0));
 
+const downloadFailed = (why: string) => new AiActionError(502, { error: { code: "TTS_UNAVAILABLE", message: "Không tải được file đọc to." } }, `tts download ${why}`);
+/**
+ * Tải file DashScope trả về: chỉ từ kho file Alibaba (*.aliyuncs.com, tài liệu trả link http:// nên đổi sang https cùng tên miền), không theo
+ * chuyển hướng, đọc dần và dừng khi vượt 5 MiB (review 12/12: link lạ = SSRF, file lớn đọc hết vào RAM).
+ */
+export async function download(link: string, signal?: AbortSignal): Promise<Buffer> {
+    let url: URL;
+    try {
+        url = new URL(link);
+    } catch {
+        throw downloadFailed("bad url");
+    }
+    if (!/^https?:$/.test(url.protocol) || !url.hostname.toLowerCase().endsWith(".aliyuncs.com")) throw downloadFailed(`host ${url.hostname}`);
+    url.protocol = "https:";
+    const file = await fetch(url, { signal, redirect: "error" });
+    if (!file.ok || !file.body) throw downloadFailed(String(file.status));
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of file.body) {
+        size += chunk.length;
+        if (size > AUDIO_MAX_BYTES) throw downloadFailed(`over ${AUDIO_MAX_BYTES}B`);
+        chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+}
+
 // LLM_MODE=mock: một khung MP3 im lặng (MPEG-1 Layer III 128 kbps 44,1 kHz) để test không gọi mạng.
 const MOCK_MP3 = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(413)]);
 
@@ -51,11 +77,8 @@ export async function speak(input: SpeakInput, signal?: AbortSignal): Promise<Sp
     const audioInfo = body.output?.audio;
     let audio: Buffer;
     if (audioInfo?.data) audio = Buffer.from(audioInfo.data, "base64");
-    else if (audioInfo?.url) {
-        const file = await fetch(audioInfo.url, { signal });
-        if (!file.ok) throw new AiActionError(502, { error: { code: "TTS_UNAVAILABLE", message: "Không tải được file đọc to." } }, `tts download ${file.status}`);
-        audio = Buffer.from(await file.arrayBuffer());
-    } else throw new AiActionError(502, { error: { code: "TTS_UNAVAILABLE", message: "Máy đọc không trả file." } }, "tts no audio");
+    else if (audioInfo?.url) audio = await download(audioInfo.url, signal);
+    else throw new AiActionError(502, { error: { code: "TTS_UNAVAILABLE", message: "Máy đọc không trả file." } }, "tts no audio");
     if (!isMp3(audio) || audio.length > AUDIO_MAX_BYTES) {
         throw new AiActionError(502, { error: { code: "TTS_UNAVAILABLE", message: "File đọc to không hợp lệ." } }, `tts bad audio ${audio.length}B`);
     }

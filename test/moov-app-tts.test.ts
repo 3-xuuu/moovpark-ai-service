@@ -62,4 +62,41 @@ describe("POST /api/moov-app/tts", () => {
         expect([failed.statusCode, failed.json().error.code]).toEqual([422, "TTS_FAILED"]);
         await app.close();
     });
+
+    it("review 12/12: hai em cùng bấm đọc một câu chưa có cache → chỉ gọi máy đọc một lần", async () => {
+        const { app, speak, post } = await setup();
+        speak.mockClear().mockImplementation(async (input) => {
+            await new Promise((r) => setTimeout(r, 30));
+            return { audio: Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(413)]), contentType: "audio/mpeg", model: "mock", usage: { inputTokens: 0, outputTokens: 0, characters: input.text.length }, costUsd: 0 };
+        });
+        const payload = { text: "Hai bạn cùng nghe câu này.", language: "vi" };
+        const [a, b] = await Promise.all([post(payload), post(payload)]);
+        expect([a.statusCode, b.statusCode]).toEqual([200, 200]);
+        expect(speak).toHaveBeenCalledTimes(1);
+        expect((await post(payload)).headers["x-tts-cached"]).toBe("true");
+        speak.mockRestore();
+        await app.close();
+    });
+});
+
+describe("tải file đọc to (review 12/12)", () => {
+    it("chỉ tải từ *.aliyuncs.com qua https, không theo chuyển hướng, dừng khi vượt 5 MiB", async () => {
+        const { download } = await import("../src/llm/tts.js");
+        const fetchSpy = vi.spyOn(globalThis, "fetch");
+        for (const bad of ["http://169.254.169.254/latest/meta-data", "https://evil.example.com/a.mp3", "https://x.aliyuncs.com.evil.com/a.mp3", "file:///etc/passwd", "không phải link"]) {
+            await expect(download(bad)).rejects.toMatchObject({ status: 502 });
+        }
+        expect(fetchSpy).not.toHaveBeenCalled();
+        fetchSpy.mockResolvedValueOnce(new Response(new Uint8Array([0xff, 0xfb, 1, 2])));
+        expect(await download("http://dashscope-result-sgp.oss-ap-southeast-1.aliyuncs.com/a.mp3?Expires=1")).toEqual(Buffer.from([0xff, 0xfb, 1, 2]));
+        const [link, init] = fetchSpy.mock.calls[0]!;
+        expect(String(link)).toBe("https://dashscope-result-sgp.oss-ap-southeast-1.aliyuncs.com/a.mp3?Expires=1");
+        expect(init).toMatchObject({ redirect: "error" });
+        let pulled = 0;
+        const endless = new ReadableStream<Uint8Array>({ pull: (c) => void (pulled++, c.enqueue(new Uint8Array(1024 * 1024))) });
+        fetchSpy.mockResolvedValueOnce(new Response(endless));
+        await expect(download("https://a.aliyuncs.com/big.mp3")).rejects.toMatchObject({ status: 502 });
+        expect(pulled).toBeLessThan(10);
+        fetchSpy.mockRestore();
+    });
 });

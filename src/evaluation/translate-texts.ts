@@ -80,7 +80,8 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
     const fresh = (text: string, max: number) => {
         const hit = cache.get(cacheKey(target, text));
         // Ô lấy từ cache được dịch cho request khác có thể trần cao hơn: dài quá trần của request này thì coi như chưa có và dịch lại.
-        return hit && hit.text.length <= max ? hit : undefined;
+        // Dấu "không dịch được" dài 16 ký tự, không phải bản dịch nên không xét trần (review 12/12: max 10 thành 422).
+        return hit && (hit.text === UNTRANSLATABLE || hit.text.length <= max) ? hit : undefined;
     };
     // Chữ cần dịch, bỏ trùng; trần nhỏ nhất của các ô cùng chữ.
     const todo = new Map<string, number>();
@@ -88,7 +89,8 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
         if (fresh(t.text, maxOf(t))) continue;
         todo.set(t.text, Math.min(todo.get(t.text) ?? maxOf(t), maxOf(t)));
     }
-    const pending = [...todo].map(([text, max]) => ({ text, max }));
+    // Trần gửi máy dịch đủ chỗ cho dấu "không dịch được"; trần thật của bản dịch kiểm ở `validate` (hỏng thì vẫn được dịch lại cho ngắn).
+    const pending = [...todo].map(([text, max]) => ({ text, max: Math.max(max, UNTRANSLATABLE.length) }));
     const opts: EngineOptions = {
         purpose: "translate",
         prompt: TRANSLATE_TEXTS_PROMPT,
@@ -98,6 +100,10 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
         batchItems: BATCH_ITEMS,
         batchChars: BATCH_CHARS,
         maxTokens: 4000,
+        validate: (text, translated) => {
+            const max = todo.get(text) ?? DEFAULT_MAX;
+            return translated !== UNTRANSLATABLE && translated.length > max ? `exceeds ${max} characters; shorten it` : null;
+        },
     };
     const { model, usage, lastError, calls } = await translatePending(opts, pending, cache, (text) => cacheKey(target, text), signal);
     const translations: { key: string; text: string }[] = [];
