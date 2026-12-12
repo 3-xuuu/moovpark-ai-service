@@ -40,6 +40,16 @@ describe("POST /api/moov-app/texts/translate", () => {
         expect(llm.mock.calls.length).toBe(2);
     });
 
+    it("review 12/12: chữ vô nghĩa trong ô có max nhỏ hơn độ dài dấu \"không dịch được\" vẫn vào skipped, không 422", async () => {
+        const { llm, post } = await setup();
+        llm.mockClear();
+        const small = await post({ target_language: "ja", texts: [{ key: "x", text: "[gibberish] qwzx", max: 10 }] });
+        expect([small.statusCode, small.json().translations, small.json().skipped]).toEqual([200, [], ["x"]]);
+        expect(llm.mock.calls.length).toBe(1);
+        const again = await post({ target_language: "ja", texts: [{ key: "x", text: "[gibberish] qwzx", max: 10 }] });
+        expect([again.statusCode, again.json().skipped, llm.mock.calls.length]).toEqual([200, ["x"], 1]);
+    });
+
     it("trả bản dịch đủ key, đúng thứ tự; ô đã dịch lấy từ cache, chữ giống nhau chỉ dịch một lần", async () => {
         const { app, llm, post } = await setup();
         llm.mockClear();

@@ -41,6 +41,7 @@ export function prepareTts(input: TtsRequestT): PreparedTts | { error: { code: s
 // shortcut: cache trong RAM, giới hạn theo tổng byte, mất khi restart và không chia sẻ giữa nhiều instance; chạy nhiều instance thì chuyển sang object storage.
 const CACHE_MAX_BYTES = 64 * 1024 * 1024;
 const cache = new Map<string, SpeakResult>();
+const pending = new Map<string, Promise<SpeakResult>>();
 let cacheBytes = 0;
 const keyOf = (p: PreparedTts) => JSON.stringify([config.tts.model, p.voice, p.rate, p.language, p.text]);
 
@@ -52,13 +53,21 @@ export async function synthesize(p: PreparedTts, signal?: AbortSignal): Promise<
         cache.set(key, hit);
         return { ...hit, cached: true };
     }
-    const result = await speak(p, signal);
-    cache.set(key, result);
-    cacheBytes += result.audio.length;
-    for (const [k, v] of cache) {
-        if (cacheBytes <= CACHE_MAX_BYTES) break;
-        cache.delete(k);
-        cacheBytes -= v.audio.length;
+    // Nhiều em cùng bấm đọc một câu lúc chưa có cache: chờ chung một lượt gọi DashScope (review 12/12: gọi hai lần thì trả tiền hai lần và
+    // cộng byte hai lần cho một mục cache). shortcut: lượt chung dùng signal của yêu cầu đầu, yêu cầu đó bị huỷ thì các em chờ cùng nhận lỗi và bấm lại.
+    let job = pending.get(key);
+    if (!job) {
+        job = speak(p, signal).then((result) => {
+            cache.set(key, result);
+            cacheBytes += result.audio.length;
+            for (const [k, v] of cache) {
+                if (cacheBytes <= CACHE_MAX_BYTES) break;
+                cache.delete(k);
+                cacheBytes -= v.audio.length;
+            }
+            return result;
+        }).finally(() => pending.delete(key));
+        pending.set(key, job);
     }
-    return { ...result, cached: false };
+    return { ...(await job), cached: false };
 }

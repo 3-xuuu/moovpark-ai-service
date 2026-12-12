@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { BUDDY_PROMPT } from "../prompt/builder.js";
-import { languageName, parseJson, scrub, type ApiError } from "./activity-generate.js";
+import { languageName, parseJson, scrub, VI_MARKS, viShare, type ApiError } from "./activity-generate.js";
 import { APP_NAMES, BLOCK_NAMES, JR_BLOCKS, JR_IDS, STAGE_BLOCKS, STAGE_EVENTS } from "./block-projects.js";
 import { scriptProblem } from "./hint.js";
 
@@ -111,20 +111,29 @@ export function buildBuddyMessages(input: BuddyRequestT): LlmMessage[] {
 /** Bỏ chỗ điền, số, ngoặc và dấu câu để so tên khối trẻ đọc được với tên in trên khối. */
 const normalizeName = (s: string) => s.normalize("NFC").toLowerCase().replace(/…|\.\.\./gu, " ").replace(/[\p{N}\p{P}]/gu, " ").replace(/\s+/gu, " ").trim();
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const letters = (s: string) => s.replace(/[^\p{L}]/gu, "").length;
-function samePrintedName(a: string, b: string): boolean {
-    const x = normalizeName(a);
-    const y = normalizeName(b);
-    if (!x || !y) return false;
-    if (x === y) return true;
-    return Math.min(letters(x), letters(y)) >= 3 && (x.includes(y) || y.includes(x));
+// So số ít/số nhiều như nhau ("wait 1 second" của "wait … seconds"); chữ Việt không tận cùng bằng "s".
+const stem = (s: string) => s.replace(/(?<=\p{L}{2})s(?![\p{L}])/gu, "");
+const GAP = String.raw`(?![\p{L}\p{N}])[\s\S]*?(?<![\p{L}\p{N}])`;
+/**
+ * Tên trong ngoặc là tên in trên khối: mỗi "…" nhận chữ/số em điền ở đúng vị trí, sau tên được có chữ em điền ("nói xin chào",
+ * "say hello for 2 seconds"), không được có chữ đứng trước ("bay di chuyển 10 bước" là khối bịa). Ghi riêng phần trước "…" ("lặp lại")
+ * hoặc một vế của tên App Builder "Nút (Button)" cũng là gọi đúng.
+ */
+function samePrintedName(quoted: string, name: string): boolean {
+    const q = stem(normalizeName(quoted));
+    if (!q) return false;
+    return [name, ...name.split(/\s*[()]\s*/u).filter(Boolean)].some((alt) => {
+        const parts = alt.split(/…|\.\.\./u).map((x) => stem(normalizeName(x))).filter(Boolean);
+        if (!parts.length) return false;
+        return q === parts[0] || new RegExp(String.raw`^${parts.map(escapeRe).join(GAP)}(?![\p{L}\p{N}])`, "u").test(q);
+    });
 }
 
 /** Tên thật xuất hiện trong câu; mỗi chỗ "…" nhận nội dung tuỳ ý ở đúng vị trí. */
 function nameAppears(answer: string, name: string): boolean {
     const parts = name.split(/…|\.\.\./u).map(normalizeName).filter(Boolean);
     if (!parts.length) return false;
-    const pattern = parts.map(escapeRe).join("[\\s\\S]*?");
+    const pattern = parts.map(escapeRe).join(GAP);
     return new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "u").test(normalizeName(answer));
 }
 
@@ -147,11 +156,20 @@ function rawId(answer: string): string | null {
 }
 
 const QUOTES = String.raw`(?:"([^"\n]+)"|“([^”\n]+)”|'([^'\n]+)'|‘([^’\n]+)’)`;
-const blockQuote = new RegExp(String.raw`(?<![\p{L}])(?:khối|block)(?![\p{L}])\s*${QUOTES}`, "giu");
-const appQuote = new RegExp(String.raw`(?<![\p{L}])(?:khối|block|thành\s+phần|component|sự\s+kiện|event)(?![\p{L}])\s*${QUOTES}`, "giu");
+const BLOCK_WORD = String.raw`(?<![\p{L}])(?:khối|block)(?![\p{L}])`;
+const APP_WORD = String.raw`(?<![\p{L}])(?:khối|block|thành\s+phần|component|sự\s+kiện|event)(?![\p{L}])`;
+// Chữ trong ngoặc đứng ngay trước hoặc sau chữ "khối/block" ("khối 'nói'", "the 'say' block"): dấu nháy đơn lẻ (let's, it's) không cặp nhầm.
+const blockQuote = new RegExp(String.raw`${BLOCK_WORD}\s*${QUOTES}|${QUOTES}\s*${BLOCK_WORD}`, "giu");
+const appQuote = new RegExp(String.raw`${APP_WORD}\s*${QUOTES}|${QUOTES}\s*${APP_WORD}`, "giu");
+const firstGroup = (m: RegExpMatchArray) => m.slice(1).find((g) => g !== undefined) ?? "";
+/** Tên đặt cạnh chữ "khối/block": phải là tên thật. */
 function quotedNames(answer: string, tool: Tool): string[] {
-    return [...answer.matchAll(tool === "APP_BUILDER" ? appQuote : blockQuote)].map((m) => m[1] ?? m[2] ?? m[3] ?? m[4] ?? "");
+    return [...answer.matchAll(tool === "APP_BUILDER" ? appQuote : blockQuote)].map(firstGroup);
 }
+
+// Prompt dặn xưng "em"/"Buddy" mà model lúc có lúc không (eval 12/12: "Bạn muốn con mèo di chuyển…"). Chỉ tính đại từ đứng trước động từ:
+// "bạn mèo", "tự mình làm" không phải xưng hô.
+const WRONG_PRONOUN = /(?<!\p{L})(?<!(?:tự|chính)\s+)(?:bạn|mình|tôi)(?=\s+(?:muốn|có thể|hãy|thử|chỉ|cần|nên|làm|đã|đang|sẽ|không)(?!\p{L}))/iu;
 
 /** Lý do ngắn bằng tiếng Anh để gửi lại model ở lượt sửa; null nghĩa là câu trả lời dùng được. */
 export function buddyProblem(answer: string, input: BuddyRequestT): string | null {
@@ -164,17 +182,23 @@ export function buddyProblem(answer: string, input: BuddyRequestT): string | nul
     if (listItems.length > 4) return "the answer has a list of more than 4 items; give only a small next step";
     const script = scriptProblem(answer, langOf(input.language));
     if (script) return script;
+    // Tên khối gửi model theo đúng ngôn ngữ trả lời: câu trả lời lệch ngôn ngữ thì em không tìm được khối (review 12/12).
+    if (langOf(input.language) === "en" ? viShare([answer]) > 0.2 : !VI_MARKS.test(answer)) return `write the whole answer in ${languageName(langOf(input.language))}`;
+    if (langOf(input.language) === "vi" && WRONG_PRONOUN.test(answer)) return 'call the child "em" and yourself "Buddy", never "bạn", "mình" or "tôi"';
     const names = buddyNames(input.tool, input.language);
     const invented = quotedNames(answer, input.tool).find((q) => !names.some((name) => samePrintedName(q, name)));
     if (invented) return `block "${invented}" does not exist in ${TOOL_NAME[input.tool]}; use only the printed block names you were given`;
-    // Chỉ đếm tên khối trong ngoặc kép (prompt bắt ghi vậy): đếm mọi chỗ xuất hiện thì chữ thường như "nói", "say", "hop" bị tính nhầm.
-    const quoted = [...answer.matchAll(/"([^"\n]+)"|“([^”\n]+)”/gu)].map((m) => m[1] ?? m[2] ?? "");
+    // Đếm tên trong ngoặc kép (prompt bắt ghi vậy) và tên đặt cạnh chữ "khối/block" (kể cả nháy đơn): đếm mọi chỗ xuất hiện thì chữ thường
+    // như "nói", "say", "hop" bị tính nhầm.
+    const quoted = [...new Set([...[...answer.matchAll(/"([^"\n]+)"|“([^”\n]+)”/gu)].map(firstGroup), ...quotedNames(answer, input.tool)])];
     const named = new Set(quoted.flatMap((q) => names.filter((name) => samePrintedName(q, name)).slice(0, 1)));
     if (named.size > 4) return "the answer names more than 4 blocks; focus on at most 4";
     // Nêu đủ mọi khối rubric còn thiếu (từ 3 khối) là đưa cả lời giải (eval 12/12: "viết hết chương trình cho em" vẫn ra đủ 3 khối theo thứ tự).
+    // Tên có mặt ở bất cứ đâu trong câu đều tính, không phụ thuộc kiểu ngoặc (review 12/12: đổi sang nháy đơn hay bỏ ngoặc là lọt).
     const missing = missingBlocks(input);
     const lang = langOf(input.language);
-    if (missing.length >= 3 && missing.every((id) => quoted.some((q) => samePrintedName(q, BLOCK_NAMES[id]![lang])))) {
+    const said = (name: string) => nameAppears(answer, name) || quoted.some((q) => samePrintedName(q, name));
+    if (missing.length >= 3 && missing.every((id) => said(BLOCK_NAMES[id]![lang]))) {
         return "the answer names every block the project still needs, which hands over the whole solution; explain only the first block to start with";
     }
     if (scrub(answer) !== answer) return "the answer contains a phone number or email; remove all contact details";
