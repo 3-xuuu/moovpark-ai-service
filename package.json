@@ -29,6 +29,7 @@
     "eval:activity-generate": "tsx evals/run-eval-activity-generate.ts",
     "eval:hint": "tsx evals/run-eval-hint.ts",
     "eval:code-debug": "tsx evals/run-eval-code-debug.ts",
+    "eval:buddy": "tsx evals/run-eval-buddy.ts",
     "eval:pronunciation": "tsx evals/run-eval-pronunciation.ts",
     "db:migrate": "tsx src/db/migrate.ts"
   },

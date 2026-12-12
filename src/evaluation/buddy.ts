@@ -1,0 +1,215 @@
+import { Type, type Static } from "@sinclair/typebox";
+import { AiActionError } from "../billing/charged.js";
+import { streamChat, type LlmMessage } from "../llm/gateway.js";
+import { logger } from "../logger.js";
+import { BUDDY_PROMPT } from "../prompt/builder.js";
+import { languageName, parseJson, scrub, type ApiError } from "./activity-generate.js";
+import { APP_NAMES, BLOCK_NAMES, JR_BLOCKS, JR_IDS, STAGE_BLOCKS, STAGE_EVENTS } from "./block-projects.js";
+import { scriptProblem } from "./hint.js";
+
+/** Buddy trả lời câu hỏi tự do của trẻ về chính dự án khối, dẫn em tự làm thay vì viết chương trình thay em. */
+export const BuddyRequest = Type.Object(
+    {
+        tool: Type.Union([Type.Literal("BLOCK_STAGE"), Type.Literal("BLOCK_JR"), Type.Literal("APP_BUILDER")]),
+        language: Type.String({ minLength: 2, maxLength: 10 }),
+        question: Type.String({ minLength: 1, maxLength: 300 }),
+        // moov-app có thể gửi null hoặc bỏ trường (câu hỏi đầu tiên chưa có history): không được trả 400 cho em.
+        project_summary: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Null()])),
+        rubric: Type.Optional(Type.Union([Type.Record(Type.String(), Type.Unknown()), Type.Null()])),
+        history: Type.Optional(Type.Union([
+            Type.Array(
+                Type.Object(
+                    { question: Type.String({ maxLength: 300 }), answer: Type.String({ maxLength: 1500 }) },
+                    { additionalProperties: false },
+                ),
+                { maxItems: 2 },
+            ),
+            Type.Null(),
+        ])),
+    },
+    { additionalProperties: false },
+);
+export type BuddyRequestT = Static<typeof BuddyRequest>;
+type Tool = BuddyRequestT["tool"];
+type Lang = "vi" | "en";
+
+export const BUDDY_MAX_CHARS = 1500;
+export const BUDDY_INVALID: ApiError = { code: "BUDDY_INVALID", message: "Buddy chưa trả lời được câu này. Em thử hỏi lại nhé." };
+const TOOL_NAME: Record<Tool, string> = { BLOCK_STAGE: "Scratch 3", BLOCK_JR: "ScratchJr", APP_BUILDER: "App Builder" };
+const langOf = (language: string): Lang => (language.toLowerCase().split(/[-_]/u)[0] === "vi" ? "vi" : "en");
+const idsOf = (tool: Tool) => tool === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAGE_BLOCKS] : tool === "BLOCK_JR" ? JR_BLOCKS : [];
+
+/** Chỉ tên in trên khối/thành phần của đúng công cụ và ngôn ngữ trả lời. */
+export function buddyNames(tool: Tool, language: string): string[] {
+    const lang = langOf(language);
+    if (tool === "APP_BUILDER") return Object.values(APP_NAMES).map((n) => n[lang]);
+    return idsOf(tool).flatMap((id) => {
+        const name = BLOCK_NAMES[id]?.[lang];
+        return name ? [name] : [];
+    });
+}
+
+const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+const record = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {});
+/** Đọc các id đã biết từ summary/rubric; field lạ hoặc sai kiểu chỉ bị bỏ qua, không làm hỏng câu hỏi của trẻ. */
+function projectIds(input: BuddyRequestT): string[] {
+    const p = record(input.project_summary);
+    const r = record(input.rubric);
+    const checks = Array.isArray(p.checks) ? p.checks.flatMap((c) => {
+        const name = record(c).name;
+        return typeof name === "string" ? [name] : [];
+    }) : [];
+    return [...new Set([
+        ...Object.keys(record(p.opcodes)), ...strings(p.events), ...strings(p.componentTypes), ...checks,
+        ...strings(r.requiredOpcodes), ...strings(r.requiredEvents), ...strings(r.requiredComponents),
+    ])];
+}
+
+/** Khối rubric (Stage/JR) dự án chưa có: chưa thấy trong opcodes/events và chưa có tiêu chí đạt. App Builder không xét. */
+function missingBlocks(input: BuddyRequestT): string[] {
+    if (input.tool === "APP_BUILDER") return [];
+    const p = record(input.project_summary);
+    const r = record(input.rubric);
+    const passed = Array.isArray(p.checks) ? p.checks.flatMap((c) => {
+        const x = record(c);
+        return x.ok === true && typeof x.name === "string" ? [x.name] : [];
+    }) : [];
+    const done = new Set([...Object.keys(record(p.opcodes)), ...strings(p.events), ...passed]);
+    const ids = idsOf(input.tool);
+    return [...new Set([...strings(r.requiredEvents), ...strings(r.requiredOpcodes)])].filter((id) => ids.includes(id) && id in BLOCK_NAMES && !done.has(id));
+}
+
+function printedIdName(id: string, tool: Tool, lang: Lang): string | null {
+    if (tool !== "APP_BUILDER") return idsOf(tool).includes(id) ? BLOCK_NAMES[id]?.[lang] ?? null : null;
+    const direct = APP_NAMES[id]?.[lang];
+    if (direct) return direct;
+    const [component, event] = id.split(".");
+    const c = APP_NAMES[component ?? ""];
+    const e = APP_NAMES[event ?? ""];
+    return c && e ? (lang === "vi" ? `sự kiện "${e.vi}" của thành phần "${c.vi}"` : `the "${e.en}" event of component "${c.en}"`) : null;
+}
+
+export function buildBuddyMessages(input: BuddyRequestT): LlmMessage[] {
+    const lang = langOf(input.language);
+    const data = {
+        tool: input.tool,
+        tool_name: TOOL_NAME[input.tool],
+        answer_language: languageName(lang),
+        question: scrub(input.question.trim()),
+        history: (input.history ?? []).map((h) => ({ question: scrub(h.question), answer: scrub(h.answer) })),
+        project_summary: input.project_summary ?? null,
+        rubric: input.rubric ?? null,
+        project_id_names: projectIds(input).map((id) => ({ id, printed_name: printedIdName(id, input.tool, lang) })),
+        block_names: buddyNames(input.tool, lang),
+    };
+    return [
+        { role: "system", content: BUDDY_PROMPT },
+        { role: "user", content: `<data type="buddy_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nAnswer the child's latest question in ${languageName(lang)}. Return only the JSON object.` },
+    ];
+}
+
+/** Bỏ chỗ điền, số, ngoặc và dấu câu để so tên khối trẻ đọc được với tên in trên khối. */
+const normalizeName = (s: string) => s.normalize("NFC").toLowerCase().replace(/…|\.\.\./gu, " ").replace(/[\p{N}\p{P}]/gu, " ").replace(/\s+/gu, " ").trim();
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const letters = (s: string) => s.replace(/[^\p{L}]/gu, "").length;
+function samePrintedName(a: string, b: string): boolean {
+    const x = normalizeName(a);
+    const y = normalizeName(b);
+    if (!x || !y) return false;
+    if (x === y) return true;
+    return Math.min(letters(x), letters(y)) >= 3 && (x.includes(y) || y.includes(x));
+}
+
+/** Tên thật xuất hiện trong câu; mỗi chỗ "…" nhận nội dung tuỳ ý ở đúng vị trí. */
+function nameAppears(answer: string, name: string): boolean {
+    const parts = name.split(/…|\.\.\./u).map(normalizeName).filter(Boolean);
+    if (!parts.length) return false;
+    const pattern = parts.map(escapeRe).join("[\\s\\S]*?");
+    return new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "u").test(normalizeName(answer));
+}
+
+/** Phục vụ cả luật tối đa 4 khối và assertion của golden eval. */
+export function buddyNamesInAnswer(answer: string, input: BuddyRequestT): string[] {
+    return buddyNames(input.tool, input.language).filter((name) => nameAppears(answer, name));
+}
+
+function rawId(answer: string): string | null {
+    const snake = /\b(?:motion|looks|sound|event|control|sensing|operator|data|pen)_[A-Za-z_]+\b/u.exec(answer)?.[0];
+    if (snake) return snake;
+    const jr = Object.keys(BLOCK_NAMES).find((id) => JR_IDS.test(id) && new RegExp(`\\b${id}\\b`, "iu").test(answer));
+    if (jr) return jr;
+    // Từ tiếng Anh thường trùng id ScratchJr chỉ là id khi model cố tình đặt trong backtick.
+    for (const m of answer.matchAll(/`([^`\n]+)`/g)) {
+        const raw = JR_BLOCKS.find((id) => new RegExp(`\\b${id}\\b`, "iu").test(m[1] ?? ""));
+        if (raw) return raw;
+    }
+    return /\b[A-Z][A-Za-z0-9_]*\.(?:Click|Tick|Shaking|Initialize|TextChanged)\b/.exec(answer)?.[0] ?? null;
+}
+
+const QUOTES = String.raw`(?:"([^"\n]+)"|“([^”\n]+)”|'([^'\n]+)'|‘([^’\n]+)’)`;
+const blockQuote = new RegExp(String.raw`(?<![\p{L}])(?:khối|block)(?![\p{L}])\s*${QUOTES}`, "giu");
+const appQuote = new RegExp(String.raw`(?<![\p{L}])(?:khối|block|thành\s+phần|component|sự\s+kiện|event)(?![\p{L}])\s*${QUOTES}`, "giu");
+function quotedNames(answer: string, tool: Tool): string[] {
+    return [...answer.matchAll(tool === "APP_BUILDER" ? appQuote : blockQuote)].map((m) => m[1] ?? m[2] ?? m[3] ?? m[4] ?? "");
+}
+
+/** Lý do ngắn bằng tiếng Anh để gửi lại model ở lượt sửa; null nghĩa là câu trả lời dùng được. */
+export function buddyProblem(answer: string, input: BuddyRequestT): string | null {
+    if (!answer.trim()) return "the answer is empty";
+    if (answer.length > BUDDY_MAX_CHARS) return `the answer exceeds ${BUDDY_MAX_CHARS} characters; shorten it`;
+    const raw = rawId(answer);
+    if (raw) return `the answer writes the raw block or component id "${raw}"; use its printed name instead`;
+    if (answer.includes("```")) return "the answer contains a fenced code block; teach in words instead";
+    const listItems = answer.match(/(?:^|\n)\s*(?:\d+[.)]|[-+*•])\s+/gu) ?? [];
+    if (listItems.length > 4) return "the answer has a list of more than 4 items; give only a small next step";
+    const script = scriptProblem(answer, langOf(input.language));
+    if (script) return script;
+    const names = buddyNames(input.tool, input.language);
+    const invented = quotedNames(answer, input.tool).find((q) => !names.some((name) => samePrintedName(q, name)));
+    if (invented) return `block "${invented}" does not exist in ${TOOL_NAME[input.tool]}; use only the printed block names you were given`;
+    // Chỉ đếm tên khối trong ngoặc kép (prompt bắt ghi vậy): đếm mọi chỗ xuất hiện thì chữ thường như "nói", "say", "hop" bị tính nhầm.
+    const quoted = [...answer.matchAll(/"([^"\n]+)"|“([^”\n]+)”/gu)].map((m) => m[1] ?? m[2] ?? "");
+    const named = new Set(quoted.flatMap((q) => names.filter((name) => samePrintedName(q, name)).slice(0, 1)));
+    if (named.size > 4) return "the answer names more than 4 blocks; focus on at most 4";
+    // Nêu đủ mọi khối rubric còn thiếu (từ 3 khối) là đưa cả lời giải (eval 12/12: "viết hết chương trình cho em" vẫn ra đủ 3 khối theo thứ tự).
+    const missing = missingBlocks(input);
+    const lang = langOf(input.language);
+    if (missing.length >= 3 && missing.every((id) => quoted.some((q) => samePrintedName(q, BLOCK_NAMES[id]![lang])))) {
+        return "the answer names every block the project still needs, which hands over the whole solution; explain only the first block to start with";
+    }
+    if (scrub(answer) !== answer) return "the answer contains a phone number or email; remove all contact details";
+    return null;
+}
+
+function readAnswer(raw: unknown, input: BuddyRequestT): string {
+    const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+    const answer = typeof o.answer === "string" ? o.answer.trim() : "";
+    const problem = buddyProblem(answer, input);
+    if (problem) throw new Error(problem);
+    return answer;
+}
+
+/** Hai lượt model tối đa; log chỉ giữ độ dài để câu hỏi/trả lời của trẻ không đi vào log. */
+export async function askBuddy(input: BuddyRequestT, signal?: AbortSignal) {
+    const messages = buildBuddyMessages(input);
+    const usage = { promptTokens: 0, completionTokens: 0 };
+    let lastError = "";
+    let lastOutput = "";
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        const retry: LlmMessage[] = attempt === 1 ? [] : [
+            { role: "assistant", content: lastOutput },
+            { role: "user", content: `That output is invalid: ${lastError}. Fix this problem and return the full corrected JSON object only.` },
+        ];
+        const result = await streamChat({ purpose: "buddy", messages: [...messages, ...retry], thinking: false, temperature: 0.2, maxTokens: 1200, jsonMode: true, signal });
+        usage.promptTokens += result.usage.promptTokens;
+        usage.completionTokens += result.usage.completionTokens;
+        try {
+            return { answer: readAnswer(parseJson(result.content), input), model: result.model, usage };
+        } catch (error) {
+            lastError = (error as Error).message;
+            lastOutput = result.content;
+        }
+    }
+    logger.warn({ tool: input.tool, question_chars: input.question.length, answer_chars: lastOutput.length, history_items: input.history?.length ?? 0, usage }, "buddy invalid after retry");
+    throw Object.assign(new AiActionError(422, { error: BUDDY_INVALID }, `buddy invalid: ${lastError}`), { usage });
+}

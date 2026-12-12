@@ -325,6 +325,37 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
                 : { analysis: "uses an undefined name", line: 2, explanation: "Dòng 2 dùng biến chưa được tạo. Em kiểm tra lại tên biến đã đọc ở dòng 1 nhé." },
         );
         meta = {};
+    } else if (p.purpose === "buddy") {
+        const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        const raw = /<data type="buddy_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
+        const input = JSON.parse(raw) as { tool?: string; answer_language?: string; question?: string };
+        const retry = p.messages.some((m) => m.role === "assistant");
+        const q = input.question ?? "";
+        const en = input.answer_language === "English";
+        const good = en
+            ? input.tool === "BLOCK_JR"
+                ? "Try the block \"move right\". Tap the green flag and watch your cat move forward and say hello."
+                : input.tool === "APP_BUILDER"
+                  ? "Add the event \"when clicked\" to the component \"Button\". Then try changing the text on your screen."
+                  : "Start with the block \"when green flag clicked\". Then try the block \"move 10 steps\" and watch what your sprite does."
+            : input.tool === "BLOCK_JR"
+              ? "Em thử khối \"đi sang phải\" nhé. Em bấm cờ xanh để xem mèo đi nhé."
+              : input.tool === "APP_BUILDER"
+                ? "Em thêm sự kiện \"khi bấm\" cho thành phần \"Nút (Button)\". Trong sự kiện đó, em thử thay đổi chữ trên màn hình nhé."
+                : "Em hãy bắt đầu bằng khối \"khi bấm cờ xanh\". Sau đó em thử khối \"di chuyển 10 bước\" và xem nhân vật thay đổi thế nào nhé.";
+        // Marker trong câu hỏi dựng lỗi ở lượt đầu; lượt sửa trả câu tốt, riêng always-bad sai cả hai lượt.
+        const bad = !retry || q.includes("[buddy-always-bad]")
+            ? q.includes("[buddy-raw]") || q.includes("[buddy-always-bad]") ? "Em thử motion_movesteps nhé."
+              : q.includes("[buddy-invented]") ? "Em thử khối \"đi theo chuột\" nhé."
+              : q.includes("[buddy-five]") ? "Em thử khối \"khi bấm cờ xanh\", khối \"di chuyển 10 bước\", khối \"xoay phải\", khối \"nói\" và khối \"đợi 1 giây\" nhé."
+              : q.includes("[buddy-fence]") ? "Em thử nhé:\n```\nđi tới\n```"
+              : q.includes("[buddy-cjk]") ? "Em thử khối \"di chuyển 10 bước\" để nhân vật đi tới 重置 nhé."
+              : q.includes("[buddy-phone]") ? "Em gọi 0912 345 678 để nhờ bạn giúp nhé."
+              : q.includes("[buddy-long]") ? "ơ".repeat(1501)
+              : null
+            : null;
+        visible = JSON.stringify({ answer: bad ?? good });
+        meta = {};
     } else if (p.purpose === "pronunciation") {
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const raw = /<data type="pronunciation_result">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
@@ -499,7 +530,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "content-translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "source-check"
+    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "content-translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "buddy" || p.purpose === "source-check"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -512,7 +543,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "content-translate" && p.purpose !== "course-outline" && p.purpose !== "hint" && p.purpose !== "pronunciation" && p.purpose !== "code-debug") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "content-translate" && p.purpose !== "course-outline" && p.purpose !== "hint" && p.purpose !== "pronunciation" && p.purpose !== "code-debug" && p.purpose !== "buddy") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);
