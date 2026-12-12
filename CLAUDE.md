@@ -220,6 +220,12 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   BLOCK_JR với khoá ScratchJr. Gợi ý thêm APP_BUILDER/BLOCK_STAGE/BLOCK_JR (moov-app gửi `checks` đã chấm, không có file dự án), MATCH, ORDER,
   PASSAGE (`focus_question_id`), DIALOGUE: server chọn một chỗ sai, `findLeak` theo từng loại, câu mẫu theo loại khi model hỏng 2 lần.
   ScratchJr: `right`/`left` là XOAY, đi sang phải là `forward` (model hay nhầm).
+  **2026-12-12 chiều — test bài khối + gợi ý kiểu người thật (nhánh `fix/block-hint-battery`)**: bộ 34 ca sinh bài khối, 55 ca gợi ý, 5 ca dịch.
+  Đề bài khối KHÔNG nêu tên khối: server gắn dòng "Em cần dùng các khối: …" / "Use these blocks: …" (tên in trên khối, theo rubric) SAU `contentProblem`;
+  dịch bỏ dòng đó trước khi gửi model rồi viết lại bằng ngôn ngữ đích (`withoutBlockList`, `blockList`). Model hay đòi thừa khối: đừng thêm luật prompt, dòng tên
+  khối là cách sửa (user chốt). minBlocks = số khối bắt buộc; requiredSprites chỉ khi câu dặn đặt tên (`namesSprite`, dùng cả lúc dịch); `nameBlocks` theo đúng
+  công cụ (Stage và JR trùng chữ như "say"). Gợi ý bài gần đúng (vi/en) và ORDER/MATCH bậc 2 do server viết (`nearMissHint`, `oneWrongHint`), không gọi model.
+  Dàn bài: `blockedTypes` cho phần mềm được nguồn nhắc nhiều hơn, giáo viên ghi ScratchJr thì không ra BLOCK_STAGE. Dịch bài khối gửi `block_names`.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`
