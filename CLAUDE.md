@@ -179,6 +179,24 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   **2026-12-12 — AI Coding Buddy**: `POST /api/moov-app/code/buddy` (`src/evaluation/buddy.ts`, prompt `buddy.system.md`, purpose `buddy`) nhận câu hỏi tự do
   về BLOCK_STAGE/BLOCK_JR/APP_BUILDER, trả một câu dẫn để trẻ tự làm, miễn phí và hạn chung `HINT_DEADLINE_MS` 15s. `buddyProblem` chặn id thô, khối bịa,
   quá 4 khối, code fence/danh sách dài, sai chữ viết, SĐT/email và câu >1500 ký tự; thử lại 1 lần rồi 422 `BUDDY_INVALID`. Eval: `npm run eval:buddy` (20 ca, live do lead chạy).
+  Tên trong ngoặc phải khớp tên in trên khối theo đúng vị trí "…" (`samePrintedName`; chữ đứng trước = khối bịa, chữ em điền sau tên được); kiểm lộ lời giải
+  tính tên có mặt ở bất cứ đâu (`nameAppears`), không phụ thuộc kiểu ngoặc; tiếng Việt xưng "em" (`WRONG_PRONOUN`, chỉ đại từ đứng trước động từ, không bắt "của mình"). Ô trống trên khối ("xoay … độ", chữ "biến") khớp mọi chữ em điền;
+  tên khối ≥ 2 chữ viết không ngoặc chỉ tính lộ lời giải khi câu hỏi chưa nhắc tên đó; tên một chữ sát "khối/block" cũng tính. So tên trong ngoặc phải dò tuần tự,
+  đừng nối chữ bằng regex `[\s\S]*?` (lùi theo cấp số mũ, treo cả tiến trình). Ảnh (`image`) chưa nhận → 400.
+  **2026-12-12 — đọc to (TTS)**: `POST /api/moov-app/tts` (`src/llm/tts.ts`, `src/evaluation/tts.ts`): DashScope `qwen-audio-3.1-tts-flash` (vùng Singapore, cùng key LLM,
+  không qua gateway vì không phải chat), trả byte mp3 mono 22 kHz; vi/en/ja/ko/zh, `speed` 0.5–1.5 (mặc định 0.9), giọng mặc định `TTS_VOICE_VI`/`TTS_VOICE`.
+  Link file DashScope chỉ tải từ `*.aliyuncs.com` qua https, không theo chuyển hướng, dừng ở 5 MiB. Cache RAM 64 MB theo (model, giọng, tốc độ, ngôn ngữ, chữ),
+  yêu cầu trùng lúc chưa có cache chờ chung một lượt. Hạn `TTS_DEADLINE_MS` 25s (moov-app chờ 30s).
+  **2026-12-12 — ngân hàng đề thi (BE mục 7)**: `activities/generate` nhận `difficulty` (EASY/MEDIUM/HARD, echo `meta.difficulty`) và `avoid` (≤ 30 đề đã có, ≤ 200 ký tự);
+  câu trùng chữ hoặc cùng ý (`sameIdea`: ≥ 55% chữ chung, cùng phép tính) với `avoid` → làm lại; EXAM chỉ 7 loại (`EXAM_TYPES`, loại khác 400 `ACTIVITY_TYPE_NOT_SUPPORTED`);
+  câu EXAM nhắc câu/phần khác (`OTHER_QUESTION`) = lỗi mềm. MCQ đáp án là số tính ra: model ghi `answer_expression`, server tính và so lựa chọn đánh dấu đúng
+  (`wrongMcqAnswer`, lỗi cứng, kiểm TRƯỚC mọi lỗi mềm); số trong phép tính MCQ/NUMERIC mà đề không có (`strayNumber`) = lỗi mềm; `answer_expression` xoá trước khi trả BE.
+  Trùng đáp số trong job chỉ dặn "chọn số khác": đòi một đáp số cố định thì model đánh dấu sai hoặc đổi sang phép tính khác chủ đề (đừng quay lại).
+  Bài dự phòng trùng câu ngân hàng (`fallbackBanked`) thì lấy bài lỗi mềm của lượt làm lại. `wrongMcqAnswer` mềm chỉ khi lựa chọn có đơn vị đo/tiền và lệch đúng 10ⁿ lần (`SCALE_UNIT`). Dịch bài khối: dòng tên khối kèm tên gốc trong ngoặc.
+  Nguồn ngắn thì câu HARD vẫn là câu nhớ ý tài liệu (thử thêm luật prompt không ăn thua, đã bỏ). `npm run eval:exam-difficulty [N]`, `EVAL_SOURCE=toán` để chạy một nguồn.
+  **2026-12-12 — dịch (BE mục 8.3–8.4)**: bài khối moov-app gửi rút gọn (chỉ `prompt` + `explanation`, không rubric) → dòng tên khối đọc lại từ chính dòng đó (`blocksOf`).
+  `texts/translate` nhận đích ja/ko/zh, model tự nhận ngôn ngữ nguồn; chữ vô nghĩa → model trả "[untranslatable]" (nhận cả viết hoa/có dấu) → ô vào `skipped` (không 422, kể cả `max` < 16).
+  translate-texts-v3: chữ Latin không bao giờ là ja/ko/zh, từ đứng riêng luôn dịch (v2 giữ nguyên "hello" khi đích ja).
   **2026-12-01 — CODE_GRID + APP_BUILDER (nhánh `feat/code-grid-app-builder`)**: `src/evaluation/code-grid.ts` chép GridRunner/GridPrograms
   của moov-app (test chạy 28 ca mẫu BE ở `test/fixtures/grid-cases.json`; BE đổi luật thì chép lại), lời giải mẫu do server tìm
   (`solveGrid`), lưới model vẽ không giải được thì `repairGrid` sửa ít nhất. `src/evaluation/app-builder.ts` chép luật kiểm màn hình của

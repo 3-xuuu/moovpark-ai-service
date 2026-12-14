@@ -146,9 +146,10 @@ describe("POST /api/moov-app/activities/translate", () => {
         } as Activity;
         // Model chỉ thấy 3 ô: tiêu đề, đề KHÔNG có dòng tên khối, lời giải.
         const en = applyTranslations(jr, ["Cat hops", "Tap the cat and it hops.", "Explanation."], "en");
-        expect((en.content.prompt as { markdown: string }[])[0]!.markdown).toMatch(/^Tap the cat and it hops\.\n\nUse these blocks: "[^"]+", "[^"]+"\.$/);
+        expect((en.content.prompt as { markdown: string }[])[0]!.markdown).toMatch(/^Tap the cat and it hops\.\n\nUse these blocks: "[^"]+" \("bắt đầu khi chạm vào nhân vật"\), "[^"]+" \("nhảy lên"\)\.$/);
+        // Dịch ngược: tên tiếng Việt đứng trước, tên tiếng Anh trong ngoặc (BE 12/12 mục 8.3: kèm tên gốc).
         const back = applyTranslations(en, ["Mèo nhảy", "Chạm vào mèo thì mèo nhảy.", "Giải thích."], "vi");
-        expect((back.content.prompt as { markdown: string }[])[0]!.markdown).toBe((jr.content.prompt as { markdown: string }[])[0]!.markdown);
+        expect((back.content.prompt as { markdown: string }[])[0]!.markdown).toMatch(/^Chạm vào mèo thì mèo nhảy\.\n\nEm cần dùng các khối: "bắt đầu khi chạm vào nhân vật" \("[^"]+"\), "nhảy lên" \("[^"]+"\)\.$/);
         // Đề không có dòng đó (giáo viên đã xoá) thì không tự thêm.
         const plain = { ...jr, content: { ...jr.content, prompt: [{ type: "TEXT", markdown: "Chạm vào mèo thì mèo nhảy." }] } } as Activity;
         expect((applyTranslations(plain, ["Cat hops", "Tap the cat and it hops.", "Explanation."], "en").content.prompt as { markdown: string }[])[0]!.markdown).toBe("Tap the cat and it hops.");
@@ -165,11 +166,14 @@ describe("POST /api/moov-app/activities/translate", () => {
             },
         } as Activity;
         const en = applyTranslations(stage, ["Cat says hi", 'Click the green flag and the cat says "Xin chào".', "Explanation."], "en");
-        expect((en.content.prompt as { markdown: string }[])[0]!.markdown).toBe('Click the green flag and the cat says "Xin chào".\n\nUse these blocks: "when green flag clicked", "say", "khối lạ".');
+        expect((en.content.prompt as { markdown: string }[])[0]!.markdown).toBe('Click the green flag and the cat says "Xin chào".\n\nUse these blocks: "when green flag clicked" ("khi bấm cờ xanh"), "say" ("nói"), "khối lạ".');
+        // Bản đã dịch (có tên gốc trong ngoặc) dịch tiếp vẫn đọc ra đúng khối, không nhân đôi.
+        const vi2 = applyTranslations(en, ["Mèo chào", 'Bấm cờ xanh thì mèo nói "Xin chào".', "Giải thích."], "vi");
+        expect((vi2.content.prompt as { markdown: string }[])[0]!.markdown).toBe('Bấm cờ xanh thì mèo nói "Xin chào".\n\nEm cần dùng các khối: "khi bấm cờ xanh" ("when green flag clicked"), "nói" ("say"), "khối lạ".');
         expect(en.content.rubric).toBeUndefined();
         // Tên "nói" của Sân khấu Bé là khối "say" của JR, không lẫn với Stage.
         const jr = { type: "BLOCK_JR", title: "Mèo", content: { prompt: [{ type: "TEXT", markdown: 'Mèo nói.\n\nEm cần dùng các khối: "bắt đầu khi bấm cờ xanh", "nói".' }], explanation: null } } as Activity;
-        expect((applyTranslations(jr, ["Cat", "The cat talks."], "en").content.prompt as { markdown: string }[])[0]!.markdown).toBe('The cat talks.\n\nUse these blocks: "start on green flag", "say".');
+        expect((applyTranslations(jr, ["Cat", "The cat talks."], "en").content.prompt as { markdown: string }[])[0]!.markdown).toBe('The cat talks.\n\nUse these blocks: "start on green flag" ("bắt đầu khi bấm cờ xanh"), "say" ("nói").');
         const gateway = await import("../src/llm/gateway.js");
         const llm = vi.spyOn(gateway, "streamChat");
         const { translateActivity } = await import("../src/evaluation/translate.js");

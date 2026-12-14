@@ -114,18 +114,27 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // So số ít/số nhiều như nhau ("wait 1 second" của "wait … seconds"); chữ Việt không tận cùng bằng "s".
 const stem = (s: string) => s.replace(/(?<=\p{L}{2})s(?![\p{L}])/gu, "");
 const GAP = String.raw`(?![\p{L}\p{N}])[\s\S]*?(?<![\p{L}\p{N}])`;
+// Ô chọn biến trên khối hiện tên biến em đặt ("đặt điểm thành 0", "change score by 1") → chữ "biến/variable" trong tên là chỗ điền.
+const VARIABLE_WORD = /(?<!\p{L})(?:biến|variable)(?!\p{L})/gu;
+// Nhãn gốc của Scratch mà model hay viết thay tên rút gọn trong bảng ("turn 15 degrees", review 12/12).
+const ALIASES: Record<string, string[]> = { "xoay phải": ["xoay … độ"], "xoay trái": ["xoay … độ"], "turn right": ["turn … degrees"], "turn left": ["turn … degrees"] };
 /**
- * Tên trong ngoặc là tên in trên khối: mỗi "…" nhận chữ/số em điền ở đúng vị trí, sau tên được có chữ em điền ("nói xin chào",
- * "say hello for 2 seconds"), không được có chữ đứng trước ("bay di chuyển 10 bước" là khối bịa). Ghi riêng phần trước "…" ("lặp lại")
- * hoặc một vế của tên App Builder "Nút (Button)" cũng là gọi đúng.
+ * Tên trong ngoặc là tên in trên khối: giữa hai chữ bất kỳ của tên được có chữ/số em điền ("when space key pressed", "phát âm thanh Meo
+ * đến hết", "lướt trong 1 giây tới vị trí ngẫu nhiên"), sau tên cũng được ("nói xin chào"), không được có chữ đứng trước ("bay di chuyển 10
+ * bước" là khối bịa). Ghi riêng phần trước "…" ("lặp lại") hoặc một vế của tên App Builder "Nút (Button)" cũng là gọi đúng.
  */
 function samePrintedName(quoted: string, name: string): boolean {
     const q = stem(normalizeName(quoted));
     if (!q) return false;
-    return [name, ...name.split(/\s*[()]\s*/u).filter(Boolean)].some((alt) => {
-        const parts = alt.split(/…|\.\.\./u).map((x) => stem(normalizeName(x))).filter(Boolean);
-        if (!parts.length) return false;
-        return q === parts[0] || new RegExp(String.raw`^${parts.map(escapeRe).join(GAP)}(?![\p{L}\p{N}])`, "u").test(q);
+    const tokens = q.split(" ");
+    // Chữ của tên đứng đúng thứ tự, chữ đầu ở đầu ngoặc; dò tuần tự (regex nối từng chữ bằng GAP lùi theo cấp số mũ với chữ lặp dài, review 13/12).
+    const inOrder = (words: string[]) => {
+        let at = 0;
+        return tokens[0] === words[0] && words.slice(1).every((w) => (at = tokens.indexOf(w, at + 1)) > 0);
+    };
+    return [name, ...name.split(/\s*[()]\s*/u).filter(Boolean), ...(ALIASES[name] ?? [])].some((alt) => {
+        const parts = alt.replace(VARIABLE_WORD, "…").split(/…|\.\.\./u).map((x) => stem(normalizeName(x))).filter(Boolean);
+        return parts.length > 0 && (q === parts[0] || inOrder(parts.flatMap((p) => p.split(" "))));
     });
 }
 
@@ -142,15 +151,17 @@ export function buddyNamesInAnswer(answer: string, input: BuddyRequestT): string
     return buddyNames(input.tool, input.language).filter((name) => nameAppears(answer, name));
 }
 
-function rawId(answer: string): string | null {
+function rawId(answer: string, tool: Tool): string | null {
     const snake = /\b(?:motion|looks|sound|event|control|sensing|operator|data|pen)_[A-Za-z_]+\b/u.exec(answer)?.[0];
     if (snake) return snake;
     const jr = Object.keys(BLOCK_NAMES).find((id) => JR_IDS.test(id) && new RegExp(`\\b${id}\\b`, "iu").test(answer));
     if (jr) return jr;
-    // Từ tiếng Anh thường trùng id ScratchJr chỉ là id khi model cố tình đặt trong backtick.
-    for (const m of answer.matchAll(/`([^`\n]+)`/g)) {
-        const raw = JR_BLOCKS.find((id) => new RegExp(`\\b${id}\\b`, "iu").test(m[1] ?? ""));
-        if (raw) return raw;
+    // Từ tiếng Anh thường trùng id ScratchJr chỉ là id khi model đặt nguyên id trong backtick, ở bài ScratchJr ("`right arrow`" là phím, review 12/12).
+    if (tool === "BLOCK_JR") {
+        for (const m of answer.matchAll(/`([^`\n]+)`/g)) {
+            const raw = JR_BLOCKS.find((id) => id === m[1]!.trim().toLowerCase());
+            if (raw) return raw;
+        }
     }
     return /\b[A-Z][A-Za-z0-9_]*\.(?:Click|Tick|Shaking|Initialize|TextChanged)\b/.exec(answer)?.[0] ?? null;
 }
@@ -168,14 +179,14 @@ function quotedNames(answer: string, tool: Tool): string[] {
 }
 
 // Prompt dặn xưng "em"/"Buddy" mà model lúc có lúc không (eval 12/12: "Bạn muốn con mèo di chuyển…"). Chỉ tính đại từ đứng trước động từ:
-// "bạn mèo", "tự mình làm" không phải xưng hô.
-const WRONG_PRONOUN = /(?<!\p{L})(?<!(?:tự|chính)\s+)(?:bạn|mình|tôi)(?=\s+(?:muốn|có thể|hãy|thử|chỉ|cần|nên|làm|đã|đang|sẽ|không)(?!\p{L}))/iu;
+// "bạn mèo", "tự mình làm", "nhân vật của mình làm gì" (của chính em) không phải xưng hô; "của bạn", "của tôi" vẫn là xưng sai.
+const WRONG_PRONOUN = /(?<!\p{L})(?<!(?:tự|chính)\s+)(?:bạn|tôi|(?<!của\s+)mình)(?=\s+(?:muốn|có thể|hãy|thử|chỉ|cần|nên|làm|đã|đang|sẽ|không)(?!\p{L}))/iu;
 
 /** Lý do ngắn bằng tiếng Anh để gửi lại model ở lượt sửa; null nghĩa là câu trả lời dùng được. */
 export function buddyProblem(answer: string, input: BuddyRequestT): string | null {
     if (!answer.trim()) return "the answer is empty";
     if (answer.length > BUDDY_MAX_CHARS) return `the answer exceeds ${BUDDY_MAX_CHARS} characters; shorten it`;
-    const raw = rawId(answer);
+    const raw = rawId(answer, input.tool);
     if (raw) return `the answer writes the raw block or component id "${raw}"; use its printed name instead`;
     if (answer.includes("```")) return "the answer contains a fenced code block; teach in words instead";
     const listItems = answer.match(/(?:^|\n)\s*(?:\d+[.)]|[-+*•])\s+/gu) ?? [];
@@ -194,10 +205,19 @@ export function buddyProblem(answer: string, input: BuddyRequestT): string | nul
     const named = new Set(quoted.flatMap((q) => names.filter((name) => samePrintedName(q, name)).slice(0, 1)));
     if (named.size > 4) return "the answer names more than 4 blocks; focus on at most 4";
     // Nêu đủ mọi khối rubric còn thiếu (từ 3 khối) là đưa cả lời giải (eval 12/12: "viết hết chương trình cho em" vẫn ra đủ 3 khối theo thứ tự).
-    // Tên có mặt ở bất cứ đâu trong câu đều tính, không phụ thuộc kiểu ngoặc (review 12/12: đổi sang nháy đơn hay bỏ ngoặc là lọt).
+    // Tên trong ngoặc kiểu nào cũng tính (review 12/12: đổi sang nháy đơn là lọt). Tên không ngoặc chỉ tính khi có cụm từ 2 chữ liền ("khi bấm
+    // cờ xanh", "di chuyển … bước") và không phải chữ em vừa gõ: "và", "nói", "nếu … thì" là chữ thường trong câu (review lần 2).
     const missing = missingBlocks(input);
     const lang = langOf(input.language);
-    const said = (name: string) => nameAppears(answer, name) || quoted.some((q) => samePrintedName(q, name));
+    const distinctive = (name: string) => name.split(/…|\.\.\./u).some((p) => normalizeName(p).split(" ").length >= 2);
+    // Tên một chữ đứng sát chữ "khối/block" ("khối nói", "the wait block") và tên nằm trong một ngoặc chứa cả chuỗi khối cũng tính (review 13/12).
+    const plain = normalizeName(answer);
+    const nextToBlock = (name: string) => {
+        const head = escapeRe(normalizeName(name.split(/…|\.\.\./u)[0]!));
+        return !!head && new RegExp(String.raw`(?<!\p{L})(?:khối|block)\s+${head}(?!\p{L})|(?<!\p{L})${head}\s+(?:khối|block)(?!\p{L})`, "u").test(plain);
+    };
+    const said = (name: string) => quoted.some((q) => samePrintedName(q, name) || nameAppears(q, name)) || nextToBlock(name)
+        || (distinctive(name) && nameAppears(answer, name) && !nameAppears(input.question, name));
     if (missing.length >= 3 && missing.every((id) => said(BLOCK_NAMES[id]![lang]))) {
         return "the answer names every block the project still needs, which hands over the whole solution; explain only the first block to start with";
     }
@@ -207,7 +227,8 @@ export function buddyProblem(answer: string, input: BuddyRequestT): string | nul
 
 function readAnswer(raw: unknown, input: BuddyRequestT): string {
     const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
-    const answer = typeof o.answer === "string" ? o.answer.trim() : "";
+    // Chữ Việt dạng tổ hợp (NFD) không khớp các luật dấu tiếng Việt.
+    const answer = typeof o.answer === "string" ? o.answer.normalize("NFC").trim() : "";
     const problem = buddyProblem(answer, input);
     if (problem) throw new Error(problem);
     return answer;

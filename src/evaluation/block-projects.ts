@@ -311,9 +311,15 @@ const BLOCK_LIST = /\n*(?:Em cần dùng các khối|Use these blocks): [^\n]*$/
  * Dòng cuối đề, server viết: đúng tên in trên các khối rubric đòi. Model hay đòi khối mà đề không bắt buộc (~1/5 bài, 12/12)
  * → học sinh làm cách khác bị chấm sai; user chốt 12/12: rubric đòi khối nào thì đề nói khối đó.
  */
-export function blockList(ids: readonly string[], lang: string): string {
+export function blockList(ids: readonly string[], lang: string, original?: "vi" | "en"): string {
     const vi = lang.toLowerCase().split(/[-_]/u)[0] === "vi";
-    const names = [...new Set(ids.map((id) => `"${BLOCK_NAMES[id]?.[vi ? "vi" : "en"] ?? id}"`))].join(", ");
+    const label = (id: string) => {
+        const name = BLOCK_NAMES[id]?.[vi ? "vi" : "en"] ?? id;
+        // Bản dịch ghi kèm tên ở ngôn ngữ gốc (BE 12/12 mục 8.3): em xem giao diện công cụ tiếng nào cũng tìm được khối.
+        const before = original ? BLOCK_NAMES[id]?.[original] : undefined;
+        return before && before !== name ? `"${name}" ("${before}")` : `"${name}"`;
+    };
+    const names = [...new Set(ids.map(label))].join(", ");
     return vi ? `Em cần dùng các khối: ${names}.` : `Use these blocks: ${names}.`;
 }
 /** Tên in trên các khối `ids` ở hai ngôn ngữ, [nguồn, đích], gửi kèm lượt dịch bài khối. */

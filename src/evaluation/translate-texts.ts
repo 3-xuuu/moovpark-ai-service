@@ -33,6 +33,8 @@ export type TranslateTextsRequestT = Static<typeof TranslateTextsRequest>;
 export const TEXTS_TOTAL_MAX_CHARS = 30_000;
 const DEFAULT_MAX = 200;
 const UNTRANSLATABLE = "[untranslatable]";
+// Model có khi ghi dấu này khác chữ hoa/thường hay thêm dấu câu ("[Untranslatable].") → vẫn là "không dịch được", không phải bản dịch (review 12/12).
+const isUntranslatable = (s: string) => /^[\s\p{P}]*untranslatable[\s\p{P}]*$/iu.test(s);
 const LANGUAGE: Record<string, string> = { vi: "Vietnamese", en: "English", ja: "Japanese", ko: "Korean", zh: "Simplified Chinese" };
 
 /** Lỗi đầu vào theo hợp đồng (400), null nếu hợp lệ. */
@@ -81,7 +83,7 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
         const hit = cache.get(cacheKey(target, text));
         // Ô lấy từ cache được dịch cho request khác có thể trần cao hơn: dài quá trần của request này thì coi như chưa có và dịch lại.
         // Dấu "không dịch được" dài 16 ký tự, không phải bản dịch nên không xét trần (review 12/12: max 10 thành 422).
-        return hit && (hit.text === UNTRANSLATABLE || hit.text.length <= max) ? hit : undefined;
+        return hit && (isUntranslatable(hit.text) || hit.text.length <= max) ? hit : undefined;
     };
     // Chữ cần dịch, bỏ trùng; trần nhỏ nhất của các ô cùng chữ.
     const todo = new Map<string, number>();
@@ -102,7 +104,7 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
         maxTokens: 4000,
         validate: (text, translated) => {
             const max = todo.get(text) ?? DEFAULT_MAX;
-            return translated !== UNTRANSLATABLE && translated.length > max ? `exceeds ${max} characters; shorten it` : null;
+            return !isUntranslatable(translated) && translated.length > max ? `exceeds ${max} characters; shorten it` : null;
         },
     };
     const { model, usage, lastError, calls } = await translatePending(opts, pending, cache, (text) => cacheKey(target, text), signal);
@@ -111,11 +113,11 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
     for (const t of input.texts) {
         const hit = fresh(t.text, maxOf(t));
         // Chữ vô nghĩa model đánh dấu không dịch được: vào skipped để moov-app báo "không dịch được" (BE 12/12 mục 8.4); vẫn cache dấu này.
-        if (hit && hit.text !== UNTRANSLATABLE) translations.push({ key: t.key, text: hit.text });
+        if (hit && !isUntranslatable(hit.text)) translations.push({ key: t.key, text: hit.text });
         else skipped.push(t.key);
     }
     // Không ô nào dịch được (model hỏng, không phải một ô khó): lỗi 422 như các tính năng dịch khác. Ô vô nghĩa không phải model hỏng.
-    if (translations.length === 0 && !input.texts.some((t) => fresh(t.text, maxOf(t))?.text === UNTRANSLATABLE)) {
+    if (translations.length === 0 && !input.texts.some((t) => isUntranslatable(fresh(t.text, maxOf(t))?.text ?? ""))) {
         throw Object.assign(new AiActionError(422, { error: TRANSLATION_INVALID }, `translation invalid: ${lastError}`), { usage });
     }
     return { translations, skipped, model, usage, calls };

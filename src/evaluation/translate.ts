@@ -154,7 +154,7 @@ export function applyTranslations(activity: ActivityIn, translations: unknown, t
         const before = (activity.content.prompt as { type?: unknown; markdown?: unknown }[] | undefined)?.at(-1);
         const after = (copy.content.prompt as { type?: unknown; markdown?: unknown }[] | undefined)?.at(-1);
         if (typeof before?.markdown === "string" && typeof after?.markdown === "string" && withoutBlockList(before.markdown) !== before.markdown) {
-            after.markdown = `${after.markdown.trimEnd()}\n\n${blockList(blocksOf(activity.type, activity.content), target)}`;
+            after.markdown = `${after.markdown.trimEnd()}\n\n${blockList(blocksOf(activity.type, activity.content), target, sourceOf(target))}`;
         }
     }
     if (activity.type === "BLOCK_STAGE") {

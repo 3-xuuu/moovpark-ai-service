@@ -15,12 +15,12 @@ import {
     SUPPORTED_TYPES,
     fillInBlanks,
     fixMulOrder,
-    freshAnswer,
     mathValue,
     optionNumber,
     strayNumber,
     readable,
     sameQuestion,
+    sameIdea,
     screenSource,
     shiftLastNumber,
     stripLeadRef,
@@ -440,6 +440,55 @@ describe("activity contract shape (trang 3–6)", () => {
             expect(() => toActivity(vi, half)).toThrow(hard('which is the option "3,5"'));
         });
 
+        it("review 12/12: π = 3,14 theo đề, số \"1.200\", phần trăm, chấm thập phân, làm tròn lên, khác đơn vị, hai lựa chọn cùng giá trị", () => {
+            const mcq = (question: string, answer_expression: string, options: string[], key: string) => ({ title: "Toán", question, multiple: false, explanation: "Tính theo đề.", answer_expression, options: options.map((text) => ({ text, correct: text === key })) });
+            const ok = (raw: object) => expect(toActivity(vi, raw).type).toBe("MCQ");
+            const circle = (key: string) => mcq("Hình tròn bán kính 3 cm (lấy π = 3,14). Diện tích hình tròn là bao nhiêu?", "pi * 3^2", ["28,26 cm²", "18,84 cm²", "9,42 cm²", "37,68 cm²"], key);
+            ok(circle("28,26 cm²"));
+            expect(() => toActivity(vi, circle("18,84 cm²"))).toThrow(hard('which is the option "28,26 cm²"'));
+            ok(mcq("Mỗi quyển vở giá 1.200 đồng. Mua 3 quyển hết bao nhiêu tiền?", "1.200 * 3", ["3.600 đồng", "3.400 đồng", "4.800 đồng", "2.400 đồng"], "3.600 đồng"));
+            ok(mcq("Lớp có 20 bạn, 5 bạn đạt giải. Số bạn đạt giải chiếm bao nhiêu phần trăm?", "5 / 20", ["25%", "20%", "5%", "40%"], "25%"));
+            ok(mcq("Chia đều 1 kg đường vào 8 túi. Mỗi túi nặng bao nhiêu ki-lô-gam?", "1 / 8", ["0.125 kg", "0,8 kg", "8 kg", "0,25 kg"], "0.125 kg"));
+            ok(mcq("Có 41 học sinh, mỗi xe chở được 12 em. Cần ít nhất bao nhiêu xe để chở hết?", "41 / 12", ["4 xe", "3 xe", "5 xe", "6 xe"], "4 xe"));
+            // Không nói làm tròn mà đánh dấu số nguyên gần đúng (3,5 → 4): lệch cùng cỡ là tính sai → lỗi cứng.
+            expect(() => toActivity(vi, mcq("Chia đều 7 lít nước vào 2 can. Mỗi can có bao nhiêu lít?", "7 / 2", ["4 lít", "3 lít", "5 lít", "6 lít"], "4 lít"))).toThrow(hard("no option has that value"));
+            // Khác đơn vị (tính bằng cm, lựa chọn ghi m): lệch 100 lần → lỗi mềm, không 422.
+            expect(() => toActivity(vi, mcq("Sợi dây dài 2 m, cắt đi 50 cm. Còn lại bao nhiêu mét?", "200 - 50", ["1,5 m", "2,5 m", "1 m", "0,5 m"], "1,5 m"))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("no option has that value") }));
+            // Hai lựa chọn cùng giá trị: thứ tự xáo nào cũng không thành lỗi cứng.
+            const twins = mcq("Số nào bằng 12?", "3 * 4", ["3 × 4", "4 × 3", "4 × 4", "3 × 3"], "3 × 4");
+            for (const rng of [() => 0, () => 0.99]) {
+                try {
+                    toActivity(vi, twins, rng);
+                } catch (error) {
+                    expect((error as { soft?: boolean }).soft).toBe(true);
+                }
+            }
+            // Model ghi kết quả trước phép tính: lấy vế phép tính → số lạ 25 (đề ghi 24 hộp) là lỗi mềm.
+            expect(() => toActivity(vi, boxes("375", "375 = 25 * 15"))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("uses 25") }));
+            // NUMERIC: đề ghi π = 3,14 thì đáp số 28,26 khớp "pi * 3^2".
+            const area = { title: "Diện tích hình tròn", question: "Hình tròn bán kính 3 cm (lấy π = 3,14). Diện tích là bao nhiêu xăng-ti-mét vuông?", answer: 28.26, answer_expression: "pi * 3^2", tolerance: 0, unit: "cm²", explanation: "Lấy 3,14 nhân 3 nhân 3." };
+            expect(toActivity(ofType("NUMERIC", { content_language: "vi", source: null }), area).type).toBe("NUMERIC");
+        });
+
+        it("review 13/12: lệch gấp đôi, sai dấu, sai hàng là lỗi cứng; π = 22/7, π = 3,14 không ghi, \"khoảng\", \"about how\", \"tính tròn\" là đáp án đúng", () => {
+            const mcq = (question: string, answer_expression: string, options: string[], key: string) => ({ title: "Toán", question, multiple: false, explanation: "Tính theo đề.", answer_expression, options: options.map((text) => ({ text, correct: text === key })) });
+            const en = ofType("MCQ", { content_language: "en", instruction_language: "en", instructions: null, source: null });
+            const ok = (input: typeof vi, raw: object) => expect(toActivity(input, raw).type).toBe("MCQ");
+            const wrong = (input: typeof vi, raw: object) => expect(() => toActivity(input, raw)).toThrow(hard("no option has that value"));
+            wrong(vi, mcq("Tam giác có đáy 8 cm, chiều cao 5 cm. Diện tích tam giác là bao nhiêu?", "8 * 5 / 2", ["40 cm²", "26 cm²", "13 cm²", "80 cm²"], "40 cm²"));
+            wrong(vi, mcq("Buổi sáng nhiệt độ là 3 °C, buổi tối giảm 5 °C. Buổi tối nhiệt độ là bao nhiêu?", "3 - 5", ["2 °C", "8 °C", "-8 °C", "15 °C"], "2 °C"));
+            wrong(vi, mcq("Mỗi hộp có 125 viên kẹo. 8 hộp có bao nhiêu viên kẹo?", "125 * 8", ["100 viên", "800 viên", "1250 viên", "500 viên"], "100 viên"));
+            // "playground" chứa chữ "round" nhưng không phải lời dặn làm tròn.
+            wrong(en, mcq("A rope in the playground is 7 m long. It is cut into 2 equal pieces. How long is each piece?", "7 / 2", ["4 m", "3 m", "5 m", "6 m"], "4 m"));
+            ok(en, mcq("A circle has a radius of 7 cm. Use π = 22/7. What is its area?", "pi * 7^2", ["154 cm²", "44 cm²", "22 cm²", "308 cm²"], "154 cm²"));
+            ok(vi, mcq("Hình tròn có bán kính 10 cm. Diện tích hình tròn là bao nhiêu?", "pi * 10^2", ["314 cm²", "31,4 cm²", "62,8 cm²", "628 cm²"], "314 cm²"));
+            ok(vi, mcq("Một năm có 365 ngày. Một năm có khoảng bao nhiêu tuần?", "365 / 7", ["52 tuần", "50 tuần", "48 tuần", "60 tuần"], "52 tuần"));
+            ok(en, mcq("A car goes 100 km in 3 hours. About how fast does it go?", "100 / 3", ["33 km/h", "30 km/h", "43 km/h", "300 km/h"], "33 km/h"));
+            ok(vi, mcq("Chia đều 100.000 đồng cho 3 bạn, tính tròn đồng. Mỗi bạn được bao nhiêu?", "100000 / 3", ["33.333 đồng", "30.000 đồng", "33.000 đồng", "35.000 đồng"], "33.333 đồng"));
+            // "khoảng cách" không phải lời dặn làm tròn.
+            wrong(vi, mcq("Khoảng cách từ nhà An tới trường là 7 km, An đi được nửa đường. An đã đi bao nhiêu ki-lô-mét?", "7 / 2", ["4 km", "3 km", "5 km", "6 km"], "4 km"));
+        });
+
         it("không có phép tính: câu hỏi \"Tính giá trị của biểu thức\" cũng được kiểm", () => {
             const expr = (key: string) => ({ title: "Nhân số", question: "Tính giá trị của biểu thức $25 \\times 14$.", multiple: false, explanation: "Nhân 25 với 14.", options: ["340", "350", "360", "250"].map((text) => ({ text, correct: text === key })) });
             expect(() => toActivity(vi, expr("340"))).toThrow(hard("equals 350"));
@@ -456,6 +505,7 @@ describe("activity contract shape (trang 3–6)", () => {
             expect(stray("Bác Hồ đọc Tuyên ngôn Độc lập năm nào?", "1945")).toBeNull();
             expect(stray("Theo bài đọc, cây cao thêm bao nhiêu xăng-ti-mét?", "85 - 47", "Năm ngoái cây cao 47 cm, năm nay cao 85 cm.")).toBeNull();
             expect(stray("Mỗi gói kẹo giá 1.200 đồng. Mua 3 gói hết bao nhiêu tiền?", "1300 * 3")).toBe(1300);
+            expect(stray("Mỗi gói kẹo giá 1.200 đồng. Mua 3 gói hết bao nhiêu tiền?", "1.200 * 3")).toBeNull();
             // NUMERIC dùng chung luật này.
             const rope = { title: "Tính chiều dài còn lại", question: "Sợi dây dài 10 cm, cắt đi 4 cm. Còn lại bao nhiêu xăng-ti-mét?", answer: 6, answer_expression: "11 - 5", tolerance: 0, unit: "cm", explanation: "Lấy 10 trừ 4." };
             expect(() => toActivity(ofType("NUMERIC", { content_language: "vi", source: null }), rope)).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("uses 11") }));
@@ -848,7 +898,8 @@ describe("activity output validation", () => {
 
     it("cùng job: đáp số trùng câu trước (prod 09/12: 3/5 câu cùng ra 83) → làm lại 1 lần; tóm tắt có đáp số", async () => {
         const gateway = await import("../src/llm/gateway.js");
-        const reply = (question: string, right: string) => ({ content: JSON.stringify({ title: "Cộng có nhớ", question, multiple: false, explanation: "Cộng hàng đơn vị trước.", options: [right, "73", "93", "82"].map((text, i) => ({ text, correct: i === 0 })) }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        // Như prompt v21: đáp án tính ra thì kèm phép tính.
+        const reply = (question: string, right: string, answer_expression: string | null = /\$([^$]+)\$/.exec(question)?.[1] ?? null) => ({ content: JSON.stringify({ title: "Cộng có nhớ", question, answer_expression, multiple: false, explanation: "Cộng hàng đơn vị trước.", options: [right, "73", "93", "82"].map((text, i) => ({ text, correct: i === 0 })) }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
         const input = ofType("MCQ", { content_language: "vi", source: null, instructions: "tao cau trac nghiem phep cong co nho lop 2" });
         const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue(reply("Kết quả của $38 + 45$ là bao nhiêu?", "83"));
         await generateActivity(input);
@@ -857,8 +908,9 @@ describe("activity output validation", () => {
         await generateActivity(input);
         expect(spy).toHaveBeenCalledTimes(3);
         expect(JSON.stringify(spy.mock.calls[0]![0].messages[1])).toContain("(answer 83)");
-        expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).toContain("the correct answer is exactly 90");
-        expect(JSON.stringify(spy.mock.calls[2]![0].messages.at(-1))).toContain("the correct answer is exactly 90");
+        // Không đòi một đáp số cố định (eval 12–13/12: số đòi có khi không ra được bằng phép tính của chủ đề → đánh dấu sai, hoặc đổi sang bài cộng).
+        expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).toContain("choose other numbers so the answer is different");
+        expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).not.toContain("exactly");
         // Làm lại vì trùng câu, lượt 2 ra câu mới nhưng trùng đáp số (đo 09/12) → vẫn bắt, có lượt 3.
         spy.mockClear().mockResolvedValueOnce(reply("Kết quả của $38 + 45$ là bao nhiêu?", "83")).mockResolvedValueOnce(reply("Kết quả của $56 + 27$ là bao nhiêu?", "83")).mockResolvedValueOnce(reply("Kết quả của $46 + 45$ là bao nhiêu?", "91"));
         expect(((await generateActivity(input)).activity.content.prompt as { markdown: string }[])[0]!.markdown).toContain("46 + 45");
@@ -876,20 +928,29 @@ describe("activity output validation", () => {
         expect(spy).toHaveBeenCalledTimes(2);
         expect((kept.activity.content.prompt as { markdown: string }[])[0]!.markdown).toContain("56 + 27");
         // Đáp án không phải số ("4 lần") không bắt trùng đáp số.
-        spy.mockClear().mockResolvedValue(reply("Số 9 được lấy mấy lần trong $9 + 9 + 9 + 9$?", "4 lần"));
+        spy.mockClear().mockResolvedValue(reply("Số 9 được lấy mấy lần trong $9 + 9 + 9 + 9$?", "4 lần", null));
         await generateActivity(input);
-        spy.mockClear().mockResolvedValue(reply("Số 7 được lấy mấy lần trong $7 + 7 + 7 + 7$?", "4 lần"));
+        spy.mockClear().mockResolvedValue(reply("Số 7 được lấy mấy lần trong $7 + 7 + 7 + 7$?", "4 lần", null));
         await generateActivity(input);
         expect(spy).toHaveBeenCalledTimes(1);
+        // Review 13/12: đáp số đọc thẳng (con nhện 8 chân): lượt làm lại ra câu khác thì nhận, không đòi "đúng N" (model sẽ bịa sự thật).
+        const facts = ofType("MCQ", { content_language: "vi", source: null, instructions: "cau hoi so chan con vat" });
+        const fact = (question: string, right: string) => ({ content: JSON.stringify({ title: "Con vật", question, answer_expression: null, multiple: false, explanation: "Đếm chân của con vật.", options: [right, "2", "4", "10"].map((text, i) => ({ text, correct: i === 0 })) }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        spy.mockClear().mockResolvedValueOnce(fact("Con nhện có mấy chân?", "8"));
+        await generateActivity(facts);
+        spy.mockClear().mockResolvedValueOnce(fact("Con bạch tuộc có mấy xúc tu?", "8")).mockResolvedValueOnce(fact("Con kiến có mấy chân?", "6"));
+        const ant = await generateActivity(facts);
+        expect(spy).toHaveBeenCalledTimes(2);
+        expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).not.toContain("exactly");
+        expect((ant.activity.content.prompt as { markdown: string }[])[0]!.markdown).toContain("kiến");
+        // Eval 13/12: lượt đầu trùng nguyên văn câu trong ngân hàng (`avoid`), lượt làm lại dính lỗi mềm → trả bài lỗi mềm, không trả câu trùng.
+        const bank = ofType("MCQ", { lesson_kind: "EXAM", section: "Phần 1", content_language: "vi", source: null, instructions: "thu do cac nuoc", avoid: ["Thủ đô của Việt Nam là thành phố nào?"] });
+        const capital = (question: string, right: string) => ({ content: JSON.stringify({ title: "Thủ đô", question, answer_expression: null, multiple: false, explanation: "Theo bản đồ thế giới.", options: [right, "Lyon", "Huế", "Osaka"].map((text, i) => ({ text, correct: i === 0 })) }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        spy.mockClear().mockResolvedValueOnce(capital("Thủ đô của Việt Nam là thành phố nào?", "Hà Nội")).mockResolvedValueOnce(capital("Như câu trên, thủ đô của nước Pháp là thành phố nào?", "Paris"));
+        const fresh = await generateActivity(bank);
+        expect(spy).toHaveBeenCalledTimes(2);
+        expect((fresh.activity.content.prompt as { markdown: string }[])[0]!.markdown).toContain("Pháp");
         spy.mockRestore();
-    });
-
-    it("freshAnswer: đáp số mới cùng số chữ số, chưa dùng; số thập phân thì không chọn", () => {
-        expect(freshAnswer(83, [83])).toBe(90);
-        expect(freshAnswer(83, [83, 90, 77])).toBe(95);
-        expect(freshAnswer(95, [95])).toBe(89);
-        expect(freshAnswer(4, [4])).toBe(9);
-        expect(freshAnswer(2.5, [2.5])).toBeNull();
     });
 
     it("phép nhân vẫn viết ngược sau khi làm lại (prod 09/12: 2 + 2 + 2 + 2 + 2 → 5 × 2) → lượt cuối trả bài đã đổi thành 2 × 5", () => {
@@ -1487,10 +1548,13 @@ describe("activity input", () => {
     it("chặn loại chưa hỗ trợ, section sai, thiếu nguồn — trước khi gọi LLM", () => {
         expect(validateActivityInput(ofType("WRITING"))?.message).toMatch(/WRITING chỉ dùng trong bài học EXAM/);
         expect(validateActivityInput(ofType("WRITING", { lesson_kind: "EXAM", section: "Writing" }))).toBeNull();
-        for (const type of ["CODE_GRID", "APP_BUILDER", "CODE_TEXT"] as const) {
-            expect(validateActivityInput(ofType(type, { lesson_kind: "EXAM", section: "Coding" }))?.message).toMatch(/chỉ dùng trong bài học STANDARD/);
+        // Đề thi chỉ gồm 7 loại moov-app cho vào đề (BE 12/12 mục 7); loại khác → 400 ACTIVITY_TYPE_NOT_SUPPORTED.
+        for (const type of ["CODE_GRID", "APP_BUILDER", "CODE_TEXT", "BLOCK_STAGE", "FLASHCARD", "CONTENT", "DIALOGUE", "SPEAKING"] as const) {
+            const error = validateActivityInput(ofType(type, { lesson_kind: "EXAM", section: "Phần 1" }));
+            expect([error?.code, error?.message]).toEqual(["ACTIVITY_TYPE_NOT_SUPPORTED", expect.stringMatching(/chỉ dùng trong bài học STANDARD/)]);
             expect(validateActivityInput(ofType(type))).toBeNull();
         }
+        for (const type of ["MCQ", "FILL_BLANK", "NUMERIC", "MATCH", "ORDER", "PASSAGE", "WRITING"] as const) expect(validateActivityInput(ofType(type, { lesson_kind: "EXAM", section: "Phần 1" }))).toBeNull();
         expect(validateActivityInput({ ...base, section: "Reading" })?.code).toBe("INVALID_REQUEST");
         expect(validateActivityInput({ ...base, topic: " ", instructions: null, source: null })?.code).toBe("INVALID_REQUEST");
         expect(validateActivityInput({ ...base, lesson_kind: "EXAM", section: "Reading" })).toBeNull();
@@ -1593,14 +1657,30 @@ describe("Ngân hàng câu thi: difficulty, avoid, câu đứng một mình (BE 
         spy.mockClear().mockResolvedValue(reply("Mây được tạo thành từ gì?"));
         await generateActivity(exam({ source: null, topic: "vòng tuần hoàn nước 3", instructions: null, avoid: [old] }));
         expect(spy).toHaveBeenCalledTimes(1);
+        // Cùng ý viết lại (eval 12/12) → làm lại kèm lý do "same idea".
+        const banked = "Nhờ có vòng tuần hoàn của nước mà con người, động vật và cây cối luôn được đảm bảo điều gì?";
+        spy.mockClear().mockResolvedValue(reply("Nhờ có vòng tuần hoàn của nước mà nguồn nước ngọt cho con người, động vật và cây cối được đảm bảo như thế nào?"));
+        await generateActivity(exam({ source: null, topic: "vòng tuần hoàn nước 4", instructions: null, avoid: [banked] }));
+        expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).toContain("same idea");
         spy.mockRestore();
+    });
+
+    it("cùng ý: câu viết lại hay cùng bài toán đổi số là cùng ý; khác ý, khác phép tính thì không (đo trên eval 12/12)", () => {
+        expect(sameIdea("Nhờ có vòng tuần hoàn của nước mà con người, động vật và cây cối luôn được đảm bảo điều gì?", "Nhờ có vòng tuần hoàn của nước mà nguồn nước ngọt cho con người, động vật và cây cối được đảm bảo như thế nào?")).toBe(true);
+        expect(sameIdea("Một khu vườn hình chữ nhật có chiều dài 36 m và chiều rộng 24 m. Hỏi diện tích của khu vườn đó là bao nhiêu mét vuông?", "Một mảnh vườn hình chữ nhật có chiều dài 45 m và chiều rộng 23 m. Hỏi diện tích của mảnh vườn đó là bao nhiêu mét vuông?")).toBe(true);
+        expect(sameIdea("Trong vòng tuần hoàn của nước, điều kiện nào khiến các hạt nước trong mây rơi xuống thành mưa?", "Trong vòng tuần hoàn của nước, khi mưa rơi xuống mặt đất, một phần nước không chảy thành suối hay sông mà đi theo hướng nào?")).toBe(false);
+        // Review 13/12: câu ngắn khác một chữ là khác ý.
+        expect(sameIdea("Thủ đô của Việt Nam là thành phố nào?", "Thủ đô của Nhật Bản là thành phố nào?")).toBe(false);
+        expect(sameIdea("Nước sôi ở bao nhiêu độ C?", "Nước đóng băng ở bao nhiêu độ C?")).toBe(false);
+        expect(sameIdea("Một cửa hàng bán 24 hộp bút, mỗi hộp có 15 chiếc. Hỏi cửa hàng đó đã bán được bao nhiêu chiếc bút?", "Một cửa hàng bán 32 chiếc áo thun, mỗi chiếc có giá 25.000 đồng. Hỏi cửa hàng thu được bao nhiêu tiền từ việc bán số áo đó?")).toBe(false);
+        expect(sameIdea("Kết quả của phép tính $12 \\times 20$ là bao nhiêu?", "Kết quả của phép tính $15 \\times 20$ là bao nhiêu?")).toBe(false);
     });
 
     it("câu thi nhắc tới câu/phần khác là lỗi mềm; câu nói về chính nó thì không", () => {
         for (const bad of ["Dựa vào kết quả câu 2, hãy tính tiếp.", "Như câu trên, em chọn đáp án nào?", "Ở câu hỏi trước, em đã tính được gì?", "Xem lại phần 1 rồi trả lời.", "Using the previous question, find x.", "In part 2, what did Tom buy?", "Look at question 3 again.", "As in the question above, choose one."]) {
             expect(OTHER_QUESTION.test(bad), bad).toBe(true);
         }
-        for (const ok of ["Chọn câu đúng trong các câu sau:", "Câu nào sau đây đúng?", "Đọc câu trên bảng rồi chọn từ đúng.", "Read the sentences below.", "Answer the following question.", "Câu “Mèo ngủ” có mấy từ?", "Em hãy đặt câu với từ 'chăm chỉ'.", "Một phần ba của 9 là bao nhiêu?"]) {
+        for (const ok of ["Trong phần 2 của bài đọc, tác giả kể về con vật nào?", "Chọn câu đúng trong các câu sau:", "Câu nào sau đây đúng?", "Đọc câu trên bảng rồi chọn từ đúng.", "Read the sentences below.", "Answer the following question.", "Câu “Mèo ngủ” có mấy từ?", "Em hãy đặt câu với từ 'chăm chỉ'.", "Một phần ba của 9 là bao nhiêu?", "Bài có 10 câu, mỗi câu 1 điểm. Đúng 7 câu được mấy điểm?", "Viết câu 2 lần cho đẹp.", "Chia bánh thành 4 phần, mỗi phần 2 cái.", "Tom watched part 1 of the movie."]) {
             expect(OTHER_QUESTION.test(ok), ok).toBe(false);
         }
     });

@@ -33,7 +33,8 @@ export function prepareTts(input: TtsRequestT): PreparedTts | { error: { code: s
     const language = input.language.toLowerCase().split(/[-_]/u)[0]!;
     if (!(TTS_LANGS as readonly string[]).includes(language)) return { error: { code: "LANGUAGE_NOT_SUPPORTED", message: `Chưa đọc được ngôn ngữ "${input.language}" (có: ${TTS_LANGS.join(", ")}).` } };
     const voice = input.voice?.trim() || (language === "vi" ? config.tts.voiceVi : config.tts.voice);
-    if (!TTS_VOICES.includes(voice)) return { error: { code: "VOICE_NOT_FOUND", message: `Không có giọng "${voice}".` } };
+    // Giọng mặc định đổi bằng env (TTS_VOICE, TTS_VOICE_VI) cũng hợp lệ dù chưa có trong danh sách (review 12/12).
+    if (![...TTS_VOICES, config.tts.voice, config.tts.voiceVi].includes(voice)) return { error: { code: "VOICE_NOT_FOUND", message: `Không có giọng "${voice}".` } };
     return { text, language, voice, rate: input.speed ?? DEFAULT_SPEED };
 }
 
