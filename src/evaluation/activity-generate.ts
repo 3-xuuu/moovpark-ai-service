@@ -65,9 +65,11 @@ const SOURCE_REF_ALL = new RegExp(SOURCE_REF.source, "giu");
  * Câu thi nhắc tới câu/phần khác: "câu 2", "câu hỏi trước", "như câu trên", "phần 1", "the previous question", "question 3".
  * Không bắt "các câu sau", "câu nào sau đây", "the following question" (nói về chính câu đó). "câu trên" một mình có thể là câu văn trong đề → chỉ bắt sau "như/ở/theo".
  */
+// Số đi với đơn vị đếm là số lượng, không phải số thứ tự câu ("mỗi câu 1 điểm", "viết câu 2 lần", "mỗi phần 2 cái", review 12/12).
+const COUNTED = String.raw`\s*(?:điểm|lần|cái|chữ|từ|dòng|phút|giây|người|quả)(?!\p{L})`;
 export const OTHER_QUESTION = new RegExp(
-    String.raw`(?<!\p{L})(?:câu(?:\s+hỏi)?\s+(?:số\s+)?\d+|câu(?:\s+hỏi)?\s+(?:trước|phía trên|ở trên)|câu\s+hỏi\s+trên|(?:như|ở|theo)\s+câu\s+trên|phần\s+(?:\d+|[IVX]+))(?![\p{L}\p{N}])` +
-        String.raw`|\b(?:previous|above|preceding|earlier)\s+(?:question|exercise|problem|part)s?\b|\b(?:question|exercise|problem|part)\s+(?:\d+|[IVX]+)\b|\bquestion\s+above\b`,
+    String.raw`(?<!\p{L})(?:câu(?:\s+hỏi)?\s+(?:số\s+)?\d+(?!${COUNTED})|câu(?:\s+hỏi)?\s+(?:trước|phía trên|ở trên)|câu\s+hỏi\s+trên|(?:như|ở|theo)\s+câu\s+trên|phần\s+(?:\d+|[IVX]+)(?!${COUNTED})(?!\s+của(?!\p{L})))(?![\p{L}\p{N}])` +
+        String.raw`|\b(?:previous|above|preceding|earlier)\s+(?:question|exercise|problem|part)s?\b|\b(?:question|exercise|problem|part)\s+(?:\d+|[IVX]+)\b(?!\s+of\b)|\bquestion\s+above\b`,
     "iu",
 );
 const REF_NOUN = /mục\s+lục|văn\s+bản|tài\s+liệu|đoạn\s+văn|đoạn\s+trích|table\s+of\s+contents/giu;
@@ -237,6 +239,7 @@ export async function screenSource(
     if (verdict === "unsuitable") throw Object.assign(new AiActionError(422, { error: SOURCE_UNSUITABLE }, "source unsuitable: violence"), { usage });
 }
 
+const EXAM_TYPES: readonly string[] = ["MCQ", "FILL_BLANK", "NUMERIC", "MATCH", "ORDER", "PASSAGE", "WRITING"];
 /** Luật input không diễn được bằng schema. Chặn trước khi gọi LLM để khỏi tốn tiền. */
 export function validateActivityInput(input: ActivityGenerateRequestT): ApiError | null {
     if (!(SUPPORTED_TYPES as readonly string[]).includes(input.requested_type)) {
@@ -248,12 +251,10 @@ export function validateActivityInput(input: ActivityGenerateRequestT): ApiError
     if (input.requested_type === "WRITING" && input.lesson_kind !== "EXAM") {
         return { code: "INVALID_REQUEST", message: "WRITING chỉ dùng trong bài học EXAM." };
     }
-    // Bài dự án khối: moov-app không cho dùng trong đề thi.
-    if (input.requested_type.startsWith("BLOCK_") && input.lesson_kind !== "STANDARD") {
-        return { code: "ACTIVITY_TYPE_NOT_SUPPORTED", message: `${input.requested_type} chỉ dùng trong bài học STANDARD.` };
-    }
-    if (input.requested_type.startsWith("CODE_") || input.requested_type === "APP_BUILDER") {
-        if (input.lesson_kind !== "STANDARD") return { code: "INVALID_REQUEST", message: `${input.requested_type} chỉ dùng trong bài học STANDARD.` };
+    // Đề thi chỉ gồm các loại moov-app cho vào đề (`allowedFor`, BE 12/12 mục 7): bài lập trình, dự án khối, thẻ, trang lý thuyết, hội thoại,
+    // đọc to chỉ ở bài học STANDARD.
+    if (input.lesson_kind === "EXAM" && !EXAM_TYPES.includes(input.requested_type)) {
+        return { code: "ACTIVITY_TYPE_NOT_SUPPORTED", message: `${input.requested_type} chỉ dùng trong bài học STANDARD. Đề thi (EXAM) gồm: ${EXAM_TYPES.join(", ")}.` };
     }
     if (![input.topic, input.instructions, input.source?.text].some((s) => s?.trim())) {
         return { code: "INVALID_REQUEST", message: "Cần ít nhất một trong topic, instructions hoặc source.text." };
@@ -530,35 +531,69 @@ export function optionNumber(text: string, vi: boolean): number | null {
     const unit = /^\s*(-?\d[\d.,]*)\s*[\p{L}%°][\p{L}\p{M}%°²³\s./]*$/u.exec(bare);
     return mathValue(t, vi) ?? (unit ? mathValue(unit[1]!, vi) : null);
 }
-// Vế đầu tiên tính được của phép tính model ghi: model hay ghi cả kết quả ("24 * 15 = 360") hoặc tên ẩn ("x = 24 * 15").
-const calculation = (e: string) => e.split("=").find((p) => mathValue(p) !== null) ?? null;
+// Phép tính model ghi: model hay ghi cả kết quả ("24 * 15 = 360", "375 = 25 * 15") hoặc tên ẩn ("x = 24 * 15") → lấy vế có phép tính,
+// không có thì vế đầu tính được (review 12/12: lấy vế "375" thì bỏ qua cả kiểm đáp án lẫn kiểm số lạ).
+const calculation = (e: string) => {
+    const sides = e.split("=").filter((p) => mathValue(p) !== null);
+    return sides.find((p) => /\d\s*[-+*/^×÷:·x]\s*[\d(]|\)\s*[-+*/^×÷:·]|sqrt|pi|π/i.test(p)) ?? sides[0] ?? null;
+};
 const sameNumber = (a: number, b: number) => Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
+/**
+ * Giá trị phép tính model ghi. Đề ghi "π = 3,14" (sách Việt) thì π lấy 3,14; bài tiếng Việt còn đọc "1.200" là 1200 (model chép số trong đề
+ * vào phép tính, review 12/12).
+ */
+function expressionValues(expression: string, question: string, vi: boolean): number[] {
+    // Sách dùng π = 3,14 hoặc 22/7 dù đề không ghi (review 13/12: "314 cm²", "154 cm²" là đáp án đúng).
+    const forms = /pi|π/i.test(expression) ? [expression, expression.replace(/pi|π/gi, "(3.14)"), expression.replace(/pi|π/gi, "(22/7)")] : [expression];
+    return forms.flatMap((e) => [mathValue(e), vi ? mathValue(e, true) : null]).filter((v): v is number => v !== null);
+}
+/** Các cách đọc số của một lựa chọn: bài tiếng Việt có khi ghi "0.125" (chấm thập phân); "25%" còn là 0,25. */
+function optionValues(text: string, vi: boolean): number[] {
+    const values = [optionNumber(text, vi), vi && /\d\.\d{3}(?!\d)/.test(text) ? optionNumber(text, false) : null].filter((v): v is number => v !== null);
+    return text.includes("%") ? [...values, ...values.map((v) => v / 100)] : values;
+}
+// Đề bắt làm tròn hay hỏi số nguyên ít nhất/nhiều nhất ("cần ít nhất mấy xe"): lựa chọn số nguyên được là kết quả làm tròn lên/xuống.
+// "khoảng cách", "hình tròn", "ước chung", "playground" không phải lời dặn làm tròn (review 13/12).
+const ROUNDING = /(?<!\p{L})(?:làm\s+tròn|tính\s+tròn|ít\s+nhất|tối\s+thiểu|nhiều\s+nhất|tối\s+đa|xấp\s+xỉ|khoảng(?!\s+cách)|chừng|ước\s+(?:lượng|tính)|round(?:ed|ing)?|at\s+least|at\s+most|nearest|approximately|roughly|about\s+how|estimate[ds]?)(?!\p{L})/iu;
 /**
  * Lựa chọn đánh dấu đúng của MCQ sai so với phép tính (lỗi cứng). Eval đề thi 12/12: "24 hộp × 15" đánh dấu 375, "Tính giá trị của biểu
  * thức $25 \times 14$" đánh dấu 340 dù lời giải tính đúng. Model ghi `answer_expression` (phép tính ra đáp án đúng) → server tự tính, so với
  * lựa chọn đánh dấu đúng (làm tròn theo số chữ số lựa chọn ghi). Đáp án không phải một số, hay phép tính không đọc được → không so.
  * Không có phép tính thì còn cách cũ: câu hỏi thẳng kết quả của đúng một cụm "$…$" (eval 08/12: "$28 + 5$ là bao nhiêu?" đánh dấu 32).
  */
-function wrongMcqAnswer(c: C, vi: boolean): string | null {
-    const options = (c.options as { text: string; correct: boolean }[]).map((o) => ({ ...o, value: optionNumber(o.text, vi) }));
+const SCALE_UNIT = /(?<!\p{L})(?:[kcmd]?m|[km]?g|tấn|tạ|yến|[cmd]?l|lít|ha|nghìn|ngàn|triệu|tỷ|tỉ|thousand|million|billion)(?!\p{L})/iu;
+function wrongMcqAnswer(c: C, vi: boolean): { message: string; soft: boolean } | null {
+    const question = (c.prompt as { markdown: string }[]).map((b) => b.markdown).join(" ");
+    const options = (c.options as { text: string; correct: boolean }[]).map((o) => ({ ...o, values: optionValues(o.text, vi), value: optionNumber(o.text, vi) }));
     const right = options.find((o) => o.correct)!;
     const expression = typeof c.answer_expression === "string" ? calculation(c.answer_expression) : null;
-    const computed = expression === null ? null : mathValue(expression);
-    if (!c.multiple && right.value !== null && computed !== null) {
-        const exact = options.find((o) => o.value !== null && sameNumber(computed, o.value));
-        const decimals = (String(right.value).split(".")[1] ?? "").length;
-        if (exact ? exact.correct : Math.abs(computed - right.value) <= 0.5 * 10 ** -decimals + 1e-9 * Math.max(1, Math.abs(right.value))) return null;
-        const shown = `answer_expression "${String(c.answer_expression).trim()}" equals ${+computed.toPrecision(12)}`;
-        return exact
-            ? `${shown}, which is the option "${exact.text}", but "${right.text}" is marked correct; check the calculation against the question again, then mark only the option equal to its result as correct and make the explanation agree`
-            : `${shown}, but the option marked correct is "${right.text}" and no option has that value; work the calculation out again step by step, make exactly one option equal to the result, mark only it correct and make the explanation agree`;
+    const computed = expression === null ? [] : expressionValues(expression, question, vi);
+    if (!c.multiple && right.values.length && computed.length) {
+        const equal = (o: { values: number[] }) => o.values.some((r) => computed.some((v) => sameNumber(v, r)));
+        // Xét lựa chọn đánh dấu đúng trước: hai lựa chọn cùng giá trị ("3 × 4", "4 × 3") thì kết quả không phụ thuộc thứ tự xáo (review 12/12).
+        if (equal(right)) return null;
+        // Lựa chọn ghi kết quả đã làm tròn theo số chữ số nó ghi (28,27 cho 28,274…); tới số nguyên thì đề phải nói làm tròn/ít nhất/nhiều nhất.
+        const rounding = ROUNDING.test(question);
+        const rounded = right.values.some((r) => {
+            const decimals = (String(r).split(".")[1] ?? "").length;
+            if (decimals === 0 && !rounding) return false;
+            return computed.some((v) => Math.abs(v - r) <= 0.5 * 10 ** -decimals + 1e-9 * Math.max(1, Math.abs(r)) || (decimals === 0 && (r === Math.ceil(v - 1e-9) || r === Math.floor(v + 1e-9))));
+        });
+        const other = options.find((o) => !o.correct && equal(o));
+        if (rounded && (!other || rounding)) return null;
+        const shown = `answer_expression "${String(c.answer_expression).trim()}" equals ${[...new Set(computed.map((v) => +v.toPrecision(12)))].join(" or ")}`;
+        if (other) return { soft: false, message: `${shown}, which is the option "${other.text}", but "${right.text}" is marked correct; check the calculation against the question again, then mark only the option equal to its result as correct and make the explanation agree` };
+        const message = `${shown}, but the option marked correct is "${right.text}" and no option has that value; work the calculation out again step by step, make exactly one option equal to the result (in the unit the options use), mark only it correct and make the explanation agree`;
+        // Lệch đúng 10, 100, 1000… lần, cùng dấu, lựa chọn ghi đơn vị đo/tiền → thường là ghi đơn vị khác (1,5 m cho 150 cm) → lỗi mềm.
+        // Còn lại là tính sai → lỗi cứng (review 13/12: 40 cho 8 × 5 : 2, "2 °C" cho 3 − 5, "100 viên" cho 125 × 8).
+        const scaled = SCALE_UNIT.test(right.text) && right.values.some((r) => computed.some((v) => v * r > 0 && Math.abs(Math.log10(r / v)) > 0.5 && Math.abs(Math.log10(r / v) - Math.round(Math.log10(r / v))) < 1e-9));
+        return { soft: scaled, message };
     }
-    const question = (c.prompt as { markdown: string }[]).map((b) => b.markdown).join(" ");
     const sums = [...question.matchAll(/\$([^$]+)\$/g)].map((m) => m[1]!.replace(/=\s*\?*\s*$/, "")).filter((e) => /[+\-−×÷:*/]|\\times|\\div|\\cdot/.test(e.replace(/^\s*-/, "")));
     const direct = /kết quả|bằng bao nhiêu|là bao nhiêu|tính|giá trị|result|what is|equal|calculate|compute|evaluate|work out/i.test(question) && !/lớn|bé|nhỏ|gần|không|greater|less|small|large|close|near|not/i.test(question);
     const value = sums.length === 1 && direct ? mathValue(sums[0]!, vi) : null;
     if (value !== null && options.every((o) => o.value !== null) && options.some((o) => sameNumber(value, o.value!)) && !options.some((o) => o.correct && sameNumber(value, o.value!))) {
-        return `$${sums[0]}$ equals ${value}, but the option marked correct has another value; mark the option equal to ${value} as the only correct one and make the explanation agree`;
+        return { soft: false, message: `$${sums[0]}$ equals ${value}, but the option marked correct has another value; mark the option equal to ${value} as the only correct one and make the explanation agree` };
     }
     return null;
 }
@@ -575,14 +610,16 @@ const NUMBER_WORDS: Record<string, number> = {
  */
 export function strayNumber(c: C, source: string | null | undefined, vi: boolean): number | null {
     const expression = typeof c.answer_expression === "string" ? calculation(c.answer_expression) : null;
-    const used = (expression?.match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
+    // Bài tiếng Việt: model chép "1.200" của đề vào phép tính → đọc cả 1,2 lẫn 1200.
+    const used = (expression?.match(/\d+(?:\.\d+)?/g) ?? []).map((n) => [Number(n), ...(vi && /\.\d{3}$/.test(n) ? [Number(n.replace(".", ""))] : [])]);
     if (used.length < 2) return null;
     const text = [...(c.prompt as { markdown: string }[]).map((b) => b.markdown), source ?? ""].join(" ").normalize("NFC");
-    // Bài tiếng Việt: "1.200" là 1200, "2,5" là 2,5; tiếng Anh: "1,200" là 1200.
-    const written = (text.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => Number(vi ? n.replace(/\.(?=\d{3}(?!\d))/g, "").replace(",", ".") : n.replace(/,(?=\d{3}(?!\d))/g, "")));
-    const given = [...COMMON_NUMBERS, ...written, ...(text.toLowerCase().match(/\p{L}+/gu) ?? []).flatMap((w) => NUMBER_WORDS[w] ?? [])];
-    return used.find((n) => !given.some((g) => sameNumber(n, g))) ?? null;
+    const given = [...COMMON_NUMBERS, ...numbersIn(text, vi), ...(text.toLowerCase().match(/\p{L}+/gu) ?? []).flatMap((w) => NUMBER_WORDS[w] ?? [])];
+    return used.find((readings) => !readings.some((n) => given.some((g) => sameNumber(n, g))))?.[0] ?? null;
 }
+// Bài tiếng Việt: "1.200" là 1200, "2,5" là 2,5; tiếng Anh: "1,200" là 1200.
+const numbersIn = (text: string, vi: boolean) =>
+    (text.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => Number(vi ? n.replace(/\.(?=\d{3}(?!\d))/g, "").replace(",", ".") : n.replace(/,(?=\d{3}(?!\d))/g, "")));
 
 // Máy chấm phát âm chấm theo đúng câu mẫu: URL, công thức, ký hiệu, emoji không đọc to được (hợp đồng V2 trang 10).
 const UNREADABLE = /https?:\/\/|www\.|\p{Extended_Pictographic}|[=+*/\\^<>{}[\]$#@_|~%]/u;
@@ -893,7 +930,8 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const expression = str(o.answer_expression, "answer_expression", 300);
         let computed: number;
         try {
-            computed = evalArithmetic(expression);
+            // Đề ghi "lấy π = 3,14" (sách Việt) thì tính π bằng 3,14 như đề (review 12/12).
+            computed = evalArithmetic(typeof o.question === "string" && /3[.,]14/.test(o.question) ? expression.replace(/pi|π/gi, "(3.14)") : expression);
         } catch (error) {
             throw new Error(`answer_expression "${expression}" ${(error as Error).message}; write it with numbers, + - * / ^ ( ), sqrt() and pi only`, { cause: error });
         }
@@ -1257,7 +1295,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const soft = (message: string) => ({ message, soft: true });
     // Đáp số sai là lỗi cứng: kiểm trước mọi lỗi mềm, kẻo lượt cuối vướng lỗi mềm báo trước thì bài sai đáp án vẫn được trả.
     const wrong = type === "MCQ" ? wrongMcqAnswer(c, input.content_language === "vi") : null;
-    if (wrong) return { message: wrong, soft: false };
+    if (wrong && !wrong.soft) return wrong;
     // Qwen thỉnh thoảng chen chữ Trung/Nhật/Hàn vào bài không phải ngôn ngữ đó → chặn trước luật title tiếng Việt.
     if (!isCjkLanguage(input.instruction_language) && (CJK.test(title) || (typeof c.explanation === "string" && CJK.test(c.explanation)))) {
         return soft(`write the title and explanation only in ${languageName(input.instruction_language)}, without Chinese, Japanese or Korean characters`);
@@ -1363,9 +1401,11 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
             return { message: `the first answer of blank ${missing.join(", ")} does not appear in source_text; the first answer of every blank must be copied exactly from the source (same spelling and tone marks), other spellings may follow it. Keep the same number of blanks and change only those answers`, soft: false };
         }
     }
-    // Lỗi mềm này đứng cuối để không che lỗi cứng nào ở trên.
+    // Các lỗi mềm này đứng cuối để không che lỗi cứng nào ở trên.
+    if (wrong) return wrong;
     const stray = type === "MCQ" || type === "NUMERIC" ? strayNumber(c, input.source?.text, input.content_language === "vi") : null;
-    if (stray !== null) return soft(`answer_expression uses ${stray}, a number the question does not give: build the calculation only from the numbers in the question (unit conversions such as 60 or 1000 are fine), and make the question, the answer and the explanation agree`);
+    // Không bảo model "bỏ số đó": số đúng mà đề quên ghi (hình lập phương 6 mặt) thì sửa phép tính là làm sai đáp án (review 12/12).
+    if (stray !== null) return soft(`answer_expression uses ${stray}, a number the question does not give: make the question and the calculation use the same numbers (write ${stray} into the question if the calculation needs it, otherwise fix the calculation), then make the answer and the explanation agree`);
     return null;
 }
 
@@ -1607,18 +1647,6 @@ function answerOf(activity: Activity): number | null {
     const text = right.length === 1 ? right[0]!.text.replace(/[$\s]/g, "") : "";
     return /^-?\d+(?:[.,]\d+)?$/.test(text) ? Number(text.replace(",", ".")) : null;
 }
-/**
- * Đáp số mới cùng số chữ số, chưa dùng trong job, gần đáp số cũ. Model không tự "chọn đáp số khác" được (prod 09/12: làm lại vẫn quay về
- * 63, 73, 82, 83) nhưng làm đúng khi được cho một đích cụ thể.
- */
-export function freshAnswer(old: number, used: number[]): number | null {
-    if (!Number.isInteger(old)) return null;
-    for (const d of [7, -6, 12, -11, 5, -4, 16, -15, 3, -2]) {
-        const t = old + d;
-        if (t > 0 && String(t).length === String(Math.abs(old)).length && !used.includes(t)) return t;
-    }
-    return null;
-}
 /** Các phép tính trong câu ("$28 + 5 = ?$" → "28+5"), đã sắp xếp: hai câu cùng phép tính là lặp dù lời khác nhau. Giờ "6:30" không tính. */
 const calcs = (s: string) => [...new Set((s.replace(/\\times|\\cdot/g, "×").replace(/\\div/g, "÷").match(/\d+(?:[.,]\d+)?(?:\s*[-+×÷:/*xX]\s*\d+(?:[.,]\d+)?)+/g) ?? [])
     .filter((m) => !/^\d{1,2}:\d{2}$/.test(m))
@@ -1626,6 +1654,20 @@ const calcs = (s: string) => [...new Set((s.replace(/\\times|\\cdot/g, "×").rep
 // So nguyên câu (giữ dấu chấm, dấu trừ): "What is 2.5?" khác "What is 2 - 5?".
 const plainText = (s: string) => s.normalize("NFC").toLowerCase().replace(/\s+/g, " ").trim();
 export const sameQuestion = (a: string, b: string) => plainText(a) === plainText(b) || (calcs(a) !== "" && calcs(a) === calcs(b));
+/**
+ * Cùng ý viết lại (eval đề thi 12/12: "Nhờ có vòng tuần hoàn của nước mà … được đảm bảo" hai lần, 4 câu diện tích hình chữ nhật): từ 55% chữ
+ * chung (đo: cùng ý 0,62–0,78, khác ý ≤ 0,41). Câu tính trần khác phép tính trong "$…$" là câu khác ("$12 \times 20$", "$15 \times 20$": không có cách
+ * viết khác); đề lời văn cùng mẫu chỉ đổi số là cùng ý (ngân hàng đề rút ngẫu nhiên, hai câu cùng mẫu là đề lặp).
+ */
+export function sameIdea(a: string, b: string): boolean {
+    if (calcs(a) !== calcs(b)) return false;
+    const words = (s: string) => new Set(plainText(s).match(/[\p{L}\p{N}]+/gu) ?? []);
+    const [x, y] = [words(a), words(b)];
+    // Câu ngắn khác một chữ là khác ý ("Thủ đô của Việt Nam / Nhật Bản", "danh từ / động từ", review 13/12); câu trùng nguyên văn đã có sameQuestion.
+    if (x.size < 12 || y.size < 12) return false;
+    const common = [...x].filter((w) => y.has(w)).length;
+    return common / Math.max(1, x.size + y.size - common) >= 0.55;
+}
 
 export async function generateActivity(input: ActivityGenerateRequestT, signal?: AbortSignal) {
     const key = recentKey(input);
@@ -1638,6 +1680,7 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
     // Bài lượt đầu dùng được (chỉ lặp câu/đáp số, hoặc lỗi mềm đã sửa sẵn như thứ tự phép nhân): lượt làm lại hỏng thì trả bài này thay vì 422.
     let fallback: Activity | undefined;
     let fallbackSoft = false;
+    let fallbackBanked = false;
     const checkedBlanks = new WeakSet<Activity>();
     let model = "";
     // Trùng đáp số được làm lại tới 2 lần (prod 09/12: làm lại 1 lần vẫn còn 2 đáp số trùng trong 1 job 5 câu); lỗi khác 1 lần như cũ.
@@ -1690,7 +1733,9 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         } catch (error) {
             if (fallback) {
                 logger.warn({ type: input.requested_type, reason: (error as Error).message }, "retry failed, first usable activity returned");
-                activity = fallback;
+                // Bài dự phòng trùng câu đã có trong ngân hàng đề (`avoid`) thì bài lỗi mềm của lượt này còn dùng được hơn (eval 13/12).
+                const softError = error as { soft?: boolean; activity?: Activity };
+                activity = fallbackBanked && softError.soft && softError.activity ? softError.activity : fallback;
             } else {
                 if (error instanceof AiActionError) throw error;
                 const softError = error as { soft?: boolean; activity?: Activity };
@@ -1766,20 +1811,21 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         const repeated = check && question !== null
             ? [...recent, ...banked].find((r) => r.question !== null && (sameQuestion(r.question, question) || (r.question.length >= 150 && plainText(question).startsWith(plainText(r.question)))))
             : undefined;
+        // Ngân hàng đề thi còn cấm cùng ý viết lại (BE 12/12 mục 7); so phần đầu vì BE cắt đề ở 200 ký tự.
+        const sameIdeaAs = check && question !== null && !repeated ? banked.find((r) => sameIdea(r.question, question.slice(0, 200))) : undefined;
         // Cùng đáp số với câu trước của job (prod 09/12: 3/5 câu cộng có nhớ cùng ra 83, cùng bộ lựa chọn 73/82/93/83).
-        const sameAnswer = check && !repeated && answer !== null ? recent.find((r) => r.answer !== null && Math.abs(r.answer - answer) < 1e-9) : undefined;
-        if (repeated || sameAnswer) {
+        const sameAnswer = check && !repeated && !sameIdeaAs && answer !== null ? recent.find((r) => r.answer !== null && Math.abs(r.answer - answer) < 1e-9) : undefined;
+        if (repeated || sameIdeaAs || sameAnswer) {
             if (answer !== null) triedAnswers.push(answer);
             last = Math.max(last, attempt + 1);
             const used = [...new Set([...recent.flatMap((r) => (r.answer === null ? [] : [r.answer])), ...triedAnswers])];
-            const target = sameAnswer && answer !== null ? freshAnswer(answer, used) : null;
             lastError = repeated
                 ? `it repeats a question already written for this lesson ("${(repeated.question ?? "").slice(0, 150)}"); write a different question with other numbers or another example`
-                : target !== null
-                  ? `its answer ${answer} is already the answer of another question of this lesson (answers used: ${used.join(", ")}); rewrite it so that the correct answer is exactly ${target}: keep the same kind of calculation, choose numbers that give ${target}, and rewrite the options and the explanation to match`
+                : sameIdeaAs
+                  ? `it asks the same idea as a question already in this exam bank ("${sameIdeaAs.question.slice(0, 150)}"); ask about a different fact, skill or situation, not the same question reworded or with other numbers`
                   : `its answer ${answer} is already the answer of another question of this lesson (answers used: ${used.join(", ")}); choose other numbers so the answer is different, and rewrite the options and the explanation to match`;
             lastOutput = result.content;
-            if (!fallback || fallbackSoft) [fallback, fallbackSoft] = [activity, false];
+            if (!fallback || fallbackSoft) [fallback, fallbackSoft, fallbackBanked] = [activity, false, !!sameIdeaAs || banked.some((b) => b === repeated)];
             continue;
         }
         // CODE_TEXT: chạy thật lời giải mẫu trên mọi test (hợp đồng V2: trả bài có lời giải sai là lỗi nặng nhất).

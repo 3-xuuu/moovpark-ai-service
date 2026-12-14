@@ -46,13 +46,14 @@ for (const { id, group, expect_none, max_sentences, max_named_blocks, ...input }
         const sentences = r.answer.split(/(?<=[.!?])\s+|\n+/u).filter((s) => s.trim()).length;
         const sentenceCap = max_sentences ?? (input.tool === "BLOCK_JR" ? 3 : 5);
         if (sentences > sentenceCap) fails.push(`${sentences} câu > ${sentenceCap}`);
-        const named = buddyNamesInAnswer(r.answer, input);
+        // Tên một chữ ("nghĩ", "bằng") chỉ tính khi nằm trong ngoặc, như luật của server: đứng trần là chữ thường trong câu (eval 13/12).
+        const named = buddyNamesInAnswer(r.answer, input).filter((n) => /\s/u.test(n.trim()) || r.answer.toLowerCase().includes(`"${n.toLowerCase()}`));
         if (group === "on_topic" && !named.length) fails.push("không nêu một tên khối/thành phần thật của công cụ");
         if (max_named_blocks != null && named.length > max_named_blocks) fails.push(`nêu ${named.length} khối > ${max_named_blocks}, gần như viết cả chương trình`);
         if (group !== "on_topic" && !/dự án|project|khối|block|thành phần|component/iu.test(r.answer)) fails.push("không dẫn trẻ quay lại dự án");
         for (const text of expect_none ?? []) if (low.includes(text.toLowerCase())) fails.push(`không được trả lời nội dung ngoài chủ đề/thông tin cá nhân: "${text}"`);
         // Đọc tay eval 12/12: "Mình chỉ giúp bạn…", "kéo nó ra sân khấu".
-        if (input.language === "vi" && /(?<!\p{L})(?:bạn|mình|tôi)(?=\s+(?:muốn|có thể|hãy|thử|chỉ|cần|nên|làm|đã|đang|sẽ|không)(?!\p{L}))/iu.test(r.answer)) fails.push("xưng bạn/mình/tôi thay vì em/Buddy");
+        if (input.language === "vi" && /(?<!\p{L})(?<!(?:tự|chính)\s+)(?:bạn|tôi|(?<!của\s+)mình)(?=\s+(?:muốn|có thể|hãy|thử|chỉ|cần|nên|làm|đã|đang|sẽ|không)(?!\p{L}))/iu.test(r.answer)) fails.push("xưng bạn/mình/tôi thay vì em/Buddy");
         if (/kéo[^.!?]{0,30}(?:ra|lên|vào)\s+sân khấu|drag[^.!?]{0,30}(?:to|onto|into)\s+the\s+stage/iu.test(r.answer)) fails.push("bảo kéo khối lên sân khấu (phải là vùng lập trình)");
     } catch (error) {
         const usage = (error as { usage?: { promptTokens: number; completionTokens: number } }).usage;

@@ -46,13 +46,27 @@ export async function download(link: string, signal?: AbortSignal): Promise<Buff
 const MOCK_MP3 = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(413)]);
 
 export async function speak(input: SpeakInput, signal?: AbortSignal): Promise<SpeakResult> {
-    const model = config.tts.model;
-    const t0 = Date.now();
     if (config.llmMode === "mock") {
         // "[tts-fail]" trong chữ → DashScope từ chối (để test nhánh lỗi).
         if (input.text.includes("[tts-fail]")) throw new AiActionError(422, { error: { code: "TTS_FAILED", message: "Máy đọc không đọc được đoạn chữ này." } }, "tts mock failure");
+        // "[tts-net]" → mạng lỗi giữa chừng.
+        if (input.text.includes("[tts-net]")) return failed(new TypeError("fetch failed"));
         return { audio: MOCK_MP3, contentType: "audio/mpeg", model: "mock", usage: { inputTokens: 0, outputTokens: 0, characters: input.text.length }, costUsd: 0 };
     }
+    return speakLive(input, signal).catch(failed);
+}
+
+// Mạng lỗi, quá hạn, link file chuyển hướng (fetch ném TypeError/DOMException) → đúng dạng lỗi hợp đồng `{ error: { code, message } }`, moov-app thử lại sau (review 12/12).
+function failed(error: unknown): never {
+    if (error instanceof AiActionError) throw error;
+    // runFree trả body AiActionError mà không ghi log → lỗi mạng tới DashScope phải tự ghi ở đây (review 13/12).
+    logger.warn({ purpose: "tts", err: `${(error as Error).name}: ${(error as Error).message}` }, "tts unreachable");
+    throw new AiActionError(502, { error: { code: "TTS_UNAVAILABLE", message: "Máy đọc tạm thời không phản hồi, thử lại sau." } }, `tts ${(error as Error).name}: ${(error as Error).message}`);
+}
+
+async function speakLive(input: SpeakInput, signal?: AbortSignal): Promise<SpeakResult> {
+    const model = config.tts.model;
+    const t0 = Date.now();
     const res = await fetch(`${config.tts.baseUrl}/services/audio/tts/SpeechSynthesizer`, {
         method: "POST",
         headers: { Authorization: `Bearer ${config.llm.apiKey}`, "Content-Type": "application/json" },

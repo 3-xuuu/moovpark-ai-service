@@ -48,6 +48,9 @@ describe("POST /api/moov-app/texts/translate", () => {
         expect(llm.mock.calls.length).toBe(1);
         const again = await post({ target_language: "ja", texts: [{ key: "x", text: "[gibberish] qwzx", max: 10 }] });
         expect([again.statusCode, again.json().skipped, llm.mock.calls.length]).toEqual([200, ["x"], 1]);
+        // Dấu viết lệch hoa/thường, thêm dấu chấm vẫn là "không dịch được", không hiện cho em như bản dịch.
+        const odd = await post({ target_language: "ko", texts: [{ key: "y", text: "[gibberish-odd] zzqx" }] });
+        expect([odd.statusCode, odd.json().translations, odd.json().skipped]).toEqual([200, [], ["y"]]);
     });
 
     it("trả bản dịch đủ key, đúng thứ tự; ô đã dịch lấy từ cache, chữ giống nhau chỉ dịch một lần", async () => {

@@ -60,7 +60,24 @@ describe("POST /api/moov-app/tts", () => {
         expect((await post({ text: "xin chào bạn nhỏ", language: "vi", voice: "" })).statusCode).toBe(200);
         const failed = await post({ text: "[tts-fail] chữ lạ", language: "vi" });
         expect([failed.statusCode, failed.json().error.code]).toEqual([422, "TTS_FAILED"]);
+        // Mạng lỗi giữa chừng: vẫn đúng dạng lỗi hợp đồng { error: { code, message } } (review 12/12).
+        const net = await post({ text: "[tts-net] xin chào", language: "vi" });
+        expect([net.statusCode, net.json().error.code]).toEqual([502, "TTS_UNAVAILABLE"]);
         await app.close();
+    });
+
+    it("review 12/12: giọng mặc định đổi bằng env hợp lệ dù chưa có trong danh sách giọng", async () => {
+        const { app, speak, post } = await setup();
+        const before = config.tts.voice;
+        config.tts.voice = "giong-moi-v4";
+        try {
+            const r = await post({ text: "Hello from a new voice", language: "en" });
+            expect(r.statusCode).toBe(200);
+            expect(speak.mock.calls.at(-1)?.[0]).toMatchObject({ voice: "giong-moi-v4" });
+        } finally {
+            config.tts.voice = before;
+            await app.close();
+        }
     });
 
     it("review 12/12: hai em cùng bấm đọc một câu chưa có cache → chỉ gọi máy đọc một lần", async () => {

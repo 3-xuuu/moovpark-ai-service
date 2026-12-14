@@ -153,9 +153,38 @@ describe("POST /api/moov-app/code/buddy", () => {
     it("review 12/12: kiểm lộ lời giải không phụ thuộc kiểu ngoặc; nháy đơn cũng tính vào trần 4 khối", () => {
         const three = { ...base, project_summary: null, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps", "looks_say"] } };
         expect(buddyProblem("Em dùng khối 'khi bấm cờ xanh', khối 'di chuyển 10 bước', rồi khối 'nói xin chào'.", three)).toMatch(/whole solution/);
-        expect(buddyProblem("Em đặt khi bấm cờ xanh lên đầu, rồi di chuyển 10 bước, cuối cùng nói xin chào nhé.", three)).toMatch(/whole solution/);
+        // Tên không ngoặc chỉ tính khi có cụm từ 2 chữ liền: "nói" một chữ là chữ thường trong câu (review lần 2) → câu này không bị coi là lộ.
+        expect(buddyProblem("Em đặt khi bấm cờ xanh lên đầu, rồi di chuyển 10 bước, cuối cùng nói xin chào nhé.", three)).toBeNull();
+        const sound = { ...three, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps", "sound_playuntildone"] } };
+        expect(buddyProblem("Em đặt khi bấm cờ xanh lên đầu, rồi di chuyển 10 bước, cuối cùng phát âm thanh đến hết nhé.", sound)).toMatch(/whole solution/);
         const jr = { ...base, tool: "BLOCK_JR" as const, language: "en" };
         expect(buddyProblem("Use the 'say' block, the 'hop' block, the 'wait' block, the 'show' block and the 'hide' block.", jr)).toMatch(/more than 4 blocks/);
+    });
+
+    it("review lần 2: tên khối có chữ em điền ở giữa vẫn là tên thật; chữ trước tên vẫn là khối bịa", () => {
+        for (const name of ["đặt điểm thành 0", "thay đổi điểm một lượng 1", "phát âm thanh Meo đến hết", "lướt trong 1 giây tới vị trí ngẫu nhiên", "hỏi Tên em là gì? và đợi", "khi bấm vào cờ xanh", "xoay 15 độ"]) {
+            expect(buddyProblem(`Em thử dùng khối "${name}" nhé.`, base), name).toBeNull();
+        }
+        const en = { ...base, language: "en", question: "how do I keep score?" };
+        for (const name of ["when space key pressed", "change score by 1", "set score to 0", "play sound Meow until done", "glide 1 secs to random position", "ask What's your name? and wait", "change color effect by 25", "turn 15 degrees"]) {
+            expect(buddyProblem(`Try the "${name}" block.`, en), name).toBeNull();
+        }
+        expect(buddyProblem('Em dùng khối "bay di chuyển 10 bước" nhé.', base)).toMatch(/does not exist/);
+    });
+
+    it("review lần 2: chữ thường trùng tên khối một chữ hay tên có chỗ điền không tính là nêu khối; chữ em vừa gõ cũng không", () => {
+        const ifAnd = { ...base, project_summary: null, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["control_if", "operator_and"] } };
+        expect(buddyProblem('Em bắt đầu bằng khối "khi bấm cờ xanh", rồi nếu mèo chạm bóng thì cho mèo kêu và nhảy nhé.', ifAnd)).toBeNull();
+        expect(buddyProblem('Em dùng khối "khi bấm cờ xanh", khối "nếu … thì" và khối "và" nhé.', ifAnd)).toMatch(/whole solution/);
+        const jr = { ...base, tool: "BLOCK_JR" as const, question: "làm sao cho mèo đi sang phải và nhảy lên?", project_summary: null, rubric: { requiredOpcodes: ["onflag", "forward", "hop"] } };
+        expect(buddyProblem('Em dùng khối "bắt đầu khi bấm cờ xanh" trước, rồi tìm cách cho mèo đi sang phải và nhảy lên nhé.', jr)).toBeNull();
+    });
+
+    it("review lần 2: chữ trong backtick chỉ là id thô khi đúng nguyên id ScratchJr, ở bài ScratchJr", () => {
+        expect(buddyProblem("Press the `right arrow` key, then try it.", { ...base, language: "en", tool: "BLOCK_STAGE" })).toBeNull();
+        const jr = { ...base, tool: "BLOCK_JR" as const, language: "en", project_summary: null, rubric: null };
+        expect(buddyProblem("Press the `up arrow` on the keyboard to test it.", jr)).toBeNull();
+        expect(buddyProblem("Use the `right` block.", jr)).toMatch(/raw block/);
     });
 
     it("review 12/12: so tên theo đúng vị trí chỗ điền, không nhận tên có chữ đứng trước", () => {
@@ -180,5 +209,22 @@ describe("POST /api/moov-app/code/buddy", () => {
         expect(buddyProblem("Buddy không biết nhà của bạn ở đâu. Bạn muốn con mèo di chuyển hay nói chuyện?", base)).toMatch(/never "bạn"/);
         expect(buddyProblem("Mình chỉ giúp em làm dự án Scratch thôi nhé.", base)).toMatch(/never "bạn"/);
         expect(buddyProblem('Buddy muốn em tự mình làm nhé. Em cho bạn mèo nói "xin chào" bằng khối "nói" thử xem.', base)).toBeNull();
+        // Eval lần 2: "của mình" là của chính em, không phải Buddy xưng "mình".
+        expect(buddyProblem("Chào em! Buddy chỉ giúp em làm dự án Scratch thôi nhé. Em muốn nhân vật của mình làm gì đầu tiên?", base)).toBeNull();
+        // Review 13/12: "của bạn", "của tôi" vẫn là xưng sai.
+        expect(buddyProblem("Nhân vật của bạn muốn làm gì tiếp theo?", base)).toMatch(/never "bạn"/);
+        expect(buddyProblem("Chương trình của tôi sẽ chạy khi em bấm cờ xanh.", base)).toMatch(/never "bạn"/);
+    });
+
+    it("review 13/12: ngoặc dài lặp chữ không làm treo máy; tên một chữ cạnh chữ khối hay cả chuỗi khối trong một ngoặc vẫn là lộ lời giải", () => {
+        const t0 = Date.now();
+        expect(buddyProblem(`Em dùng khối "khi ${"tôi bắt đầu là một bản ".repeat(60)}" nhé.`, base)).toMatch(/does not exist/);
+        expect(Date.now() - t0).toBeLessThan(200);
+        const three = { ...base, project_summary: null, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["looks_say", "control_wait"] } };
+        expect(buddyProblem('Em kéo khối "khi bấm cờ xanh", rồi thêm khối nói "Xin chào", sau đó khối đợi 2 giây nhé.', three)).toMatch(/whole solution/);
+        expect(buddyProblem('Em ghép thế này nhé: "khi bấm cờ xanh, nói Xin chào, đợi 2 giây".', three)).toMatch(/whole solution/);
+        const en = { ...three, language: "en", question: "how do I make it talk?" };
+        expect(buddyProblem('First use the "when green flag clicked" block, then the say block with "Hello", then the wait block for 2 seconds.', en)).toMatch(/whole solution/);
+        expect(buddyProblem('Em bắt đầu bằng khối "khi bấm cờ xanh", rồi tìm khối cho mèo nói nhé.', three)).toBeNull();
     });
 });

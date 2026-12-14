@@ -6,7 +6,7 @@
  */
 import "dotenv/config";
 import { config } from "../src/config.js";
-import { generateActivity, OTHER_QUESTION, parseJson, sameQuestion, type ActivityGenerateRequestT } from "../src/evaluation/activity-generate.js";
+import { generateActivity, OTHER_QUESTION, parseJson, sameIdea, sameQuestion, type ActivityGenerateRequestT } from "../src/evaluation/activity-generate.js";
 import { streamChat } from "../src/llm/gateway.js";
 
 const N = Number(process.argv[2] ?? 5);
@@ -39,7 +39,9 @@ for (const src of SOURCES.filter((s) => !process.env.EVAL_SOURCE || s.name.inclu
                 tok.out += r.usage.completionTokens;
                 const c = r.activity.content as { prompt: { markdown: string }[]; options: { text: string; correct: boolean }[] };
                 const question = c.prompt.map((b) => b.markdown).join(" ");
-                if (avoid.some((q) => sameQuestion(q, question))) fails.push(`${src.name}: câu trùng avoid "${question.slice(0, 80)}"`);
+                // Trùng chữ, hoặc cùng ý viết lại (≥ 55% chữ chung, cùng phép tính): mục 7 cấm cả hai.
+                const twin = avoid.find((q) => sameQuestion(q, question) || sameIdea(q, question.slice(0, 200)));
+                if (twin) fails.push(`${src.name}: câu trùng ý avoid "${question.slice(0, 80)}" ~ "${twin.slice(0, 80)}"`);
                 const ref = OTHER_QUESTION.exec(question)?.[0];
                 if (ref) fails.push(`${src.name}: câu nhắc câu khác ("${ref}")`);
                 avoid.push(question.slice(0, 200));
