@@ -147,10 +147,12 @@ export const config = {
 
     /**
      * Đọc to cho Moov App: Google Cloud Text-to-Speech, giọng Chirp 3 HD (user chốt 16/12/2026, bỏ Alibaba). Key API của project Google
-     * riêng cho Moov App (chỉ bật Text-to-Speech API), chung tài khoản thanh toán với GuidePass. Rỗng = máy đọc báo TTS_UNAVAILABLE.
+     * riêng cho Moov App (chỉ bật Text-to-Speech API), chung tài khoản thanh toán với GuidePass. Rỗng = đọc bằng Alibaba (dự phòng).
+     * `monthlyChars`: trần ký tự gửi Google mỗi tháng (user chốt 1 triệu, 16/12/2026); chạm trần → Alibaba tới tháng sau.
      */
     tts: {
         apiKey: str("GOOGLE_TTS_API_KEY", ""),
+        monthlyChars: num("GOOGLE_TTS_MONTHLY_CHARS", 1_000_000),
     },
     oralEval: {
         appKey: str("ORAL_EVAL_APP_KEY", ""),
