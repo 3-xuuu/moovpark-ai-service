@@ -25,8 +25,14 @@ export const TTS_VOICES = [
     "Enceladus", "Erinome", "Fenrir", "Gacrux", "Iapetus", "Kore", "Laomedeia", "Leda", "Orus", "Pulcherrima",
     "Puck", "Rasalgethi", "Sadachbia", "Sadaltager", "Schedar", "Sulafat", "Umbriel", "Vindemiatrix", "Zephyr", "Zubenelgenubi",
 ];
-/** Giọng nữ mặc định: vi Despina, en Aoede (user chốt 16/12/2026); ja/ko/zh theo giọng sếp chọn cho GuidePass. */
-export const DEFAULT_VOICES: Record<string, string> = { vi: "Despina", en: "Aoede", ja: "Kore", ko: "Sulafat", zh: "Erinome" };
+/** Giọng nam/nữ theo ngôn ngữ (BE 16/12: vi Sadaltager/Sulafat, en Iapetus/Aoede; ja/ko/zh theo giọng sếp chọn cho GuidePass). Mặc định = nữ. */
+export const GENDER_VOICES: Record<string, { male: string; female: string }> = {
+    vi: { male: "Sadaltager", female: "Sulafat" },
+    en: { male: "Iapetus", female: "Aoede" },
+    ja: { male: "Alnilam", female: "Kore" },
+    ko: { male: "Charon", female: "Sulafat" },
+    zh: { male: "Sadaltager", female: "Erinome" },
+};
 // Tên giọng Alibaba trước 16/12/2026: moov-app lỡ lưu theo khoá thì đọc bằng giọng mặc định thay vì 400 (review 16/12).
 const OLD_VOICES = new Set(["qwen-audio-3.1-tts-flash-may_vi", "longanhuan_v3.1", "longanlingxin_v3.1", "longanfengyue_v3.1", "xunanchuan_v3.1"]);
 // Trẻ nhỏ nghe chậm hơn một chút; moov-app gửi 0.9.
@@ -41,10 +47,12 @@ export function prepareTts(input: TtsRequestT): PreparedTts | { error: { code: s
     if (!text) return { error: { code: "INVALID_REQUEST", message: "text không được để trống." } };
     const language = input.language.toLowerCase().split(/[-_]/u)[0]!;
     if (!(TTS_LANGS as readonly string[]).includes(language)) return { error: { code: "LANGUAGE_NOT_SUPPORTED", message: `Chưa đọc được ngôn ngữ "${input.language}" (có: ${TTS_LANGS.join(", ")}).` } };
-    const asked = OLD_VOICES.has(input.voice?.trim() ?? "") ? "" : input.voice?.trim();
-    // Nhận tên giọng không phân biệt hoa thường ("despina" = "Despina").
-    const voice = asked ? TTS_VOICES.find((v) => v.toLowerCase() === asked.toLowerCase()) : DEFAULT_VOICES[language];
-    if (!voice) return { error: { code: "VOICE_NOT_FOUND", message: `Không có giọng "${asked}" (có: ${TTS_VOICES.join(", ")}).` } };
+    const asked = (OLD_VOICES.has(input.voice?.trim() ?? "") ? "" : input.voice?.trim() ?? "").toLowerCase();
+    // "male"/"female" → giọng nam/nữ của ngôn ngữ; tên giọng không phân biệt hoa thường ("aoede" = "Aoede").
+    const voice = !asked ? GENDER_VOICES[language]!.female
+        : asked === "male" || asked === "female" ? GENDER_VOICES[language]![asked]
+        : TTS_VOICES.find((v) => v.toLowerCase() === asked);
+    if (!voice) return { error: { code: "VOICE_NOT_FOUND", message: `Không có giọng "${input.voice}" (có: male, female, ${TTS_VOICES.join(", ")}).` } };
     return { text, language, voice, rate: input.speed ?? DEFAULT_SPEED };
 }
 
@@ -69,6 +77,8 @@ export async function synthesize(p: PreparedTts, signal?: AbortSignal): Promise<
     let job = pending.get(key);
     if (!job) {
         job = speak(p, signal).then((result) => {
+            // Bản dự phòng Alibaba không cache: lượt sau thử lại Google.
+            if (result.fallback) return result;
             cache.set(key, result);
             cacheBytes += result.audio.length;
             for (const [k, v] of cache) {
