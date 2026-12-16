@@ -279,12 +279,15 @@ describe("POST /api/moov-app/code/buddy", () => {
             expect(String(user?.content)).toContain('"has_screenshot":false');
         });
 
-        it("ảnh quá 2 MB báo rõ \"Ảnh lớn hơn 2 MB.\", kể cả khi base64 vượt trần schema cũ hay body vượt 4 MB", async () => {
+        it("ảnh quá 2 MB báo rõ \"Ảnh lớn hơn 2 MB\", kể cả khi base64 vượt trần schema cũ hay body vượt 6 MB", async () => {
             for (const mb of [2.5, 3.5]) {
                 const data = Buffer.concat([PNG, Buffer.alloc(mb * 1024 * 1024)]).toString("base64");
                 const r = await post({ ...base, image: { ...png, data } });
                 expect([r.statusCode, r.json().error]).toEqual([400, { code: "INVALID_REQUEST", message: "Ảnh lớn hơn 2 MB." }]);
             }
+            const data = Buffer.concat([PNG, Buffer.alloc(5 * 1024 * 1024)]).toString("base64");
+            const r = await post({ ...base, image: { ...png, data } });
+            expect([r.statusCode, r.json().error]).toEqual([400, { code: "INVALID_REQUEST", message: "Ảnh lớn hơn 2 MB (hoặc body vượt 6 MB)." }]);
         });
 
         it("không key thì 401 trước khi đọc body lớn", async () => {
@@ -391,6 +394,31 @@ describe("block_tree → danh sách khối (BE 16/12)", () => {
         const nested = blockListing({ targets: [{ kind: "sprite", scripts: [{ opcode: "event_whenflagclicked", next: deep }] }] }, "BLOCK_STAGE", "vi")!;
         expect(nested.split("\n").length).toBeLessThan(30);
         expect(nested).toMatch(/\[PARTIAL: [^\n]+\]$/);
+    });
+
+    it("review 16/12: else in sau then dù thứ tự khoá, số nhân vật theo id, từ có SĐT không in, id trùng tên hàm Object không in \"undefined\"", () => {
+        const ifElse = { opcode: "control_if_else", inputs: { SUBSTACK2: { blocks: [{ opcode: "motion_turnright", inputs: { DEGREES: num } }] }, SUBSTACK: { blocks: [{ opcode: "motion_movesteps", inputs: { STEPS: num } }] } } };
+        const tree = { targets: [{ id: "sprite_3", kind: "sprite", scripts: [
+            { opcode: "event_whenflagclicked", next: ifElse },
+            { opcode: "event_whenkeypressed", fields: { KEY_OPTION: "0912345678" } },
+        ] }] };
+        const listing = blockListing(tree, "BLOCK_STAGE", "vi")!;
+        expect(listing).toMatch(/^Nhân vật 3:/);
+        expect(listing.indexOf('"di chuyển … bước"')).toBeLessThan(listing.indexOf("else:"));
+        expect(listing.indexOf("else:")).toBeLessThan(listing.indexOf("xoay"));
+        expect(listing).not.toContain("0912345678");
+        const app = { targets: [{ id: "screen_1", kind: "screen", scripts: [{ opcode: "event", mutation: { component_type: "toString", event_name: "valueOf" } }] }] };
+        expect(blockListing(app, "APP_BUILDER", "vi")).toBe("Màn hình 1:\n  Script 1:\n    sự kiện");
+    });
+
+    it("block_tree lớn không tính vào trần chữ 1 MB, có trần riêng 2 MB", async () => {
+        const many = { targets: Array.from({ length: 30 }, (_, i) => ({ id: `sprite_${i + 1}`, kind: "sprite", scripts: Array.from({ length: 100 }, () => stageTree.targets[0]!.scripts[0]) })) };
+        expect(Buffer.byteLength(JSON.stringify(many))).toBeGreaterThan(1024 * 1024);
+        const ok = await post({ ...base, project_summary: { ...base.project_summary, block_tree: many } });
+        expect(ok.statusCode).toBe(200);
+        const huge = { targets: [{ kind: "sprite", scripts: [{ opcode: "event_whenflagclicked", pad: "a".repeat(2 * 1024 * 1024) }] }] };
+        const r = await post({ ...base, project_summary: { ...base.project_summary, block_tree: huge } });
+        expect([r.statusCode, r.json().error.message]).toEqual([413, "block_tree vượt 2 MB."]);
     });
 
     it("cây sai dạng không ném lỗi, chỉ bỏ phần rác; ScratchJr không có cây", () => {

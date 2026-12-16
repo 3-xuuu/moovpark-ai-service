@@ -187,7 +187,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   ảnh không lưu, không log; câu trả lời có link → làm lại (`LINK`). Eval ảnh dùng `evals/fixtures/buddy/*.png` (ảnh dựng giả, chưa có ảnh TurboWarp thật).
   **2026-12-16 (BE 16/12) — block_tree**: `project_summary.block_tree` (moov-block-tree-v1, .sb3/.aia) được `blockListing` đổi thành danh sách khối
   gửi model trong `<data type="block_listing">` (tên in trên khối, thụt lề, "…" ô điền, chuỗi không có khối mũ, "[other block]" thay opcode lạ); cây thô bị bỏ khỏi JSON.
-  Cây là dữ liệu ngoài: không ném lỗi, trần riêng 400 khối/16 tầng/50 chuỗi/6000 ký tự, thiếu thì báo PARTIAL. Ảnh > 2 MB (kể cả body > 4 MB) → 400 "Ảnh lớn hơn 2 MB.";
+  Cây là dữ liệu ngoài: không ném lỗi, trần riêng 400 khối/16 tầng/50 chuỗi/6000 ký tự, thiếu thì báo PARTIAL. Ảnh > 2 MB → 400 "Ảnh lớn hơn 2 MB."; body > 6 MB (ảnh ~2,8 MB + chữ 1 MB + block_tree 2 MB, mỗi phần trần riêng) → 400 "Ảnh lớn hơn 2 MB (hoặc body vượt 6 MB).";
   đừng đặt maxLength trong Union của schema (lỗi chỉ ra "Expected union value").
   **2026-12-16 — Parent Pulse**: `POST /api/moov-app/parent-pulse` (`src/evaluation/parent-pulse.ts`, prompt `parent-pulse.system.md`, purpose `parent-pulse`, miễn phí, hạn `HINT_DEADLINE_MS`).
   BE gửi mốc + bài/phần thi (không tên em), ai-service trả `{summary, strengths ≤3, next_steps ≤2, meta}`; BE lỗi/quá 20s thì gửi mẫu email cũ.

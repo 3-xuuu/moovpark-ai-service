@@ -71,6 +71,21 @@ describe("dữ liệu gửi model", () => {
     });
 });
 
+describe("phần thi không chấm điểm và chữ xuống dòng", () => {
+    it("points_possible 0 được nhận, phần đó bỏ khỏi dữ liệu gửi model", () => {
+        const [, user] = buildParentPulseMessages({ ...exam, exam_sections: [...exam.exam_sections!, { name: "Nói", points_earned: 0, points_possible: 0 }] });
+        const data = JSON.parse(/<data type="parent_pulse_input">([\s\S]*?)<\/data>/.exec(String(user?.content))![1]!);
+        expect(data.exam_sections.map((s: { name: string }) => s.name)).toEqual(["Đọc", "Nghe"]);
+        expect(data.exam_total).toEqual({ points_earned: 15.5, points_possible: 20, percent: 78 });
+    });
+
+    it('"con" cuối mục này + chữ hoa đầu mục sau không bị coi là tên bịa', () => {
+        const out = { ...good, strengths: ['Con đạt 85% ở "Bài 1: Làm quen với Scratch", ba mẹ hãy khen con'], next_steps: ['Cùng con làm lại "Bài 2: Vòng lặp".'] };
+        expect(parentPulseProblem(out, base)).toBeNull();
+        expect(parentPulseProblem(withSummary("Con Minh đã học xong."), base)).toMatch(/name/);
+    });
+});
+
 describe("namedTooMany (lỗi mềm)", () => {
     it("nêu quá 4 tên bài/phần thi trong cả thư thì làm lại; tên thêm dấu vẫn đếm, tên lặp lại chỉ đếm 1", () => {
         const lessons = Array.from({ length: 8 }, (_, i) => ({ title: `Bai ${i + 1}: Bang nhan ${i + 2}`, passed: true, score_percent: 80, attempts: 1, hints: 0 }));
@@ -147,6 +162,11 @@ describe("parentPulseProblem", () => {
         expect(parentPulseProblem(withSummary('Con tiến bộ rõ so với các bài trước ở "Bài 2: Vòng lặp".'), base)).toBeNull();
         expect(parentPulseProblem(withSummary('Ba mẹ cùng con làm lại "Bài 2: Vòng lặp" để con nắm chắc chắn hơn.'), base)).toBeNull();
         expect(parentPulseProblem(withSummary('Ba mẹ xem lại "Bài 2: Vòng lặp" với con để đảm bảo con hiểu cách lặp.'), base)).toBeNull();
+        // Review 16/12: "tự kỷ luật" không phải nhãn bệnh, "nhỏ bé" không phải gọi con là "bé", mục tiêu "để đạt chứng chỉ" không phải khẳng định đã có.
+        expect(parentPulseProblem(withSummary('Con thể hiện tính tự kỷ luật tốt ở "Bài 1: Làm quen với Scratch".'), base)).toBeNull();
+        expect(parentPulseProblem(withSummary('Từ những bước nhỏ bé ở "Bài 1: Làm quen với Scratch", con đã tiến bộ.'), base)).toBeNull();
+        expect(parentPulseProblem(withSummary("Ba mẹ cùng con ôn phần \"Nghe\" để chuẩn bị đạt chứng chỉ.", goodExam), { ...exam, milestone: "CERT" })).toBeNull();
+        expect(parentPulseProblem(withSummary("Con có dấu hiệu tự kỷ."), base)).toMatch(/medical/);
         expect(parentPulseProblem(withSummary("Con còn lười làm bài."), base)).toMatch(/blame/);
         expect(parentPulseProblem(withSummary("Your child failed the loops lesson.", goodEn), en)).toMatch(/blame/);
         expect(parentPulseProblem(withSummary("Con có dấu hiệu tăng động."), base)).toMatch(/medical/);

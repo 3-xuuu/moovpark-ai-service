@@ -91,7 +91,7 @@ export const GrowthProfileResponse = Type.Object({
 export type GrowthProfileResponseT = Static<typeof GrowthProfileResponse>;
 
 const SCORE_LIKE = /\d+(?:[.,]\d+)?\s?%|\b\d+(?:[.,]\d+)?\s*\/\s*(?:5|10|100)\b|\b(?:score|điểm|points?)\s*[:=]?\s*\d/i;
-export const MEDICAL_LABEL = /\b(?:adhd|autis(?:m|tic|me|mo)?|dyslex(?:ia|ic)|diagnos(?:is|ed|e)|disorder|developmental\s+delay|attention\s+deficit|hyperactiv\w*|gangguan\s+(?:perhatian|pemusatan|perkembangan|spektrum|belajar|hiperaktiv\w*|autis\w*|mental|emosi\w*|perilaku|tingkah\s+laku|bahasa|pertuturan)|keterlambatan\s+perkembangan|trastorno|retraso\s+del\s+desarrollo|retard\s+de\s+développement)\b|tự\s*k[ỷỉ]|rối\s*loạn|chậm\s*phát\s*triển|tăng\s*động|giảm\s*chú\s*ý|thiểu\s*năng|自闭|多动|发育迟缓|障碍|自閉症|発達障害|注意欠如|多動|ออทิสติก|สมาธิสั้น|พัฒนาการช้า|자폐|주의력결핍|과잉행동|발달지연/iu;
+export const MEDICAL_LABEL = /\b(?:adhd|autis(?:m|tic|me|mo)?|dyslex(?:ia|ic)|diagnos(?:is|ed|e)|disorder|developmental\s+delay|attention\s+deficit|hyperactiv\w*|gangguan\s+(?:perhatian|pemusatan|perkembangan|spektrum|belajar|hiperaktiv\w*|autis\w*|mental|emosi\w*|perilaku|tingkah\s+laku|bahasa|pertuturan)|keterlambatan\s+perkembangan|trastorno|retraso\s+del\s+desarrollo|retard\s+de\s+développement)\b|tự\s*k[ỷỉ](?!\s*luật)|rối\s*loạn|chậm\s*phát\s*triển|tăng\s*động|giảm\s*chú\s*ý|thiểu\s*năng|自闭|多动|发育迟缓|障碍|自閉症|発達障害|注意欠如|多動|ออทิสติก|สมาธิสั้น|พัฒนาการช้า|자폐|주의력결핍|과잉행동|발달지연/iu;
 const VI_DIACRITICS = /[àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ]/giu;
 const LATIN_LANGUAGE_MARKERS: Record<string, RegExp> = {
     en: /\b(?:the|and|with|for|child|learning|class|home|their|through|from|that)\b/giu,
