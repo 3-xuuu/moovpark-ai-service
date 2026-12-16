@@ -185,6 +185,14 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   đừng nối chữ bằng regex `[\s\S]*?` (lùi theo cấp số mũ, treo cả tiến trình). **2026-12-16 (BE 14/12 mục 1)**: nhận `image` png/jpeg ≤ 2 MB (`buddyImage`: base64 chuẩn hoá,
   byte đầu khớp `media_type`), gửi model dạng `image_url` (qwen3.8 và 3.7 dự phòng đọc được ảnh; provider openai/anthropic hiện bỏ phần ảnh); route body 4 MB, kiểm key ở `onRequest`;
   ảnh không lưu, không log; câu trả lời có link → làm lại (`LINK`). Eval ảnh dùng `evals/fixtures/buddy/*.png` (ảnh dựng giả, chưa có ảnh TurboWarp thật).
+  **2026-12-16 (BE 16/12) — block_tree**: `project_summary.block_tree` (moov-block-tree-v1, .sb3/.aia) được `blockListing` đổi thành danh sách khối
+  gửi model trong `<data type="block_listing">` (tên in trên khối, thụt lề, "…" ô điền, chuỗi không có khối mũ, "[other block]" thay opcode lạ); cây thô bị bỏ khỏi JSON.
+  Cây là dữ liệu ngoài: không ném lỗi, trần riêng 400 khối/16 tầng/50 chuỗi/6000 ký tự, thiếu thì báo PARTIAL. Ảnh > 2 MB (kể cả body > 4 MB) → 400 "Ảnh lớn hơn 2 MB.";
+  đừng đặt maxLength trong Union của schema (lỗi chỉ ra "Expected union value").
+  **2026-12-16 — Parent Pulse**: `POST /api/moov-app/parent-pulse` (`src/evaluation/parent-pulse.ts`, prompt `parent-pulse.system.md`, purpose `parent-pulse`, miễn phí, hạn `HINT_DEADLINE_MS`).
+  BE gửi mốc + bài/phần thi (không tên em), ai-service trả `{summary, strengths ≤3, next_steps ≤2, meta}`; BE lỗi/quá 20s thì gửi mẫu email cũ.
+  Xưng "Ba mẹ"/"con". Số trong nhận xét phải có trong dữ liệu gửi model (server tính sẵn số đếm, % phần thi, tổng điểm) — đừng để model tự tính.
+  Tên bài bỏ SĐT/email trước khi gửi model, không log. Hỏng 2 lần → 422 `PARENT_PULSE_INVALID`; nêu > 4 tên bài là lỗi mềm (`namedTooMany`). Eval: `npm run eval:parent-pulse` (13 ca).
   **2026-12-12 — đọc to (TTS)**: `POST /api/moov-app/tts` (`src/llm/tts.ts`, `src/evaluation/tts.ts`): DashScope `qwen-audio-3.1-tts-flash` (vùng Singapore, cùng key LLM,
   không qua gateway vì không phải chat), trả byte mp3 mono 22 kHz; vi/en/ja/ko/zh, `speed` 0.5–1.5 (mặc định 0.9), giọng mặc định `TTS_VOICE_VI`/`TTS_VOICE`.
   Link file DashScope chỉ tải từ `*.aliyuncs.com` qua https, không theo chuyển hướng, dừng ở 5 MiB. Cache RAM 64 MB theo (model, giọng, tốc độ, ngôn ngữ, chữ),
@@ -230,6 +238,13 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   hoặc nguồn nhắc ≥ 3 lần), ORDER cho chủ đề kiểu danh sách → MCQ, tên bài học trùng cả khoá = lỗi mềm. Đo: 2 giáo trình thật của BE 14/14, golden
   73/73, dàn bài STEM 12/12. Prompt không thắng được topic đã ghi sẵn ("menu" → vẫn ORDER menu dù có "this rule wins") → chặn ở bước dàn bài.
   Việc BE: `StudioJobProcessor.segment` cắt giáo trình đều theo vị trí → bài lệch bài học; đề xuất dàn bài trả `source_range` từng bài (chờ BE).
+  **2026-12-16 — source_range dàn bài (BE 16/12 mục 3.4)**: mỗi bài học trả `source_range {start, end}` (vị trí UTF-16 trong `source.text` GỐC, end không tính; BE `slice`, thiếu thì chia đều như cũ).
+  `sourceBlocks` cắt chữ gốc thành khối 300–1.500 ký tự (tiêu đề → dòng trống → dòng → câu → khoảng trắng; không tách surrogate/dấu tổ hợp/SĐT), che PII TỪNG khối,
+  model thấy nhãn "[#n]", ghi `blocks:[đầu,cuối]` ở bước khung; sai thì bỏ trường, không làm lại. Bước kế hoạch chỉ lấy chủ đề trong khối của bài.
+  Eval `npm run eval:course-outline-range <file> [chương] [bài/chương]`: 2 giáo trình thật tên bài khớp đoạn 25/30 và 20/20 (chia đều cũ 11/30, 8/20).
+  **2026-12-16 — việc nhỏ BE 16/12**: `POST /api/moov-app/blocks/line` (`rubricLine`, không gọi AI) trả dòng tên khối khi giáo viên sửa rubric, theo `content_language`
+  (nhận cả `instruction_language`), id lạ vào `unknown_ids`; `control_start_as_clone` là khối mũ (`STAGE_EVENTS`; model để nhầm trong `requiredOpcodes` thì chuyển sang
+  `requiredEvents` khi đề nói tới bản sao); C13: có tài liệu mà chủ đề không có trong đó → 422 `SOURCE_NO_CONTENT` (activity-generate-v22).
 
   **2026-12-09 — dịch nội dung moovOS (thay Azure Translator của BE)**: `POST /api/content/translate` (`src/http/content-translate.ts`, `src/evaluation/content-translate.ts`,
   prompt `content-translate.system.md`): `{source_language, target_language (8 mã en|vi|zh|th|id|ms|fr|es), texts:[{key,text ≤20000,format "text"|"html"}] 1..100, tổng ≤60.000}` →

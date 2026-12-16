@@ -161,8 +161,10 @@ const VI_OTHER_CHILD = /(?<!\p{L})(?:em|bé|cháu|bạn(?!\s+bè)|cậu ấy|cô
 const EN_GENDERED = /\b(?:he|she|him|his|her|hers|himself|herself|son|daughter|boy|girl)\b/i;
 const VI_NAME = /(?<!\p{L})[Cc]on\s+(\p{Lu}\p{Ll}*)/gu;
 const EN_NAME = /\b[Yy]our child,?\s+([A-Z][a-z]*)/g;
-const COMPARE = { vi: /so với|trung bình|xếp hạng|đứng đầu|nhất lớp|cả lớp/iu, en: /\b(?:other (?:children|kids|students|learners)|classmates?|peers?|average|rank(?:ed|ing|s)?|top of)\b/i };
-const PROMISE = { vi: /chắc chắn|đảm bảo|cam kết|nhất định sẽ/iu, en: /\b(?:guarantee[sd]?|definitely|certainly|surely|will (?:pass|ace|succeed))\b/i };
+// So với chính con ("so với các bài trước") là được (live 16/12: 2/4 lượt bị chặn nhầm); chỉ bắt so với bạn khác, lớp, điểm trung bình.
+const COMPARE = { vi: /so với\s+(?:(?:các|những|mọi)\s+)?(?:bạn|lớp|học sinh|trung bình)|(?:điểm|mức)\s+trung bình|(?:hơn|vượt)\s+trung bình|trung bình\s+(?:của\s+)?lớp|xếp hạng|đứng đầu|nhất lớp|cả lớp|các bạn (?:khác|cùng lớp)/iu, en: /\b(?:other (?:children|kids|students|learners)|classmates?|peers?|average|rank(?:ed|ing|s)?|top of)\b/i };
+// "nắm chắc chắn", "để đảm bảo con hiểu bài" không phải hứa: chỉ bắt khi nói kết quả sẽ tới.
+const PROMISE = { vi: /chắc chắn\s+(?:con\s+)?sẽ|đảm bảo\s+(?:rằng\s+)?con\s+sẽ|cam kết|nhất định sẽ/iu, en: /\b(?:guarantee[sd]?|definitely|certainly|surely|will (?:pass|ace|succeed))\b/i };
 const BLAME = {
     vi: /(?<!\p{L})(?:lười|kém|cẩu thả|ham chơi|bất cẩn|thất bại|tệ)(?!\p{L})/iu,
     en: /\b(?:lazy|careless|poor(?:ly)?|weak(?:ness|nesses)?|fail(?:s|ed|ing|ure|ures)?|bad(?:ly)?)\b/i,
@@ -228,6 +230,21 @@ export function parentPulseProblem(out: ParentPulse, input: ParentPulseRequestT)
     return null;
 }
 
+/** Số tên bài/phần thi tối đa trong cả thư (prompt dặn 1–3): nêu nhiều thì thư thành danh sách (live 16/12: khoá 30 bài nêu 8 tên). */
+export const PARENT_PULSE_MAX_NAMED = 4;
+/**
+ * Lỗi mềm: làm lại 1 lần, lượt làm lại hỏng thì vẫn dùng bản đầu. Tên bị model thêm dấu vẫn tính, tên bỏ tiền tố "Bài 7:" cũng tính
+ * (live 16/12: "Bảng nhân 5" cho "Bài 7: Bảng nhân 5").
+ */
+export function namedTooMany(out: ParentPulse, input: ParentPulseRequestT): string | null {
+    const data = pulseData(input);
+    const words = (s: string) => ` ${fold(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+    const all = words([out.summary, ...out.strengths, ...out.next_steps].join("\n"));
+    const said = (name: string) => [name, name.slice(name.indexOf(":") + 1)].some((n) => words(n).trim().length >= 3 && all.includes(words(n)));
+    const named = new Set([...data.lessons.map((l) => l.title), ...data.exam_sections.map((s) => s.name)].filter(said).map(fold));
+    return named.size > PARENT_PULSE_MAX_NAMED ? `the note names ${named.size} lessons or exam parts; name at most 3 in the whole note, the most telling ones` : null;
+}
+
 function readPulse(raw: unknown, input: ParentPulseRequestT): ParentPulse {
     const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
     // Chữ Việt dạng tổ hợp (NFD) không khớp các luật dấu tiếng Việt.
@@ -251,6 +268,7 @@ export async function writeParentPulse(input: ParentPulseRequestT, signal?: Abor
     const usage = { promptTokens: 0, completionTokens: 0 };
     let lastError = "";
     let lastOutput = "";
+    let first: (ParentPulse & { model: string }) | null = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
         const retry: LlmMessage[] = attempt === 1 ? [] : [
             { role: "assistant", content: lastOutput },
@@ -260,12 +278,18 @@ export async function writeParentPulse(input: ParentPulseRequestT, signal?: Abor
         usage.promptTokens += result.usage.promptTokens;
         usage.completionTokens += result.usage.completionTokens;
         try {
-            return { ...readPulse(parseJson(result.content), input), model: result.model, usage };
+            const out = readPulse(parseJson(result.content), input);
+            const soft = attempt === 1 ? namedTooMany(out, input) : null;
+            if (!soft) return { ...out, model: result.model, usage };
+            first = { ...out, model: result.model };
+            lastError = soft;
+            lastOutput = result.content;
         } catch (error) {
             lastError = (error as Error).message;
             lastOutput = result.content;
         }
     }
+    if (first) return { ...first, usage };
     logger.warn({ milestone: input.milestone, language: input.language, lessons: input.lessons?.length ?? 0, sections: input.exam_sections?.length ?? 0, output_chars: lastOutput.length, usage }, "parent pulse invalid after retry");
     throw Object.assign(new AiActionError(422, { error: PARENT_PULSE_INVALID }, `parent pulse invalid: ${lastError}`), { usage });
 }
