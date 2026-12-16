@@ -42,17 +42,22 @@ describe("bài dự án (APP_BUILDER, BLOCK_STAGE, BLOCK_JR)", () => {
 
     it("trọng tâm là tiêu chí sai đầu tiên, gửi model tên trên khối, không opcode, không số khối", () => {
         const d = data(prep(req(stage, missingSay)));
-        expect(d.focus).toEqual({ need: "missing_block", name: "nói" });
+        expect(d.focus).toEqual({ need: "missing_block", name: "nói", group: "Hiển thị" });
         expect(d.student_used).toEqual(["khi bấm cờ xanh", "di chuyển … bước"]);
         expect(JSON.stringify(d)).not.toMatch(/looks_say|motion_movesteps|"3"/);
         const minOnly = data(prep(req(stage, stageAnswer([{ kind: "BLOCK", name: "looks_say", ok: true }, { kind: "MIN_BLOCKS", name: "3", ok: false }]))));
-        expect(minOnly.focus).toEqual({ need: "more_blocks", name: null });
+        expect(minOnly.focus).toEqual({ need: "more_blocks", name: null, group: null });
         const app = {
             type: "APP_BUILDER", title: "Bấm nút",
             content: { prompt: [{ type: "TEXT", markdown: "Bấm nút thì chữ đổi." }], rubric: { requiredComponents: ["Button"], requiredEvents: ["Button.Click"], minBlocks: 2 } },
         };
         const appData = data(prep(req(app, { project: { blocks: 0, componentTypes: ["Button"], events: [], checks: [{ kind: "component", name: "Button", ok: true }, { kind: "event", name: "Button.Click", ok: false }] } })));
-        expect(appData.focus).toEqual({ need: "missing_event_block", name: 'khối "khi bấm" của Nút (Button)' });
+        expect(appData.focus).toEqual({ need: "missing_event_block", name: 'khối "khi bấm" của Nút (Button)', group: null });
+        // Nhóm khối lấy từ bảng của đúng công cụ, theo ngôn ngữ gợi ý; ScratchJr là màu vì nút nhóm không có chữ.
+        expect(data(prep(req(stage, missingSay, { language: "en" }))).focus).toMatchObject({ name: "say", group: "Looks" });
+        const jrTask = { type: "BLOCK_JR", title: "Mèo nhảy", content: { prompt: "Bấm cờ xanh thì mèo nhảy lên.", rubric: { requiredOpcodes: ["up"], requiredEvents: ["onflag"], minBlocks: 2 } } };
+        const jrAnswer = { project: { blocks: 1, opcodes: { onflag: 1 }, events: ["onflag"], checks: [{ kind: "EVENT", name: "onflag", ok: true }, { kind: "BLOCK", name: "up", ok: false }] } };
+        expect(data(prep(req(jrTask, jrAnswer))).focus).toMatchObject({ group: "nhóm khối màu xanh dương" });
     });
 
     it("dự án không đọc được: server nói mở lại rồi lưu, không gọi model", async () => {
@@ -71,6 +76,10 @@ describe("bài dự án (APP_BUILDER, BLOCK_STAGE, BLOCK_JR)", () => {
         expect(leak("Em còn thiếu khối di chuyển 10 bước và khối nói nhé.", p)).toMatch(/several missing/);
         expect(leak("Em còn thiếu khối di chuyển 10 bước, em tìm trong nhóm Chuyển động nhé.", p)).toBeNull();
         expect(leak("Em còn thiếu khối di chuyển 10 bước và khối nói nhé.", prep(req(stage, two, { hint_level: 3 })))).toBeNull();
+        // Khối thả vào vùng lập trình, không phải sân khấu (live 16/12); nhân vật "ra sân khấu" thì không tính.
+        expect(leak("Em kéo khối 'khi bấm phím' từ nhóm Sự kiện ra sân khấu nhé.", p)).toMatch(/code area/);
+        expect(leak("Drag the 'say' block onto the stage.", prep(req(stage, two, { language: "en" })))).toMatch(/code area/);
+        expect(leak("Em kéo khối 'nói' vào vùng lập trình, rồi xem mèo nói trên sân khấu nhé.", p)).toBeNull();
         const jr = {
             type: "BLOCK_JR", title: "Mèo chào",
             content: { prompt: [{ type: "TEXT", markdown: "Bấm cờ xanh thì mèo nói xin chào." }], rubric: { minSprites: 1, minPages: 1, requiredOpcodes: ["onflag", "say"], minBlocks: 2 } },

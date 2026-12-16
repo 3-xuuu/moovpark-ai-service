@@ -27,6 +27,28 @@ export const STAGE_BLOCKS = [
 export const JR_BLOCKS = ["onflag", "onmessage", "onclick", "ontouch", "message", "repeat", "forward", "back", "up", "down", "right", "left", "home", "hop", "wait",
     "setspeed", "stopmine", "say", "show", "hide", "grow", "shrink", "same", "playsnd", "playusersnd", "endstack", "forever", "gotopage"];
 
+// Nhóm khối em bấm để tìm khối. Scratch 3 (TurboWarp): tên nhóm chuẩn, giáo trình công ty cũng gọi "phần Hiển thị"; ScratchJr: nút màu không có chữ.
+// Model tự đặt tên nhóm thì bịa ("nhóm Văn bản" cho khối "nói", prod 16/12).
+const STAGE_GROUPS: Record<string, { vi: string; en: string }> = {
+    motion: { vi: "Chuyển động", en: "Motion" }, looks: { vi: "Hiển thị", en: "Looks" }, sound: { vi: "Âm thanh", en: "Sound" },
+    event: { vi: "Sự kiện", en: "Events" }, control: { vi: "Điều khiển", en: "Control" }, sensing: { vi: "Cảm biến", en: "Sensing" },
+    operator: { vi: "Các phép toán", en: "Operators" }, data: { vi: "Các biến số", en: "Variables" }, pen: { vi: "Bút vẽ", en: "Pen" },
+};
+const JR_GROUPS: [string[], { vi: string; en: string }][] = [
+    [["onflag", "onclick", "ontouch", "onmessage", "message"], { vi: "nhóm khối màu vàng", en: "the yellow blocks" }],
+    [["forward", "back", "up", "down", "right", "left", "home", "hop"], { vi: "nhóm khối màu xanh dương", en: "the blue blocks" }],
+    [["say", "grow", "shrink", "same", "hide", "show"], { vi: "nhóm khối màu tím", en: "the purple blocks" }],
+    [["playsnd", "playusersnd"], { vi: "nhóm khối màu xanh lá", en: "the green blocks" }],
+    [["wait", "stopmine", "setspeed", "repeat"], { vi: "nhóm khối màu cam", en: "the orange blocks" }],
+    [["endstack", "forever", "gotopage"], { vi: "nhóm khối màu đỏ", en: "the red blocks" }],
+];
+/** Nhóm chứa khối trên bảng khối của đúng công cụ; null khi không rõ (App Builder, opcode lạ). */
+export function blockGroup(id: string, type: string): { vi: string; en: string } | null {
+    if (type === "BLOCK_STAGE") return [...STAGE_EVENTS, ...STAGE_BLOCKS].includes(id) ? STAGE_GROUPS[id.split("_")[0]!] ?? null : null;
+    if (type === "BLOCK_JR") return JR_GROUPS.find(([ids]) => ids.includes(id))?.[1] ?? null;
+    return null;
+}
+
 /** Tên hiển thị của khối cho gợi ý (không in opcode thô cho trẻ). Khối vắng thì gợi ý nói theo đề. */
 export const BLOCK_NAMES: Record<string, { vi: string; en: string }> = {
     event_whenflagclicked: { vi: "khi bấm cờ xanh", en: "when green flag clicked" },
