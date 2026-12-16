@@ -778,6 +778,14 @@ describe("activity output validation", () => {
         expect(() => check("Khi bấm chuột lên cờ xanh, mèo nói xin chào.", ["event_whenflagclicked", "event_whenthisspriteclicked"])).toThrow(/never says to click the sprite/);
         expect(() => check("Bấm cờ xanh để gửi tin; khi nhận tin, mèo nói xin chào.", ["event_whenflagclicked", "event_whenbroadcastreceived"])).not.toThrow();
         expect(() => check("Bấm cờ xanh; khi chuyển cảnh sang Rừng, mèo nói xin chào.", ["event_whenflagclicked", "event_whenbackdropswitchesto"])).not.toThrow();
+        // BE 16/12 mục 3.3: "khi tôi bắt đầu là một bản sao" là khối mũ, nằm trong requiredEvents, không còn trong requiredOpcodes.
+        expect(() => check("Bấm cờ xanh, mèo tạo 3 bản sao; mỗi bản sao nói xin chào.", ["event_whenflagclicked", "control_start_as_clone"])).not.toThrow();
+        expect(() => check("Click the green flag to make clones of the cat; each clone says hi.", ["event_whenflagclicked", "control_start_as_clone"])).not.toThrow();
+        expect(() => check("Bấm cờ xanh, mèo nói xin chào.", ["event_whenflagclicked", "control_start_as_clone"])).toThrow(/never mentions clones/);
+        // Model để khối mũ trong requiredOpcodes: đề nói tới bản sao thì chuyển sang requiredEvents, không thì bỏ.
+        const misplaced = (task: string) => checkStageRubric({ requiredSprites: [], requiredOpcodes: ["looks_say", "control_start_as_clone", "event_whenkeypressed"], requiredEvents: ["event_whenflagclicked"] }, task, 8);
+        expect(misplaced("Bấm cờ xanh, mèo nói.")).toMatchObject({ requiredOpcodes: ["looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: 2 });
+        expect(misplaced("Bấm cờ xanh, mèo tạo bản sao; bản sao nói xin chào.")).toMatchObject({ requiredOpcodes: ["looks_say"], requiredEvents: ["event_whenflagclicked", "control_start_as_clone"], minBlocks: 3 });
     });
 
     it("ScratchJr right/left chặn di chuyển, không chặn xoay tại chỗ", () => {

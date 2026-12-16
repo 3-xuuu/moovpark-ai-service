@@ -5,7 +5,8 @@
  * không bao giờ đạt → ở đây chỉ nhận opcode trong danh sách cho phép.
  */
 
-export const STAGE_EVENTS = ["event_whenflagclicked", "event_whenkeypressed", "event_whenthisspriteclicked", "event_whenbroadcastreceived", "event_whenbackdropswitchesto", "event_whentouchingobject"];
+// control_start_as_clone là khối mũ (BE 16/12 mục 3.3: web moov-app xếp nó vào danh sách sự kiện).
+export const STAGE_EVENTS = ["event_whenflagclicked", "event_whenkeypressed", "event_whenthisspriteclicked", "event_whenbroadcastreceived", "event_whenbackdropswitchesto", "event_whentouchingobject", "control_start_as_clone"];
 // Chỉ extension pen (và music) được phép trong dự án (Sb3Inspector); khối music không đưa vào rubric cho gọn.
 export const STAGE_BLOCKS = [
     "event_broadcast", "event_broadcastandwait",
@@ -16,7 +17,7 @@ export const STAGE_BLOCKS = [
     "looks_changesizeby", "looks_setsizeto", "looks_changeeffectby", "looks_seteffectto", "looks_show", "looks_hide",
     "sound_play", "sound_playuntildone", "sound_stopallsounds", "sound_changevolumeby", "sound_setvolumeto",
     "control_wait", "control_repeat", "control_forever", "control_if", "control_if_else", "control_wait_until", "control_repeat_until", "control_stop",
-    "control_start_as_clone", "control_create_clone_of", "control_delete_this_clone",
+    "control_create_clone_of", "control_delete_this_clone",
     "sensing_touchingobject", "sensing_touchingcolor", "sensing_askandwait", "sensing_keypressed", "sensing_mousedown", "sensing_answer", "sensing_timer", "sensing_mousex", "sensing_mousey",
     "operator_add", "operator_subtract", "operator_multiply", "operator_divide", "operator_random", "operator_gt", "operator_lt", "operator_equals",
     "operator_and", "operator_or", "operator_not", "operator_join",
@@ -239,6 +240,7 @@ const EVENT_WORDS: Record<string, [(t: string) => boolean, string]> = {
     event_whenbroadcastreceived: [(t) => /tin nhắn|thông điệp|tín hiệu|nhận\s+(?:được\s+)?tin(?!\p{L})|message|broadcast/u.test(t), "mentions a message"],
     event_whenbackdropswitchesto: [(t) => /phông|(?<!\p{L})(?:nền|cảnh)(?!\p{L})|backdrop|background|scene/u.test(t), "mentions the backdrop"],
     event_whentouchingobject: [(t) => /chạm|touch|đụng|va vào/u.test(t), "mentions touching"],
+    control_start_as_clone: [(t) => /bản sao|nhân bản|clone/u.test(t), "mentions clones"],
 };
 // Chữ dặn đặt tên: "tên", "gọi/đặt … là" ngay trước tên, name/rename/call.
 const NAMING = /(?<!\p{L})tên(?!\p{L})|(?<!\p{L})(?:gọi|đặt)(?!\p{L})[^.!?\n]{0,40}(?<!\p{L})là\s*$|\b(?:re)?named?\b|\bcall(?:ed|s)?\b/u;
@@ -266,8 +268,10 @@ export function checkStageRubric(raw: unknown, task: string, age: number | null 
         seen.add(lower(s.trim()));
         if (!namesSprite(task, s)) throw new Error(`rubric.requiredSprites: the task never tells the learner to name a sprite "${s}"; use [] or say it in the task, for example: đặt tên nhân vật là "${s}"`);
     }
-    // Khối mũ model để nhầm trong requiredOpcodes bị bỏ như opcode lạ: chuyển sang requiredEvents thì có thể bắt khối đề không nhắc (review 12/12).
-    const events = names(r.requiredEvents, "rubric.requiredEvents", 10, STAGE_EVENTS, `use only ${STAGE_EVENTS.join(", ")}`);
+    // Khối mũ model để nhầm trong requiredOpcodes (hay gặp với "khi tôi bắt đầu là một bản sao": trước 16/12 nó là khối thường) chỉ chuyển sang
+    // requiredEvents khi đề nói việc kích hoạt nó; không thì bỏ như opcode lạ (review 12/12: chuyển hết thì bắt khối đề không nhắc).
+    const misplaced = Array.isArray(r.requiredOpcodes) ? r.requiredOpcodes.filter((x): x is string => typeof x === "string" && STAGE_EVENTS.includes(x) && EVENT_WORDS[x]![0](t)) : [];
+    const events = [...new Set([...names(r.requiredEvents, "rubric.requiredEvents", 10, STAGE_EVENTS, `use only ${STAGE_EVENTS.join(", ")}`), ...misplaced])];
     const opcodes = requiredOpcodes(r.requiredOpcodes, STAGE_BLOCKS,
         `requiredOpcodes takes blocks from this list only (hat blocks such as event_whenflagclicked go in requiredEvents): ${STAGE_BLOCKS.join(", ")}`);
     if (!events.length) throw new Error("rubric.requiredEvents needs at least one event that starts the script, such as event_whenflagclicked");
@@ -343,6 +347,15 @@ export function blockList(ids: readonly string[], lang: string, original?: "vi" 
     };
     const names = [...new Set(ids.map(label))].join(", ");
     return vi ? `Em cần dùng các khối: ${names}.` : `Use these blocks: ${names}.`;
+}
+/**
+ * API `blocks/line` (BE 16/12 mục 3.2): moov-app viết lại dòng tên khối khi giáo viên lưu/sửa rubric. Id không thuộc công cụ (giáo viên gõ tay,
+ * khối music…) không có tên in trên khối → bỏ khỏi dòng, trả trong `unknown_ids`. Không khối nào thì dòng rỗng.
+ */
+export function rubricLine(type: "BLOCK_STAGE" | "BLOCK_JR", ids: readonly string[], lang: string): { line: string; unknown_ids: string[] } {
+    const allowed: readonly string[] = type === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAGE_BLOCKS] : JR_BLOCKS;
+    const known = ids.filter((id) => allowed.includes(id));
+    return { line: known.length ? blockList(known, lang) : "", unknown_ids: [...new Set(ids.filter((id) => !allowed.includes(id)))] };
 }
 /** Tên in trên các khối `ids` ở hai ngôn ngữ, [nguồn, đích], gửi kèm lượt dịch bài khối. */
 export function blockNamePairs(ids: readonly string[], target: string): [string, string][] {
