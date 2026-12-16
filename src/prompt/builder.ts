@@ -71,6 +71,10 @@ export const CODE_DEBUG_PROMPT = stripComments(load("code-debug.system.md"));
 const buddyRaw = load("buddy.system.md");
 export const BUDDY_PROMPT = stripComments(buddyRaw);
 export const BUDDY_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(buddyRaw)?.[1] ?? "buddy-unknown";
+/** Moov App: nhận xét tiến độ ngắn cho phụ huynh sau một mốc học (BE chèn vào email). */
+const parentPulseRaw = load("parent-pulse.system.md");
+export const PARENT_PULSE_PROMPT = stripComments(parentPulseRaw);
+export const PARENT_PULSE_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(parentPulseRaw)?.[1] ?? "parent-pulse-unknown";
 /** Moov App: người học đọc to 1 câu, máy chấm nói Alibaba cho điểm → lời nhận xét dễ hiểu. */
 export const PRONUNCIATION_FEEDBACK_PROMPT = stripComments(load("pronunciation-feedback.system.md"));
 /** One-time legacy report-template classification (AI Insights A3). */
