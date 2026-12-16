@@ -32,6 +32,7 @@ async function main() {
         console.log(`Wrote ${path.resolve(target)}`);
         printProblems(result.problems);
         console.log(`Needs review: ${result.course.needs_review.length ? result.course.needs_review.join("; ") : "none"}`);
+        console.log(`Publishable: ${result.course.publishable ? "yes" : "no"}`);
         console.log(`Calls: ${result.usage.calls}; tokens: ${result.usage.promptTokens} prompt + ${result.usage.completionTokens} completion; cost: ${(costUsd({ promptTokens: result.usage.promptTokens, cachedTokens: 0, completionTokens: result.usage.completionTokens }, result.usage.model) * 26000).toFixed(2)} VND`);
         return;
     }

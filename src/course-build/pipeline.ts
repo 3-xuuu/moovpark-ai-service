@@ -1,16 +1,16 @@
-import { BLOCK_NAMES, STAGE_BLOCKS, STAGE_EVENTS } from "../evaluation/block-projects.js";
 import { languageName, parseJson } from "../evaluation/activity-generate.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { Value } from "@sinclair/typebox/value";
 import { checkCourse, checkLesson, checkPlan, checkTest, collectNeedsReview, type Plan, type Problem } from "./check.js";
 import { coursePrompt } from "./prompts.js";
+import { COURSE_BLOCK_IDS, COURSE_BLOCK_NAMES, COURSE_EVENT_IDS } from "./labels.js";
 import { CourseSpec as CourseSpecSchema, type Course as CourseT, type CourseSpec, type DslBlock, type Exercise, type Image, type Lesson, type Test } from "./schema.js";
 
 type Meter = { promptTokens: number; completionTokens: number; model: string; calls: number };
 type PlannedLesson = { number: number; title: string; new_concepts: string[]; stage: number };
 type PlannedStage = { title: string; lessons: PlannedLesson[] };
 type Kind = "plan" | "lesson" | "test";
-const allConcepts = [...STAGE_EVENTS, ...STAGE_BLOCKS];
+const allConcepts = [...COURSE_EVENT_IDS, ...COURSE_BLOCK_IDS];
 const asObject = (value: unknown, where: string): Record<string, unknown> => {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${where} must be an object`);
     return value as Record<string, unknown>;
@@ -100,7 +100,7 @@ function parseImage(raw: unknown, where: string): Image {
 
 function parseLesson(raw: unknown, plan: PlannedLesson, language: "vi" | "en"): Lesson {
     const item = asObject(raw, `lesson ${plan.number}`);
-    const concepts = plan.new_concepts.map((id) => ({ id, labels: BLOCK_NAMES[id] ?? { vi: id, en: id } }));
+    const concepts = plan.new_concepts.map((id) => ({ id, labels: COURSE_BLOCK_NAMES[id] ?? { vi: id, en: id } }));
     const steps = asArray(item.steps, "lesson.steps").map((entry, i) => {
         const step = asObject(entry, `lesson.steps[${i}]`);
         const imageId = step.image_id;
@@ -140,7 +140,7 @@ function parseLesson(raw: unknown, plan: PlannedLesson, language: "vi" | "en"): 
 }
 
 function taughtData(ids: readonly string[], language: "vi" | "en") {
-    return ids.map((id) => ({ id, printed_name: BLOCK_NAMES[id]?.[language] ?? id }));
+    return ids.map((id) => ({ id, printed_name: COURSE_BLOCK_NAMES[id]?.[language] ?? id }));
 }
 
 function messages(system: string, kind: Kind, data: unknown, instruction: string, corrections: { output: string; problems: Problem[] }[]): LlmMessage[] {
@@ -204,7 +204,7 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
     if (spec.age_min > spec.age_max || spec.lessons_min > spec.lessons_max) throw new Error("Course age and lesson ranges must be ordered");
     const prompt = coursePrompt(spec.subject);
     const meter: Meter = { promptTokens: 0, completionTokens: 0, model: "", calls: 0 };
-    const specData = { prompt_version: prompt.version, spec, allowed_concepts: allConcepts.map((id) => ({ id, printed_names: BLOCK_NAMES[id] })), tool: "Scratch 3" };
+    const specData = { prompt_version: prompt.version, spec, allowed_concepts: allConcepts.map((id) => ({ id, printed_names: COURSE_BLOCK_NAMES[id] })), tool: "Scratch 3" };
     const planChoices: Choice<Plan | null>[] = [];
     const planCorrections: { output: string; problems: Problem[] }[] = [];
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -264,7 +264,7 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
         for (let attempt = 0; attempt < 3; attempt++) {
             const output = await callModel(messages(prompt.prompt, "test", data, `Test call: write the test for stage ${index + 1} in ${languageName(spec.language)}. Use only concepts in the taught list.`, corrections), 3500, options.signal, meter);
             let choice: Choice<Test>;
-            try { const test = parseTest(parseJson(output)); choice = { value: test, problems: checkTest(test, globalTaught, `stage ${index + 1} test`) }; }
+            try { const test = parseTest(parseJson(output)); choice = { value: test, problems: checkTest(test, globalTaught, `stage ${index + 1} test`, { min: 6, max: 10 }) }; }
             catch (error) { choice = { value: { questions: [] }, problems: [{ where: `stage ${index + 1} test`, code: "COUNTS", message: (error as Error).message }], broken: true }; }
             choices.push(choice);
             const problems = choice.problems;
@@ -279,7 +279,7 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
     for (let attempt = 0; attempt < 3; attempt++) {
         const output = await callModel(messages(prompt.prompt, "test", { brief: spec.brief, taught: taughtData(globalTaught, spec.language), language: spec.language }, `Test call: write the certificate exam in ${languageName(spec.language)}. Use only concepts in the taught list.`, certificateCorrections), 5000, options.signal, meter);
         let choice: Choice<Test>;
-        try { const test = parseTest(parseJson(output)); choice = { value: test, problems: checkTest(test, globalTaught, "certificate exam") }; }
+        try { const test = parseTest(parseJson(output)); choice = { value: test, problems: checkTest(test, globalTaught, "certificate exam", { min: 12, max: 16 }) }; }
         catch (error) { choice = { value: { questions: [] }, problems: [{ where: "certificate exam", code: "COUNTS", message: (error as Error).message }], broken: true }; }
         certificateChoices.push(choice);
         const problems = choice.problems;

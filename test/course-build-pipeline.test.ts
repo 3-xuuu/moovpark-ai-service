@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Value } from "@sinclair/typebox/value";
-import { BLOCK_NAMES } from "../src/evaluation/block-projects.js";
+import { COURSE_BLOCK_NAMES } from "../src/course-build/labels.js";
 import { buildCourse } from "../src/course-build/pipeline.js";
 import { Course } from "../src/course-build/schema.js";
 
@@ -10,12 +10,12 @@ vi.mock("../src/llm/gateway.js", () => ({ streamChat: fake.streamChat }));
 const spec = { subject: "programming" as const, tool: "SCRATCH3" as const, language: "vi" as const, age_min: 8, age_max: 11, stages: 2, lessons_min: 3, lessons_max: 3, brief: "Khóa Scratch 3 đứng thay." };
 const question = (uses: string[]) => ({ type: "MCQ", question: "Chọn câu trả lời đúng.", answer: "A", distractors: ["B", "C"], uses });
 const lesson = (theory: string, uses: string[], step = "Khi bấm cờ xanh, em thực hành với khối.") => ({
-    theory, steps: [{ text: step, image_id: "blocks-1" }],
+    theory, steps: Array.from({ length: 4 }, () => ({ text: step, image_id: "blocks-1" })),
     images: [{ id: "blocks-1", kind: "blocks", caption: "Khối mẫu", source: { dsl: { scripts: [[{ opcode: "event_whenflagclicked" }]] } } }],
-    exercises: [question(uses)], extensions: [{ text: "Thử thêm theo ý tưởng riêng.", uses: [] }], sample_project: null, rubric: null, needs_review: [],
+    exercises: Array.from({ length: 3 }, () => question(uses)), extensions: [{ text: "Thử thêm theo ý tưởng riêng.", uses: [] }], sample_project: null, rubric: null, needs_review: [],
 });
-const stageTest = () => ({ questions: [question(["event_whenflagclicked"])] });
-const cert = () => ({ questions: [question(["looks_say"])] });
+const stageTest = () => ({ questions: Array.from({ length: 6 }, () => question(["event_whenflagclicked"])) });
+const cert = () => ({ questions: Array.from({ length: 12 }, () => question(["looks_say"])) });
 const serialize = (value: unknown) => JSON.stringify(value);
 const validPlan = {
     title: "Scratch vui học", stages: [
@@ -53,7 +53,7 @@ describe("buildCourse pipeline", () => {
         expect(fake.queue).toHaveLength(0);
         expect(Value.Check(Course, result.course)).toBe(true);
         expect(result.course.stages.map((stage) => stage.lessons.length)).toEqual([2, 1]);
-        expect(result.course.stages[0]!.lessons[0]!.new_concepts[0]!.labels).toEqual(BLOCK_NAMES.event_whenflagclicked);
+        expect(result.course.stages[0]!.lessons[0]!.new_concepts[0]!.labels).toEqual(COURSE_BLOCK_NAMES["event_whenflagclicked"]);
         expect(result.course.stages[0]!.lessons[0]!.extensions[0]!.label).toBe("Tuỳ chọn – không có trong bài kiểm tra");
         expect(result.course.stages[0]!.lessons[0]!.needs_review).toEqual([]);
         expect(result.course.needs_review).toEqual(["[CẦN KIỂM TRA: kiểm tra tên âm thanh]", "[NEEDS REVIEW: verify the asset]"]);
