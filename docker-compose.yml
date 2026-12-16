@@ -78,6 +78,10 @@ services:
       AI_PII_KEY: ${AI_PII_KEY}
       CORS_ORIGINS: ${AI_CORS_ORIGINS:-*}
       CODE_RUNNER_URL: http://code-runner:8091
+      # Đọc to Moov App: key API Google Cloud (project riêng Moov App, chỉ bật Text-to-Speech API). Thiếu thì đọc bằng Alibaba (dự phòng).
+      GOOGLE_TTS_API_KEY: ${GOOGLE_TTS_API_KEY:-}
+      # Trần ký tự gửi Google mỗi tháng (user chốt 1 triệu); chạm trần thì đọc bằng Alibaba tới tháng sau.
+      GOOGLE_TTS_MONTHLY_CHARS: ${GOOGLE_TTS_MONTHLY_CHARS:-1000000}
     networks:
       - default
       - code-sandbox

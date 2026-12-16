@@ -22,6 +22,13 @@ function num(name: string, def: number): number {
     return n;
 }
 
+/** Số nguyên ≥ 0 (cột bigint): 1000000.5 làm câu SQL lỗi, số âm lặng lẽ tắt tính năng → báo ngay lúc khởi động. */
+function whole(name: string, def: number): number {
+    const n = num(name, def);
+    if (!Number.isSafeInteger(n) || n < 0) throw new Error(`Env ${name} must be a whole number ≥ 0`);
+    return n;
+}
+
 export type LlmMode = "live" | "mock";
 export type LlmProvider = "dashscope" | "openai" | "anthropic";
 
@@ -146,16 +153,13 @@ export const config = {
     },
 
     /**
-     * Đọc to cho Moov App (DashScope qwen-audio-3.1-tts-flash, cùng key với LLM): model duy nhất ở vùng Singapore có giọng Việt (12/12/2026).
-     * Giọng đổi bằng env, không sửa code. Giá theo token (bảng giá quốc tế), dùng để log chi phí.
+     * Đọc to cho Moov App: Google Cloud Text-to-Speech, giọng Chirp 3 HD (user chốt 16/12/2026, bỏ Alibaba). Key API của project Google
+     * riêng cho Moov App (chỉ bật Text-to-Speech API), chung tài khoản thanh toán với GuidePass. Rỗng = đọc bằng Alibaba (dự phòng).
+     * `monthlyChars`: trần ký tự gửi Google mỗi tháng (user chốt 1 triệu, 16/12/2026); chạm trần → Alibaba tới tháng sau.
      */
     tts: {
-        baseUrl: str("TTS_BASE_URL", "https://dashscope-intl.aliyuncs.com/api/v1"),
-        model: str("TTS_MODEL", "qwen-audio-3.1-tts-flash"),
-        voiceVi: str("TTS_VOICE_VI", "qwen-audio-3.1-tts-flash-may_vi"),
-        voice: str("TTS_VOICE", "longanhuan_v3.1"),
-        inPerM: num("TTS_PRICE_IN_PER_M", 0.23),
-        outPerM: num("TTS_PRICE_OUT_PER_M", 1.87),
+        apiKey: str("GOOGLE_TTS_API_KEY", ""),
+        monthlyChars: whole("GOOGLE_TTS_MONTHLY_CHARS", 1_000_000),
     },
     oralEval: {
         appKey: str("ORAL_EVAL_APP_KEY", ""),
