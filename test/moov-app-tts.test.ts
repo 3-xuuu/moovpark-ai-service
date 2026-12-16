@@ -156,7 +156,7 @@ describe("gọi Google Chirp 3 HD, dự phòng Alibaba (BE 16/12)", () => {
             expect(await used()).toBe(11);
         }));
 
-    it("Google lỗi kiểu gì cũng đọc bằng Alibaba longanlingxin_v3.1, ký tự đã giữ được trả lại", () =>
+    it("Google lỗi kiểu gì cũng đọc bằng Alibaba longanlingxin_v3.1; chỉ lỗi HTTP mới trả lại ký tự đã giữ", () =>
         live(async (speak, fetchSpy, used) => {
             const errors = [
                 ...[400, 403, 429, 500].map((status) => () => Response.json({ error: { code: status, status: "X", message: "m" } }, { status })),
@@ -171,16 +171,24 @@ describe("gọi Google Chirp 3 HD, dự phòng Alibaba (BE 16/12)", () => {
                 const body = JSON.parse(String(fetchSpy.mock.calls[1]![1]!.body));
                 expect(body).toMatchObject({ model: "qwen-audio-3.1-tts-flash", input: { text: "Chào em.", voice: "longanlingxin_v3.1", rate: 0.9, language_hints: ["vi"] } });
             }
+            // 6 lỗi HTTP trả lại hết; file hỏng (Google trả 200) giữ 8 ký tự vì Google có thể đã tính tiền.
+            expect(await used()).toBe(8);
             fetchSpy.mockClear().mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(alibaba());
             expect((await speak(input)).fallback).toBe(true);
-            expect(await used()).toBe(0);
+            expect(await used()).toBe(16);
         }));
 
     it("Google và Alibaba cùng lỗi → mã hợp đồng", () =>
         live(async (speak, fetchSpy) => {
             const gErr = () => Response.json({ error: { code: 500 } }, { status: 500 });
-            for (const [status, want, code] of [[400, 422, "TTS_FAILED"], [429, 503, "TTS_UNAVAILABLE"], [500, 502, "TTS_UNAVAILABLE"]] as const) {
-                fetchSpy.mockResolvedValueOnce(gErr()).mockResolvedValueOnce(Response.json({ code: "X", message: "m" }, { status }));
+            for (const [status, aliCode, want, code] of [
+                [400, "InvalidParameter", 422, "TTS_FAILED"],
+                [400, "DataInspectionFailed", 422, "TTS_FAILED"],
+                [400, "Arrearage", 502, "TTS_UNAVAILABLE"],
+                [429, "Throttling", 503, "TTS_UNAVAILABLE"],
+                [500, "InternalError", 502, "TTS_UNAVAILABLE"],
+            ] as const) {
+                fetchSpy.mockResolvedValueOnce(gErr()).mockResolvedValueOnce(Response.json({ code: aliCode, message: "m" }, { status }));
                 await expect(speak(input)).rejects.toMatchObject({ status: want, body: { error: { code } } });
             }
             fetchSpy.mockRejectedValueOnce(new TypeError("fetch failed")).mockRejectedValueOnce(new TypeError("fetch failed"));
@@ -197,6 +205,14 @@ describe("gọi Google Chirp 3 HD, dự phòng Alibaba (BE 16/12)", () => {
             expect(await used()).toBe(8);
         }, { cap: 12 }));
 
+    it("trần 0 → không bao giờ gọi Google", () =>
+        live(async (speak, fetchSpy, used) => {
+            fetchSpy.mockResolvedValueOnce(alibaba());
+            expect((await speak(input)).fallback).toBe(true);
+            expect(urls(fetchSpy)).toEqual(["dashscope-intl.aliyuncs.com"]);
+            expect(await used()).toBe(0);
+        }, { cap: 0 }));
+
     it("chưa đặt GOOGLE_TTS_API_KEY → đọc bằng Alibaba, không gọi Google", () =>
         live(async (speak, fetchSpy) => {
             fetchSpy.mockResolvedValueOnce(alibaba());
@@ -204,8 +220,8 @@ describe("gọi Google Chirp 3 HD, dự phòng Alibaba (BE 16/12)", () => {
             expect(urls(fetchSpy)).toEqual(["dashscope-intl.aliyuncs.com"]);
         }, { apiKey: "" }));
 
-    it("hết hạn chờ giữa lượt Google → không gọi tiếp Alibaba", () =>
-        live(async (speak, fetchSpy) => {
+    it("hết hạn chờ giữa lượt Google → không gọi tiếp Alibaba, ký tự vẫn tính (Google có thể đã đọc)", () =>
+        live(async (speak, fetchSpy, used) => {
             const ac = new AbortController();
             fetchSpy.mockImplementationOnce(async () => {
                 ac.abort();
@@ -213,6 +229,7 @@ describe("gọi Google Chirp 3 HD, dự phòng Alibaba (BE 16/12)", () => {
             });
             await expect(speak(input, ac.signal)).rejects.toMatchObject({ status: 502 });
             expect(fetchSpy).toHaveBeenCalledTimes(1);
+            expect(await used()).toBe(8);
         }));
 
     it("câu dài gửi Google đã ngắt, theo tốc độ đọc", () =>

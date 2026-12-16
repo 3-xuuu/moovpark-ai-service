@@ -24,6 +24,13 @@ function num(name: string, def: number): number {
     return n;
 }
 
+/** Số nguyên ≥ 0 (cột bigint): 1000000.5 làm câu SQL lỗi, số âm lặng lẽ tắt tính năng → báo ngay lúc khởi động. */
+function whole(name: string, def: number): number {
+    const n = num(name, def);
+    if (!Number.isSafeInteger(n) || n < 0) throw new Error(`Env ${name} must be a whole number ≥ 0`);
+    return n;
+}
+
 export type LlmMode = "live" | "mock";
 export type LlmProvider = "dashscope" | "openai" | "anthropic";
 
@@ -200,7 +207,7 @@ export const config = {
      */
     tts: {
         apiKey: str("GOOGLE_TTS_API_KEY", ""),
-        monthlyChars: num("GOOGLE_TTS_MONTHLY_CHARS", 1_000_000),
+        monthlyChars: whole("GOOGLE_TTS_MONTHLY_CHARS", 1_000_000),
     },
     oralEval: {
         appKey: str("ORAL_EVAL_APP_KEY", ""),
