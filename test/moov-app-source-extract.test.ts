@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 /**
  * POST /api/moov-app/sources/extract — file → chữ cho source.text. Chạy app thật (buildApp) để test đúng
- * giới hạn upload 20MB đăng ký trong app.ts. Fixture PDF do Chrome xuất (pdf-parse cũ ném "bad XRef entry").
+ * giới hạn upload 30MB đăng ký trong app.ts. Fixture PDF do Chrome xuất (pdf-parse cũ ném "bad XRef entry").
  */
 
 let app: Awaited<ReturnType<typeof import("../src/app.js").buildApp>>;
@@ -115,8 +115,8 @@ describe("POST /api/moov-app/sources/extract", () => {
         expect(r.body.text).toHaveLength(100_000);
     });
 
-    it("file > 20MB → 413", async () => {
-        const r = await upload(new Uint8Array(20 * 1024 * 1024 + 1), "to.pdf");
+    it("file > 30MB → 413", async () => {
+        const r = await upload(new Uint8Array(30 * 1024 * 1024 + 1), "to.pdf");
         expect(r.status).toBe(413);
         expect(r.body.error.code).toBe("FILE_TOO_LARGE");
     });
