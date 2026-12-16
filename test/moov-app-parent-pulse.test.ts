@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
     buildParentPulseMessages,
+    namedTooMany,
     PARENT_PULSE_INVALID,
     parentPulseProblem,
     writeParentPulse,
@@ -70,6 +71,21 @@ describe("dữ liệu gửi model", () => {
     });
 });
 
+describe("namedTooMany (lỗi mềm)", () => {
+    it("nêu quá 4 tên bài/phần thi trong cả thư thì làm lại; tên thêm dấu vẫn đếm, tên lặp lại chỉ đếm 1", () => {
+        const lessons = Array.from({ length: 8 }, (_, i) => ({ title: `Bai ${i + 1}: Bang nhan ${i + 2}`, passed: true, score_percent: 80, attempts: 1, hints: 0 }));
+        const many = { ...base, lessons };
+        const say = (titles: string[]) => withSummary(`Con đã học ${titles.map((t) => `"${t}"`).join(", ")}.`);
+        expect(namedTooMany(say(["Bài 1: Bảng nhân 2", "Bai 2: Bang nhan 3", "Bai 3: Bang nhan 4", "Bai 4: Bang nhan 5"]), many)).toBeNull();
+        expect(namedTooMany(say(["Bai 1: Bang nhan 2", "Bai 1: Bang nhan 2", "Bai 2: Bang nhan 3", "Bai 3: Bang nhan 4", "Bai 4: Bang nhan 5"]), many)).toBeNull();
+        expect(namedTooMany(say(["Bài 1: Bảng nhân 2", "Bai 2: Bang nhan 3", "Bai 3: Bang nhan 4", "Bai 4: Bang nhan 5", "Bai 5: Bang nhan 6"]), many)).toMatch(/names 5 lessons/);
+        expect(namedTooMany(say(["Bang nhan 2", "Bang nhan 3", "Bang nhan 4", "Bang nhan 5", "Bang nhan 6"]), many)).toMatch(/names 5 lessons/);
+        // "Bai 1" không khớp nhầm "Bai 12" (đệm dấu cách hai đầu).
+        expect(namedTooMany(withSummary('Con học "Bai 12: Bang nhan 9".'), { ...base, lessons: [{ title: "Bai 1", passed: true, score_percent: 80, attempts: 1, hints: 0 }] })).toBeNull();
+        expect(namedTooMany(good, base)).toBeNull();
+    });
+});
+
 describe("parentPulseProblem", () => {
     it("nhận nhận xét tốt vi/en; tên bài tiếng Việt trong thư tiếng Anh được phép", () => {
         expect(parentPulseProblem(good, base)).toBeNull();
@@ -124,6 +140,13 @@ describe("parentPulseProblem", () => {
         expect(parentPulseProblem(withSummary("Con đạt 85%, cao hơn trung bình."), base)).toMatch(/compare/);
         expect(parentPulseProblem(withSummary("Your child scored above the class average.", goodEn), en)).toMatch(/compare/);
         expect(parentPulseProblem(withSummary("Con chắc chắn sẽ giỏi lập trình."), base)).toMatch(/promise/);
+        expect(parentPulseProblem(withSummary("Ba mẹ đảm bảo con sẽ đỗ."), base)).toMatch(/promise/);
+        expect(parentPulseProblem(withSummary("Con làm tốt hơn so với học sinh khác."), base)).toMatch(/compare/);
+        expect(parentPulseProblem(withSummary("Điểm của con cao hơn điểm trung bình."), base)).toMatch(/compare/);
+        // Live 16/12: so với chính con, "nắm chắc chắn", "để đảm bảo con hiểu" không phải so sánh hay hứa hẹn.
+        expect(parentPulseProblem(withSummary('Con tiến bộ rõ so với các bài trước ở "Bài 2: Vòng lặp".'), base)).toBeNull();
+        expect(parentPulseProblem(withSummary('Ba mẹ cùng con làm lại "Bài 2: Vòng lặp" để con nắm chắc chắn hơn.'), base)).toBeNull();
+        expect(parentPulseProblem(withSummary('Ba mẹ xem lại "Bài 2: Vòng lặp" với con để đảm bảo con hiểu cách lặp.'), base)).toBeNull();
         expect(parentPulseProblem(withSummary("Con còn lười làm bài."), base)).toMatch(/blame/);
         expect(parentPulseProblem(withSummary("Your child failed the loops lesson.", goodEn), en)).toMatch(/blame/);
         expect(parentPulseProblem(withSummary("Con có dấu hiệu tăng động."), base)).toMatch(/medical/);

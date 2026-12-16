@@ -25,9 +25,13 @@ const WEAKNESS = { vi: ["phụ thuộc", "dựa dẫm", "quá nhiều", "còn y�
 const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/giu, "d").toLowerCase();
 // Tên bài coi là được nhắc khi hai chữ đầu xuất hiện (model hay thêm dấu, sửa lỗi gõ, bỏ phần sau dấu hai chấm).
 const mentions = (text: string, name: string) => {
-    const head = fold(name).split(/[^\p{L}\p{N}]+/u).filter(Boolean).slice(0, 2).join(" ");
+    const words = (s: string) => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
+    const head = words(name).split(" ").slice(0, 2).join(" ");
+    // Phần tên sau "Bài 14:" cũng tính ("Đặt tính rồi tính" là tên bài "Bài 14: Đặt tính rồi tính", live 16/12).
+    const rest = name.includes(":") ? words(name.slice(name.indexOf(":") + 1)) : "";
     // Đệm dấu cách hai đầu: "bài 1" không khớp nhầm "bài 12".
-    return !!head && ` ${fold(text).replace(/[^\p{L}\p{N}]+/gu, " ")} `.includes(` ${head} `);
+    const all = ` ${words(text)} `;
+    return (!!head && all.includes(` ${head} `)) || (rest.length >= 6 && all.includes(` ${rest} `));
 };
 
 const only = (process.env.EVAL_ONLY ?? "").split(",").filter(Boolean);
