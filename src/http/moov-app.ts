@@ -9,7 +9,8 @@ import { cachedHint, generateHint, HintRequest, prepareHint, type HintRequestT }
 import { CodeDebugRequest, debugCode, type CodeDebugRequestT } from "../evaluation/code-debug.js";
 import { prepareTts, synthesize, TtsRequest, type TtsRequestT } from "../evaluation/tts.js";
 import { askBuddy, BUDDY_IMAGE_MAX_BYTES, BuddyRequest, buddyImage, type BuddyRequestT } from "../evaluation/buddy.js";
-import { BUDDY_PROMPT_VERSION } from "../prompt/builder.js";
+import { BUDDY_PROMPT_VERSION, PARENT_PULSE_PROMPT_VERSION } from "../prompt/builder.js";
+import { ParentPulseRequest, parentPulseIssue, writeParentPulse, type ParentPulseRequestT } from "../evaluation/parent-pulse.js";
 import {
     cachedFeedback,
     generateFeedback,
@@ -181,6 +182,26 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         return {
             answer: result.answer,
             meta: { model: result.model, prompt_version: BUDDY_PROMPT_VERSION, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+        };
+    });
+
+    /**
+     * POST /api/moov-app/parent-pulse — nhận xét tiến độ ngắn cho phụ huynh sau một mốc học (hợp đồng BE 16/12). BE chèn vào email;
+     * lỗi hoặc quá hạn (BE chờ 20s) thì BE gửi mẫu email cũ. Gọi con là "con"/"your child", không có tên thật.
+     */
+    app.post<{ Body: unknown }>("/api/moov-app/parent-pulse", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(ParentPulseRequest, req.body)) return invalidBody(reply, ParentPulseRequest, req.body);
+        const input = req.body as ParentPulseRequestT;
+        const issue = parentPulseIssue(input);
+        if (issue) return reply.code(400).send({ error: issue });
+        const result = await runFree(reply, config.chat.hintDeadlineMs, (signal) => writeParentPulse(input, signal));
+        if (!result) return;
+        return {
+            summary: result.summary,
+            strengths: result.strengths,
+            next_steps: result.next_steps,
+            meta: { model: result.model, prompt_version: PARENT_PULSE_PROMPT_VERSION, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
         };
     });
 

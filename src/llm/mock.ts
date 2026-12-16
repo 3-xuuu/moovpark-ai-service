@@ -367,6 +367,38 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             : null;
         visible = JSON.stringify({ answer: bad ?? good });
         meta = {};
+    } else if (p.purpose === "parent-pulse") {
+        const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        const raw = /<data type="parent_pulse_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
+        const input = JSON.parse(raw) as { answer_language?: string; course?: string; lessons?: { title: string; score_percent: number | null }[]; exam_sections?: { name: string; percent: number }[] };
+        const retry = p.messages.some((m) => m.role === "assistant");
+        const course = input.course ?? "";
+        const lesson = input.lessons?.[0];
+        const section = input.exam_sections?.[0];
+        const en = input.answer_language === "English";
+        // Chỉ dùng tên và số có trong dữ liệu, để bản mock luôn qua bộ kiểm.
+        const what = lesson ? `"${lesson.title}"` : section ? `"${section.name}"` : en ? "this part of the course" : "chặng học này";
+        const score = lesson ? lesson.score_percent : section?.percent;
+        const good = en
+            ? {
+                summary: `Your child has worked through ${what}${score != null ? ` and scored ${score}%` : ""}. They kept going and asked for help when needed.`,
+                strengths: [`Your child kept practising ${what}.`],
+                next_steps: [`Ask your child to show you what they learned in ${what}.`],
+            }
+            : {
+                summary: `Con đã học xong ${what}${score != null ? ` với kết quả ${score}%` : ""}. Con kiên trì và biết hỏi khi cần.`,
+                strengths: [`Con chăm chỉ luyện tập ${what}.`],
+                next_steps: [`Ba mẹ nhờ con kể lại điều con đã học ở ${what}.`],
+            };
+        // Marker trong tên khoá dựng lỗi ở lượt đầu; lượt sửa trả bản tốt, riêng pp-always-bad sai cả hai lượt.
+        const bad = !retry || course.includes("[pp-always-bad]")
+            ? course.includes("[pp-bad]") || course.includes("[pp-always-bad]") ? { ...good, summary: `${good.summary} score_percent 97` }
+              : course.includes("[pp-long]") ? { ...good, summary: "ơ".repeat(2001) }
+              : course.includes("[pp-four]") ? { ...good, strengths: [...good.strengths, ...good.strengths, ...good.strengths, ...good.strengths] }
+              : null
+            : null;
+        visible = JSON.stringify(bad ?? good);
+        meta = {};
     } else if (p.purpose === "pronunciation") {
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const raw = /<data type="pronunciation_result">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
@@ -541,7 +573,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "content-translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "buddy" || p.purpose === "source-check"
+    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "content-translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "buddy" || p.purpose === "source-check" || p.purpose === "parent-pulse"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -554,7 +586,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "content-translate" && p.purpose !== "course-outline" && p.purpose !== "hint" && p.purpose !== "pronunciation" && p.purpose !== "code-debug" && p.purpose !== "buddy") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "content-translate" && p.purpose !== "course-outline" && p.purpose !== "hint" && p.purpose !== "pronunciation" && p.purpose !== "code-debug" && p.purpose !== "buddy" && p.purpose !== "parent-pulse") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);
