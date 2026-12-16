@@ -200,13 +200,26 @@ function cutAt(text: string, pos: number): number {
     const soft = [/\n\s*\n/g, /\n/g, /[.!?…。！？]["'”’)\]]*\s+/gu, /\s+/g].map((re) => cuts(re).at(-1)).find((c) => c !== undefined);
     if (soft !== undefined) return soft;
     // Cả 1.500 ký tự không có khoảng trắng: lùi để không tách cặp surrogate (emoji) hay dấu tổ hợp (tiếng Việt NFD) khỏi chữ gốc.
+    // Lùi tối đa 32 ký tự: dãy dấu tổ hợp/surrogate lẻ dài bất thường (chữ rác) thì cắt ở trần, không lùi về pos+1 (review 16/12: mỗi khối còn
+    // 1 ký tự, 100.000 khối × quét 1.500 ký tự → treo cả service gần 2 phút). Ở trần vẫn không tách cặp surrogate thật.
+    const floor = Math.max(pos + 1, limit - 32);
+    const joined = (i: number) => /\p{M}/u.test(text[i]!) || (text.charCodeAt(i) & 0xfc00) === 0xdc00;
     let c = limit;
-    while (c > pos + 1 && (/\p{M}/u.test(text[c]!) || (text.charCodeAt(c) & 0xfc00) === 0xdc00)) c--;
+    while (c > floor && joined(c)) c--;
+    if (joined(c)) c = (text.charCodeAt(limit) & 0xfc00) === 0xdc00 && (text.charCodeAt(limit - 1) & 0xfc00) === 0xd800 ? limit - 1 : limit;
     return c;
 }
 
 /** Cắt `source.text` gốc (không chuẩn hoá, không che) thành khối liền nhau; khoảng trắng giữa hai khối không thuộc khối nào. */
+// Một request gọi sourceBlocks nhiều lần (khung, kiểm khung, mỗi lượt kế hoạch, response) trên cùng chữ: nhớ lần cắt gần nhất.
+let lastCut: { text: string; blocks: SourceBlock[] } | null = null;
 export function sourceBlocks(text: string): SourceBlock[] {
+    if (lastCut?.text === text) return lastCut.blocks;
+    const blocks = cutBlocks(text);
+    lastCut = { text, blocks };
+    return blocks;
+}
+function cutBlocks(text: string): SourceBlock[] {
     const blocks: SourceBlock[] = [];
     const skipSpace = (i: number) => {
         while (i < text.length && /\s/.test(text[i]!)) i++;

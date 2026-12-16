@@ -382,6 +382,18 @@ describe("source_range: khối nguồn → vị trí trong source.text gốc", (
         expect(sourceText({ ...base, source: { kind: "TEXT", text: " \n " } })).toBeNull();
     });
 
+    it("chữ rác toàn dấu tổ hợp / surrogate lẻ: cắt ở trần, không ra 100.000 khối 1 ký tự (review 16/12: treo cả service)", () => {
+        for (const junk of ["a" + "\u0301".repeat(99_999), "\uDE00".repeat(100_000)]) {
+            const t0 = Date.now();
+            const blocks = sourceBlocks(junk);
+            expect(Date.now() - t0).toBeLessThan(2000);
+            expect(blocks.length).toBeLessThan(80);
+            expect(blocks.every((b) => b.end - b.start <= 1500)).toBe(true);
+        }
+        // Dãy dấu tổ hợp ngắn vẫn không bị tách khỏi chữ gốc.
+        expect(slices("á".repeat(1000)).every((s) => !/^\p{M}/u.test(s))).toBe(true);
+    });
+
     it("SĐT bị xuống dòng không bị tách khỏi nhau giữa hai khối (vẫn che được)", () => {
         const text = `${"lá cây ".repeat(180)}gọi 0912 345\n678 nhé ${"lá cây ".repeat(100)}`;
         const blocks = tiled(text);

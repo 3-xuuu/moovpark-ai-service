@@ -158,23 +158,26 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
     });
 
     /** POST /api/moov-app/code/buddy — trẻ hỏi tự do về dự án khối; Buddy gợi mở để em tự làm. */
-    // Ảnh base64 tới ~2,8 MB nên route này nhận body lớn hơn mặc định 1 MB; phần chữ vẫn giữ trần 1 MB như cũ.
+    // Body = ảnh base64 (~2,8 MB) + phần chữ (≤ 1 MB) + block_tree (≤ 2 MB, trần riêng): dự án nhiều nhân vật không bị tính vào trần chữ.
     app.post<{ Body: unknown }>("/api/moov-app/code/buddy", {
-        bodyLimit: 4 * 1024 * 1024,
+        bodyLimit: 6 * 1024 * 1024,
         // Kiểm key trước khi nhận body: không có key thì không bắt server đọc 4 MB.
         onRequest: async (req, reply) => {
             if (!requireServiceKey(req, reply)) return reply;
         },
-        // Phần chữ đã có trần 1 MB riêng nên body vượt 4 MB là do ảnh: trả cùng lỗi với ảnh quá 2 MB thay cho lỗi 413 mặc định của Fastify.
+        // Phần chữ và block_tree có trần riêng nên body vượt 6 MB gần như luôn do ảnh: báo rõ thay cho lỗi 413 mặc định của Fastify.
         errorHandler: (error, _req, reply) => {
             if (error.code !== "FST_ERR_CTP_BODY_TOO_LARGE") throw error;
-            reply.code(400).send({ error: { code: "INVALID_REQUEST", message: `Ảnh lớn hơn ${BUDDY_IMAGE_MAX_BYTES / 1024 / 1024} MB.` } });
+            reply.code(400).send({ error: { code: "INVALID_REQUEST", message: `Ảnh lớn hơn ${BUDDY_IMAGE_MAX_BYTES / 1024 / 1024} MB (hoặc body vượt 6 MB).` } });
         },
     }, async (req, reply) => {
         if (!Value.Check(BuddyRequest, req.body)) return invalidBody(reply, BuddyRequest, req.body);
         const input = req.body as BuddyRequestT;
         if (!input.question.trim()) return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "question không được để trống." } });
-        if (Buffer.byteLength(JSON.stringify({ ...input, image: undefined })) > 1024 * 1024) return reply.code(413).send({ error: { code: "INVALID_REQUEST", message: "Body vượt 1 MB (không tính ảnh)." } });
+        const tree = input.project_summary?.block_tree;
+        if (tree !== undefined && Buffer.byteLength(JSON.stringify(tree) ?? "") > 2 * 1024 * 1024) return reply.code(413).send({ error: { code: "INVALID_REQUEST", message: "block_tree vượt 2 MB." } });
+        const text = { ...input, image: undefined, project_summary: input.project_summary && { ...input.project_summary, block_tree: undefined } };
+        if (Buffer.byteLength(JSON.stringify(text)) > 1024 * 1024) return reply.code(413).send({ error: { code: "INVALID_REQUEST", message: "Body vượt 1 MB (không tính ảnh và block_tree)." } });
         const image = input.image ? buddyImage(input.image) : null;
         if (image && "error" in image) return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: image.error } });
         const result = await runFree(reply, config.chat.hintDeadlineMs, (signal) => askBuddy(input, signal));

@@ -109,11 +109,13 @@ function missingBlocks(input: BuddyRequestT): string[] {
 
 function printedIdName(id: string, tool: Tool, lang: Lang): string | null {
     if (tool !== "APP_BUILDER") return idsOf(tool).includes(id) ? BLOCK_NAMES[id]?.[lang] ?? null : null;
-    const direct = APP_NAMES[id]?.[lang];
+    // Object.hasOwn: id từ dữ liệu ngoài như "toString.valueOf" không được trúng hàm của Object.prototype.
+    const app = (k: string | undefined) => (k && Object.hasOwn(APP_NAMES, k) ? APP_NAMES[k] : undefined);
+    const direct = app(id)?.[lang];
     if (direct) return direct;
     const [component, event] = id.split(".");
-    const c = APP_NAMES[component ?? ""];
-    const e = APP_NAMES[event ?? ""];
+    const c = app(component);
+    const e = app(event);
     return c && e ? (lang === "vi" ? `sự kiện "${e.vi}" của thành phần "${c.vi}"` : `the "${e.en}" event of component "${c.en}"`) : null;
 }
 
@@ -138,7 +140,8 @@ const APP_KINDS: Record<string, { vi: string; en: string }> = {
 const TARGET_NAMES = { stage: { vi: "Sân khấu", en: "Stage" }, sprite: { vi: "Nhân vật", en: "Sprite" }, screen: { vi: "Màn hình", en: "Screen" } };
 // Chữ lấy từ cây (lựa chọn trong ô menu, tên thuộc tính/sự kiện cố định) chỉ in khi là từ ngắn: không lọt chữ em gõ hay chữ dài vào prompt.
 const TOKEN = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,19}$/u;
-const token = (v: unknown) => (typeof v === "string" && TOKEN.test(v) ? v : null);
+// Từ có ≥ 7 chữ số có thể là SĐT lọt từ file em lưu: không in (model không được thấy SĐT thật).
+const token = (v: unknown) => (typeof v === "string" && TOKEN.test(v) && (v.match(/\d/gu)?.length ?? 0) < 7 ? v : null);
 const LIST_INPUTS = new Set(["parts", "items", "args"]);
 const ELSE_INPUTS = new Set(["SUBSTACK2", "else"]);
 const listOf = (v: unknown): unknown[] | null => (Array.isArray(v) ? v : Array.isArray(record(v).blocks) ? record(v).blocks as unknown[] : null);
@@ -222,6 +225,8 @@ export function blockListing(tree: unknown, tool: Tool, language: string): strin
             for (let n = record(head); Object.keys(n).length && take(); n = record(n.next)) {
                 const { args, stacks } = inputs(n, depth);
                 push(`${indent}${name(n) ?? "[other block]"}${args.length ? ` (${args.join(", ")})` : ""}`);
+                // Nhánh "else" in sau nhánh "then" dù thứ tự khoá trong JSON thế nào.
+                stacks.sort((a, b) => Number(ELSE_INPUTS.has(a[0])) - Number(ELSE_INPUTS.has(b[0])));
                 for (const [key, list] of stacks) {
                     if (ELSE_INPUTS.has(key)) push(`${indent}else:`);
                     stack(list, `${indent}  `, depth + 1);
@@ -236,7 +241,9 @@ export function blockListing(tree: unknown, tool: Tool, language: string): strin
         // Đầu chuỗi không có opcode là rác, bỏ qua. Nhân vật không có khối vẫn in (và vẫn giữ số thứ tự) để model thấy "nhân vật 2 chưa có khối".
         const scripts = (Array.isArray(target.scripts) ? target.scripts : []).map(record).filter((s) => typeof s.opcode === "string");
         if (!Object.keys(target).length || (!scripts.length && kind === "stage")) continue;
-        push(`${kind === "stage" ? TARGET_NAMES.stage[lang] : `${TARGET_NAMES[kind][lang]} ${++count[kind]}`}:${scripts.length ? "" : " (no blocks)"}`);
+        // Số thứ tự theo id "sprite_N"/"screen_N" của BE (khớp số em thấy), không theo vị trí trong mảng; id khác dạng thì đếm.
+        const n = typeof target.id === "string" ? /^(?:sprite|screen)_(\d{1,3})$/u.exec(target.id)?.[1] : undefined;
+        push(`${kind === "stage" ? TARGET_NAMES.stage[lang] : `${TARGET_NAMES[kind][lang]} ${n ?? ++count[kind]}`}:${scripts.length ? "" : " (no blocks)"}`);
         if (scripts.length > TREE_MAX_SCRIPTS) partial = true;
         scripts.slice(0, TREE_MAX_SCRIPTS).forEach((top, i) => {
             const op = top.opcode as string;

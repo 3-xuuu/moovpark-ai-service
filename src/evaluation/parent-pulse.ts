@@ -9,7 +9,7 @@ import { scriptProblem } from "./hint.js";
 
 // Tên do giáo viên gõ: có ít nhất một chữ không phải dấu cách.
 const Title = Type.String({ minLength: 1, maxLength: 300, pattern: "\\S" });
-const Count = Type.Integer({ minimum: 0, maximum: 1000 });
+const Count = Type.Integer({ minimum: 0, maximum: 100_000 });
 
 /**
  * Parent Pulse: BE moov-app gửi sau một mốc học (hợp đồng BE 16/12). Không có tên thật/email/id của em.
@@ -44,7 +44,7 @@ export const ParentPulseRequest = Type.Object(
                     {
                         name: Title,
                         points_earned: Type.Number({ minimum: 0, maximum: 10_000 }),
-                        points_possible: Type.Number({ exclusiveMinimum: 0, maximum: 10_000 }),
+                        points_possible: Type.Number({ minimum: 0, maximum: 10_000 }),
                     },
                     { additionalProperties: false },
                 ),
@@ -93,7 +93,8 @@ function pulseData(input: ParentPulseRequestT) {
         attempts: l.attempts,
         hints: l.hints,
     }));
-    const sections = (input.exam_sections ?? []).map((s) => ({
+    // Phần không chấm điểm (points_possible 0) bỏ khỏi dữ liệu: không có % để nói.
+    const sections = (input.exam_sections ?? []).filter((s) => s.points_possible > 0).map((s) => ({
         name: clean(s.name),
         points_earned: s.points_earned,
         points_possible: s.points_possible,
@@ -157,10 +158,12 @@ function withoutNames(text: string, names: string[]): string {
 }
 
 // Con gọi là "con", phụ huynh là "Ba mẹ": "bạn" ở đây là gọi phụ huynh hoặc so với "các bạn" cùng lớp ("bạn bè" thì được).
-const VI_OTHER_CHILD = /(?<!\p{L})(?:em|bé|cháu|bạn(?!\s+bè)|cậu ấy|cô ấy|anh ấy|chị ấy)(?!\p{L})/iu;
+// "nhỏ bé" là tính từ, không phải gọi em là "bé".
+const VI_OTHER_CHILD = /(?<!\p{L})(?:em|(?<!nhỏ\s)bé|cháu|bạn(?!\s+bè)|cậu ấy|cô ấy|anh ấy|chị ấy)(?!\p{L})/iu;
 const EN_GENDERED = /\b(?:he|she|him|his|her|hers|himself|herself|son|daughter|boy|girl)\b/i;
-const VI_NAME = /(?<!\p{L})[Cc]on\s+(\p{Lu}\p{Ll}*)/gu;
-const EN_NAME = /\b[Yy]our child,?\s+([A-Z][a-z]*)/g;
+// Chỉ dấu cách trên cùng dòng: các câu nối bằng "\n", "…khen ngợi con\nCùng con…" không phải tên (review 16/12).
+const VI_NAME = /(?<!\p{L})[Cc]on[ \t]+(\p{Lu}\p{Ll}*)/gu;
+const EN_NAME = /\b[Yy]our child,?[ \t]+([A-Z][a-z]*)/g;
 // So với chính con ("so với các bài trước") là được (live 16/12: 2/4 lượt bị chặn nhầm); chỉ bắt so với bạn khác, lớp, điểm trung bình.
 const COMPARE = { vi: /so với\s+(?:(?:các|những|mọi)\s+)?(?:bạn|lớp|học sinh|trung bình)|(?:điểm|mức)\s+trung bình|(?:hơn|vượt)\s+trung bình|trung bình\s+(?:của\s+)?lớp|xếp hạng|đứng đầu|nhất lớp|cả lớp|các bạn (?:khác|cùng lớp)/iu, en: /\b(?:other (?:children|kids|students|learners)|classmates?|peers?|average|rank(?:ed|ing|s)?|top of)\b/i };
 // "nắm chắc chắn", "để đảm bảo con hiểu bài" không phải hứa: chỉ bắt khi nói kết quả sẽ tới.
@@ -171,7 +174,8 @@ const BLAME = {
 };
 // Dữ liệu không nói em đỗ hay trượt, có chứng chỉ hay chưa.
 const RESULT_CLAIM = {
-    vi: /(?:nhận|đạt|được cấp|giành)\s+(?:được\s+)?chứng\s+chỉ|thi\s+(?:đỗ|đậu|trượt|rớt)|(?:đã|bị)\s+(?:đỗ|đậu|trượt|rớt)(?!\p{L})/iu,
+    // "để/sẽ/chuẩn bị đạt chứng chỉ" là mục tiêu, không phải khẳng định đã có.
+    vi: /(?<!(?:để|sẽ|bị|tới|nhằm)\s+)(?:nhận|đạt|được cấp|giành)\s+(?:được\s+)?chứng\s+chỉ|thi\s+(?:đỗ|đậu|trượt|rớt)|(?:đã|bị)\s+(?:đỗ|đậu|trượt|rớt)(?!\p{L})/iu,
     en: /\b(?:earn(?:ed|s)?|receiv(?:ed|es)|got|awarded|achiev(?:ed|es))\s+(?:(?:the|a|their)\s+)?(?:course\s+)?certificate|\bpassed\s+(?:the|this|their)\s+(?:\w+\s+)?(?:exam|test)\b/i,
 };
 // Như LINK của buddy.ts (không import để khỏi đụng file Buddy đang sửa ở nhánh khác): thư gửi phụ huynh không dẫn ra trang web nào.
