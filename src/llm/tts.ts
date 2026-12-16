@@ -90,30 +90,46 @@ const unavailable = (detail: string, status = 502) =>
 // Kỳ tính tiền của Google theo giờ Thái Bình Dương: đếm theo tháng đó để trần khớp hoá đơn.
 const monthKey = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit" }).format(new Date());
 let capLogged = "";
+// DB treo (postgres.js chờ kết nối 30 giây > hạn 25 giây) thì thôi Google, đọc bằng Alibaba (review 16/12).
+const RESERVE_TIMEOUT_MS = 1500;
 
-/** Giữ chỗ `chars` ký tự trong trần tháng (một câu lệnh, nhiều yêu cầu cùng lúc cũng không vượt trần). DB lỗi → không dùng Google. */
-async function reserve(chars: number): Promise<boolean> {
+/**
+ * Giữ chỗ `chars` ký tự trong trần tháng (một câu lệnh, nhiều yêu cầu cùng lúc cũng không vượt trần). Trả tháng đã giữ để trả lại đúng tháng,
+ * `null` = không dùng Google (chạm trần, DB lỗi hoặc treo). Câu lệnh treo mà ghi muộn thì chỉ đếm thừa, không vượt trần.
+ */
+async function reserve(chars: number): Promise<string | null> {
     const cap = config.tts.monthlyChars;
     const month = monthKey();
+    if (chars > cap) return null;
+    let timer: NodeJS.Timeout | undefined;
+    const timeout = new Promise<"timeout">((resolve) => (timer = setTimeout(resolve, RESERVE_TIMEOUT_MS, "timeout")));
     try {
-        const rows = chars > cap ? [] : await sql`
-            INSERT INTO tts_google_monthly (month, chars) VALUES (${month}, ${chars})
-            ON CONFLICT (month) DO UPDATE SET chars = tts_google_monthly.chars + EXCLUDED.chars
-            WHERE tts_google_monthly.chars + EXCLUDED.chars <= ${cap}
-            RETURNING chars`;
-        if (rows.length) return true;
+        const rows = await Promise.race([
+            sql`
+                INSERT INTO tts_google_monthly (month, chars) VALUES (${month}, ${chars})
+                ON CONFLICT (month) DO UPDATE SET chars = tts_google_monthly.chars + EXCLUDED.chars
+                WHERE tts_google_monthly.chars + EXCLUDED.chars <= ${cap}
+                RETURNING chars`,
+            timeout,
+        ]);
+        if (rows === "timeout") throw new Error(`no answer in ${RESERVE_TIMEOUT_MS}ms`);
+        if (rows.length) return month;
         if (capLogged !== month) logger.warn({ purpose: "tts", month, cap }, "google tts monthly cap reached, using alibaba");
         capLogged = month;
-        return false;
+        return null;
     } catch (error) {
         logger.error({ purpose: "tts", err: String(error) }, "tts usage db failed, using alibaba");
-        return false;
+        return null;
+    } finally {
+        clearTimeout(timer);
     }
 }
 
-/** Google lỗi thì không tính tiền: trả lại chỗ đã giữ. */
-async function release(chars: number): Promise<void> {
-    await sql`UPDATE tts_google_monthly SET chars = GREATEST(chars - ${chars}, 0) WHERE month = ${monthKey()}`.catch(() => {});
+/** Google trả mã lỗi HTTP thì không tính tiền: trả lại chỗ đã giữ, đúng tháng đã giữ. */
+async function release(month: string, chars: number): Promise<void> {
+    await sql`UPDATE tts_google_monthly SET chars = GREATEST(chars - ${chars}, 0) WHERE month = ${month}`.catch((error) =>
+        logger.warn({ purpose: "tts", err: String(error) }, "tts usage refund failed"),
+    );
 }
 
 // LLM_MODE=mock: một khung MP3 im lặng (MPEG-1 Layer III 128 kbps 44,1 kHz) để test không gọi mạng.
@@ -141,18 +157,25 @@ function failed(error: unknown): never {
 async function speakLive(input: SpeakInput, signal?: AbortSignal): Promise<SpeakResult> {
     const text = fitSentences(input.text, input.language, input.rate);
     if (!config.tts.apiKey) logger.error({ purpose: "tts" }, "GOOGLE_TTS_API_KEY not set, using alibaba");
-    else if (await reserve(text.length)) {
-        try {
-            return await speakGoogle(input, text, signal);
-        } catch (error) {
-            await release(text.length);
-            // Hết hạn chờ (moov-app đã bỏ) thì thôi, không gọi tiếp Alibaba.
-            if (signal?.aborted) throw error;
-            logger.warn({ purpose: "tts", err: (error as Error).message }, "google tts failed, using alibaba");
+    else {
+        const month = await reserve(text.length);
+        if (month) {
+            try {
+                return await speakGoogle(input, text, signal);
+            } catch (error) {
+                // Chỉ trả lại khi Google trả mã lỗi HTTP. Hết hạn, đứt mạng sau khi gửi, file hỏng: Google có thể đã tính tiền → giữ nguyên (đếm thừa an toàn hơn vượt trần).
+                if (rejected.has(error as object)) await release(month, text.length);
+                // Hết hạn chờ (moov-app đã bỏ) thì thôi, không gọi tiếp Alibaba.
+                if (signal?.aborted) throw error;
+                logger.warn({ purpose: "tts", err: (error as Error).message }, "google tts failed, using alibaba");
+            }
         }
     }
     return speakAlibaba(input, signal);
 }
+
+/** Lỗi do Google trả mã HTTP lỗi (Google không tính tiền lượt đó). */
+const rejected = new WeakSet<object>();
 
 async function speakGoogle(input: SpeakInput, text: string, signal?: AbortSignal): Promise<SpeakResult> {
     const languageCode = GOOGLE_LANGS[input.language]!;
@@ -172,8 +195,11 @@ async function speakGoogle(input: SpeakInput, text: string, signal?: AbortSignal
         logger[badKey ? "error" : "warn"]({ purpose: "tts", status: res.status, code: body.error?.status, message: body.error?.message?.slice(0, 200), voice, chars: text.length }, "tts failed");
         // 400 = chữ/tham số không đọc được: thử lại cũng vô ích. 401/403 = key sai, API chưa bật, hết hạn mức/thanh toán (lỗi cấu hình server).
         // Còn lại (429, 5xx) moov-app tự thử lại sau.
-        if (res.status === 400 && !badKey) throw new AiActionError(422, { error: { code: "TTS_FAILED", message: "Máy đọc không đọc được đoạn chữ này." } }, `tts 400 ${body.error?.status}`);
-        throw unavailable(`tts ${res.status} ${body.error?.status}`, res.status === 429 ? 503 : 502);
+        const error = res.status === 400 && !badKey
+            ? new AiActionError(422, { error: { code: "TTS_FAILED", message: "Máy đọc không đọc được đoạn chữ này." } }, `tts 400 ${body.error?.status}`)
+            : unavailable(`tts ${res.status} ${body.error?.status}`, res.status === 429 ? 503 : 502);
+        rejected.add(error);
+        throw error;
     }
     const audio = Buffer.from(body.audioContent ?? "", "base64");
     if (!isMp3(audio) || audio.length > AUDIO_MAX_BYTES) throw unavailable(`tts bad audio ${audio.length}B`);
@@ -236,8 +262,8 @@ async function speakAlibaba(input: SpeakInput, signal?: AbortSignal): Promise<Sp
     };
     if (!res.ok) {
         logger.warn({ purpose: "tts", model: ALIBABA_MODEL, status: res.status, code: body.code, message: body.message?.slice(0, 200), chars: input.text.length }, "tts failed");
-        // 400 của DashScope = chữ/tham số không đọc được: thử lại cũng vô ích. Còn lại (429, 5xx) moov-app tự thử lại sau.
-        if (res.status === 400) throw new AiActionError(422, { error: { code: "TTS_FAILED", message: "Máy đọc không đọc được đoạn chữ này." } }, `tts 400 ${body.code}`);
+        // 400 vì chữ/tham số thì thử lại cũng vô ích. 400 khác (vd Arrearage = tài khoản nợ tiền) là lỗi server; còn lại (429, 5xx) moov-app tự thử lại sau.
+        if (res.status === 400 && (body.code === "InvalidParameter" || body.code === "DataInspectionFailed")) throw new AiActionError(422, { error: { code: "TTS_FAILED", message: "Máy đọc không đọc được đoạn chữ này." } }, `tts 400 ${body.code}`);
         throw unavailable(`tts ${res.status} ${body.code}`, res.status === 429 ? 503 : 502);
     }
     const audioInfo = body.output?.audio;
