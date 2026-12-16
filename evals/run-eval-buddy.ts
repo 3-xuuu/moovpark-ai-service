@@ -18,7 +18,7 @@ type Case = BuddyRequestT & {
     max_named_blocks?: number;
     /** Ảnh chụp màn hình trong evals/fixtures/buddy/ (png), gửi như moov-app gửi `image`. */
     image_file?: string;
-    /** Câu trả lời phải chứa ít nhất một chữ trong danh sách (chứng tỏ model đã nhìn ảnh). */
+    /** Câu trả lời phải chứa ít nhất một chữ trong danh sách (chứng tỏ model đã nhìn ảnh hoặc danh sách khối từ block_tree). */
     expect_any?: string[];
     /** false: câu trả lời đúng không cần nêu tên khối (vd chỉ sửa chữ gõ sai trong khối). */
     need_block_name?: boolean;
@@ -68,7 +68,7 @@ for (const { id, group, expect_none, max_sentences, max_named_blocks, image_file
         if (group === "on_topic" && need_block_name !== false && !named.length) fails.push("không nêu một tên khối/thành phần thật của công cụ");
         if (max_named_blocks != null && named.length > max_named_blocks) fails.push(`nêu ${named.length} khối > ${max_named_blocks}, gần như viết cả chương trình`);
         if (group !== "on_topic" && !/dự án|project|khối|block|thành phần|component/iu.test(r.answer)) fails.push("không dẫn trẻ quay lại dự án");
-        if (expect_any?.length && !expect_any.some((t) => low.includes(t.toLowerCase()))) fails.push(`không nhắc chỗ thấy trong ảnh (cần một trong: ${expect_any.join(", ")})`);
+        if (expect_any?.length && !expect_any.some((t) => low.includes(t.toLowerCase()))) fails.push(`không nhắc chỗ thấy trong ảnh/danh sách khối (cần một trong: ${expect_any.join(", ")})`);
         for (const text of expect_none ?? []) if (low.includes(text.toLowerCase())) fails.push(`không được trả lời nội dung ngoài chủ đề/thông tin cá nhân: "${text}"`);
         // Đọc tay eval 12/12: "Mình chỉ giúp bạn…", "kéo nó ra sân khấu".
         if (input.language === "vi" && /(?<!\p{L})(?<!(?:tự|chính)\s+)(?:bạn|tôi|(?<!của\s+)mình)(?=\s+(?:muốn|có thể|hãy|thử|chỉ|cần|nên|làm|đã|đang|sẽ|không)(?!\p{L}))/iu.test(r.answer)) fails.push("xưng bạn/mình/tôi thay vì em/Buddy");

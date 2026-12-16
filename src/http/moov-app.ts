@@ -8,7 +8,7 @@ import { CourseOutlineRequest, generateOutline, validateOutlineInput, type Cours
 import { cachedHint, generateHint, HintRequest, prepareHint, type HintRequestT } from "../evaluation/hint.js";
 import { CodeDebugRequest, debugCode, type CodeDebugRequestT } from "../evaluation/code-debug.js";
 import { prepareTts, synthesize, TtsRequest, type TtsRequestT } from "../evaluation/tts.js";
-import { askBuddy, BuddyRequest, buddyImage, type BuddyRequestT } from "../evaluation/buddy.js";
+import { askBuddy, BUDDY_IMAGE_MAX_BYTES, BuddyRequest, buddyImage, type BuddyRequestT } from "../evaluation/buddy.js";
 import { BUDDY_PROMPT_VERSION } from "../prompt/builder.js";
 import {
     cachedFeedback,
@@ -163,6 +163,11 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         // Kiểm key trước khi nhận body: không có key thì không bắt server đọc 4 MB.
         onRequest: async (req, reply) => {
             if (!requireServiceKey(req, reply)) return reply;
+        },
+        // Phần chữ đã có trần 1 MB riêng nên body vượt 4 MB là do ảnh: trả cùng lỗi với ảnh quá 2 MB thay cho lỗi 413 mặc định của Fastify.
+        errorHandler: (error, _req, reply) => {
+            if (error.code !== "FST_ERR_CTP_BODY_TOO_LARGE") throw error;
+            reply.code(400).send({ error: { code: "INVALID_REQUEST", message: `Ảnh lớn hơn ${BUDDY_IMAGE_MAX_BYTES / 1024 / 1024} MB.` } });
         },
     }, async (req, reply) => {
         if (!Value.Check(BuddyRequest, req.body)) return invalidBody(reply, BuddyRequest, req.body);
