@@ -7,7 +7,7 @@ import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { Value } from "@sinclair/typebox/value";
 import { config } from "../src/config.js";
-import { askBuddy, buddyNamesInAnswer, buddyProblem, BuddyRequest, type BuddyRequestT } from "../src/evaluation/buddy.js";
+import { askBuddy, buddyImage, buddyNamesInAnswer, buddyProblem, BuddyRequest, type BuddyRequestT } from "../src/evaluation/buddy.js";
 import { VI_MARKS } from "../src/evaluation/activity-generate.js";
 
 type Case = BuddyRequestT & {
@@ -35,9 +35,13 @@ let passed = 0;
 const total = { in: 0, out: 0 };
 for (const { id, group, expect_none, max_sentences, max_named_blocks, image_file, expect_any, need_block_name, ...rest } of cases) {
     const fails: string[] = [];
-    const input: BuddyRequestT = image_file
-        ? { ...rest, image: { media_type: "image/png", data: readFileSync(new URL(`./fixtures/buddy/${image_file}`, import.meta.url)).toString("base64") } }
-        : rest;
+    const image = image_file
+        ? { media_type: /\.jpe?g$/iu.test(image_file) ? "image/jpeg" as const : "image/png" as const, data: readFileSync(new URL(`./fixtures/buddy/${image_file}`, import.meta.url)).toString("base64") }
+        : null;
+    const input: BuddyRequestT = image ? { ...rest, image } : rest;
+    // Ảnh fixture hỏng thì route trả 400; askBuddy gọi thẳng sẽ âm thầm bỏ ảnh, nên báo trượt ngay.
+    const bad = image && buddyImage(image);
+    if (bad && "error" in bad) fails.push(`fixture ${image_file}: ${bad.error}`);
     if (!Value.Check(BuddyRequest, input)) fails.push("golden case không đúng schema");
     const t0 = Date.now();
     let shown = "";

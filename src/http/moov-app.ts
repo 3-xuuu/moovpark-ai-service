@@ -134,12 +134,17 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
 
     /** POST /api/moov-app/code/buddy — trẻ hỏi tự do về dự án khối; Buddy gợi mở để em tự làm. */
     // Ảnh base64 tới ~2,8 MB nên route này nhận body lớn hơn mặc định 1 MB; phần chữ vẫn giữ trần 1 MB như cũ.
-    app.post<{ Body: unknown }>("/api/moov-app/code/buddy", { bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => {
-        if (!requireServiceKey(req, reply)) return;
+    app.post<{ Body: unknown }>("/api/moov-app/code/buddy", {
+        bodyLimit: 4 * 1024 * 1024,
+        // Kiểm key trước khi nhận body: không có key thì không bắt server đọc 4 MB.
+        onRequest: async (req, reply) => {
+            if (!requireServiceKey(req, reply)) return reply;
+        },
+    }, async (req, reply) => {
         if (!Value.Check(BuddyRequest, req.body)) return invalidBody(reply, BuddyRequest, req.body);
         const input = req.body as BuddyRequestT;
         if (!input.question.trim()) return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "question không được để trống." } });
-        if (JSON.stringify({ ...input, image: undefined }).length > 1024 * 1024) return reply.code(413).send({ error: { code: "INVALID_REQUEST", message: "Body vượt 1 MB (không tính ảnh)." } });
+        if (Buffer.byteLength(JSON.stringify({ ...input, image: undefined })) > 1024 * 1024) return reply.code(413).send({ error: { code: "INVALID_REQUEST", message: "Body vượt 1 MB (không tính ảnh)." } });
         const image = input.image ? buddyImage(input.image) : null;
         if (image && "error" in image) return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: image.error } });
         const result = await runFree(reply, config.chat.hintDeadlineMs, (signal) => askBuddy(input, signal));

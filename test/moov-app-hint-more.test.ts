@@ -76,10 +76,17 @@ describe("bài dự án (APP_BUILDER, BLOCK_STAGE, BLOCK_JR)", () => {
         expect(leak("Em còn thiếu khối di chuyển 10 bước và khối nói nhé.", p)).toMatch(/several missing/);
         expect(leak("Em còn thiếu khối di chuyển 10 bước, em tìm trong nhóm Chuyển động nhé.", p)).toBeNull();
         expect(leak("Em còn thiếu khối di chuyển 10 bước và khối nói nhé.", prep(req(stage, two, { hint_level: 3 })))).toBeNull();
-        // Khối thả vào vùng lập trình, không phải sân khấu (live 16/12); nhân vật "ra sân khấu" thì không tính.
+        // Khối thả vào vùng lập trình, không phải sân khấu (live 16/12); câu đúng có "sân khấu" ở vế khác hoặc nói về nhân vật thì không tính (review 16/12).
+        const en = prep(req(stage, two, { language: "en" }));
         expect(leak("Em kéo khối 'khi bấm phím' từ nhóm Sự kiện ra sân khấu nhé.", p)).toMatch(/code area/);
-        expect(leak("Drag the 'say' block onto the stage.", prep(req(stage, two, { language: "en" })))).toMatch(/code area/);
-        expect(leak("Em kéo khối 'nói' vào vùng lập trình, rồi xem mèo nói trên sân khấu nhé.", p)).toBeNull();
+        expect(leak("Em kéo khối 'bắt đầu khi bấm cờ xanh' và khối 'đi sang phải' ra sân khấu nhé.", p)).toMatch(/code area/);
+        expect(leak("Drag the 'say' block onto the stage.", en)).toMatch(/code area/);
+        for (const ok of [
+            "Em kéo khối 'nói' vào vùng lập trình, rồi xem mèo nói trên sân khấu nhé.",
+            "Em kéo khối 'hiện' vào vùng lập trình để mèo hiện lên sân khấu.",
+            "Em đặt nhân vật mới lên sân khấu rồi kéo bạn ấy ra sân khấu nhé.",
+        ]) expect(leak(ok, p)).toBeNull();
+        for (const ok of ["Drag the 'show' block into the code area so the cat is on the stage.", "Drag the cat on the stage to where it should start.", "Open the dropdown and pick the stage."]) expect(leak(ok, en)).toBeNull();
         const jr = {
             type: "BLOCK_JR", title: "Mèo chào",
             content: { prompt: [{ type: "TEXT", markdown: "Bấm cờ xanh thì mèo nói xin chào." }], rubric: { minSprites: 1, minPages: 1, requiredOpcodes: ["onflag", "say"], minBlocks: 2 } },

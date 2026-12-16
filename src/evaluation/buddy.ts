@@ -9,8 +9,8 @@ import { scriptProblem } from "./hint.js";
 
 /** Trần ảnh sau khi giải base64: ảnh chụp màn hình dự án vài trăm KB, 2 MB là dư. */
 export const BUDDY_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
-// base64 dài hơn byte gốc 4/3, thêm chỗ cho tiền tố "data:image/png;base64," nếu moov-app gửi kèm.
-const BUDDY_IMAGE_MAX_BASE64 = Math.ceil(BUDDY_IMAGE_MAX_BYTES / 3) * 4 + 64;
+// base64 dài hơn byte gốc 4/3, chừa chỗ cho dấu xuống dòng mỗi 76 ký tự và tiền tố "data:image/png;base64,"; trần thật kiểm sau khi giải mã.
+const BUDDY_IMAGE_MAX_BASE64 = Math.ceil(BUDDY_IMAGE_MAX_BYTES / 3) * 4 * 1.05 + 64;
 
 /** Buddy trả lời câu hỏi tự do của trẻ về chính dự án khối, dẫn em tự làm thay vì viết chương trình thay em. */
 export const BuddyRequest = Type.Object(
@@ -74,7 +74,8 @@ export function buddyImage(image: NonNullable<BuddyRequestT["image"]>): { data: 
     const bytes = Buffer.from(data, "base64");
     if (bytes.length > BUDDY_IMAGE_MAX_BYTES) return { error: `Ảnh lớn hơn ${BUDDY_IMAGE_MAX_BYTES / 1024 / 1024} MB.` };
     if (!MAGIC[image.media_type].every((b, i) => bytes[i] === b)) return { error: `image.data không phải ảnh ${image.media_type === "image/png" ? "PNG" : "JPEG"}.` };
-    return { data };
+    // Gửi model dạng chuẩn có padding: base64 thiếu "=" có thể bị phía AI từ chối thành 502 thay vì 400.
+    return { data: bytes.toString("base64") };
 }
 
 const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
@@ -129,10 +130,11 @@ export function buildBuddyMessages(input: BuddyRequestT): LlmMessage[] {
         rubric: input.rubric ?? null,
         project_id_names: projectIds(input).map((id) => ({ id, printed_name: printedIdName(id, input.tool, lang) })),
         block_names: buddyNames(input.tool, lang),
-        has_screenshot: !!input.image,
     };
-    const text = `<data type="buddy_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nAnswer the child's latest question in ${languageName(lang)}. Return only the JSON object.`;
     const image = input.image ? buddyImage(input.image) : null;
+    // Ảnh hỏng bị bỏ thì không báo model có ảnh, kẻo model tả cái nó không thấy.
+    Object.assign(data, { has_screenshot: !!image && "data" in image });
+    const text = `<data type="buddy_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nAnswer the child's latest question in ${languageName(lang)}. Return only the JSON object.`;
     // Route đã kiểm ảnh trước; ảnh hỏng lọt tới đây thì bỏ ảnh, vẫn trả lời theo chữ.
     const content: LlmMessage["content"] = image && "data" in image
         ? [{ type: "text", text }, { type: "image_url", image_url: { url: `data:${input.image!.media_type};base64,${image.data}` } }]
@@ -217,6 +219,9 @@ function quotedNames(answer: string, tool: Tool): string[] {
 // "bạn mèo", "tự mình làm", "nhân vật của mình làm gì" (của chính em) không phải xưng hô; "của bạn", "của tôi" vẫn là xưng sai.
 const WRONG_PRONOUN = /(?<!\p{L})(?<!(?:tự|chính)\s+)(?:bạn|tôi|(?<!của\s+)mình)(?=\s+(?:muốn|có thể|hãy|thử|chỉ|cần|nên|làm|đã|đang|sẽ|không)(?!\p{L}))/iu;
 
+// Ảnh chụp màn hình có thể chứa link trang khác; trẻ 5–14 tuổi không được Buddy dẫn ra web.
+const LINK = /https?:\/\/|www\.|(?<![\p{L}\p{N}@.])[a-z0-9-]+\.(?:com|vn|net|org|io|xyz|edu|app|me|tv|info)(?![\p{L}\p{N}])/iu;
+
 /** Lý do ngắn bằng tiếng Anh để gửi lại model ở lượt sửa; null nghĩa là câu trả lời dùng được. */
 export function buddyProblem(answer: string, input: BuddyRequestT): string | null {
     if (!answer.trim()) return "the answer is empty";
@@ -257,6 +262,7 @@ export function buddyProblem(answer: string, input: BuddyRequestT): string | nul
         return "the answer names every block the project still needs, which hands over the whole solution; explain only the first block to start with";
     }
     if (scrub(answer) !== answer) return "the answer contains a phone number or email; remove all contact details";
+    if (LINK.test(answer)) return "the answer contains a web link; never send the child to a website";
     return null;
 }
 
