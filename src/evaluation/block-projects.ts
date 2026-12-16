@@ -409,3 +409,36 @@ export function nameBlocks(text: string, lang: string, type?: "BLOCK_STAGE" | "B
     const jr = ids.filter((id) => JR_IDS.test(id)).map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
     return jr ? result.replace(new RegExp(`\\b(?:${jr})\\b`, "giu"), (id) => `"${name(id) ?? id}"`) : result;
 }
+
+// Tên in trên khối Scratch 3 (vi + en) thành mẫu khớp TRỌN một đoạn chữ, "…" là ô em điền; tên dài thử trước để "nói … trong … giây" không bị đếm thêm là "nói …".
+const STAGE_NAME_PATTERNS = [...STAGE_EVENTS, ...STAGE_BLOCKS].flatMap((id) => [BLOCK_NAMES[id]?.vi, BLOCK_NAMES[id]?.en].filter((x): x is string => !!x).map((label) => {
+    const parts = label.normalize("NFC").toLowerCase().split(/…|\.\.\./u).map((part) => part.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+    return { id, length: label.length, re: new RegExp(`^${parts.join("\\s*.{0,40}?\\s*")}$`, "u") };
+})).sort((a, b) => b.length - a.length);
+const STAGE_RAW_IDS = new RegExp(`(?<![\\w])(?:${[...STAGE_EVENTS, ...STAGE_BLOCKS].join("|")})(?![\\w])`, "gu");
+
+// Phần đầu tên trước ô điền ("nghĩ" của "nghĩ … trong … giây"): model hay gọi tắt khối bằng chữ này.
+const STAGE_NAME_HEADS = [...STAGE_EVENTS, ...STAGE_BLOCKS].flatMap((id) => [BLOCK_NAMES[id]?.vi, BLOCK_NAMES[id]?.en].filter((x): x is string => !!x && /…|\.\.\./u.test(x))
+    .map((label) => ({ id, head: label.normalize("NFC").toLowerCase().split(/…|\.\.\./u)[0]!.trim() })).filter((x) => x.head));
+
+/**
+ * Các lần nhắc khối Scratch 3 trong chữ, mỗi lần là danh sách khối có thể (tên dài trước): mã thô ở bất cứ đâu; tên in trên khối chỉ khi nằm
+ * trong ngoặc kép hoặc là cả đoạn chữ ngắn (một lựa chọn như "nói"). Tên trần giữa câu không tính: "Nếu em bấm cờ xanh thì mèo sẽ đi" là câu
+ * thường. Gọi tắt "nghĩ" có thể là "nghĩ …" hay "nghĩ … trong … giây": người gọi coi là đã dạy khi một trong các khối đó đã dạy.
+ */
+export function blockMentions(text: string): string[][] {
+    const t = text.normalize("NFC").toLowerCase();
+    const mentions: string[][] = (t.match(STAGE_RAW_IDS) ?? []).map((id) => [id]);
+    // Mỗi kiểu ngoặc tách riêng: "nghĩ 'Thắng rồi!' trong 2 giây" là một tên, không bị nháy đơn bên trong cắt đôi.
+    const segments = [/"([^"\n]{1,80})"/gu, /“([^”\n]{1,80})”/gu, /'([^'\n]{1,80})'/gu, /‘([^’\n]{1,80})’/gu].flatMap((re) => [...t.matchAll(re)].map((m) => m[1]!.trim()));
+    const whole = t.trim().replace(/^["“'‘]|["”'’]$/gu, "").replace(/[.!?:]+$/u, "").trim();
+    if (whole.length <= 40) segments.push(whole);
+    for (const segment of segments) {
+        const ids = [...new Set([...STAGE_NAME_PATTERNS.filter((p) => p.re.test(segment)).map((p) => p.id), ...STAGE_NAME_HEADS.filter((h) => h.head === segment).map((h) => h.id)])];
+        if (ids.length) mentions.push(ids);
+    }
+    return mentions;
+}
+
+/** Mọi opcode có thể được nhắc trong chữ (gộp các khả năng của blockMentions). */
+export const opcodesInText = (text: string): string[] => [...new Set(blockMentions(text).flat())];

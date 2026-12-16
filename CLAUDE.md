@@ -246,6 +246,12 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   (nhận cả `instruction_language`), id lạ vào `unknown_ids`; `control_start_as_clone` là khối mũ (`STAGE_EVENTS`; model để nhầm trong `requiredOpcodes` thì chuyển sang
   `requiredEvents` khi đề nói tới bản sao); C13: có tài liệu mà chủ đề không có trong đó → 422 `SOURCE_NO_CONTENT` (activity-generate-v22).
 
+  **2026-12-16 — sinh cả khoá (việc giao `docs/GIAO-VIEC-DEV-AI-2026-12-16.md`, bước 1)**: `src/course-build/` (thư viện, CHƯA có route/DB: chờ chốt với BE ai nhập
+  bài, A10/A11) + CLI `npm run course:build <spec.json> [--out f]` / `npm run course:check <course.json>`. Prompt theo môn: `prompts/course-packs/common` + `<subject>`
+  (thêm môn = thêm file). Khái niệm Lập trình = opcode Scratch 3, nhãn từ `BLOCK_NAMES` (server điền). `checkCourse`/`checkLesson`/`checkTest` soát bằng code, sinh lại
+  phần lỗi ≤ 3 lần, giữ bản ít lỗi nhất (bản JSON hỏng không bao giờ thắng bản thật). Tên khối trong chữ: `blockMentions` (ngoặc kép hoặc cả lựa chọn; gọi tắt "nghĩ"
+  = mọi khối bắt đầu bằng "nghĩ …") — đừng quay lại dò tên trần giữa câu (bắt nhầm câu thường). DSL ảnh khối tạm (chưa có HUONG-DAN-DSL.md): ô nhận số/chữ ≤ 30 ký tự/khối
+  lồng/chuỗi `SUBSTACK`. "Khối 1" thật, khoá Scratch cũ để nghiệm thu A3, code vẽ khối A6 chưa nhận: đang dùng `evals/fixtures/course-build/khoi1-scratch3-standin.md`.
   **2026-12-09 — dịch nội dung moovOS (thay Azure Translator của BE)**: `POST /api/content/translate` (`src/http/content-translate.ts`, `src/evaluation/content-translate.ts`,
   prompt `content-translate.system.md`): `{source_language, target_language (8 mã en|vi|zh|th|id|ms|fr|es), texts:[{key,text ≤20000,format "text"|"html"}] 1..100, tổng ≤60.000}` →
   `{translations:[{key,text}], skipped:[key], cached, meta}`, 422 `TRANSLATION_INVALID` khi không ô nào dịch được. Purpose riêng `content-translate` → `EVAL_MODEL` (đừng dùng purpose `translate`:

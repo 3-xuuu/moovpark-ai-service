@@ -1,0 +1,155 @@
+import { describe, expect, it } from "vitest";
+import { Value } from "@sinclair/typebox/value";
+import { BLOCK_NAMES, opcodesInText } from "../src/evaluation/block-projects.js";
+import { checkCourse, collectNeedsReview, type ProblemCode } from "../src/course-build/check.js";
+import { Course, type Course as CourseT, type CourseSpec } from "../src/course-build/schema.js";
+
+const spec: CourseSpec = { subject: "programming", tool: "SCRATCH3", language: "vi", age_min: 8, age_max: 11, stages: 2, lessons_min: 4, lessons_max: 4, brief: "Khóa Scratch 3." };
+const exercise = (uses: string[] = []) => ({ type: "MCQ" as const, question: "Chọn câu đúng.", answer: "Đúng", distractors: ["Sai", "Khác"], uses });
+const lesson = (number: number, id: string, previous?: string) => ({
+    number, title: `Bài ${number}`, new_concepts: [{ id, labels: BLOCK_NAMES[id]! }], theory: "Lý thuyết.",
+    steps: [{ text: "Thực hành.", image_id: null }], images: [],
+    exercises: [exercise([id, ...(previous ? [previous] : [])])], extensions: [{ label: "Tuỳ chọn – không có trong bài kiểm tra", text: "Thử thêm.", uses: ["control_repeat"] }],
+    sample_project: null, rubric: null, needs_review: [],
+});
+const test = (uses = ["event_whenflagclicked"]) => ({ questions: [exercise(uses)] });
+const course = (): CourseT => ({
+    subject: "programming", tool: "SCRATCH3", language: "vi", title: "Scratch 3", age_min: 8, age_max: 11,
+    stages: [
+        { title: "Bắt đầu", lessons: [lesson(1, "event_whenflagclicked"), lesson(2, "motion_movesteps", "event_whenflagclicked")], stage_test: test() },
+        { title: "Tạo hoạt cảnh", lessons: [lesson(3, "looks_say", "motion_movesteps"), lesson(4, "control_repeat", "looks_say")], stage_test: test() },
+    ], certificate_exam: test(), needs_review: [], publishable: true,
+});
+const codes = (value: CourseT, input = spec): ProblemCode[] => checkCourse(value, input).map((problem) => problem.code);
+
+describe("course-build schema and checks", () => {
+    it("chấp nhận khóa 2 chặng, 4 bài và mọi bài dùng lại khái niệm đã học", () => {
+        const value = course();
+        expect(Value.Check(Course, value)).toBe(true);
+        expect(checkCourse(value, spec)).toEqual([]);
+    });
+
+    it("bắt khái niệm chưa dạy được khai báo hoặc nhắc bằng tên khối in trên khối", () => {
+        const value = course();
+        value.stages[0]!.lessons[1]!.exercises[0] = { ...exercise(["event_whenflagclicked"]), question: 'Khối "lặp lại 3 lần" dùng để làm gì?' };
+        expect(codes(value)).toContain("UNTAUGHT");
+    });
+
+    it("extension không làm khái niệm trở thành đã dạy", () => {
+        const value = course();
+        value.stages[0]!.lessons[0]!.extensions[0]!.uses = ["looks_say"];
+        value.stages[0]!.stage_test = test(["looks_say"]);
+        expect(codes(value)).toContain("UNTAUGHT");
+    });
+
+    it("giới hạn còn một khái niệm mới khi tuổi tối đa không quá 7", () => {
+        const value = course();
+        value.stages[0]!.lessons[0]!.new_concepts.push({ id: "motion_movesteps", labels: BLOCK_NAMES.motion_movesteps! });
+        expect(codes(value, { ...spec, age_max: 7 })).toContain("TOO_MANY_NEW");
+    });
+
+    it("bắt bài không dùng lại khái niệm cũ", () => {
+        const value = course();
+        value.stages[0]!.lessons[1]!.steps = [{ text: "Tạo dự án mới.", image_id: null }];
+        value.stages[0]!.lessons[1]!.exercises = [exercise(["motion_movesteps"])];
+        expect(codes(value)).toContain("NO_REUSE");
+    });
+
+    it("bắt concept không tồn tại và concept bị giới thiệu lại", () => {
+        const unknown = course();
+        unknown.stages[0]!.lessons[0]!.new_concepts[0]!.id = "scratch_magic_block";
+        expect(codes(unknown)).toContain("UNKNOWN_CONCEPT");
+        const repeated = course();
+        repeated.stages[0]!.lessons[1]!.new_concepts[0] = { id: "event_whenflagclicked", labels: BLOCK_NAMES.event_whenflagclicked! };
+        expect(codes(repeated)).toContain("REINTRODUCED");
+    });
+
+    it("bắt bước thiếu ảnh và tham chiếu ảnh không tồn tại", () => {
+        const missing = course();
+        missing.stages[0]!.lessons[0]!.steps = [{ text: 'Dùng khối "khi bấm cờ xanh".', image_id: null }];
+        expect(codes(missing)).toContain("IMAGE_MISSING");
+        const ref = course();
+        ref.stages[0]!.lessons[0]!.steps = [{ text: "Không nêu khối.", image_id: "missing" }];
+        expect(codes(ref)).toContain("IMAGE_REF");
+    });
+
+    it("bắt opcode lạ và chuỗi tự do trong DSL khối", () => {
+        const value = course();
+        value.stages[0]!.lessons[0]!.images = [{ id: "dsl", kind: "blocks", caption: "Khối", source: { dsl: { scripts: [[{ opcode: "not_a_scratch_opcode", inputs: { TEXT: "a whole sentence" } }]] } } }];
+        expect(codes(value)).toContain("IMAGE_TEXT");
+    });
+
+    it("bắt đáp án số không có trong câu hỏi/lý thuyết/bước và MCQ thiếu lựa chọn hợp lệ", () => {
+        const value = course();
+        value.stages[0]!.lessons[0]!.exercises[0] = { ...exercise(), answer: "42" };
+        expect(codes(value)).toContain("ANSWER_MISMATCH");
+        value.stages[0]!.lessons[0]!.exercises[0] = { ...exercise(), distractors: ["Đúng"] };
+        expect(codes(value)).toContain("ANSWER_MISMATCH");
+    });
+
+    it("bắt rubric không hợp lệ, khóa sai số lượng và bài kiểm tra trống", () => {
+        const value = course();
+        value.stages[0]!.lessons[0]!.sample_project = { description: "Dự án", required_sprites: [] };
+        value.stages[0]!.lessons[0]!.rubric = { requiredEvents: ["unknown_event"], requiredOpcodes: [], requiredSprites: [], minBlocks: 1 };
+        value.stages[1]!.stage_test = { questions: [] };
+        expect(codes(value, { ...spec, stages: 3 })).toEqual(expect.arrayContaining(["RUBRIC", "COUNTS"]));
+    });
+
+    it("thu thập tag Việt/Anh mà không biến tag thành problem", () => {
+        const value = course();
+        value.stages[0]!.lessons[0]!.theory = "[CẦN KIỂM TRA: xác minh âm thanh]";
+        value.stages[0]!.lessons[1]!.theory = "[NEEDS REVIEW: confirm asset]";
+        expect(checkCourse(value, spec)).toEqual([]);
+        expect(collectNeedsReview(value)).toEqual(["[CẦN KIỂM TRA: xác minh âm thanh]", "[NEEDS REVIEW: confirm asset]"]);
+        value.needs_review = collectNeedsReview(value);
+        value.publishable = false;
+        expect(value.publishable).toBe(false);
+    });
+
+    it("review 16/12: câu thường không bị coi là tên khối; tên trong ngoặc kép, lựa chọn chỉ ghi tên khối và mã thô thì có", () => {
+        for (const text of ["Nếu em bấm cờ xanh thì mèo sẽ đi.", "Kéo khối và thả vào vùng lập trình.", "Đợi vài giây rồi bấm lại.", "Lặp lại bước 2 thêm một lần nữa.", "If you click the flag, then the cat moves", "Drag the block and drop it"]) {
+            expect(opcodesInText(text), text).toEqual([]);
+        }
+        expect(opcodesInText('Khối "nói Xin chào trong 2 giây" khác "nghĩ … trong … giây" ở đâu?').sort()).toEqual(["looks_sayforsecs", "looks_thinkforsecs"]);
+        expect(opcodesInText("nói").sort()).toEqual(["looks_say", "looks_sayforsecs"]);
+        expect(opcodesInText("dùng motion_movesteps nhé")).toEqual(["motion_movesteps"]);
+        // Nháy đơn lồng trong nháy kép không cắt đôi tên; gọi tắt "nghĩ" có thể là khối đã dạy "nghĩ … trong … giây".
+        expect(opcodesInText(`Thêm khối "nghĩ 'Thắng rồi!' trong 2 giây" vào.`)).toEqual(["looks_thinkforsecs"]);
+        expect(opcodesInText('Ngay sau khối "nghĩ", thêm khối khác.').sort()).toEqual(["looks_think", "looks_thinkforsecs"]);
+        const short = course();
+        short.stages[1]!.lessons[0]!.new_concepts = [{ id: "looks_sayforsecs", labels: BLOCK_NAMES.looks_sayforsecs! }];
+        short.stages[1]!.lessons[0]!.exercises[0] = { ...exercise(["looks_sayforsecs", "motion_movesteps"]), question: 'Khối "nói" hiện bong bóng gì?' };
+        short.stages[1]!.lessons[1]!.exercises[0]!.uses = ["control_repeat", "looks_sayforsecs"];
+        expect(checkCourse(short, spec).filter((p) => p.code === "UNTAUGHT")).toEqual([]);
+        const value = course();
+        value.stages[0]!.lessons[0]!.exercises[0] = { ...exercise(["event_whenflagclicked"]), question: "Khối nào làm nhân vật biến mất?", answer: "ẩn", distractors: ["hiện", "Không khối nào"] };
+        expect(checkCourse(value, spec).filter((p) => p.code === "UNTAUGHT").map((p) => p.message).join(" ")).toMatch(/looks_hide.*looks_show|looks_show.*looks_hide/s);
+    });
+
+    it("ảnh khối: khối lồng và chuỗi trong khối chữ C được đọc; khối chưa dạy trong ảnh bị bắt; chữ ngắn tiếng Việt trong ô được phép; ảnh dùng lại khối cũ tính là dùng lại", () => {
+        const value = course();
+        const l2 = value.stages[0]!.lessons[1]!;
+        l2.exercises[0]!.uses = ["motion_movesteps"];
+        l2.steps = [{ text: 'Kéo khối "di chuyển 10 bước".', image_id: "b1" }];
+        l2.images = [{ id: "b1", kind: "blocks", caption: "Khối", source: { dsl: { scripts: [[{ opcode: "event_whenflagclicked" }, { opcode: "motion_movesteps", inputs: { STEPS: 10 } }]] } } }];
+        expect(checkCourse(value, spec)).toEqual([]);
+        l2.images = [{ id: "b1", kind: "blocks", caption: "Khối", source: { dsl: { scripts: [[{ opcode: "event_whenflagclicked" }, { opcode: "control_forever", inputs: { SUBSTACK: [{ opcode: "motion_movesteps", inputs: { STEPS: { opcode: "operator_random", inputs: { FROM: 1, TO: "Xin chào" } } } }] } }]] } } }];
+        const problems = checkCourse(value, spec);
+        expect(Value.Check(Course, value)).toBe(true);
+        expect(problems.filter((p) => p.code === "UNTAUGHT").map((p) => p.message).join(" ")).toMatch(/control_forever[\s\S]*operator_random/);
+        expect(problems.some((p) => p.code === "IMAGE_TEXT")).toBe(false);
+        (l2.images[0]!.source as { dsl: { scripts: unknown[][] } }).dsl.scripts = [[{ opcode: "motion_movesteps", inputs: { STEPS: "Con mèo đi rất xa rồi quay lại chỗ cũ" } }]];
+        expect(codes(value)).toContain("IMAGE_TEXT");
+    });
+
+    it("thẻ cần kiểm tra viết khác kiểu và ghi chú trần trong needs_review đều chặn xuất bản", () => {
+        for (const text of ["[CẦN KIỂM TRA]", "[Cần kiểm tra: tên âm thanh]", "[NEEDS REVIEW] x", "[cần kiểm tra – tên phông]", "[Cần kiểm tra: tên âm thanh]".normalize("NFD")]) {
+            const value = course();
+            value.stages[0]!.lessons[0]!.theory = `Lý thuyết ${text}`;
+            expect(collectNeedsReview(value).length, text).toBe(1);
+        }
+        const value = course();
+        value.stages[0]!.lessons[0]!.needs_review = ["kiểm tra tên âm thanh Meo"];
+        expect(collectNeedsReview(value)).toEqual(["kiểm tra tên âm thanh Meo"]);
+    });
+});
