@@ -32,6 +32,8 @@
     "eval:buddy": "tsx evals/run-eval-buddy.ts",
     "eval:parent-pulse": "tsx evals/run-eval-parent-pulse.ts",
     "eval:course-outline-range": "tsx evals/run-eval-course-outline-range.ts",
+    "course:build": "tsx evals/course-build.ts build",
+    "course:check": "tsx evals/course-build.ts check",
     "eval:pronunciation": "tsx evals/run-eval-pronunciation.ts",
     "db:migrate": "tsx src/db/migrate.ts",
     "eval:exam-difficulty": "tsx evals/run-eval-exam-difficulty.ts"

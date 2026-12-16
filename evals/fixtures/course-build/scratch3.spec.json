@@ -1,0 +1,11 @@
+{
+  "subject": "programming",
+  "tool": "SCRATCH3",
+  "language": "vi",
+  "age_min": 8,
+  "age_max": 11,
+  "stages": 4,
+  "lessons_min": 18,
+  "lessons_max": 20,
+  "brief": "Khối 1 – Scratch 3.0 (bản đứng thay)\n\nKhóa dành cho học sinh 8–11 tuổi, gồm bốn chặng và 18 bài. Học sinh làm quen với vùng sân khấu, nhân vật và cách ghép khối; sau đó tạo hoạt cảnh có chuyển động, lời thoại, trang phục và âm thanh. Các bài tiếp theo luyện sự kiện bàn phím, lặp, điều kiện chạm và phối hợp nhiều nhân vật. Chặng cuối hướng dẫn tạo trò chơi nhỏ có điều khiển, mục tiêu và phản hồi đơn giản.\n\nBài học bắt đầu bằng quan sát, tiếp đến là thao tác có hướng dẫn, rồi thử thách ngắn dùng lại điều đã học. Mỗi bài chỉ giới thiệu tối đa hai khái niệm mới; bài kiểm tra chỉ hỏi nội dung đã được dạy. Dùng các khối Scratch 3 có thật trong Moov App; không yêu cầu tiện ích mở rộng hoặc tài sản không có sẵn. Ảnh minh họa không có chữ: lưu khung khối bằng DSL, ảnh giao diện bằng kịch bản chụp, hoặc mô tả kết quả trên sân khấu. Giáo viên duyệt nội dung, hình và rubric trước khi xuất bản."
+}
