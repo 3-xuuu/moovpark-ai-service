@@ -173,6 +173,78 @@ function common(input: CourseOutlineRequestT) {
 
 const dataBlock = (type: string, data: unknown) => `<data type="${type}">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>`;
 
+/**
+ * `source_range` của bài học (BE 16/12): BE cắt `source.text.slice(start, end)` để sinh bài tập của bài học đó, thay vì chia đều theo vị trí
+ * (bài lệch bài học ở giáo trình STEM dài). Model không đếm được ký tự → server cắt nguồn thành khối đánh số "[#n]", model chọn khối đầu/cuối
+ * cho từng bài học, server đổi ra vị trí trong chữ GỐC (đơn vị UTF-16 như String JS/Java). Khối cắt trên chữ gốc rồi mới che PII từng khối,
+ * nên che làm chữ ngắn đi cũng không lệch vị trí.
+ */
+export type SourceBlock = { start: number; end: number };
+
+// 100.000 ký tự ≈ 70–120 khối; nhãn "[#n] " ≈ 4–5 token mỗi khối.
+const BLOCK_MIN = 300;
+const BLOCK_MAX = 1500;
+// Dòng mở đầu một phần của giáo trình: "# …", "Chương 2", "Bài 1.", "Unit 3", "1.2. Tạo dự án". Ranh giới chữ không dùng \b (chỉ biết ASCII).
+const HEADING = /^(?:#{1,6}\s|(?:chương|bài|phần|chủ đề|tiết|chapter|lesson|unit|part|section|module|topic)\s*[\dIVX]+(?![\p{L}\p{N}])|\d+\.\d+(?:\.\d+)*\.?\s+\p{L})/iu;
+
+/** Vị trí bắt đầu khối sau khối bắt đầu ở `pos`. Ưu tiên: tiêu đề → dòng trống → xuống dòng → hết câu → khoảng trắng → cắt cứng. */
+function cutAt(text: string, pos: number): number {
+    const limit = Math.min(pos + BLOCK_MAX, text.length);
+    const window = text.slice(pos, limit);
+    // Không cắt "số<1 khoảng trắng>số": SĐT "0912 345\n678" bị tách thì che từng khối không bắt được.
+    const cuts = (re: RegExp) =>
+        [...window.matchAll(re)].map((m) => pos + m.index + m[0].length).filter((c) => c - pos >= BLOCK_MIN && c < text.length && !/^\d\s\d$/.test(text.slice(c - 2, c + 1)));
+    const heading = cuts(/\n[ \t]*/g).find((c) => HEADING.test(text.slice(c, c + 80)));
+    if (heading !== undefined) return heading;
+    if (limit === text.length) return limit;
+    const soft = [/\n\s*\n/g, /\n/g, /[.!?…。！？]["'”’)\]]*\s+/gu, /\s+/g].map((re) => cuts(re).at(-1)).find((c) => c !== undefined);
+    if (soft !== undefined) return soft;
+    // Cả 1.500 ký tự không có khoảng trắng: lùi để không tách cặp surrogate (emoji) hay dấu tổ hợp (tiếng Việt NFD) khỏi chữ gốc.
+    let c = limit;
+    while (c > pos + 1 && (/\p{M}/u.test(text[c]!) || (text.charCodeAt(c) & 0xfc00) === 0xdc00)) c--;
+    return c;
+}
+
+/** Cắt `source.text` gốc (không chuẩn hoá, không che) thành khối liền nhau; khoảng trắng giữa hai khối không thuộc khối nào. */
+export function sourceBlocks(text: string): SourceBlock[] {
+    const blocks: SourceBlock[] = [];
+    const skipSpace = (i: number) => {
+        while (i < text.length && /\s/.test(text[i]!)) i++;
+        return i;
+    };
+    for (let pos = skipSpace(0); pos < text.length; ) {
+        const cut = cutAt(text, pos);
+        let end = cut;
+        while (/\s/.test(text[end - 1]!)) end--;
+        blocks.push({ start: pos, end });
+        pos = skipSpace(cut);
+    }
+    return blocks;
+}
+
+/** Nguồn cho model: từng khối mở đầu bằng nhãn "[#n]", che SĐT/email/dòng giấy tờ theo từng khối. Không có chữ → null như không có nguồn. */
+function labelledSource(input: CourseOutlineRequestT): string | null {
+    const text = input.source?.text ?? "";
+    const blocks = sourceBlocks(text);
+    return blocks.length ? blocks.map((b, i) => `[#${i + 1}] ${scrubSource(text.slice(b.start, b.end))}`).join("\n\n") : null;
+}
+
+/** `blocks` model ghi cho một bài học ([đầu, cuối] hoặc [một khối]) → cặp số khối hợp lệ; sai thì null: bài đó không có source_range, BE tự chia như cũ. */
+export function readSpan(v: unknown, count: number): [number, number] | null {
+    if (!Array.isArray(v) || !v.length) return null;
+    // Model có lúc chép cả nhãn ("#3", "[#3]").
+    const [first, last] = [v[0], v.at(-1)].map((x) => (typeof x === "number" ? x : typeof x === "string" ? Number(x.replace(/[[\]#\s]/g, "") || NaN) : NaN)) as [number, number];
+    return Number.isInteger(first) && Number.isInteger(last) && first >= 1 && first <= last && last <= count ? [first, last] : null;
+}
+
+/** Chữ model viết (tên, mục tiêu, chủ đề) bỏ nhãn khối "[#n]" chép nhầm từ nguồn: giáo viên, học sinh không biết nhãn đó. */
+const plain = (v: unknown) => (typeof v === "string" ? v.replace(/\s*\[#\d+\]/g, "") : v);
+
+/** Khối đầu..cuối (đánh số từ 1) → vị trí trong `source.text` gốc, `end` không tính. */
+export function sourceRange(blocks: SourceBlock[], [first, last]: [number, number]): SourceBlock {
+    return { start: blocks[first - 1]!.start, end: blocks[last - 1]!.end };
+}
+
 export function buildOutlineMessages(input: CourseOutlineRequestT): LlmMessage[] {
     const sizes = moduleSizes(input);
     const even = uniform(input);
@@ -180,7 +252,7 @@ export function buildOutlineMessages(input: CourseOutlineRequestT): LlmMessage[]
     const scale = even
         ? { modules: sizes.length, lessons_per_module: even.lessons, activities_per_lesson: even.activities }
         : { modules: sizes.length, module_sizes: sizes.map((m) => ({ lessons: m.lessons, activities_per_lesson: m.activities })) };
-    const data = { ...common(input), ...scale, source_text: scrubSource(input.source?.text) };
+    const data = { ...common(input), ...scale, source_text: labelledSource(input) };
     const counts = even
         ? `exactly ${sizes.length} modules with exactly ${even.lessons} lessons in each`
         : `exactly ${sizes.length} modules; the lessons in each module, in order: ${sizes.map((m) => m.lessons).join(", ")}`;
@@ -193,7 +265,8 @@ export function buildOutlineMessages(input: CourseOutlineRequestT): LlmMessage[]
 interface Skeleton {
     title: string;
     description: string;
-    modules: { title: string; lessons: { title: string; objective: string }[] }[];
+    /** `blocks`: khối nguồn đầu/cuối của bài học, chỉ có khi model ghi hợp lệ. */
+    modules: { title: string; lessons: { title: string; objective: string; blocks?: [number, number] }[] }[];
 }
 
 type PlanEntry = { type: ActivityTypeT; topic: string };
@@ -201,7 +274,7 @@ type PlanEntry = { type: ActivityTypeT; topic: string };
 export interface CourseOutline {
     title: string;
     description: string;
-    modules: { title: string; lessons: { title: string; kind: "STANDARD"; objective: string; plan: PlanEntry[] }[] }[];
+    modules: { title: string; lessons: { title: string; kind: "STANDARD"; objective: string; plan: PlanEntry[]; source_range?: SourceBlock }[] }[];
 }
 
 /** Lấy đúng n mục đầu: model viết thừa thì bỏ phần thừa (vô hại), viết thiếu thì lỗi để thử lại. */
@@ -214,18 +287,25 @@ function exactly(v: unknown, n: number, field: string): unknown[] {
 export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton {
     const o = obj(raw, "output");
     const sizes = moduleSizes(input);
+    const blockCount = sourceBlocks(input.source?.text ?? "").length;
     const modules = exactly(o.modules, sizes.length, "modules").map((m, i) => {
         const mod = obj(m, `modules[${i}]`);
         const lessons = exactly(mod.lessons, sizes[i]!.lessons, `modules[${i}].lessons`).map((l, j) => {
             const lesson = obj(l, `modules[${i}].lessons[${j}]`);
-            return { title: str(lesson.title, `modules[${i}].lessons[${j}].title`, 200), objective: str(lesson.objective, `modules[${i}].lessons[${j}].objective`, 1000) };
+            // Khối sai/thiếu không bắt làm lại: bài đó chỉ thiếu source_range.
+            const blocks = readSpan(lesson.blocks, blockCount);
+            return {
+                title: str(plain(lesson.title), `modules[${i}].lessons[${j}].title`, 200),
+                objective: str(plain(lesson.objective), `modules[${i}].lessons[${j}].objective`, 1000),
+                ...(blocks ? { blocks } : {}),
+            };
         });
         unique(lessons.map((l) => l.title), `modules[${i}].lessons title`);
-        return { title: str(mod.title, `modules[${i}].title`, 200), lessons };
+        return { title: str(plain(mod.title), `modules[${i}].title`, 200), lessons };
     });
     unique(modules.map((m) => m.title), "modules title");
-    const title = str(o.title, "title", 200);
-    const description = str(o.description, "description", 1000);
+    const title = str(plain(o.title), "title", 200);
+    const description = str(plain(o.description), "description", 1000);
     const seenLessons = new Map<string, { title: string; module: number }>();
     for (const [moduleIndex, mod] of modules.entries()) {
         for (const lesson of mod.lessons) {
@@ -264,11 +344,12 @@ export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skelet
             title: m.title,
             lessons: m.lessons.map((l) => {
                 n++;
-                return even ? { n, title: l.title, objective: l.objective } : { n, title: l.title, objective: l.objective, activities: counts[n - 1] };
+                // `blocks`: chủ đề lấy trong đúng các khối BE sẽ cắt cho bài học này, không thì bài tập hỏi thứ không có trong đoạn BE gửi.
+                return { n, title: l.title, objective: l.objective, ...(l.blocks ? { blocks: l.blocks } : {}), ...(even ? {} : { activities: counts[n - 1] }) };
             }),
         })),
     };
-    const data = { ...common(input), ...(even ? { activities_per_lesson: even.activities } : {}), course, write_for: ns, source_text: scrubSource(input.source?.text) };
+    const data = { ...common(input), ...(even ? { activities_per_lesson: even.activities } : {}), course, write_for: ns, source_text: labelledSource(input) };
     const entries = even ? `exactly ${even.activities} entries each` : `exactly this many entries each: ${ns.map((x) => `lesson ${x}: ${counts[x - 1]}`).join(", ")}`;
     return [
         { role: "system", content: COURSE_PLAN_PROMPT },
@@ -305,7 +386,7 @@ export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]
             }
             // Dạng giáo viên cho nhưng không hợp phần mềm của khóa → đổi, không bắt làm lại. Giáo viên chỉ chọn dạng lập trình thì `allowed` giữ nguyên, không đổi.
             // topic đi thẳng vào `topic` của /activities/generate (trần 300) → cùng trần.
-            const topic = str(entry.topic, `lesson ${n} plan[${k}].topic`, 300);
+            const topic = str(plain(entry.topic), `lesson ${n} plan[${k}].topic`, 300);
             const fallback = allowed.includes("MCQ") ? "MCQ" : allowed.find((t) => !["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR", "ORDER"].includes(t));
             const type = !allowed.includes(entry.type) ? (fallback ?? allowed[0]!) : entry.type === "ORDER" && isListOrder(topic) && fallback ? fallback : entry.type;
             if (type !== entry.type) replacements++;
@@ -393,8 +474,8 @@ export async function generateOutline(input: CourseOutlineRequestT, signal?: Abo
     const meter: Meter = { promptTokens: 0, completionTokens: 0, model: "" };
     await screenSource(input, meter, signal);
     const counts = lessonActivities(input);
-    // maxTokens chỉ là trần (model dừng khi xong), đặt rộng theo cỡ output.
-    const skeleton = await callJson(buildOutlineMessages(input), 600 + counts.length * 120, (raw) => toSkeleton(input, raw), meter, signal);
+    // maxTokens chỉ là trần (model dừng khi xong), đặt rộng theo cỡ output (+15 mỗi bài học cho "blocks").
+    const skeleton = await callJson(buildOutlineMessages(input), 600 + counts.length * 135, (raw) => toSkeleton(input, raw), meter, signal);
 
     const chunks = planChunks(counts);
     // Một lượt hỏng hẳn thì cả dàn bài hỏng → huỷ các lượt còn lại cho khỏi tốn token.
@@ -410,14 +491,23 @@ export async function generateOutline(input: CourseOutlineRequestT, signal?: Abo
         throw error;
     }
     const flat = plans.flat();
+    const blocks = sourceBlocks(input.source?.text ?? "");
     let n = 0;
     const outline: CourseOutline = {
         title: skeleton.title,
         description: skeleton.description,
         modules: skeleton.modules.map((m) => ({
             title: m.title,
-            lessons: m.lessons.map((l) => ({ title: l.title, kind: "STANDARD" as const, objective: l.objective, plan: flat[n++] as PlanEntry[] })),
+            lessons: m.lessons.map((l) => ({
+                title: l.title,
+                kind: "STANDARD" as const,
+                objective: l.objective,
+                plan: flat[n++] as PlanEntry[],
+                ...(l.blocks ? { source_range: sourceRange(blocks, l.blocks) } : {}),
+            })),
         })),
     };
+    const without = blocks.length ? counts.length - skeleton.modules.reduce((sum, m) => sum + m.lessons.filter((l) => l.blocks).length, 0) : 0;
+    if (without) logger.warn({ lessons: counts.length, without, blocks: blocks.length }, "course outline lessons without a valid source block span");
     return { outline, model: meter.model, usage: { promptTokens: meter.promptTokens, completionTokens: meter.completionTokens } };
 }
