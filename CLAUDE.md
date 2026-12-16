@@ -182,7 +182,9 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   Tên trong ngoặc phải khớp tên in trên khối theo đúng vị trí "…" (`samePrintedName`; chữ đứng trước = khối bịa, chữ em điền sau tên được); kiểm lộ lời giải
   tính tên có mặt ở bất cứ đâu (`nameAppears`), không phụ thuộc kiểu ngoặc; tiếng Việt xưng "em" (`WRONG_PRONOUN`, chỉ đại từ đứng trước động từ, không bắt "của mình"). Ô trống trên khối ("xoay … độ", chữ "biến") khớp mọi chữ em điền;
   tên khối ≥ 2 chữ viết không ngoặc chỉ tính lộ lời giải khi câu hỏi chưa nhắc tên đó; tên một chữ sát "khối/block" cũng tính. So tên trong ngoặc phải dò tuần tự,
-  đừng nối chữ bằng regex `[\s\S]*?` (lùi theo cấp số mũ, treo cả tiến trình). Ảnh (`image`) chưa nhận → 400.
+  đừng nối chữ bằng regex `[\s\S]*?` (lùi theo cấp số mũ, treo cả tiến trình). **2026-12-16 (BE 14/12 mục 1)**: nhận `image` png/jpeg ≤ 2 MB (`buddyImage`: base64 chuẩn hoá,
+  byte đầu khớp `media_type`), gửi model dạng `image_url` (qwen3.8 và 3.7 dự phòng đọc được ảnh; provider openai/anthropic hiện bỏ phần ảnh); route body 4 MB, kiểm key ở `onRequest`;
+  ảnh không lưu, không log; câu trả lời có link → làm lại (`LINK`). Eval ảnh dùng `evals/fixtures/buddy/*.png` (ảnh dựng giả, chưa có ảnh TurboWarp thật).
   **2026-12-12 — đọc to (TTS)**: `POST /api/moov-app/tts` (`src/llm/tts.ts`, `src/evaluation/tts.ts`): DashScope `qwen-audio-3.1-tts-flash` (vùng Singapore, cùng key LLM,
   không qua gateway vì không phải chat), trả byte mp3 mono 22 kHz; vi/en/ja/ko/zh, `speed` 0.5–1.5 (mặc định 0.9), giọng mặc định `TTS_VOICE_VI`/`TTS_VOICE`.
   Link file DashScope chỉ tải từ `*.aliyuncs.com` qua https, không theo chuyển hướng, dừng ở 5 MiB. Cache RAM 64 MB theo (model, giọng, tốc độ, ngôn ngữ, chữ),
@@ -248,6 +250,8 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   công cụ (Stage và JR trùng chữ như "say"). Gợi ý bài gần đúng (vi/en) và ORDER/MATCH bậc 2 do server viết (`nearMissHint`, `oneWrongHint`), không gọi model.
   Dàn bài: `blockedTypes` cho phần mềm được nguồn nhắc nhiều hơn, giáo viên ghi ScratchJr thì không ra BLOCK_STAGE. Dịch bài khối gửi `block_names`.
   Khối mũ Stage chỉ bắt buộc khi đề nói việc kích hoạt nó (`EVENT_WORDS`; "chạm vào" ở Scratch 3 là hai nhân vật chạm nhau, không phải bấm).
+  **2026-12-16:** gợi ý bài khối gửi `focus.group` (`blockGroup`: tên nhóm Scratch 3/TurboWarp, màu nút nhóm ScratchJr) vì model tự bịa "nhóm Văn bản"; `projectLeak` chặn vế câu bảo
+  kéo/thả khối "ra sân khấu" (xét từng vế, có "vùng lập trình" thì thôi; regex cả câu chặn nhầm câu đúng).
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`

@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { askBuddy, BUDDY_IMAGE_MAX_BYTES, BUDDY_INVALID, buddyProblem, buildBuddyMessages, type BuddyRequestT } from "../src/evaluation/buddy.js";
+import { askBuddy, buddyImage, BUDDY_IMAGE_MAX_BYTES, BUDDY_INVALID, buddyProblem, buildBuddyMessages, type BuddyRequestT } from "../src/evaluation/buddy.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 import { logger } from "../src/logger.js";
 
@@ -133,6 +133,11 @@ describe("POST /api/moov-app/code/buddy", () => {
         expect((await post({ ...base, history: null, project_summary: null, rubric: null })).statusCode).toBe(200);
     });
 
+    it("không đưa link web cho em, kể cả tên miền trần; tên thành phần có dấu chấm không tính", () => {
+        for (const bad of ["Em vào https://scratch.mit.edu xem mẫu nhé.", "Em mở www.abc.vn nhé.", "Em xem trang trochoi.com nhé."]) expect(buddyProblem(bad, base)).toMatch(/web link/);
+        expect(buddyProblem('Em thử khối "di chuyển 10 bước" nhé. Bấm cờ xanh để xem mèo đi.', base)).toBeNull();
+    });
+
     it("nêu đủ mọi khối rubric còn thiếu (từ 3 khối) là lộ lời giải; khối đã có hoặc đã đạt không tính là còn thiếu", () => {
         const three = { ...base, project_summary: null, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps", "looks_say"] } };
         const all = 'Em bắt đầu bằng khối "khi bấm cờ xanh", rồi khối "di chuyển 10 bước", cuối cùng khối "nói xin chào" nhé.';
@@ -263,6 +268,20 @@ describe("POST /api/moov-app/code/buddy", () => {
                 const r = await post({ ...base, image });
                 expect([r.statusCode, r.json().error.code]).toEqual([400, "INVALID_REQUEST"]);
             }
+        });
+
+        it("base64 thiếu padding hoặc xuống dòng được chuẩn hoá; ảnh hỏng thì model không được báo có ảnh", () => {
+            const unpadded = png.data.replace(/=+$/u, "");
+            expect(buddyImage({ ...png, data: unpadded })).toEqual({ data: png.data });
+            expect(buddyImage({ ...png, data: `${png.data.slice(0, 8)}\r\n${png.data.slice(8)}` })).toEqual({ data: png.data });
+            const [, user] = buildBuddyMessages({ ...base, image: { media_type: "image/jpeg", data: png.data } });
+            expect(typeof user?.content).toBe("string");
+            expect(String(user?.content)).toContain('"has_screenshot":false');
+        });
+
+        it("không key thì 401 trước khi đọc body lớn", async () => {
+            const r = await app.inject({ method: "POST", url: "/api/moov-app/code/buddy", headers: { "x-request-id": headers["x-request-id"] }, payload: { ...base, image: png } });
+            expect(r.statusCode).toBe(401);
         });
 
         it("phần chữ vẫn giữ trần 1 MB như trước khi nhận ảnh", async () => {

@@ -124,7 +124,8 @@ export async function streamChat(p: StreamParams): Promise<StreamResult> {
     } catch (e) {
         const fb = config.llm.fallbackModel;
         if (!fb || fb === model || p.signal?.aborted || emitted) throw e;
-        logger.warn({ err: e, purpose: p.purpose }, "primary model failed → fallback");
+        // Không log nguyên lỗi: chữ lỗi phía AI có thể chép lại request (ảnh base64 của Buddy).
+        logger.warn({ err: String((e as Error)?.message ?? e).replace(/data:[^"'\s]+/g, "data:…").slice(0, 300), purpose: p.purpose }, "primary model failed → fallback");
         return streamWithModel(fb, tracked);
     }
 }

@@ -519,6 +519,10 @@ export function displayName(name: string, type: ProjectType): { vi: string; en: 
 }
 
 /** Bài dự án: id khối thô và kể nhiều khối còn thiếu một lúc. */
+// Một vế câu bảo kéo/thả KHỐI tới sân khấu; "kéo khối vào vùng lập trình để mèo hiện lên sân khấu", "kéo nhân vật ra sân khấu" là đúng (review 16/12).
+const STAGE_DROP = [/(?<!\p{L})(?:kéo|thả|drag|drop)(?!\p{L})/iu, /(?<!\p{L})(?:khối|block|nó|it)(?!\p{L})/iu, /(?<!\p{L})(?:ra|lên|vào|sang|tới|to|onto|into)\s+(?:the\s+)?(?:sân\s+khấu|stage)(?!\p{L})/iu];
+const CODE_AREA = /vùng\s+lập\s+trình|code\s+area/iu;
+
 function projectLeak(hint: string, p: PreparedHint): string | null {
     if (!("project" in p.answer)) return null;
     const { checks, used } = p.answer.project;
@@ -528,7 +532,7 @@ function projectLeak(hint: string, p: PreparedHint): string | null {
         ?? ids.find((id) => /^[a-z]+$/.test(id) && id in BLOCK_NAMES && (vi || JR_IDS.test(id) ? hasWord(hint, id, false) : new RegExp(`['"\`‘“]${id}['"\`’”]`, "u").test(hint)));
     if (raw) return `the hint writes the block id "${raw}"; call the block by the words on it instead`;
     // Bậc 3 hay bảo "kéo khối … ra sân khấu" (live 16/12: 3/28): khối thả vào vùng lập trình, sân khấu chỉ hiện nhân vật.
-    if (p.view.type !== "APP_BUILDER" && /(?:kéo|thả|đặt|drag|drop|put|place)[^.!?\n]{0,60}?(?:ra|lên|vào|xuống|to|onto|into|on)\s+(?:the\s+)?(?:sân\s+khấu|stage)(?!\p{L})/iu.test(hint)) {
+    if (p.view.type !== "APP_BUILDER" && hint.split(/[,;.!?\n]|(?<!\p{L})(?:để|rồi|sau đó|so|then)(?!\p{L})/iu).some((c) => STAGE_DROP.every((re) => re.test(c)) && !CODE_AREA.test(c))) {
         return vi ? 'blocks go into the code area ("vùng lập trình"), never onto the stage ("sân khấu"), which only shows the characters'
             : "blocks go into the code area, never onto the stage, which only shows the characters";
     }
@@ -819,7 +823,7 @@ function extraTask(p: PreparedHint): Record<string, unknown> | null {
             const name = check && !/^(?:MIN_BLOCKS|blocks|SPRITES|PAGES)$/.test(check.kind) ? (displayName(check.name, v.type)?.[lang] ?? (check.kind === "SPRITE" ? check.name : null)) : null;
             return {
                 question: scrub(v.task),
-                focus: { need: kind, name, group: name && check ? blockGroup(check.name, v.type)?.[lang] ?? null : null },
+                focus: { need: kind, name, group: name && check && /^(?:BLOCK|EVENT)$/.test(check.kind) ? blockGroup(check.name, v.type)?.[lang] ?? null : null },
                 student_used: a.project.used.map((u) => displayName(u, v.type)?.[lang]).filter(Boolean),
             };
         }

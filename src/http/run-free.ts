@@ -23,8 +23,10 @@ export async function runFree<T>(reply: FastifyReply, deadlineMs: number, run: (
         if (error instanceof AiActionError) {
             reply.code(error.status).send(error.body);
         } else {
-            logger.error({ err: (error as Error).message, url: reply.request.url }, "free AI call failed");
-            reply.code(502).send({ error: (error as Error).message });
+            // Lỗi phía AI có thể chép lại phần request (ảnh base64 của em): bỏ data URL, cắt ngắn trước khi log và trả về.
+            const message = String((error as Error).message).replace(/data:[^"'\s]+/g, "data:…").slice(0, 300);
+            logger.error({ err: message, url: reply.request.url }, "free AI call failed");
+            reply.code(502).send({ error: message });
         }
         return undefined;
     }
