@@ -326,7 +326,9 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         );
         meta = {};
     } else if (p.purpose === "buddy") {
-        const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        // Câu hỏi kèm ảnh: content là mảng [text, image_url], chỉ lấy phần chữ.
+        const textOf = (c: unknown) => (typeof c === "string" ? c : Array.isArray(c) ? c.map((x: { type?: string; text?: string }) => (x.type === "text" ? x.text ?? "" : "")).join("") : "");
+        const all = p.messages.map((m) => (m.role === "user" ? textOf(m.content) : "")).join("\n");
         const raw = /<data type="buddy_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
         const input = JSON.parse(raw) as { tool?: string; answer_language?: string; question?: string };
         const retry = p.messages.some((m) => m.role === "assistant");

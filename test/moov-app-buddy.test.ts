@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { askBuddy, BUDDY_INVALID, buddyProblem, buildBuddyMessages, type BuddyRequestT } from "../src/evaluation/buddy.js";
+import { askBuddy, BUDDY_IMAGE_MAX_BYTES, BUDDY_INVALID, buddyProblem, buildBuddyMessages, type BuddyRequestT } from "../src/evaluation/buddy.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 import { logger } from "../src/logger.js";
 
@@ -85,7 +85,7 @@ describe("POST /api/moov-app/code/buddy", () => {
     it.each(["BLOCK_STAGE", "BLOCK_JR", "APP_BUILDER"] as const)("200 cho %s, đúng meta và câu trả lời hợp lệ", async (tool) => {
         const r = await post({ ...base, tool });
         expect(r.statusCode).toBe(200);
-        expect(r.json().meta).toMatchObject({ model: "mock", prompt_version: "buddy-v1" });
+        expect(r.json().meta).toMatchObject({ model: "mock", prompt_version: "buddy-v2" });
         expect(r.json().answer.length).toBeLessThanOrEqual(1500);
         expect(buddyProblem(r.json().answer, { ...base, tool })).toBeNull();
     });
@@ -226,5 +226,58 @@ describe("POST /api/moov-app/code/buddy", () => {
         const en = { ...three, language: "en", question: "how do I make it talk?" };
         expect(buddyProblem('First use the "when green flag clicked" block, then the say block with "Hello", then the wait block for 2 seconds.', en)).toMatch(/whole solution/);
         expect(buddyProblem('Em bắt đầu bằng khối "khi bấm cờ xanh", rồi tìm khối cho mèo nói nhé.', three)).toBeNull();
+    });
+
+    describe("ảnh chụp màn hình (BE 14/12 mục 1)", () => {
+        const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52]);
+        const JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46]);
+        const png = { media_type: "image/png" as const, data: PNG.toString("base64") };
+
+        it("200 khi có ảnh png/jpeg, kể cả tiền tố data URL hoặc image null", async () => {
+            for (const image of [png, { media_type: "image/jpeg", data: JPEG.toString("base64") }, { ...png, data: `data:image/png;base64,${png.data}` }, null]) {
+                const r = await post({ ...base, image });
+                expect(r.statusCode).toBe(200);
+                expect(buddyProblem(r.json().answer, base)).toBeNull();
+            }
+        });
+
+        it("ảnh đi cùng lượt gọi model dưới dạng image_url, không có ảnh thì content vẫn là chữ", () => {
+            const [, user] = buildBuddyMessages({ ...base, image: png });
+            expect(user?.content).toEqual([
+                { type: "text", text: expect.stringContaining('"has_screenshot":true') },
+                { type: "image_url", image_url: { url: `data:image/png;base64,${png.data}` } },
+            ]);
+            expect(typeof buildBuddyMessages(base)[1]?.content).toBe("string");
+        });
+
+        it("400 khi sai định dạng, byte không khớp media_type, không phải base64 hoặc quá 2 MB", async () => {
+            const big = Buffer.concat([PNG, Buffer.alloc(BUDDY_IMAGE_MAX_BYTES)]).toString("base64");
+            for (const image of [
+                { media_type: "image/gif", data: png.data },
+                { media_type: "image/jpeg", data: png.data },
+                { ...png, data: "không phải base64!" },
+                { ...png, data: "" },
+                { ...png, data: big },
+                { ...png, extra: 1 },
+            ]) {
+                const r = await post({ ...base, image });
+                expect([r.statusCode, r.json().error.code]).toEqual([400, "INVALID_REQUEST"]);
+            }
+        });
+
+        it("phần chữ vẫn giữ trần 1 MB như trước khi nhận ảnh", async () => {
+            const r = await post({ ...base, project_summary: { note: "a".repeat(1024 * 1024) } });
+            expect([r.statusCode, r.json().error.code]).toEqual([413, "INVALID_REQUEST"]);
+        });
+
+        it("không ghi ảnh vào log, kể cả khi hai câu đều sai", async () => {
+            const spies = [vi.spyOn(logger, "info"), vi.spyOn(logger, "warn"), vi.spyOn(logger, "error")];
+            expect((await post({ ...base, image: png })).statusCode).toBe(200);
+            expect((await post({ ...base, question: "[buddy-always-bad]", image: png })).statusCode).toBe(422);
+            for (const spy of spies) {
+                expect(JSON.stringify(spy.mock.calls)).not.toContain(png.data);
+                spy.mockRestore();
+            }
+        });
     });
 });

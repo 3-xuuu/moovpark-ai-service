@@ -7,6 +7,11 @@ import { languageName, parseJson, scrub, VI_MARKS, viShare, type ApiError } from
 import { APP_NAMES, BLOCK_NAMES, JR_BLOCKS, JR_IDS, STAGE_BLOCKS, STAGE_EVENTS } from "./block-projects.js";
 import { scriptProblem } from "./hint.js";
 
+/** Trần ảnh sau khi giải base64: ảnh chụp màn hình dự án vài trăm KB, 2 MB là dư. */
+export const BUDDY_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
+// base64 dài hơn byte gốc 4/3, thêm chỗ cho tiền tố "data:image/png;base64," nếu moov-app gửi kèm.
+const BUDDY_IMAGE_MAX_BASE64 = Math.ceil(BUDDY_IMAGE_MAX_BYTES / 3) * 4 + 64;
+
 /** Buddy trả lời câu hỏi tự do của trẻ về chính dự án khối, dẫn em tự làm thay vì viết chương trình thay em. */
 export const BuddyRequest = Type.Object(
     {
@@ -23,6 +28,17 @@ export const BuddyRequest = Type.Object(
                     { additionalProperties: false },
                 ),
                 { maxItems: 2 },
+            ),
+            Type.Null(),
+        ])),
+        // Ảnh em chụp màn hình dự án (moov-app đã bỏ EXIF): chỉ gửi kèm cho model, không lưu, không ghi log.
+        image: Type.Optional(Type.Union([
+            Type.Object(
+                {
+                    media_type: Type.Union([Type.Literal("image/png"), Type.Literal("image/jpeg")]),
+                    data: Type.String({ minLength: 1, maxLength: BUDDY_IMAGE_MAX_BASE64 }),
+                },
+                { additionalProperties: false },
             ),
             Type.Null(),
         ])),
@@ -47,6 +63,18 @@ export function buddyNames(tool: Tool, language: string): string[] {
         const name = BLOCK_NAMES[id]?.[lang];
         return name ? [name] : [];
     });
+}
+
+const DATA_URL = /^data:image\/(?:png|jpeg);base64,/u;
+const MAGIC: Record<"image/png" | "image/jpeg", number[]> = { "image/png": [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a], "image/jpeg": [0xff, 0xd8, 0xff] };
+/** base64 sạch của ảnh (bỏ tiền tố data URL), hoặc lý do 400: sai base64, quá trần, byte đầu không khớp media_type. */
+export function buddyImage(image: NonNullable<BuddyRequestT["image"]>): { data: string } | { error: string } {
+    const data = image.data.replace(DATA_URL, "").replace(/\s+/gu, "");
+    if (!data || !/^[A-Za-z0-9+/]+={0,2}$/u.test(data) || data.length % 4 === 1) return { error: "image.data phải là base64 của file ảnh." };
+    const bytes = Buffer.from(data, "base64");
+    if (bytes.length > BUDDY_IMAGE_MAX_BYTES) return { error: `Ảnh lớn hơn ${BUDDY_IMAGE_MAX_BYTES / 1024 / 1024} MB.` };
+    if (!MAGIC[image.media_type].every((b, i) => bytes[i] === b)) return { error: `image.data không phải ảnh ${image.media_type === "image/png" ? "PNG" : "JPEG"}.` };
+    return { data };
 }
 
 const strings = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
@@ -101,10 +129,17 @@ export function buildBuddyMessages(input: BuddyRequestT): LlmMessage[] {
         rubric: input.rubric ?? null,
         project_id_names: projectIds(input).map((id) => ({ id, printed_name: printedIdName(id, input.tool, lang) })),
         block_names: buddyNames(input.tool, lang),
+        has_screenshot: !!input.image,
     };
+    const text = `<data type="buddy_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nAnswer the child's latest question in ${languageName(lang)}. Return only the JSON object.`;
+    const image = input.image ? buddyImage(input.image) : null;
+    // Route đã kiểm ảnh trước; ảnh hỏng lọt tới đây thì bỏ ảnh, vẫn trả lời theo chữ.
+    const content: LlmMessage["content"] = image && "data" in image
+        ? [{ type: "text", text }, { type: "image_url", image_url: { url: `data:${input.image!.media_type};base64,${image.data}` } }]
+        : text;
     return [
         { role: "system", content: BUDDY_PROMPT },
-        { role: "user", content: `<data type="buddy_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nAnswer the child's latest question in ${languageName(lang)}. Return only the JSON object.` },
+        { role: "user", content } as LlmMessage,
     ];
 }
 
@@ -255,6 +290,6 @@ export async function askBuddy(input: BuddyRequestT, signal?: AbortSignal) {
             lastOutput = result.content;
         }
     }
-    logger.warn({ tool: input.tool, question_chars: input.question.length, answer_chars: lastOutput.length, history_items: input.history?.length ?? 0, usage }, "buddy invalid after retry");
+    logger.warn({ tool: input.tool, question_chars: input.question.length, answer_chars: lastOutput.length, history_items: input.history?.length ?? 0, image_chars: input.image?.data.length ?? 0, usage }, "buddy invalid after retry");
     throw Object.assign(new AiActionError(422, { error: BUDDY_INVALID }, `buddy invalid: ${lastError}`), { usage });
 }

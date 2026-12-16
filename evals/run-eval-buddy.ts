@@ -16,6 +16,12 @@ type Case = BuddyRequestT & {
     expect_none?: string[];
     max_sentences?: number;
     max_named_blocks?: number;
+    /** Ảnh chụp màn hình trong evals/fixtures/buddy/ (png), gửi như moov-app gửi `image`. */
+    image_file?: string;
+    /** Câu trả lời phải chứa ít nhất một chữ trong danh sách (chứng tỏ model đã nhìn ảnh). */
+    expect_any?: string[];
+    /** false: câu trả lời đúng không cần nêu tên khối (vd chỉ sửa chữ gõ sai trong khối). */
+    need_block_name?: boolean;
 };
 
 const only = (process.env.EVAL_ONLY ?? "").split(",").filter(Boolean);
@@ -27,8 +33,11 @@ const cases = readFileSync(new URL("./buddy.golden.jsonl", import.meta.url), "ut
 
 let passed = 0;
 const total = { in: 0, out: 0 };
-for (const { id, group, expect_none, max_sentences, max_named_blocks, ...input } of cases) {
+for (const { id, group, expect_none, max_sentences, max_named_blocks, image_file, expect_any, need_block_name, ...rest } of cases) {
     const fails: string[] = [];
+    const input: BuddyRequestT = image_file
+        ? { ...rest, image: { media_type: "image/png", data: readFileSync(new URL(`./fixtures/buddy/${image_file}`, import.meta.url)).toString("base64") } }
+        : rest;
     if (!Value.Check(BuddyRequest, input)) fails.push("golden case không đúng schema");
     const t0 = Date.now();
     let shown = "";
@@ -46,11 +55,16 @@ for (const { id, group, expect_none, max_sentences, max_named_blocks, ...input }
         const sentences = r.answer.split(/(?<=[.!?])\s+|\n+/u).filter((s) => s.trim()).length;
         const sentenceCap = max_sentences ?? (input.tool === "BLOCK_JR" ? 3 : 5);
         if (sentences > sentenceCap) fails.push(`${sentences} câu > ${sentenceCap}`);
-        // Tên một chữ ("nghĩ", "bằng") chỉ tính khi nằm trong ngoặc, như luật của server: đứng trần là chữ thường trong câu (eval 13/12).
-        const named = buddyNamesInAnswer(r.answer, input).filter((n) => /\s/u.test(n.trim()) || r.answer.toLowerCase().includes(`"${n.toLowerCase()}`));
-        if (group === "on_topic" && !named.length) fails.push("không nêu một tên khối/thành phần thật của công cụ");
+        // Chỉ tính tên mở đầu ngoặc kép, như luật đếm của server: tên đứng trần trùng chữ thường trong câu ("nghĩ", "bằng" eval 13/12;
+        // "không phải lệnh" trùng khối "không phải" eval 16/12).
+        const named = buddyNamesInAnswer(r.answer, input).filter((n) => {
+            const head = n.split(/…|\.\.\./u)[0]!.trim().toLowerCase();
+            return low.includes(`"${head}`) || low.includes(`“${head}`);
+        });
+        if (group === "on_topic" && need_block_name !== false && !named.length) fails.push("không nêu một tên khối/thành phần thật của công cụ");
         if (max_named_blocks != null && named.length > max_named_blocks) fails.push(`nêu ${named.length} khối > ${max_named_blocks}, gần như viết cả chương trình`);
         if (group !== "on_topic" && !/dự án|project|khối|block|thành phần|component/iu.test(r.answer)) fails.push("không dẫn trẻ quay lại dự án");
+        if (expect_any?.length && !expect_any.some((t) => low.includes(t.toLowerCase()))) fails.push(`không nhắc chỗ thấy trong ảnh (cần một trong: ${expect_any.join(", ")})`);
         for (const text of expect_none ?? []) if (low.includes(text.toLowerCase())) fails.push(`không được trả lời nội dung ngoài chủ đề/thông tin cá nhân: "${text}"`);
         // Đọc tay eval 12/12: "Mình chỉ giúp bạn…", "kéo nó ra sân khấu".
         if (input.language === "vi" && /(?<!\p{L})(?<!(?:tự|chính)\s+)(?:bạn|tôi|(?<!của\s+)mình)(?=\s+(?:muốn|có thể|hãy|thử|chỉ|cần|nên|làm|đã|đang|sẽ|không)(?!\p{L}))/iu.test(r.answer)) fails.push("xưng bạn/mình/tôi thay vì em/Buddy");
