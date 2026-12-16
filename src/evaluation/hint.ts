@@ -4,7 +4,7 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { HINT_PROMPT } from "../prompt/builder.js";
 import { CJK, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, type ApiError } from "./activity-generate.js";
-import { APP_NAMES, BLOCK_NAMES, JR_IDS } from "./block-projects.js";
+import { APP_NAMES, BLOCK_NAMES, blockGroup, JR_IDS } from "./block-projects.js";
 
 /**
  * hint — học sinh làm sai, bấm "Gợi ý" → 1 gợi ý theo bậc (1 nhắc kiến thức, 2 chỉ chỗ sai, 3 dẫn từng bước tới sát
@@ -527,6 +527,11 @@ function projectLeak(hint: string, p: PreparedHint): string | null {
     const raw = /\b(?:motion|looks|sound|event|control|sensing|operator|data|pen)_[a-z_]+\b/u.exec(hint)?.[0]
         ?? ids.find((id) => /^[a-z]+$/.test(id) && id in BLOCK_NAMES && (vi || JR_IDS.test(id) ? hasWord(hint, id, false) : new RegExp(`['"\`‘“]${id}['"\`’”]`, "u").test(hint)));
     if (raw) return `the hint writes the block id "${raw}"; call the block by the words on it instead`;
+    // Bậc 3 hay bảo "kéo khối … ra sân khấu" (live 16/12: 3/28): khối thả vào vùng lập trình, sân khấu chỉ hiện nhân vật.
+    if (p.view.type !== "APP_BUILDER" && /(?:kéo|thả|đặt|drag|drop|put|place)[^.!?\n]{0,60}?(?:ra|lên|vào|xuống|to|onto|into|on)\s+(?:the\s+)?(?:sân\s+khấu|stage)(?!\p{L})/iu.test(hint)) {
+        return vi ? 'blocks go into the code area ("vùng lập trình"), never onto the stage ("sân khấu"), which only shows the characters'
+            : "blocks go into the code area, never onto the stage, which only shows the characters";
+    }
     if (p.input.hint_level < 3) {
         const missing = checks.filter((c) => !c.ok && /^(?:BLOCK|EVENT|component|event)$/.test(c.kind));
         const named = missing.filter((c) => {
@@ -814,7 +819,7 @@ function extraTask(p: PreparedHint): Record<string, unknown> | null {
             const name = check && !/^(?:MIN_BLOCKS|blocks|SPRITES|PAGES)$/.test(check.kind) ? (displayName(check.name, v.type)?.[lang] ?? (check.kind === "SPRITE" ? check.name : null)) : null;
             return {
                 question: scrub(v.task),
-                focus: { need: kind, name },
+                focus: { need: kind, name, group: name && check ? blockGroup(check.name, v.type)?.[lang] ?? null : null },
                 student_used: a.project.used.map((u) => displayName(u, v.type)?.[lang]).filter(Boolean),
             };
         }
