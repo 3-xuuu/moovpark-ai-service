@@ -78,6 +78,8 @@ services:
       AI_PII_KEY: ${AI_PII_KEY}
       CORS_ORIGINS: ${AI_CORS_ORIGINS:-*}
       CODE_RUNNER_URL: http://code-runner:8091
+      # Đọc to Moov App: key API Google Cloud (project riêng Moov App, chỉ bật Text-to-Speech API). Thiếu thì /tts trả 503 TTS_UNAVAILABLE.
+      GOOGLE_TTS_API_KEY: ${GOOGLE_TTS_API_KEY:-}
     networks:
       - default
       - code-sandbox

@@ -1,5 +1,4 @@
 import { Type, type Static } from "@sinclair/typebox";
-import { config } from "../config.js";
 import { speak, type SpeakResult } from "../llm/tts.js";
 
 /**
@@ -19,8 +18,16 @@ export type TtsRequestT = Static<typeof TtsRequest>;
 
 /** Theo setting `stage_ai.languages` của moov-app. */
 export const TTS_LANGS = ["vi", "en", "ja", "ko", "zh"] as const;
-/** Giọng của qwen-audio-3.1-tts-flash đọc được tiếng Việt (vùng Singapore): 4 giọng đa ngữ + 1 giọng chỉ tiếng Việt (nam). */
-export const TTS_VOICES = ["qwen-audio-3.1-tts-flash-may_vi", "longanhuan_v3.1", "longanlingxin_v3.1", "longanfengyue_v3.1", "xunanchuan_v3.1"];
+/** 30 giọng Chirp 3 HD của Google, giọng nào cũng đọc được cả 5 ngôn ngữ trên. */
+export const TTS_VOICES = [
+    "Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Aoede", "Autonoe", "Callirrhoe", "Charon", "Despina",
+    "Enceladus", "Erinome", "Fenrir", "Gacrux", "Iapetus", "Kore", "Laomedeia", "Leda", "Orus", "Pulcherrima",
+    "Puck", "Rasalgethi", "Sadachbia", "Sadaltager", "Schedar", "Sulafat", "Umbriel", "Vindemiatrix", "Zephyr", "Zubenelgenubi",
+];
+/** Giọng nữ mặc định: vi Despina, en Aoede (user chốt 16/12/2026); ja/ko/zh theo giọng sếp chọn cho GuidePass. */
+export const DEFAULT_VOICES: Record<string, string> = { vi: "Despina", en: "Aoede", ja: "Kore", ko: "Sulafat", zh: "Erinome" };
+// Tên giọng Alibaba trước 16/12/2026: moov-app lỡ lưu theo khoá thì đọc bằng giọng mặc định thay vì 400 (review 16/12).
+const OLD_VOICES = new Set(["qwen-audio-3.1-tts-flash-may_vi", "longanhuan_v3.1", "longanlingxin_v3.1", "longanfengyue_v3.1", "xunanchuan_v3.1"]);
 // Trẻ nhỏ nghe chậm hơn một chút; moov-app gửi 0.9.
 const DEFAULT_SPEED = 0.9;
 
@@ -32,9 +39,10 @@ export function prepareTts(input: TtsRequestT): PreparedTts | { error: { code: s
     if (!text) return { error: { code: "INVALID_REQUEST", message: "text không được để trống." } };
     const language = input.language.toLowerCase().split(/[-_]/u)[0]!;
     if (!(TTS_LANGS as readonly string[]).includes(language)) return { error: { code: "LANGUAGE_NOT_SUPPORTED", message: `Chưa đọc được ngôn ngữ "${input.language}" (có: ${TTS_LANGS.join(", ")}).` } };
-    const voice = input.voice?.trim() || (language === "vi" ? config.tts.voiceVi : config.tts.voice);
-    // Giọng mặc định đổi bằng env (TTS_VOICE, TTS_VOICE_VI) cũng hợp lệ dù chưa có trong danh sách (review 12/12).
-    if (![...TTS_VOICES, config.tts.voice, config.tts.voiceVi].includes(voice)) return { error: { code: "VOICE_NOT_FOUND", message: `Không có giọng "${voice}".` } };
+    const asked = OLD_VOICES.has(input.voice?.trim() ?? "") ? "" : input.voice?.trim();
+    // Nhận tên giọng không phân biệt hoa thường ("despina" = "Despina").
+    const voice = asked ? TTS_VOICES.find((v) => v.toLowerCase() === asked.toLowerCase()) : DEFAULT_VOICES[language];
+    if (!voice) return { error: { code: "VOICE_NOT_FOUND", message: `Không có giọng "${asked}" (có: ${TTS_VOICES.join(", ")}).` } };
     return { text, language, voice, rate: input.speed ?? DEFAULT_SPEED };
 }
 
@@ -44,7 +52,7 @@ const CACHE_MAX_BYTES = 64 * 1024 * 1024;
 const cache = new Map<string, SpeakResult>();
 const pending = new Map<string, Promise<SpeakResult>>();
 let cacheBytes = 0;
-const keyOf = (p: PreparedTts) => JSON.stringify([config.tts.model, p.voice, p.rate, p.language, p.text]);
+const keyOf = (p: PreparedTts) => JSON.stringify([p.voice, p.rate, p.language, p.text]);
 
 export async function synthesize(p: PreparedTts, signal?: AbortSignal): Promise<SpeakResult & { cached: boolean }> {
     const key = keyOf(p);
@@ -54,7 +62,7 @@ export async function synthesize(p: PreparedTts, signal?: AbortSignal): Promise<
         cache.set(key, hit);
         return { ...hit, cached: true };
     }
-    // Nhiều em cùng bấm đọc một câu lúc chưa có cache: chờ chung một lượt gọi DashScope (review 12/12: gọi hai lần thì trả tiền hai lần và
+    // Nhiều em cùng bấm đọc một câu lúc chưa có cache: chờ chung một lượt gọi máy đọc (review 12/12: gọi hai lần thì trả tiền hai lần và
     // cộng byte hai lần cho một mục cache). shortcut: lượt chung dùng signal của yêu cầu đầu, yêu cầu đó bị huỷ thì các em chờ cùng nhận lỗi và bấm lại.
     let job = pending.get(key);
     if (!job) {

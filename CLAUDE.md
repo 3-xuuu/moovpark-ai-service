@@ -185,10 +185,12 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   đừng nối chữ bằng regex `[\s\S]*?` (lùi theo cấp số mũ, treo cả tiến trình). **2026-12-16 (BE 14/12 mục 1)**: nhận `image` png/jpeg ≤ 2 MB (`buddyImage`: base64 chuẩn hoá,
   byte đầu khớp `media_type`), gửi model dạng `image_url` (qwen3.8 và 3.7 dự phòng đọc được ảnh; provider openai/anthropic hiện bỏ phần ảnh); route body 4 MB, kiểm key ở `onRequest`;
   ảnh không lưu, không log; câu trả lời có link → làm lại (`LINK`). Eval ảnh dùng `evals/fixtures/buddy/*.png` (ảnh dựng giả, chưa có ảnh TurboWarp thật).
-  **2026-12-12 — đọc to (TTS)**: `POST /api/moov-app/tts` (`src/llm/tts.ts`, `src/evaluation/tts.ts`): DashScope `qwen-audio-3.1-tts-flash` (vùng Singapore, cùng key LLM,
-  không qua gateway vì không phải chat), trả byte mp3 mono 22 kHz; vi/en/ja/ko/zh, `speed` 0.5–1.5 (mặc định 0.9), giọng mặc định `TTS_VOICE_VI`/`TTS_VOICE`.
-  Link file DashScope chỉ tải từ `*.aliyuncs.com` qua https, không theo chuyển hướng, dừng ở 5 MiB. Cache RAM 64 MB theo (model, giọng, tốc độ, ngôn ngữ, chữ),
-  yêu cầu trùng lúc chưa có cache chờ chung một lượt. Hạn `TTS_DEADLINE_MS` 25s (moov-app chờ 30s).
+  **2026-12-12 — đọc to (TTS)**: `POST /api/moov-app/tts` (`src/llm/tts.ts`, `src/evaluation/tts.ts`), không qua gateway vì không phải chat, trả byte mp3; vi/en/ja/ko/zh,
+  `speed` 0.5–1.5 (mặc định 0.9). Cache RAM 64 MB theo (giọng, tốc độ, ngôn ngữ, chữ), yêu cầu trùng lúc chưa có cache chờ chung một lượt. Hạn `TTS_DEADLINE_MS` 25s (moov-app chờ 30s).
+  **2026-12-16:** đổi sang Google Cloud TTS Chirp 3 HD (REST `text:synthesize`, key `GOOGLE_TTS_API_KEY` trong header, project Google riêng Moov App, chung tài khoản thanh toán
+  với GuidePass), bỏ Alibaba. Giọng mặc định vi Despina, en Aoede (user chốt), ja/ko/zh theo GuidePass; `voice` = 1 trong 30 tên Chirp 3 HD. Chirp 3 HD từ chối câu quá dài
+  và cắt tiếng câu đọc > 30s → `fitSentences` ngắt câu quá trần byte (zh 150, ja 270, ko 360, còn lại 400, số đo của GuidePass) ở dấu phẩy thành nhiều câu, vẫn 1 lượt gọi
+  (không nối mp3). Google xuất mp3 32 kbps; Dockerfile không có ffmpeg nên chưa nén lại như GuidePass (96 kbps).
   **2026-12-12 — ngân hàng đề thi (BE mục 7)**: `activities/generate` nhận `difficulty` (EASY/MEDIUM/HARD, echo `meta.difficulty`) và `avoid` (≤ 30 đề đã có, ≤ 200 ký tự);
   câu trùng chữ hoặc cùng ý (`sameIdea`: ≥ 55% chữ chung, cùng phép tính) với `avoid` → làm lại; EXAM chỉ 7 loại (`EXAM_TYPES`, loại khác 400 `ACTIVITY_TYPE_NOT_SUPPORTED`);
   câu EXAM nhắc câu/phần khác (`OTHER_QUESTION`) = lỗi mềm. MCQ đáp án là số tính ra: model ghi `answer_expression`, server tính và so lựa chọn đánh dấu đúng
