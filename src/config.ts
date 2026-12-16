@@ -194,16 +194,11 @@ export const config = {
     },
 
     /**
-     * Đọc to cho Moov App (DashScope qwen-audio-3.1-tts-flash, cùng key với LLM): model duy nhất ở vùng Singapore có giọng Việt (12/12/2026).
-     * Giọng đổi bằng env, không sửa code. Giá theo token (bảng giá quốc tế), dùng để log chi phí.
+     * Đọc to cho Moov App: Google Cloud Text-to-Speech, giọng Chirp 3 HD (user chốt 16/12/2026, bỏ Alibaba). Key API của project Google
+     * riêng cho Moov App (chỉ bật Text-to-Speech API), chung tài khoản thanh toán với GuidePass. Rỗng = máy đọc báo TTS_UNAVAILABLE.
      */
     tts: {
-        baseUrl: str("TTS_BASE_URL", "https://dashscope-intl.aliyuncs.com/api/v1"),
-        model: str("TTS_MODEL", "qwen-audio-3.1-tts-flash"),
-        voiceVi: str("TTS_VOICE_VI", "qwen-audio-3.1-tts-flash-may_vi"),
-        voice: str("TTS_VOICE", "longanhuan_v3.1"),
-        inPerM: num("TTS_PRICE_IN_PER_M", 0.23),
-        outPerM: num("TTS_PRICE_OUT_PER_M", 1.87),
+        apiKey: str("GOOGLE_TTS_API_KEY", ""),
     },
     oralEval: {
         appKey: str("ORAL_EVAL_APP_KEY", ""),

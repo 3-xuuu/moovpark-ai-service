@@ -80,9 +80,11 @@ services:
       AI_PII_KEY: ${AI_PII_KEY}
       CORS_ORIGINS: ${AI_CORS_ORIGINS:-*}
       CODE_RUNNER_URL: http://code-runner:8091
-      # Bản nháp khoá T1 cho moov-app kéo về: giữ ≥ 7 ngày, trần 1 GB (đĩa VPS ít chỗ).
+      # Bản nháp khoá T1 cho moov-app kéo về: giữ ≥ 7 ngày, trần 600 MB (BE 22/12; nâng 1 GB khi BE dọn đĩa).
       COURSE_DRAFT_DIR: /data/course-drafts
       COURSE_DRAFT_MAX_BYTES: ${COURSE_DRAFT_MAX_BYTES:-629145600}
+      # Đọc to Moov App: key API Google Cloud (project riêng Moov App, chỉ bật Text-to-Speech API). Thiếu thì /tts trả 503 TTS_UNAVAILABLE.
+      GOOGLE_TTS_API_KEY: ${GOOGLE_TTS_API_KEY:-}
     volumes:
       - ai-course-drafts:/data/course-drafts
     networks:

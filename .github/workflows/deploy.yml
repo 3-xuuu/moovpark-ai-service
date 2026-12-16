@@ -87,7 +87,7 @@ jobs:
           script: |
             set -e
             cd /home/moovpark/moovpark-ai/
-            # .env trên server chứa DASHSCOPE_API_KEY, AI_DB_PASSWORD, APP_AI_SERVICE_KEY, AI_PII_KEY, DOCKERHUB_USERNAME
+            # .env trên server chứa DASHSCOPE_API_KEY, AI_DB_PASSWORD, APP_AI_SERVICE_KEY, AI_PII_KEY, DOCKERHUB_USERNAME, GOOGLE_TTS_API_KEY
             SHA=${{ github.sha }}
             # Tên image lấy từ compose (DOCKERHUB_USERNAME của .env server) để tag đúng cái container dùng.
             IMG=$(docker compose config --images | grep -m1 '/moovpark-ai-service:latest$') || { echo "::error::Không thấy image moovpark-ai-service trong docker-compose.yml"; exit 1; }
