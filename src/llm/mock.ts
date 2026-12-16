@@ -278,6 +278,15 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const unusable = skeleton ? /\[(unsuitable|no_content)\]/.exec(input.source_text ?? "")?.[1] : undefined;
         const seq = (n = 1) => Array.from({ length: n }, (_, i) => i + 1);
         const types = input.activity_types ?? ["MCQ"];
+        // Khối nguồn "[#n]": chia đều theo thứ tự cho các bài học (ít khối hơn bài học thì bài liền nhau dùng chung khối).
+        const blockCount = input.source_text?.match(/\[#\d+\]/g)?.length ?? 0;
+        const lessonCount = input.module_sizes ? input.module_sizes.reduce((sum, m) => sum + m.lessons, 0) : (input.modules ?? 0) * (input.lessons_per_module ?? 0);
+        let lessonIndex = 0;
+        const blocksFor = () => {
+            const k = lessonIndex++;
+            const first = Math.floor((k * blockCount) / lessonCount) + 1;
+            return blockCount ? { blocks: [first, Math.max(first, Math.floor(((k + 1) * blockCount) / lessonCount))] } : {};
+        };
         // "[invalid]" trong instructions → output luôn hỏng, để test nhánh 422.
         visible = unusable
             ? JSON.stringify({ unusable })
@@ -289,7 +298,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
                     description: "Mô tả khóa học mẫu.",
                     modules: seq(input.module_sizes?.length ?? input.modules).map((m) => ({
                         title: `Chủ đề ${m}`,
-                        lessons: seq(lessonsOf(m)).map((l) => ({ title: `Bài học ${m}.${l}`, objective: `Mục tiêu bài học ${m}.${l}.` })),
+                        lessons: seq(lessonsOf(m)).map((l) => ({ title: `Bài học ${m}.${l}`, objective: `Mục tiêu bài học ${m}.${l}.`, ...blocksFor() })),
                     })),
                 })
               : JSON.stringify({

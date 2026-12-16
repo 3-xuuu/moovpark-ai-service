@@ -7,6 +7,9 @@ import {
     OUTLINE_INVALID,
     OUTLINE_TYPES,
     planChunks,
+    readSpan,
+    sourceBlocks,
+    sourceRange,
     toPlans,
     toSkeleton,
     validateOutlineInput,
@@ -329,6 +332,110 @@ describe("POST /api/moov-app/courses/outline", () => {
         // Giáo viên gõ không dấu vẫn bị lọc bạo lực chặn.
         const unaccented = await post({ ...base, source: null, topic: "khoa hoc ve khung bo [violent]" });
         expect([unaccented.statusCode, unaccented.json().error.code]).toEqual([422, "SOURCE_UNSUITABLE"]);
+        await app.close();
+    });
+});
+
+describe("source_range: khối nguồn → vị trí trong source.text gốc", () => {
+    const body = (n = 450) => "Cây xanh dùng ánh sáng để tạo chất hữu cơ. ".repeat(Math.ceil(n / 43)).trim();
+    const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+    /** Khối theo thứ tự, không chồng nhau, ≤ 1.500 ký tự, không mất chữ (ngoài khối chỉ là khoảng trắng), không tách cặp surrogate. */
+    const tiled = (text: string) => {
+        const blocks = sourceBlocks(text);
+        let prev = 0;
+        for (const b of blocks) {
+            const s = text.slice(b.start, b.end);
+            expect(text.slice(prev, b.start).trim()).toBe("");
+            expect([s.length > 0, s.length <= 1500, s === s.trim(), LONE_SURROGATE.test(s)]).toEqual([true, true, true, false]);
+            prev = b.end;
+        }
+        expect(text.slice(prev).trim()).toBe("");
+        return blocks;
+    };
+    const slices = (text: string) => tiled(text).map((b) => text.slice(b.start, b.end));
+    const sourceText = (input: CourseOutlineRequestT) => JSON.parse(/<data type="course_outline_input">(.*)<\/data>/s.exec(String(buildOutlineMessages(input)[1]?.content))![1]!).source_text as string;
+
+    it("cắt ở tiêu đề; CRLF không để lại \\r cuối khối", () => {
+        const text = ["Bài 1. Quang hợp", "Bài 2. Hô hấp", "Bài 3. Thoát hơi nước"].map((h) => `${h}\r\n${body(250)}\r\n${body(250)}`).join("\r\n\r\n");
+        expect(slices(text).map((s) => s.split("\r\n")[0])).toEqual(["Bài 1. Quang hợp", "Bài 2. Hô hấp", "Bài 3. Thoát hơi nước"]);
+        // "Bài viết" không phải tiêu đề; "1.2. Tạo dự án" là tiêu đề.
+        const sections = slices(["1.1. Đăng nhập", body(), "Bài viết mẫu", body(), "1.2. Tạo dự án", body()].join("\n"));
+        expect(sections.map((s) => s.split("\n")[0])).toEqual(["1.1. Đăng nhập", "1.2. Tạo dự án"]);
+    });
+
+    it("không có dòng trống → cắt ở cuối dòng; một đoạn dài → cắt sau dấu câu; không khoảng trắng → cắt cứng", () => {
+        const lines = Array.from({ length: 80 }, (_, i) => `Dòng ${i} của giáo trình viết liền không có dòng trống nào ở giữa`).join("\n");
+        const blocks = tiled(lines);
+        expect(blocks.length).toBeGreaterThan(3);
+        expect(blocks.every((b) => b.end === lines.length || lines[b.end] === "\n")).toBe(true);
+        const long = slices(body(6000));
+        expect(long.length).toBeGreaterThan(3);
+        expect(long.every((s) => s.endsWith("."))).toBe(true);
+        expect(slices("x".repeat(4000)).map((s) => s.length)).toEqual([1500, 1500, 1000]);
+    });
+
+    it("emoji và tiếng Việt NFD không bị tách khỏi chữ gốc; nguồn ngắn = 1 khối; nguồn trống = không khối", () => {
+        expect(slices("😀".repeat(2000)).length).toBeGreaterThan(2);
+        expect(slices("á".repeat(1000)).every((s) => !/^\p{M}/u.test(s))).toBe(true);
+        expect(slices("  Tiếng Việt có dấu 🌱 ngắn.\n")).toEqual(["Tiếng Việt có dấu 🌱 ngắn."]);
+        expect(sourceBlocks(" \n\t ")).toEqual([]);
+        expect(sourceText({ ...base, source: { kind: "TEXT", text: " \n " } })).toBeNull();
+    });
+
+    it("SĐT bị xuống dòng không bị tách khỏi nhau giữa hai khối (vẫn che được)", () => {
+        const text = `${"lá cây ".repeat(180)}gọi 0912 345\n678 nhé ${"lá cây ".repeat(100)}`;
+        const blocks = tiled(text);
+        expect(blocks.length).toBe(2);
+        expect(text.slice(blocks[0]!.start, blocks[0]!.end)).toContain("0912 345\n678");
+        expect(sourceText({ ...base, source: { kind: "TEXT", text } })).not.toMatch(/0912|345|678/);
+    });
+
+    it("che SĐT/email/địa chỉ theo từng khối nhưng vị trí vẫn theo chữ gốc", () => {
+        const chapters = [`Bài 1. Liên hệ\nCô Lan: 0912 345 678, lan@example.com\nĐịa chỉ: 12 Nguyễn Trãi, Hà Nội\n${body()}`, `Bài 2. Quang hợp\n${body()}`, `Bài 3. Hô hấp\n${body()}`];
+        const text = chapters.join("\n\n");
+        const shown = sourceText({ ...base, source: { kind: "TEXT", text } });
+        expect(shown).not.toMatch(/0912|lan@|Nguyễn Trãi/);
+        expect(shown.match(/\[#\d+\]/g)).toEqual(["[#1]", "[#2]", "[#3]"]);
+        const blocks = sourceBlocks(text);
+        expect(text.slice(...Object.values(sourceRange(blocks, [2, 3])))).toBe(`${chapters[1]}\n\n${chapters[2]}`);
+        expect(text.slice(...Object.values(sourceRange(blocks, [1, 1])))).toBe(chapters[0]);
+    });
+
+    it("khối model ghi sai → bài học không có khối (không bắt làm lại)", () => {
+        const cases: [unknown, [number, number] | null][] = [
+            [[2, 3], [2, 3]], [[3], [3, 3]], [["#2", "[#3]"], [2, 3]], [[1, 2, 3], [1, 3]],
+            [undefined, null], [null, null], [[], null], ["1-3", null], [[0, 1], null], [[3, 2], null], [[1, 4], null], [[1.5, 2], null], [["", 2], null], [[true, 2], null],
+        ];
+        for (const [v, want] of cases) expect(readSpan(v, 3)).toEqual(want);
+        const raw = skeleton() as { modules: { lessons: Record<string, unknown>[] }[] };
+        raw.modules[0]!.lessons[0]!.blocks = [1, 1];
+        raw.modules[0]!.lessons[1]!.blocks = [1, 2];
+        raw.modules[1]!.lessons[0]!.blocks = ["#1"];
+        raw.modules[1]!.lessons[1]!.title = "Màu của trái cây [#1]";
+        const s = toSkeleton(base, raw);
+        expect(s.modules.flatMap((m) => m.lessons.map((l) => l.blocks))).toEqual([[1, 1], undefined, [1, 1], undefined]);
+        // Nhãn khối chép nhầm vào chữ model viết thì bỏ đi.
+        expect(s.modules[1]!.lessons[1]!.title).toBe("Màu của trái cây");
+        expect(toPlans(base, { lessons: [{ n: 1, plan: [entry("MCQ", "[#1] Màu vàng"), entry("MATCH", "b"), entry("FLASHCARD", "c")] }] }, [1])[0]![0]!.topic).toBe("Màu vàng");
+        // Bước 2 biết khối của bài học và thấy nguồn có nhãn.
+        const data = JSON.parse(/<data type="course_plan_input">(.*)<\/data>/s.exec(String(buildPlanMessages(base, s, [1, 2])[1]?.content))![1]!);
+        expect(data.course.modules[0].lessons.map((l: { blocks?: number[] }) => l.blocks)).toEqual([[1, 1], undefined]);
+        expect(data.source_text).toBe(`[#1] ${base.source!.text}`);
+    });
+
+    it("route: mỗi bài học có source_range, source.text.slice(start, end) là đúng phần của bài; không nguồn thì không có", async () => {
+        const app = Fastify();
+        registerMoovAppRoutes(app);
+        const post = (payload: unknown) => app.inject({ method: "POST", url: "/api/moov-app/courses/outline", headers: { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" }, payload: payload as object });
+        const chapters = ["Bài 1. Quang hợp 🌿", "Bài 2. Hô hấp", "Bài 3. Thoát hơi nước"].map((h) => `${h}\r\n${body()}`);
+        const text = `MỤC LỤC\r\n\r\n${chapters.join("\r\n\r\n")}\r\n`;
+        const ok = await post({ ...base, source: { kind: "TEXT", text }, modules: 1, lessons_per_module: 3, activities_per_lesson: 1 });
+        expect(ok.statusCode).toBe(200);
+        const ranges = ok.json().outline.modules[0].lessons.map((l: { source_range: { start: number; end: number } }) => l.source_range);
+        // Mock chia 3 khối đều cho 3 bài học theo thứ tự; "MỤC LỤC" ngắn hơn 300 ký tự nên đi chung khối bài 1.
+        expect(ranges.map((r: { start: number; end: number }) => text.slice(r.start, r.end))).toEqual([`MỤC LỤC\r\n\r\n${chapters[0]}`, chapters[1], chapters[2]]);
+        const none = await post({ ...base, source: null });
+        expect(none.json().outline.modules.flatMap((m: { lessons: object[] }) => m.lessons).some((l: object) => "source_range" in l)).toBe(false);
         await app.close();
     });
 });
