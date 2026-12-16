@@ -9,8 +9,6 @@ import { scriptProblem } from "./hint.js";
 
 /** Trần ảnh sau khi giải base64: ảnh chụp màn hình dự án vài trăm KB, 2 MB là dư. */
 export const BUDDY_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
-// base64 dài hơn byte gốc 4/3, chừa chỗ cho dấu xuống dòng mỗi 76 ký tự và tiền tố "data:image/png;base64,"; trần thật kiểm sau khi giải mã.
-const BUDDY_IMAGE_MAX_BASE64 = Math.ceil(BUDDY_IMAGE_MAX_BYTES / 3) * 4 * 1.05 + 64;
 
 /** Buddy trả lời câu hỏi tự do của trẻ về chính dự án khối, dẫn em tự làm thay vì viết chương trình thay em. */
 export const BuddyRequest = Type.Object(
@@ -36,7 +34,8 @@ export const BuddyRequest = Type.Object(
             Type.Object(
                 {
                     media_type: Type.Union([Type.Literal("image/png"), Type.Literal("image/jpeg")]),
-                    data: Type.String({ minLength: 1, maxLength: BUDDY_IMAGE_MAX_BASE64 }),
+                    // Không đặt maxLength: lỗi trong Union chỉ ra "/image: Expected union value"; trần 2 MB kiểm sau khi giải mã (buddyImage), body đã chặn ở 4 MB.
+                    data: Type.String({ minLength: 1 }),
                 },
                 { additionalProperties: false },
             ),
@@ -118,15 +117,153 @@ function printedIdName(id: string, tool: Tool, lang: Lang): string | null {
     return c && e ? (lang === "vi" ? `sự kiện "${e.vi}" của thành phần "${c.vi}"` : `the "${e.en}" event of component "${c.en}"`) : null;
 }
 
+// block_tree từ file em lưu là dữ liệu ngoài: server tự đặt trần dù BE đã cắt ở 400 khối / 64 tầng / 50 chuỗi mỗi phần.
+const TREE_MAX_NODES = 400;
+const TREE_MAX_DEPTH = 16;
+const TREE_MAX_SCRIPTS = 50;
+const TREE_MAX_CHARS = 6000;
+// Khối mũ Scratch: chuỗi không có khối mũ ở đầu thì không bao giờ chạy.
+const STAGE_HAT = /^(?:event_when|control_start_as_clone$|procedures_definition$)/u;
+// Loại khối Xưởng App (AppProjects.java); "event" in riêng bằng tên sự kiện + thành phần. Chỉ là chữ mô tả, không phải tên trong block_names.
+const APP_KINDS: Record<string, { vi: string; en: string }> = {
+    declare: { vi: "khai báo biến toàn cục", en: "initialize global variable" },
+    set_prop: { vi: "đặt thuộc tính", en: "set property" }, get_prop: { vi: "lấy thuộc tính", en: "get property" }, call: { vi: "gọi", en: "call" },
+    if: { vi: "nếu … thì", en: "if … then" }, repeat: { vi: "lặp lại … lần", en: "repeat … times" }, while: { vi: "lặp khi", en: "while" },
+    set_var: { vi: "đặt biến", en: "set variable" }, get_var: { vi: "lấy biến", en: "get variable" }, list_add: { vi: "thêm vào danh sách", en: "add to list" },
+    num: { vi: "số", en: "number" }, text: { vi: "chữ", en: "text" }, bool: { vi: "đúng/sai", en: "true/false" }, math: { vi: "phép tính", en: "math" },
+    compare: { vi: "so sánh", en: "compare" }, logic: { vi: "và/hoặc", en: "and/or" }, not: { vi: "không phải", en: "not" }, join: { vi: "nối chữ", en: "join" },
+    text_length: { vi: "độ dài chữ", en: "length of text" }, list_length: { vi: "độ dài danh sách", en: "length of list" },
+    random_int: { vi: "số ngẫu nhiên", en: "random integer" }, list_create: { vi: "tạo danh sách", en: "make a list" }, list_get: { vi: "lấy phần tử danh sách", en: "select list item" },
+};
+const TARGET_NAMES = { stage: { vi: "Sân khấu", en: "Stage" }, sprite: { vi: "Nhân vật", en: "Sprite" }, screen: { vi: "Màn hình", en: "Screen" } };
+// Chữ lấy từ cây (lựa chọn trong ô menu, tên thuộc tính/sự kiện cố định) chỉ in khi là từ ngắn: không lọt chữ em gõ hay chữ dài vào prompt.
+const TOKEN = /^[A-Za-z0-9][A-Za-z0-9 _-]{0,19}$/u;
+const token = (v: unknown) => (typeof v === "string" && TOKEN.test(v) ? v : null);
+const LIST_INPUTS = new Set(["parts", "items", "args"]);
+const ELSE_INPUTS = new Set(["SUBSTACK2", "else"]);
+const listOf = (v: unknown): unknown[] | null => (Array.isArray(v) ? v : Array.isArray(record(v).blocks) ? record(v).blocks as unknown[] : null);
+
+/**
+ * `project_summary.block_tree` (moov-block-tree-v1, BE 16/12) → danh sách khối cho model: tên in trên khối của đúng công cụ/ngôn ngữ, khối lồng
+ * thụt lề, "…" cho ô điền, đánh dấu chuỗi không có khối mũ (lỗi hay gặp nhất: chuỗi rời không bao giờ chạy). Cây sai dạng chỉ bị bỏ qua;
+ * opcode lạ in "[other block]", không bao giờ in id thô. null khi không có cây dùng được (BLOCK_JR không có cây).
+ */
+export function blockListing(tree: unknown, tool: Tool, language: string): string | null {
+    const targets = record(tree).targets;
+    if (tool === "BLOCK_JR" || !Array.isArray(targets)) return null;
+    const lang = langOf(language);
+    const lines: string[] = [];
+    let chars = 0;
+    let nodes = 0;
+    let partial = record(tree).truncated === true;
+    let full = false;
+    const stop = () => {
+        full = partial = true;
+        return false;
+    };
+    const push = (line: string) => {
+        if (full || chars + line.length > TREE_MAX_CHARS) return stop();
+        lines.push(line);
+        chars += line.length + 1;
+        return true;
+    };
+    // Mỗi khối được in tốn một lượt; hết lượt thì dừng in và báo model danh sách thiếu.
+    const take = () => !full && (++nodes <= TREE_MAX_NODES || stop());
+    const name = (n: Record<string, unknown>): string | null => {
+        const op = typeof n.opcode === "string" ? n.opcode : "";
+        if (tool === "BLOCK_STAGE") {
+            const printed = printedIdName(op, tool, lang);
+            const options = Object.values(record(n.fields)).map(token).filter(Boolean).map((f) => ` [${f}]`).join("");
+            return printed ? `"${printed}"${options}` : null;
+        }
+        const m = record(n.mutation);
+        const component = token(m.component_type);
+        if (op === "event") {
+            const event = token(n.event) ?? token(m.event_name);
+            return (component && event && printedIdName(`${component}.${event}`, tool, lang)) || (lang === "vi" ? "sự kiện" : "event");
+        }
+        if (!Object.hasOwn(APP_KINDS, op)) return null;
+        const c = component && Object.hasOwn(APP_NAMES, component) ? APP_NAMES[component]![lang] : null;
+        return [APP_KINDS[op]![lang], token(m.property_name) ?? token(m.method_name), c && `${lang === "vi" ? "của thành phần" : "of component"} "${c}"`].filter(Boolean).join(" ");
+    };
+    // Khối đặt trong ô (biểu thức): ô hằng số ({kind}) hay khối menu không tên, không có ô con, in "…" như ô em điền.
+    const slot = (v: unknown, depth: number): string => {
+        const n = record(v);
+        if (typeof n.opcode !== "string") return "…";
+        const label = name(n);
+        const args = Object.keys(record(n.inputs)).length ? inputs(n, depth + 1).args : [];
+        if (!label && !args.length) return "…";
+        if (!take()) return "…";
+        return `${label ?? "[other block]"}${args.length ? ` (${args.join(", ")})` : ""}`;
+    };
+    const inputs = (n: Record<string, unknown>, depth: number) => {
+        const args: string[] = [];
+        const stacks: [string, unknown[]][] = [];
+        if (depth > TREE_MAX_DEPTH) {
+            partial = true;
+            return { args: ["…"], stacks };
+        }
+        for (const [key, v] of Object.entries(record(n.inputs))) {
+            const list = listOf(v);
+            if (!list) args.push(slot(v, depth));
+            else if (LIST_INPUTS.has(key)) args.push(...list.map((x) => slot(x, depth)));
+            else stacks.push([key, list]);
+        }
+        return { args, stacks };
+    };
+    const stack = (heads: unknown[], indent: string, depth: number) => {
+        if (!heads.length) return push(`${indent}(empty)`);
+        if (depth > TREE_MAX_DEPTH) {
+            partial = true;
+            return push(`${indent}…`);
+        }
+        // Khối nối tiếp đi theo `next` bằng vòng lặp: chuỗi 400 khối không thành 400 tầng đệ quy. Mảng `blocks` dạng phẳng hay dạng chuỗi đều đọc được.
+        for (const head of heads) {
+            for (let n = record(head); Object.keys(n).length && take(); n = record(n.next)) {
+                const { args, stacks } = inputs(n, depth);
+                push(`${indent}${name(n) ?? "[other block]"}${args.length ? ` (${args.join(", ")})` : ""}`);
+                for (const [key, list] of stacks) {
+                    if (ELSE_INPUTS.has(key)) push(`${indent}else:`);
+                    stack(list, `${indent}  `, depth + 1);
+                }
+            }
+        }
+    };
+    const count = { sprite: 0, screen: 0 };
+    for (const raw of targets) {
+        const target = record(raw);
+        const kind = tool === "APP_BUILDER" ? "screen" : target.kind === "stage" ? "stage" : "sprite";
+        // Đầu chuỗi không có opcode là rác, bỏ qua. Nhân vật không có khối vẫn in (và vẫn giữ số thứ tự) để model thấy "nhân vật 2 chưa có khối".
+        const scripts = (Array.isArray(target.scripts) ? target.scripts : []).map(record).filter((s) => typeof s.opcode === "string");
+        if (!Object.keys(target).length || (!scripts.length && kind === "stage")) continue;
+        push(`${kind === "stage" ? TARGET_NAMES.stage[lang] : `${TARGET_NAMES[kind][lang]} ${++count[kind]}`}:${scripts.length ? "" : " (no blocks)"}`);
+        if (scripts.length > TREE_MAX_SCRIPTS) partial = true;
+        scripts.slice(0, TREE_MAX_SCRIPTS).forEach((top, i) => {
+            const op = top.opcode as string;
+            // Xưởng App: chỉ báo chuỗi rời khi đầu chuỗi là lệnh/biểu thức đã biết; loại lạ có thể là khối cấp cao chạy được.
+            const detached = tool === "BLOCK_STAGE" ? !STAGE_HAT.test(op) : op !== "event" && op !== "declare" && Object.hasOwn(APP_KINDS, op);
+            const alone = tool === "BLOCK_STAGE" && !detached && !Object.keys(record(top.next)).length;
+            push(`  Script ${i + 1}${detached ? " [NOT UNDER A HAT BLOCK: never runs]" : alone ? " [hat block only, nothing attached below]" : ""}:`);
+            stack([top], "    ", 0);
+        });
+    }
+    if (!lines.length) return null;
+    if (partial) lines.push("[PARTIAL: the project has more blocks than listed here]");
+    return lines.join("\n");
+}
+
 export function buildBuddyMessages(input: BuddyRequestT): LlmMessage[] {
     const lang = langOf(input.language);
+    // Cây khối thô lớn và đầy opcode (câu trả lời cấm id thô): model chỉ nhận danh sách đã đổi sang tên in trên khối.
+    const { block_tree: tree, ...summary } = input.project_summary ?? {};
+    const listing = blockListing(tree, input.tool, lang);
     const data = {
         tool: input.tool,
         tool_name: TOOL_NAME[input.tool],
         answer_language: languageName(lang),
         question: scrub(input.question.trim()),
         history: (input.history ?? []).map((h) => ({ question: scrub(h.question), answer: scrub(h.answer) })),
-        project_summary: input.project_summary ?? null,
+        project_summary: input.project_summary ? summary : null,
         rubric: input.rubric ?? null,
         project_id_names: projectIds(input).map((id) => ({ id, printed_name: printedIdName(id, input.tool, lang) })),
         block_names: buddyNames(input.tool, lang),
@@ -134,7 +271,9 @@ export function buildBuddyMessages(input: BuddyRequestT): LlmMessage[] {
     const image = input.image ? buddyImage(input.image) : null;
     // Ảnh hỏng bị bỏ thì không báo model có ảnh, kẻo model tả cái nó không thấy.
     Object.assign(data, { has_screenshot: !!image && "data" in image });
-    const text = `<data type="buddy_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nAnswer the child's latest question in ${languageName(lang)}. Return only the JSON object.`;
+    // Danh sách khối chỉ gồm chữ của server và từ ngắn đã lọc (TOKEN), không có "<" để đóng thẻ sớm.
+    const blocks = listing ? `\n<data type="block_listing">\n${listing}\n</data>` : "";
+    const text = `<data type="buddy_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>${blocks}\nAnswer the child's latest question in ${languageName(lang)}. Return only the JSON object.`;
     // Route đã kiểm ảnh trước; ảnh hỏng lọt tới đây thì bỏ ảnh, vẫn trả lời theo chữ.
     const content: LlmMessage["content"] = image && "data" in image
         ? [{ type: "text", text }, { type: "image_url", image_url: { url: `data:${input.image!.media_type};base64,${image.data}` } }]
