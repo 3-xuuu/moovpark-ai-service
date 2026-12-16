@@ -15,6 +15,7 @@ describe("POST /api/moov-app/tts", () => {
         const post = (payload: object, h: Record<string, string> = headers) => app.inject({ method: "POST", url, headers: h, payload });
         return { app, speak, post };
     };
+    const silent = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(413)]);
 
     it("trả byte mp3, giọng mặc định theo ngôn ngữ, tốc độ mặc định 0.9; câu đã đọc lấy từ cache", async () => {
         const { app, speak, post } = await setup();
@@ -24,7 +25,7 @@ describe("POST /api/moov-app/tts", () => {
         expect(res.headers["content-type"]).toBe("audio/mpeg");
         expect(res.headers["x-tts-cached"]).toBe("false");
         expect([res.rawPayload[0], res.rawPayload[1]! & 0xe0]).toEqual([0xff, 0xe0]);
-        expect(speak.mock.calls.at(-1)?.[0]).toEqual({ text: "Chào em, hôm nay mình học về con mèo.", language: "vi", voice: "Despina", rate: 0.9 });
+        expect(speak.mock.calls.at(-1)?.[0]).toEqual({ text: "Chào em, hôm nay mình học về con mèo.", language: "vi", voice: "Sulafat", rate: 0.9 });
         const again = await post({ text: "  Chào em,   hôm nay mình học về con mèo. ", language: "vi-VN", speed: 0.9 });
         expect([again.statusCode, again.headers["x-tts-cached"]]).toEqual([200, "true"]);
         expect(speak).toHaveBeenCalledTimes(1);
@@ -32,9 +33,13 @@ describe("POST /api/moov-app/tts", () => {
         expect(speak.mock.calls.at(-1)?.[0]).toEqual({ text: "Hello, cat!", language: "en", voice: "Aoede", rate: 0.9 });
         await post({ text: "こんにちは", language: "ja" });
         expect(speak.mock.calls.at(-1)?.[0]).toMatchObject({ language: "ja", voice: "Kore" });
-        // Tên giọng không phân biệt hoa thường.
+        // Tên giọng không phân biệt hoa thường; "male"/"female" theo ngôn ngữ (BE 16/12).
         await post({ text: "Hello, cat!", language: "en", voice: " puck ", speed: 1.2 });
         expect(speak.mock.calls.at(-1)?.[0]).toMatchObject({ voice: "Puck", rate: 1.2 });
+        for (const [language, voice, want] of [["vi", "male", "Sadaltager"], ["vi", "Female", "Sulafat"], ["en", "MALE", "Iapetus"], ["en", "female", "Aoede"]] as const) {
+            await post({ text: `Giọng ${voice} ${language}`, language, voice });
+            expect(speak.mock.calls.at(-1)?.[0]).toMatchObject({ voice: want });
+        }
         await app.close();
     });
 
@@ -63,7 +68,7 @@ describe("POST /api/moov-app/tts", () => {
         expect((await post({ text: "xin chào bạn nhỏ", language: "vi", voice: "" })).statusCode).toBe(200);
         // Tên giọng Alibaba cũ (trước 16/12/2026) → giọng mặc định, không 400.
         expect((await post({ text: "xin chào bạn nhỏ nhé", language: "vi", voice: "longanhuan_v3.1" })).statusCode).toBe(200);
-        expect(speak.mock.calls.at(-1)?.[0]).toMatchObject({ voice: "Despina" });
+        expect(speak.mock.calls.at(-1)?.[0]).toMatchObject({ voice: "Sulafat" });
         const failed = await post({ text: "[tts-fail] chữ lạ", language: "vi" });
         expect([failed.statusCode, failed.json().error.code]).toEqual([422, "TTS_FAILED"]);
         // Mạng lỗi giữa chừng: vẫn đúng dạng lỗi hợp đồng { error: { code, message } } (review 12/12).
@@ -76,7 +81,7 @@ describe("POST /api/moov-app/tts", () => {
         const { app, speak, post } = await setup();
         speak.mockClear().mockImplementation(async (input) => {
             await new Promise((r) => setTimeout(r, 30));
-            return { audio: Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(413)]), contentType: "audio/mpeg", model: "mock", characters: input.text.length, costUsd: 0 };
+            return { audio: silent, contentType: "audio/mpeg", model: "mock", characters: input.text.length, costUsd: 0 };
         });
         const payload = { text: "Hai bạn cùng nghe câu này.", language: "vi" };
         const [a, b] = await Promise.all([post(payload), post(payload)]);
@@ -86,72 +91,134 @@ describe("POST /api/moov-app/tts", () => {
         speak.mockRestore();
         await app.close();
     });
+
+    it("bản dự phòng Alibaba không cache: lượt sau thử lại Google", async () => {
+        const { app, speak, post } = await setup();
+        speak.mockClear().mockImplementation(async (input) => ({ audio: silent, contentType: "audio/mpeg", model: "qwen-audio-3.1-tts-flash", characters: input.text.length, costUsd: 0, fallback: true }));
+        const payload = { text: "Câu đọc bằng giọng dự phòng.", language: "vi" };
+        const first = await post(payload);
+        expect([first.statusCode, first.headers["x-tts-model"]]).toEqual([200, "qwen-audio-3.1-tts-flash"]);
+        expect((await post(payload)).headers["x-tts-cached"]).toBe("false");
+        expect(speak).toHaveBeenCalledTimes(2);
+        speak.mockRestore();
+        await app.close();
+    });
 });
 
-describe("gọi Google Chirp 3 HD", () => {
+describe("gọi Google Chirp 3 HD, dự phòng Alibaba (BE 16/12)", () => {
     const mp3 = Buffer.concat([Buffer.from([0xff, 0xf3, 0x44, 0xc4]), Buffer.alloc(100)]);
-    const live = async (run: (speak: typeof import("../src/llm/tts.js").speak, fetchSpy: ReturnType<typeof vi.spyOn<typeof globalThis, "fetch">>) => Promise<void>, apiKey = "test-google-key") => {
+    const aliMp3 = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(50)]);
+    const google = () => Response.json({ audioContent: mp3.toString("base64") });
+    const alibaba = () => Response.json({ output: { audio: { data: aliMp3.toString("base64") } }, usage: { characters: 8 } });
+    type Run = (
+        speak: typeof import("../src/llm/tts.js").speak,
+        fetchSpy: ReturnType<typeof vi.spyOn<typeof globalThis, "fetch">>,
+        used: () => Promise<number>,
+    ) => Promise<void>;
+    const live = async (run: Run, opts: { apiKey?: string; cap?: number } = {}) => {
         const { speak } = await import("../src/llm/tts.js");
-        const before = { mode: config.llmMode, key: config.tts.apiKey };
+        const { sql } = await import("../src/db/client.js");
+        await sql`DELETE FROM tts_google_monthly`;
+        const before = { mode: config.llmMode, key: config.tts.apiKey, cap: config.tts.monthlyChars };
         config.llmMode = "live";
-        config.tts.apiKey = apiKey;
+        config.tts.apiKey = opts.apiKey ?? "test-google-key";
+        config.tts.monthlyChars = opts.cap ?? 1_000_000;
         const fetchSpy = vi.spyOn(globalThis, "fetch");
+        const used = async () => Number((await sql`SELECT COALESCE(SUM(chars), 0) AS n FROM tts_google_monthly`)[0]!.n);
         try {
-            await run(speak, fetchSpy);
+            await run(speak, fetchSpy, used);
         } finally {
             fetchSpy.mockRestore();
-            config.llmMode = before.mode;
-            config.tts.apiKey = before.key;
+            Object.assign(config, { llmMode: before.mode });
+            Object.assign(config.tts, { apiKey: before.key, monthlyChars: before.cap });
         }
     };
-    const input = { text: "Chào em.", language: "vi", voice: "Despina", rate: 0.9 };
+    const input = { text: "Chào em.", language: "vi", voice: "Sulafat", rate: 0.9 };
+    const urls = (fetchSpy: ReturnType<typeof vi.spyOn<typeof globalThis, "fetch">>) => fetchSpy.mock.calls.map(([u]) => new URL(String(u)).hostname);
 
-    it("gửi đúng giọng, ngôn ngữ, tốc độ; key trong header, không trong URL; trả byte mp3", () =>
-        live(async (speak, fetchSpy) => {
-            fetchSpy.mockResolvedValueOnce(Response.json({ audioContent: mp3.toString("base64") }));
+    it("gửi đúng giọng, ngôn ngữ, tốc độ; key trong header, không trong URL; trả byte mp3; đếm ký tự tháng", () =>
+        live(async (speak, fetchSpy, used) => {
+            fetchSpy.mockResolvedValueOnce(google());
             const r = await speak(input);
             expect(r.audio).toEqual(mp3);
-            expect([r.contentType, r.model, r.characters]).toEqual(["audio/mpeg", "chirp3-hd", 8]);
+            expect([r.contentType, r.model, r.characters, r.fallback]).toEqual(["audio/mpeg", "chirp3-hd", 8, undefined]);
             const [url, init] = fetchSpy.mock.calls[0]!;
             expect(String(url)).toBe("https://texttospeech.googleapis.com/v1/text:synthesize");
             expect((init!.headers as Record<string, string>)["X-Goog-Api-Key"]).toBe("test-google-key");
             expect(JSON.parse(String(init!.body))).toEqual({
                 input: { text: "Chào em." },
-                voice: { languageCode: "vi-VN", name: "vi-VN-Chirp3-HD-Despina" },
+                voice: { languageCode: "vi-VN", name: "vi-VN-Chirp3-HD-Sulafat" },
                 audioConfig: { audioEncoding: "MP3", speakingRate: 0.9 },
             });
-            fetchSpy.mockResolvedValueOnce(Response.json({ audioContent: mp3.toString("base64") }));
+            fetchSpy.mockResolvedValueOnce(google());
             await speak({ text: "你好。", language: "zh", voice: "Erinome", rate: 1 });
             expect(JSON.parse(String(fetchSpy.mock.calls[1]![1]!.body)).voice).toEqual({ languageCode: "cmn-CN", name: "cmn-CN-Chirp3-HD-Erinome" });
+            expect(await used()).toBe(11);
         }));
 
-    it("lỗi Google → đúng mã hợp đồng", () =>
+    it("Google lỗi kiểu gì cũng đọc bằng Alibaba longanlingxin_v3.1, ký tự đã giữ được trả lại", () =>
+        live(async (speak, fetchSpy, used) => {
+            const errors = [
+                ...[400, 403, 429, 500].map((status) => () => Response.json({ error: { code: status, status: "X", message: "m" } }, { status })),
+                () => Response.json({ error: { code: 400, status: "INVALID_ARGUMENT", message: "API key not valid.", details: [{ reason: "API_KEY_INVALID" }] } }, { status: 400 }),
+                () => Response.json({ audioContent: Buffer.from("not audio").toString("base64") }),
+            ];
+            for (const error of errors) {
+                fetchSpy.mockClear().mockResolvedValueOnce(error()).mockResolvedValueOnce(alibaba());
+                const r = await speak(input);
+                expect([r.model, r.fallback, r.audio]).toEqual(["qwen-audio-3.1-tts-flash", true, aliMp3]);
+                expect(urls(fetchSpy)).toEqual(["texttospeech.googleapis.com", "dashscope-intl.aliyuncs.com"]);
+                const body = JSON.parse(String(fetchSpy.mock.calls[1]![1]!.body));
+                expect(body).toMatchObject({ model: "qwen-audio-3.1-tts-flash", input: { text: "Chào em.", voice: "longanlingxin_v3.1", rate: 0.9, language_hints: ["vi"] } });
+            }
+            fetchSpy.mockClear().mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(alibaba());
+            expect((await speak(input)).fallback).toBe(true);
+            expect(await used()).toBe(0);
+        }));
+
+    it("Google và Alibaba cùng lỗi → mã hợp đồng", () =>
         live(async (speak, fetchSpy) => {
-            for (const [status, want, code] of [
-                [400, 422, "TTS_FAILED"],
-                [403, 502, "TTS_UNAVAILABLE"],
-                [429, 503, "TTS_UNAVAILABLE"],
-                [500, 502, "TTS_UNAVAILABLE"],
-            ] as const) {
-                fetchSpy.mockResolvedValueOnce(Response.json({ error: { code: status, status: "X", message: "m" } }, { status }));
+            const gErr = () => Response.json({ error: { code: 500 } }, { status: 500 });
+            for (const [status, want, code] of [[400, 422, "TTS_FAILED"], [429, 503, "TTS_UNAVAILABLE"], [500, 502, "TTS_UNAVAILABLE"]] as const) {
+                fetchSpy.mockResolvedValueOnce(gErr()).mockResolvedValueOnce(Response.json({ code: "X", message: "m" }, { status }));
                 await expect(speak(input)).rejects.toMatchObject({ status: want, body: { error: { code } } });
             }
-            // Key sai/bị xoá: Google trả 400 API_KEY_INVALID → lỗi cấu hình server, moov-app retry được, không phải 422 (review 16/12).
-            fetchSpy.mockResolvedValueOnce(
-                Response.json({ error: { code: 400, status: "INVALID_ARGUMENT", message: "API key not valid. Please pass a valid API key.", details: [{ reason: "API_KEY_INVALID" }] } }, { status: 400 }),
-            );
+            fetchSpy.mockRejectedValueOnce(new TypeError("fetch failed")).mockRejectedValueOnce(new TypeError("fetch failed"));
             await expect(speak(input)).rejects.toMatchObject({ status: 502, body: { error: { code: "TTS_UNAVAILABLE" } } });
-            // Trả về không phải mp3 → 502.
-            fetchSpy.mockResolvedValueOnce(Response.json({ audioContent: Buffer.from("not audio").toString("base64") }));
-            await expect(speak(input)).rejects.toMatchObject({ status: 502, body: { error: { code: "TTS_UNAVAILABLE" } } });
-            fetchSpy.mockRejectedValueOnce(new TypeError("fetch failed"));
-            await expect(speak(input)).rejects.toMatchObject({ status: 502, body: { error: { code: "TTS_UNAVAILABLE" } } });
+        }));
+
+    it("chạm trần tháng → đọc bằng Alibaba, không gọi Google, không vượt trần", () =>
+        live(async (speak, fetchSpy, used) => {
+            fetchSpy.mockResolvedValueOnce(google()).mockResolvedValueOnce(alibaba()).mockResolvedValueOnce(alibaba());
+            expect((await speak(input)).model).toBe("chirp3-hd");
+            expect((await speak(input)).fallback).toBe(true);
+            expect((await speak({ ...input, text: "x".repeat(20) })).fallback).toBe(true);
+            expect(urls(fetchSpy)).toEqual(["texttospeech.googleapis.com", "dashscope-intl.aliyuncs.com", "dashscope-intl.aliyuncs.com"]);
+            expect(await used()).toBe(8);
+        }, { cap: 12 }));
+
+    it("chưa đặt GOOGLE_TTS_API_KEY → đọc bằng Alibaba, không gọi Google", () =>
+        live(async (speak, fetchSpy) => {
+            fetchSpy.mockResolvedValueOnce(alibaba());
+            expect((await speak(input)).fallback).toBe(true);
+            expect(urls(fetchSpy)).toEqual(["dashscope-intl.aliyuncs.com"]);
+        }, { apiKey: "" }));
+
+    it("hết hạn chờ giữa lượt Google → không gọi tiếp Alibaba", () =>
+        live(async (speak, fetchSpy) => {
+            const ac = new AbortController();
+            fetchSpy.mockImplementationOnce(async () => {
+                ac.abort();
+                throw new DOMException("aborted", "AbortError");
+            });
+            await expect(speak(input, ac.signal)).rejects.toMatchObject({ status: 502 });
+            expect(fetchSpy).toHaveBeenCalledTimes(1);
         }));
 
     it("câu dài gửi Google đã ngắt, theo tốc độ đọc", () =>
         live(async (speak, fetchSpy) => {
             const long = Array(5).fill("em kéo khối di chuyển rồi bấm lá cờ xanh").join(", ") + ".";
-            for (let i = 0; i < 2; i++) fetchSpy.mockResolvedValueOnce(Response.json({ audioContent: mp3.toString("base64") }));
+            fetchSpy.mockResolvedValueOnce(google()).mockResolvedValueOnce(google());
             await speak({ ...input, text: long, rate: 1 });
             await speak({ ...input, text: long, rate: 0.5 });
             const sent = fetchSpy.mock.calls.map(([, init]) => JSON.parse(String(init!.body)).input.text as string);
@@ -159,12 +226,28 @@ describe("gọi Google Chirp 3 HD", () => {
             expect(sent[1]!.split(/(?<=\.)\s/u).length).toBeGreaterThan(1);
             for (const s of sent[1]!.split(/(?<=\.)\s/u)) expect(Buffer.byteLength(s)).toBeLessThanOrEqual(203);
         }));
+});
 
-    it("chưa đặt GOOGLE_TTS_API_KEY → 503, không gọi mạng", () =>
-        live(async (speak, fetchSpy) => {
-            await expect(speak(input)).rejects.toMatchObject({ status: 503, body: { error: { code: "TTS_UNAVAILABLE" } } });
-            expect(fetchSpy).not.toHaveBeenCalled();
-        }, ""));
+describe("tải file Alibaba (review 12/12)", () => {
+    it("chỉ tải từ *.aliyuncs.com qua https, không theo chuyển hướng, dừng khi vượt 5 MiB", async () => {
+        const { download } = await import("../src/llm/tts.js");
+        const fetchSpy = vi.spyOn(globalThis, "fetch");
+        for (const bad of ["http://169.254.169.254/latest/meta-data", "https://evil.example.com/a.mp3", "https://x.aliyuncs.com.evil.com/a.mp3", "file:///etc/passwd", "không phải link"]) {
+            await expect(download(bad)).rejects.toMatchObject({ status: 502 });
+        }
+        expect(fetchSpy).not.toHaveBeenCalled();
+        fetchSpy.mockResolvedValueOnce(new Response(new Uint8Array([0xff, 0xfb, 1, 2])));
+        expect(await download("http://dashscope-result-sgp.oss-ap-southeast-1.aliyuncs.com/a.mp3?Expires=1")).toEqual(Buffer.from([0xff, 0xfb, 1, 2]));
+        const [link, init] = fetchSpy.mock.calls[0]!;
+        expect(String(link)).toBe("https://dashscope-result-sgp.oss-ap-southeast-1.aliyuncs.com/a.mp3?Expires=1");
+        expect(init).toMatchObject({ redirect: "error" });
+        let pulled = 0;
+        const endless = new ReadableStream<Uint8Array>({ pull: (c) => void (pulled++, c.enqueue(new Uint8Array(1024 * 1024))) });
+        fetchSpy.mockResolvedValueOnce(new Response(endless));
+        await expect(download("https://a.aliyuncs.com/big.mp3")).rejects.toMatchObject({ status: 502 });
+        expect(pulled).toBeLessThan(10);
+        fetchSpy.mockRestore();
+    });
 });
 
 describe("fitSentences: câu dài ngắt thành câu ngắn (Chirp 3 HD từ chối câu quá dài)", () => {

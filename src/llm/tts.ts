@@ -1,13 +1,16 @@
 import { config } from "../config.js";
 import { logger } from "../logger.js";
 import { AiActionError } from "../billing/charged.js";
+import { sql } from "../db/client.js";
 
 /**
  * Đọc to (TTS) qua Google Cloud Text-to-Speech, giọng Chirp 3 HD (user chốt 16/12/2026). Không phải chat nên không qua gateway.ts,
  * nhưng log chi phí cùng kiểu. Google trả byte audio (base64) ngay trong JSON, không có link phải tải.
+ * Dự phòng Alibaba (BE 16/12 mục 1): Google chạm trần ký tự tháng, lỗi, hoặc server chưa có key → đọc bằng giọng Alibaba `longanlingxin_v3.1`.
  */
 export type SpeakInput = { text: string; voice: string; language: string; rate: number };
-export type SpeakResult = { audio: Buffer; contentType: string; model: string; characters: number; costUsd: number };
+/** `fallback`: đọc bằng Alibaba (không cache, lượt sau thử Google lại). */
+export type SpeakResult = { audio: Buffer; contentType: string; model: string; characters: number; costUsd: number; fallback?: boolean };
 
 /** moov-app nhận tối đa 5 MiB (BE 12/12 mục 8.1). */
 export const AUDIO_MAX_BYTES = 5 * 1024 * 1024;
@@ -84,6 +87,35 @@ const isMp3 = (b: Buffer) => b.length > 3 && (b.toString("latin1", 0, 3) === "ID
 const unavailable = (detail: string, status = 502) =>
     new AiActionError(status, { error: { code: "TTS_UNAVAILABLE", message: "Máy đọc tạm thời không phản hồi, thử lại sau." } }, detail);
 
+// Kỳ tính tiền của Google theo giờ Thái Bình Dương: đếm theo tháng đó để trần khớp hoá đơn.
+const monthKey = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit" }).format(new Date());
+let capLogged = "";
+
+/** Giữ chỗ `chars` ký tự trong trần tháng (một câu lệnh, nhiều yêu cầu cùng lúc cũng không vượt trần). DB lỗi → không dùng Google. */
+async function reserve(chars: number): Promise<boolean> {
+    const cap = config.tts.monthlyChars;
+    const month = monthKey();
+    try {
+        const rows = chars > cap ? [] : await sql`
+            INSERT INTO tts_google_monthly (month, chars) VALUES (${month}, ${chars})
+            ON CONFLICT (month) DO UPDATE SET chars = tts_google_monthly.chars + EXCLUDED.chars
+            WHERE tts_google_monthly.chars + EXCLUDED.chars <= ${cap}
+            RETURNING chars`;
+        if (rows.length) return true;
+        if (capLogged !== month) logger.warn({ purpose: "tts", month, cap }, "google tts monthly cap reached, using alibaba");
+        capLogged = month;
+        return false;
+    } catch (error) {
+        logger.error({ purpose: "tts", err: String(error) }, "tts usage db failed, using alibaba");
+        return false;
+    }
+}
+
+/** Google lỗi thì không tính tiền: trả lại chỗ đã giữ. */
+async function release(chars: number): Promise<void> {
+    await sql`UPDATE tts_google_monthly SET chars = GREATEST(chars - ${chars}, 0) WHERE month = ${monthKey()}`.catch(() => {});
+}
+
 // LLM_MODE=mock: một khung MP3 im lặng (MPEG-1 Layer III 128 kbps 44,1 kHz) để test không gọi mạng.
 const MOCK_MP3 = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(413)]);
 
@@ -107,13 +139,24 @@ function failed(error: unknown): never {
 }
 
 async function speakLive(input: SpeakInput, signal?: AbortSignal): Promise<SpeakResult> {
-    if (!config.tts.apiKey) {
-        logger.error({ purpose: "tts" }, "GOOGLE_TTS_API_KEY not set");
-        throw unavailable("tts no api key", 503);
+    const text = fitSentences(input.text, input.language, input.rate);
+    if (!config.tts.apiKey) logger.error({ purpose: "tts" }, "GOOGLE_TTS_API_KEY not set, using alibaba");
+    else if (await reserve(text.length)) {
+        try {
+            return await speakGoogle(input, text, signal);
+        } catch (error) {
+            await release(text.length);
+            // Hết hạn chờ (moov-app đã bỏ) thì thôi, không gọi tiếp Alibaba.
+            if (signal?.aborted) throw error;
+            logger.warn({ purpose: "tts", err: (error as Error).message }, "google tts failed, using alibaba");
+        }
     }
+    return speakAlibaba(input, signal);
+}
+
+async function speakGoogle(input: SpeakInput, text: string, signal?: AbortSignal): Promise<SpeakResult> {
     const languageCode = GOOGLE_LANGS[input.language]!;
     const voice = `${languageCode}-Chirp3-HD-${input.voice}`;
-    const text = fitSentences(input.text, input.language, input.rate);
     const t0 = Date.now();
     // Key đi trong header, không nằm trong URL (URL hay bị ghi vào log).
     const res = await fetch(ENDPOINT, {
@@ -138,4 +181,73 @@ async function speakLive(input: SpeakInput, signal?: AbortSignal): Promise<Speak
     // Không log chữ: chữ em gõ khi chạy dự án có thể là thông tin riêng.
     logger.info({ purpose: "tts", model: MODEL, voice, chars: text.length, cost: costUsd, bytes: audio.length, ms: Date.now() - t0 }, "tts");
     return { audio, contentType: "audio/mpeg", model: MODEL, characters: text.length, costUsd };
+}
+
+// Dự phòng Alibaba: model và giọng cũ (cùng key DashScope với LLM). Giá theo token, chỉ để log chi phí.
+const ALIBABA_URL = "https://dashscope-intl.aliyuncs.com/api/v1/services/audio/tts/SpeechSynthesizer";
+const ALIBABA_MODEL = "qwen-audio-3.1-tts-flash";
+const ALIBABA_VOICE = "longanlingxin_v3.1";
+const ALIBABA_USD_PER_M = { in: 0.23, out: 1.87 };
+// Chỉ gợi ý ngôn ngữ khi khác zh/en (tài liệu DashScope: không cần cho hai thứ tiếng này).
+const HINTED = new Set(["vi", "ja", "ko"]);
+
+const downloadFailed = (why: string) => new AiActionError(502, { error: { code: "TTS_UNAVAILABLE", message: "Không tải được file đọc to." } }, `tts download ${why}`);
+/**
+ * Tải file DashScope trả về: chỉ từ kho file Alibaba (*.aliyuncs.com, tài liệu trả link http:// nên đổi sang https cùng tên miền), không theo
+ * chuyển hướng, đọc dần và dừng khi vượt 5 MiB (review 12/12: link lạ = SSRF, file lớn đọc hết vào RAM).
+ */
+export async function download(link: string, signal?: AbortSignal): Promise<Buffer> {
+    let url: URL;
+    try {
+        url = new URL(link);
+    } catch {
+        throw downloadFailed("bad url");
+    }
+    if (!/^https?:$/.test(url.protocol) || !url.hostname.toLowerCase().endsWith(".aliyuncs.com")) throw downloadFailed(`host ${url.hostname}`);
+    url.protocol = "https:";
+    const file = await fetch(url, { signal, redirect: "error" });
+    if (!file.ok || !file.body) throw downloadFailed(String(file.status));
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const chunk of file.body) {
+        size += chunk.length;
+        if (size > AUDIO_MAX_BYTES) throw downloadFailed(`over ${AUDIO_MAX_BYTES}B`);
+        chunks.push(Buffer.from(chunk));
+    }
+    return Buffer.concat(chunks);
+}
+
+async function speakAlibaba(input: SpeakInput, signal?: AbortSignal): Promise<SpeakResult> {
+    const t0 = Date.now();
+    const res = await fetch(ALIBABA_URL, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${config.llm.apiKey}`, "Content-Type": "application/json" },
+        body: JSON.stringify({
+            model: ALIBABA_MODEL,
+            input: { text: input.text, voice: ALIBABA_VOICE, format: "mp3", sample_rate: 22050, rate: input.rate, ...(HINTED.has(input.language) ? { language_hints: [input.language] } : {}) },
+        }),
+        signal,
+    });
+    const body = (await res.json().catch(() => ({}))) as {
+        code?: string;
+        message?: string;
+        output?: { audio?: { url?: string; data?: string } };
+        usage?: { input_tokens?: number; output_tokens?: number; characters?: number };
+    };
+    if (!res.ok) {
+        logger.warn({ purpose: "tts", model: ALIBABA_MODEL, status: res.status, code: body.code, message: body.message?.slice(0, 200), chars: input.text.length }, "tts failed");
+        // 400 của DashScope = chữ/tham số không đọc được: thử lại cũng vô ích. Còn lại (429, 5xx) moov-app tự thử lại sau.
+        if (res.status === 400) throw new AiActionError(422, { error: { code: "TTS_FAILED", message: "Máy đọc không đọc được đoạn chữ này." } }, `tts 400 ${body.code}`);
+        throw unavailable(`tts ${res.status} ${body.code}`, res.status === 429 ? 503 : 502);
+    }
+    const audioInfo = body.output?.audio;
+    let audio: Buffer;
+    if (audioInfo?.data) audio = Buffer.from(audioInfo.data, "base64");
+    else if (audioInfo?.url) audio = await download(audioInfo.url, signal);
+    else throw unavailable("tts no audio");
+    if (!isMp3(audio) || audio.length > AUDIO_MAX_BYTES) throw unavailable(`tts bad audio ${audio.length}B`);
+    const costUsd = ((body.usage?.input_tokens ?? 0) * ALIBABA_USD_PER_M.in + (body.usage?.output_tokens ?? 0) * ALIBABA_USD_PER_M.out) / 1e6;
+    const characters = body.usage?.characters ?? input.text.length;
+    logger.info({ purpose: "tts", model: ALIBABA_MODEL, voice: ALIBABA_VOICE, language: input.language, chars: characters, cost: costUsd, bytes: audio.length, ms: Date.now() - t0 }, "tts");
+    return { audio, contentType: "audio/mpeg", model: ALIBABA_MODEL, characters, costUsd, fallback: true };
 }

@@ -217,9 +217,11 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   **2026-12-12 — đọc to (TTS)**: `POST /api/moov-app/tts` (`src/llm/tts.ts`, `src/evaluation/tts.ts`), không qua gateway vì không phải chat, trả byte mp3; vi/en/ja/ko/zh,
   `speed` 0.5–1.5 (mặc định 0.9). Cache RAM 64 MB theo (giọng, tốc độ, ngôn ngữ, chữ), yêu cầu trùng lúc chưa có cache chờ chung một lượt. Hạn `TTS_DEADLINE_MS` 25s (moov-app chờ 30s).
   **2026-12-16:** đổi sang Google Cloud TTS Chirp 3 HD (REST `text:synthesize`, key `GOOGLE_TTS_API_KEY` trong header, project Google riêng Moov App, chung tài khoản thanh toán
-  với GuidePass), bỏ Alibaba. Giọng mặc định vi Despina, en Aoede (user chốt), ja/ko/zh theo GuidePass; `voice` = 1 trong 30 tên Chirp 3 HD. Chirp 3 HD từ chối câu quá dài
-  và cắt tiếng câu đọc > 30s → `fitSentences` ngắt câu quá trần byte (zh 150, ja 270, ko 360, còn lại 400, số đo của GuidePass) ở dấu phẩy thành nhiều câu, vẫn 1 lượt gọi
-  (không nối mp3). Google xuất mp3 32 kbps; Dockerfile không có ffmpeg nên chưa nén lại như GuidePass (96 kbps).
+  với GuidePass). Giọng theo BE 16/12: vi nam Sadaltager / nữ Sulafat, en Iapetus / Aoede, ja/ko/zh theo GuidePass; mặc định giọng nữ; `voice` = "male"/"female" hoặc 1 trong 30 tên Chirp 3 HD,
+  tên Alibaba cũ → mặc định. Trần `GOOGLE_TTS_MONTHLY_CHARS` (user chốt 1 triệu) đếm trong bảng `tts_google_monthly` (tháng theo giờ Thái Bình Dương, giữ chỗ bằng 1 câu upsert có điều kiện,
+  Google lỗi thì trả lại). Chạm trần, Google lỗi, chưa có key hoặc DB lỗi → dự phòng Alibaba `qwen-audio-3.1-tts-flash` giọng `longanlingxin_v3.1` (user chọn), không cache bản dự phòng.
+  Chirp 3 HD từ chối câu quá dài và cắt tiếng câu đọc > 30s → `fitSentences` ngắt câu quá trần byte (zh 150, ja 270, ko 360, còn lại 400, số đo GuidePass; nhân theo tốc độ < 1) ở dấu phẩy
+  thành nhiều câu, vẫn 1 lượt gọi (không nối mp3). Google xuất mp3 32 kbps; Dockerfile không có ffmpeg nên chưa nén lại như GuidePass (96 kbps).
   **2026-12-12 — ngân hàng đề thi (BE mục 7)**: `activities/generate` nhận `difficulty` (EASY/MEDIUM/HARD, echo `meta.difficulty`) và `avoid` (≤ 30 đề đã có, ≤ 200 ký tự);
   câu trùng chữ hoặc cùng ý (`sameIdea`: ≥ 55% chữ chung, cùng phép tính) với `avoid` → làm lại; EXAM chỉ 7 loại (`EXAM_TYPES`, loại khác 400 `ACTIVITY_TYPE_NOT_SUPPORTED`);
   câu EXAM nhắc câu/phần khác (`OTHER_QUESTION`) = lỗi mềm. MCQ đáp án là số tính ra: model ghi `answer_expression`, server tính và so lựa chọn đánh dấu đúng
