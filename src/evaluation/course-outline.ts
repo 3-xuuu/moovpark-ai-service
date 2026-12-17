@@ -188,14 +188,15 @@ const BLOCK_MAX = 1500;
 const HEADING = /^(?:#{1,6}\s|(?:chương|bài|phần|chủ đề|tiết|chapter|lesson|unit|part|section|module|topic)\s*[\dIVX]+(?![\p{L}\p{N}])|\d+\.\d+(?:\.\d+)*\.?\s+\p{L})/iu;
 
 /** Vị trí bắt đầu khối sau khối bắt đầu ở `pos`. Ưu tiên: tiêu đề → dòng trống → xuống dòng → hết câu → khoảng trắng → cắt cứng. */
-function cutAt(text: string, pos: number): number {
-    const limit = Math.min(pos + BLOCK_MAX, text.length);
+function cutAt(text: string, pos: number, hardLimit = text.length): number {
+    const limit = Math.min(pos + BLOCK_MAX, hardLimit);
     const window = text.slice(pos, limit);
     // Không cắt "số<1 khoảng trắng>số": SĐT "0912 345\n678" bị tách thì che từng khối không bắt được.
     const cuts = (re: RegExp) =>
         [...window.matchAll(re)].map((m) => pos + m.index + m[0].length).filter((c) => c - pos >= BLOCK_MIN && c < text.length && !/^\d\s\d$/.test(text.slice(c - 2, c + 1)));
     const heading = cuts(/\n[ \t]*/g).find((c) => HEADING.test(text.slice(c, c + 80)));
     if (heading !== undefined) return heading;
+    if (limit === hardLimit && hardLimit < text.length) return limit;
     if (limit === text.length) return limit;
     const soft = [/\n\s*\n/g, /\n/g, /[.!?…。！？]["'”’)\]]*\s+/gu, /\s+/g].map((re) => cuts(re).at(-1)).find((c) => c !== undefined);
     if (soft !== undefined) return soft;
@@ -225,8 +226,16 @@ function cutBlocks(text: string): SourceBlock[] {
         while (i < text.length && /\s/.test(text[i]!)) i++;
         return i;
     };
+    const marker = /^<!-- trang \d+ -->[ \t]*(?:\n|$)/gmu;
     for (let pos = skipSpace(0); pos < text.length; ) {
-        const cut = cutAt(text, pos);
+        marker.lastIndex = pos;
+        const pageMarker = marker.exec(text);
+        if (pageMarker?.index === pos) {
+            pos = skipSpace(pos + pageMarker[0].length);
+            continue;
+        }
+        const boundary = pageMarker?.index ?? text.length;
+        const cut = cutAt(text, pos, boundary);
         let end = cut;
         while (/\s/.test(text[end - 1]!)) end--;
         blocks.push({ start: pos, end });

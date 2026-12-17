@@ -11,6 +11,8 @@ RUN npm run build
 FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
+# pdftoppm: đổi trang PDF scan thành ảnh để OCR (sources/extract).
+RUN apk add --no-cache poppler-utils
 COPY package*.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist

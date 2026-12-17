@@ -72,7 +72,6 @@ describe("POST /api/moov-app/sources/extract", () => {
 
     it("lỗi theo dạng hợp đồng { error: { code, message } }", async () => {
         const cases: [Uint8Array | string, string, number, string][] = [
-            [fixture("blank.pdf"), "scan.pdf", 422, "FILE_NO_TEXT"],
             // Deck toàn hình: trước đây ra "## Slide 1\n\n## Slide 2" và AI bịa bài từ đó.
             [fixture("pictures-only.pptx"), "phonics.pptx", 422, "FILE_NO_TEXT"],
             ["not a pdf", "hong.pdf", 422, "FILE_UNREADABLE"],

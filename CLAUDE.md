@@ -123,7 +123,11 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   truncated}`, cắt ở `SOURCE_MAX_CHARS` 100.000; không gọi AI, không trừ credit). Đọc PDF đổi pdf-parse → `unpdf`
   (`src/kb/extract.ts`, dùng chung với KB): pdf-parse ném "bad XRef entry" với 5/6 PDF tiếng Việt do Chrome/LibreOffice xuất.
   Còn sót: PDF LibreOffice + font Noto Sans (WinAnsi) mất dấu nặng chữ "ụ" (pdf.js nào cũng vậy, poppler đọc đúng).
-  CHƯA: OCR PDF scan, .pptx, .doc. Trang test cục bộ ở `../ai-playground` (ngoài repo).
+  CHƯA: .doc. Trang test cục bộ ở `../ai-playground` (ngoài repo).
+  **2026-12-16 (A12):** ảnh PNG/JPG/WebP và PDF scan (< 20 ký tự/trang) đi đường OCR (`src/evaluation/ocr.ts`, prompt
+  `ocr-vision.system.md`, purpose `ocr` → `VISION_MODEL` mặc định qwen3.8-flash): `pdftoppm` (poppler-utils, có trong Docker +
+  CI) đổi trang thành PNG 1.800 px, 3 trang song song, ≤ `OCR_MAX_PAGES` 10, ngân sách `OCR_DEADLINE_MS` 80 s; trả thêm `ocr`.
+  Model tự chấm dòng `ĐỘ RÕ` (không có dòng này thì trang mờ nặng bị bịa số). `npx tsx evals/run-eval-ocr-vision.ts` 10/10.
   `POST /api/moov-app/activities/translate` (`src/evaluation/translate.ts`, prompt `translate.system.md`): bấm 1 nút dịch cả
   Activity Việt ↔ Anh. Model chỉ dịch MẢNG chữ server rút ra; server gắn lại vào bản sao → ID/đáp án/điểm/trường BE lưu thêm
   giữ nguyên; chặn sai số ô, mất `{{n}}`, lựa chọn/cặp/mục dịch ra trùng nhau, vượt trần độ dài. Bài dạy từ/câu tiếng Anh

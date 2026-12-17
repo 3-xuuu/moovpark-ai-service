@@ -7,12 +7,16 @@ import { costUsd, type Usage } from "../src/llm/cost.js";
 
 const usage: Usage = { promptTokens: 1_000_000, cachedTokens: 0, completionTokens: 1_000_000 };
 
-const saved = { model: config.llm.moovAppModel, price: { ...config.moovAppPrice } };
+const saved = { model: config.llm.moovAppModel, visionModel: config.llm.visionModel, price: { ...config.moovAppPrice }, visionPrice: { ...config.visionPrice } };
 const setModel = (v: string) => Object.assign(config.llm, { moovAppModel: v });
 const setPrice = (inPerM: number, outPerM: number) => Object.assign(config.moovAppPrice, { inPerM, outPerM });
+const setVisionModel = (v: string) => Object.assign(config.llm, { visionModel: v });
+const setVisionPrice = (inPerM: number, outPerM: number) => Object.assign(config.visionPrice, { inPerM, outPerM });
 afterEach(() => {
     setModel(saved.model);
     setPrice(saved.price.inPerM, saved.price.outPerM);
+    setVisionModel(saved.visionModel);
+    setVisionPrice(saved.visionPrice.inPerM, saved.visionPrice.outPerM);
 });
 
 describe("routing purpose → model", () => {
@@ -27,6 +31,7 @@ describe("routing purpose → model", () => {
         expect(defaultModel({ purpose: "buddy" })).toBe("moov-app-x");
         expect(defaultModel({ purpose: "source-check" })).toBe("moov-app-x");
         expect(defaultModel({ purpose: "parent-pulse" })).toBe("moov-app-x");
+        expect(defaultModel({ purpose: "ocr" })).toBe(config.llm.visionModel);
     });
 
     it("purpose MoovPark giữ model cũ (evaluation → evalModel, consultant → chatModel)", () => {
@@ -68,5 +73,12 @@ describe("costUsd với bảng giá moovApp", () => {
         setPrice(0.15, 0);
         const cached: Usage = { promptTokens: 1_000_000, cachedTokens: 600_000, completionTokens: 0 };
         expect(costUsd(cached, "qwen3.8-flash")).toBeCloseTo(0.15, 6);
+    });
+
+    it("vision model dùng giá riêng, tính token cache theo input price", () => {
+        setVisionModel("vision-test");
+        setVisionPrice(0.07, 0.16);
+        const cached: Usage = { promptTokens: 1_000_000, cachedTokens: 600_000, completionTokens: 1_000_000 };
+        expect(costUsd(cached, "vision-test")).toBe(0.23);
     });
 });
