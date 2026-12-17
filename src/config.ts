@@ -51,6 +51,8 @@ export const config = {
         evalModel: str("EVAL_MODEL", str("CHAT_MODEL", "qwen3.7-flash")),
         /** Model riêng cho các tính năng Moov App (activity/hint/pronunciation/code-debug…) — mặc định = EVAL_MODEL. */
         moovAppModel: str("MOOV_APP_MODEL", str("EVAL_MODEL", str("CHAT_MODEL", "qwen3.7-flash"))),
+        /** OCR ảnh/PDF scan (sources/extract). Eval 16/12: qwen3.8-flash đọc đúng 46/46 phép tính, qwen-vl-ocr bỏ qua prompt (trả LaTeX/HTML, mất hình). */
+        visionModel: str("VISION_MODEL", "qwen3.8-flash"),
         fallbackModel: str("LLM_FALLBACK_MODEL", ""),
     },
     /** Embedding luôn qua endpoint OpenAI-compatible (DashScope/OpenAI/Gemini/Voyage đều có). Mặc định dùng chung LLM_*. */
@@ -78,6 +80,15 @@ export const config = {
     moovAppPrice: {
         inPerM: num("MOOV_APP_PRICE_IN_PER_M", priceInPerM),
         outPerM: num("MOOV_APP_PRICE_OUT_PER_M", priceOutPerM),
+    },
+    /** Giá model OCR khi khác model Moov App (trùng thì dùng moovAppPrice). Mặc định = giá qwen3.8-flash. */
+    visionPrice: {
+        inPerM: num("VISION_PRICE_IN_PER_M", 0.15),
+        outPerM: num("VISION_PRICE_OUT_PER_M", 0.47),
+    },
+    ocr: {
+        maxPages: num("OCR_MAX_PAGES", 10),
+        maxImageBytes: num("OCR_MAX_IMAGE_BYTES", 7 * 1024 * 1024),
     },
 
     /**
@@ -200,6 +211,7 @@ export const config = {
         pronunciationDeadlineMs: num("PRONUNCIATION_DEADLINE_MS", 15_000),
         /** Đọc to (TTS): moov-app chờ 30 giây mỗi lượt → dừng sớm hơn. */
         ttsDeadlineMs: num("TTS_DEADLINE_MS", 25_000),
+        ocrDeadlineMs: num("OCR_DEADLINE_MS", 80_000),
         /** Dịch nội dung moovOS (BE đọc tối đa 70s): chừa 10s cho transport như growthProfile. */
         contentTranslateDeadlineMs: num("CONTENT_TRANSLATE_DEADLINE_MS", 60_000),
         profileCacheMs: 5 * 60_000,

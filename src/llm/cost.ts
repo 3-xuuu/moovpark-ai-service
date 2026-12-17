@@ -12,10 +12,11 @@ export function costUsd(u: Usage, model?: string): number {
     // Moov App có bảng giá riêng; model trùng chat/eval thì không tách (env chưa set vẫn tính đúng).
     const moovApp =
         model === config.llm.moovAppModel && model !== config.llm.chatModel && model !== config.llm.evalModel;
-    const inPerM = moovApp ? config.moovAppPrice.inPerM : config.price.inPerM;
-    const outPerM = moovApp ? config.moovAppPrice.outPerM : config.price.outPerM;
+    const vision = model === config.llm.visionModel && model !== config.llm.moovAppModel && model !== config.llm.chatModel && model !== config.llm.evalModel;
+    const inPerM = vision ? config.visionPrice.inPerM : moovApp ? config.moovAppPrice.inPerM : config.price.inPerM;
+    const outPerM = vision ? config.visionPrice.outPerM : moovApp ? config.moovAppPrice.outPerM : config.price.outPerM;
     // shortcut: qwen3.8 không công bố giá cache theo tỷ lệ chuẩn với giá input → cached tính theo giá input của bảng moovApp.
-    const cachedPerM = moovApp ? inPerM : config.price.cachedPerM;
+    const cachedPerM = vision || moovApp ? inPerM : config.price.cachedPerM;
     const fresh = Math.max(0, u.promptTokens - u.cachedTokens);
     const usd = (fresh * inPerM + u.cachedTokens * cachedPerM + u.completionTokens * outPerM) / 1_000_000;
     return Math.round(usd * 1e6) / 1e6;

@@ -7,6 +7,10 @@ import { META_SENTINEL } from "../chat/meta.js";
  * để test chat.stop giữa chừng hoạt động thật.
  */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+export let ocrMockCalls = 0;
+export function resetOcrMockCalls() {
+    ocrMockCalls = 0;
+}
 
 /**
  * Mô phỏng ĐÚNG SDK openai (thứ gọi DashScope/Qwen), đã kiểm bằng server SSE giả 2026-09-25:
@@ -173,7 +177,15 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
 
     let visible: string;
     let meta: Record<string, unknown>;
-    if (p.purpose === "growth-profile") {
+    if (p.purpose === "ocr") {
+        ocrMockCalls++;
+        const page = Number(/Page\s+(\d+)\s+of\s+\d+/i.exec(user)?.[1] ?? 1);
+        const failures = (process.env.MOCK_OCR_FAIL_PAGES ?? "").split(",").map((n) => n.trim());
+        if (failures.includes(String(page))) throw new Error(`mock OCR failure on page ${page}`);
+        // Như model thật (prompt ocr-v3): dòng đầu tự chấm độ rõ; MOCK_OCR_BLURRY=1 → "không đọc được".
+        visible = process.env.MOCK_OCR_BLURRY === "1" ? "ĐỘ RÕ: không đọc được" : process.env.MOCK_OCR_BLANK === "1" ? "ĐỘ RÕ: rõ\n[TRANG TRỐNG]" : `ĐỘ RÕ: mờ một phần\nBài ${page}. Tính: $25 + 37 = 62$ [KHÔNG RÕ: mờ]`;
+        meta = {};
+    } else if (p.purpose === "growth-profile") {
         const raw = /<data type="growth_profile_input">([\s\S]*?)<\/data>/.exec(user)?.[1] ?? "{}";
         const input = JSON.parse(raw) as {
             lang?: string;
@@ -573,7 +585,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "content-translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "buddy" || p.purpose === "source-check" || p.purpose === "parent-pulse"
+    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "content-translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "buddy" || p.purpose === "source-check" || p.purpose === "parent-pulse" || p.purpose === "ocr"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.

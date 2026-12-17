@@ -97,6 +97,7 @@ const MOOV_APP_PURPOSES = new Set(["activity-generate", "translate", "course-out
 /** Xuất để test routing model (test/llm-model-routing.test.ts). */
 export function defaultModel(p: Pick<StreamParams, "purpose" | "model">): string {
     if (p.model) return p.model;
+    if (p.purpose === "ocr") return config.llm.visionModel;
     if (MOOV_APP_PURPOSES.has(p.purpose)) return config.llm.moovAppModel;
     return p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "content-translate"
         ? config.llm.evalModel
@@ -151,12 +152,15 @@ async function streamWithModel(model: string, p: StreamParams): Promise<StreamRe
     return res;
 }
 
-/** Bỏ cache_control (chỉ DashScope/Anthropic hiểu) → content thành string cho endpoint OpenAI chuẩn. */
+/** Bỏ cache_control (chỉ DashScope/Anthropic hiểu) → content thành string cho endpoint OpenAI chuẩn; tin có ảnh giữ dạng mảng [text, image_url]. */
 function stripCacheMarkers(messages: LlmMessage[]): LlmMessage[] {
     return messages.map((m) => {
         if (!Array.isArray(m.content)) return m;
-        const text = (m.content as { type: string; text?: string }[]).map((c) => (c.type === "text" ? c.text ?? "" : "")).join("");
-        return { ...m, content: text } as LlmMessage;
+        const parts = m.content as { type: string; text?: string; image_url?: unknown }[];
+        if (parts.some((part) => part.type === "image_url")) {
+            return { ...m, content: parts.filter((part) => part.type === "text" || part.type === "image_url").map(({ type, text, image_url }) => type === "text" ? { type, text: text ?? "" } : { type, image_url }) } as LlmMessage;
+        }
+        return { ...m, content: parts.map((part) => (part.type === "text" ? part.text ?? "" : "")).join("") } as LlmMessage;
     });
 }
 

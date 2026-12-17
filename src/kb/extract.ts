@@ -11,17 +11,19 @@ import { extractText as pdfText, getDocumentProxy } from "unpdf";
  * PPTX/XLSX (2026-11-30): Studio cho chọn .pptx/.xlsx/.html nhưng trước đây đều bị 400 → đọc XML trong file zip.
  */
 
-export type Kind = "pdf" | "docx" | "pptx" | "xlsx" | "html" | "text";
+export type Kind = "pdf" | "image" | "docx" | "pptx" | "xlsx" | "html" | "text";
+export type ImageMediaType = "image/png" | "image/jpeg" | "image/webp";
 
 export function detectKind(fileName: string | undefined, mime: string | undefined, bytes?: Buffer): Kind | null {
+    const ext = (fileName ?? "").toLowerCase().split(".").pop() ?? "";
     // Nội dung thật thắng tên file: giáo viên hay đổi đuôi (file Word đặt tên .doc hay .pdf → trước đây báo "file hỏng").
     if (bytes?.subarray(0, 5).toString("latin1") === "%PDF-") return "pdf";
+    if (!["txt", "md", "markdown", "csv", "html", "htm"].includes(ext) && imageMediaType(bytes ?? Buffer.alloc(0))) return "image";
     if (bytes?.subarray(0, 2).toString("latin1") === "PK") {
         if (bytes.includes("word/document.xml")) return "docx";
         if (bytes.includes("ppt/slides/")) return "pptx";
         if (bytes.includes("xl/worksheets/")) return "xlsx";
     }
-    const ext = (fileName ?? "").toLowerCase().split(".").pop() ?? "";
     const m = (mime ?? "").toLowerCase();
     if (ext === "pdf" || m === "application/pdf") return "pdf";
     if (ext === "docx" || m.includes("wordprocessingml")) return "docx";
@@ -32,19 +34,32 @@ export function detectKind(fileName: string | undefined, mime: string | undefine
     return null;
 }
 
+export function imageMediaType(bytes: Buffer): ImageMediaType | null {
+    if (bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return "image/png";
+    if (bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return "image/jpeg";
+    if (bytes.length >= 12 && bytes.toString("ascii", 0, 4) === "RIFF" && bytes.toString("ascii", 8, 12) === "WEBP") return "image/webp";
+    return null;
+}
+
+export async function extractPdf(buf: Buffer): Promise<{ text: string; pages: number }> {
+    // Uint8Array mới = bản sao: pdf.js có thể chiếm (detach) buffer nó nhận. verbosity 0 → không in cảnh báo pdf.js ra log.
+    // shortcut: pdf.js chạy trên main thread, PDF rất nặng chặn event loop (cả WS chat) vài giây; nhiều file lớn thì chuyển sang worker_threads.
+    const pdf = await getDocumentProxy(new Uint8Array(buf), { verbosity: 0 });
+    try {
+        const result = await pdfText(pdf, { mergePages: true });
+        return { text: normalize(result.text as string), pages: result.totalPages };
+    } finally {
+        // pdf.js 5+ bỏ PDFDocumentProxy.destroy(); huỷ loadingTask là giải phóng tài liệu.
+        await pdf.loadingTask.destroy();
+    }
+}
+
 export async function extractText(buf: Buffer, kind: Kind): Promise<string> {
     switch (kind) {
-        case "pdf": {
-            // Uint8Array mới = bản sao: pdf.js có thể chiếm (detach) buffer nó nhận. verbosity 0 → không in cảnh báo pdf.js ra log.
-            // shortcut: pdf.js chạy trên main thread, PDF rất nặng chặn event loop (cả WS chat) vài giây; nhiều file lớn thì chuyển sang worker_threads.
-            const pdf = await getDocumentProxy(new Uint8Array(buf), { verbosity: 0 });
-            try {
-                return normalize((await pdfText(pdf, { mergePages: true })).text);
-            } finally {
-                // pdf.js 5+ bỏ PDFDocumentProxy.destroy(); huỷ loadingTask là giải phóng tài liệu.
-                await pdf.loadingTask.destroy();
-            }
-        }
+        case "pdf":
+            return (await extractPdf(buf)).text;
+        case "image":
+            throw new Error("images must be processed by OCR");
         case "docx": {
             // convertToHtml rồi hạ về text giữ heading dạng "# …" → chunker bắt được ngữ cảnh.
             const r = await mammoth.convertToHtml({ buffer: buf });
@@ -191,4 +206,8 @@ export function normalize(s: string): string {
         .replace(/[ \t]+\n/g, "\n")
         .replace(/\n{3,}/g, "\n\n")
         .trim();
+}
+
+export function truncateText(text: string, maxChars: number): { text: string; total_chars: number; truncated: boolean } {
+    return { text: text.slice(0, maxChars), total_chars: text.length, truncated: text.length > maxChars };
 }

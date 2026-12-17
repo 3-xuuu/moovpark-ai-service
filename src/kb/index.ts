@@ -88,7 +88,8 @@ export async function createDocument(p: {
     /** Re-upload cùng id → xoá chunk cũ, index lại. */
     docId?: string;
 }): Promise<KbDoc> {
-    const kind = detectKind(p.fileName, p.mime, p.bytes);
+    const detectedKind = detectKind(p.fileName, p.mime, p.bytes);
+    const kind = detectedKind === "image" ? null : detectedKind;
     if (!kind) throw new Error("unsupported file type (pdf, docx, pptx, xlsx, html, txt, md)");
     let doc: KbDoc;
     if (p.docId) {
@@ -335,4 +336,3 @@ export async function searchDocs(rootId: number, query: string, topK = 6, minSco
         .sort((a, b) => b.score - a.score)
         .slice(0, topK);
 }
-
