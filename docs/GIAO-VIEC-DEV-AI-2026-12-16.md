@@ -81,6 +81,7 @@ Kiểm tra bằng code, không bằng AI:
   - Phương án thay thế, chủ dự án chọn sớm: moov-app thêm khối nội dung `BLOCKS` vẽ khối trực tiếp trên web theo ngôn ngữ học viên. Nếu chọn hướng này, A6 chỉ còn cần cho xuất ảnh tĩnh (PDF, tài liệu in).
 
 ### A7. Chụp ảnh giao diện tự động theo ngôn ngữ
+**Hoãn (17/12):** chỉ cần cho khoá dạy dùng phần mềm (ví dụ khoá lập trình làm tay như Scratch 3.0). Sinh khoá từ file giáo trình dùng ảnh trong file (A13), không cần ảnh giao diện.
 - Playwright, kịch bản chụp khai báo trong JSON (đi tới màn nào, bấm gì, chụp vùng nào).
 - Chạy lại cho từng `locale`.
 - **Nghiệm thu:** cùng kịch bản chụp được bộ ảnh `vi` và `en`.
@@ -212,3 +213,34 @@ Làm `chung/` và `lap-trinh/` trước. Ba môn còn lại chờ chủ dự án
   - Mở danh sách ngôn ngữ giao diện (hiện `locales = ['vi', 'en']`) cho es, zh, fr và các ngôn ngữ khác.
   - Bù khoảng 50 nhãn khối còn thiếu ở `vi.json` và `en.json`.
   - Nếu chọn khối `BLOCKS` vẽ trực tiếp (xem A6), làm thử trên một bài trước.
+
+---
+
+## 9. Sinh trọn một khoá như Scratch 3.0 từ file giáo trình (tóm tắt 17/12)
+
+Mục tiêu: trung tâm (lập trình, Toán, Tiếng Anh, STEAM…) tải file giáo trình lên Studio, điền Khối 1, hệ thống sinh ra khoá NHÁP đủ như khoá Scratch 3.0 làm tay; giáo viên chỉ còn duyệt.
+
+### 9.1. Một khoá "đủ như Scratch 3.0" gồm
+- 4 chặng, mỗi chặng 5 bài chính + 1 bài "Thực hành chặng N" + 1 "Thử thách chặng N" (15 câu, bốc 10 hay 12).
+- Mỗi bài chính: lý thuyết (câu chuyện, mục tiêu, các bước có hình, thử thách mở rộng, ghi chú phụ huynh), bài thực hành hoặc dự án, 3 câu hỏi nhanh.
+- Chặng cuối: Thi thử 1, Thi thử 2, Thi chứng chỉ (lý thuyết bốc từ ngân hàng + phần thực hành), Dự án tốt nghiệp (rubric 4 tiêu chí × 25 điểm).
+- Hình ở mọi bước cần hình; đáp án đã kiểm; dự án mẫu và rubric chấm tự động (môn lập trình).
+- Giới hạn của moov-app phải tôn trọng: tối đa 500 bài tập mỗi khoá, 50 bài tập mỗi bài học; đáp án MCQ không trùng nhau sau khi chuẩn hoá khoảng trắng; rubric tối đa 20 khối, 10 sự kiện, 10 nhân vật; FILL_BLANK, MATCH, ORDER không có ô ảnh (hình đặt ở thẻ lý thuyết đứng trước).
+
+### 9.2. Việc bên AI còn phải làm (ngoài những gì đã có ở mục Tiến độ)
+1. **Course builder thành dịch vụ cho Studio** (gộp A1, A11): endpoint chạy nền nhận file nguồn (qua `sources/extract`) + Khối 1 + môn + ngôn ngữ; đầu ra theo đúng cấu trúc 9.1 (vai trò đề `CHECKPOINT`, `MOCK`, `CERT`, luật bốc đề, capstone); báo tiến độ; sinh lại phần lỗi tối đa 3 lần.
+2. **A13. Lấy ảnh từ file nguồn:** tách ảnh nhúng trong docx, pptx, PDF (và trang PDF scan); mỗi ảnh trả file ảnh, vị trí (trang hay đoạn), mô tả ngắn do model vision viết, cờ "ảnh có chữ". Hiện `sources/extract` chỉ trả chữ và dòng `[HÌNH: ...]`.
+3. **A14. Dùng ảnh khi sinh:** `activities/generate` và course builder dùng `available_media` (hợp đồng đã có, hiện mọi `mediaId` trả null) để gắn ảnh vào khối `IMAGE`, `STEP`, thẻ lý thuyết, câu hỏi có ô ảnh; chỉ dùng ảnh có trong danh sách; bước nào cần hình mà không có ảnh phù hợp thì để khung `[HÌNH: mô tả]` cho giáo viên.
+4. **A15. Kiểm chéo độc lập:** sau khi sinh, một lượt model khác rà đáp án và nội dung đối chiếu file nguồn (và mã nguồn công cụ với môn lập trình); chỗ nghi ngờ gắn `[CẦN KIỂM TRA: lý do]`. Khoá Scratch 3.0 làm tay, lượt này tìm ra 6 đến 9 lỗi mỗi khoá.
+5. **Gói riêng theo môn:**
+   - Lập trình: A6 (ảnh khối từ DSL, hoặc khối `BLOCKS` nếu moov-app chọn), A8 (dự án mẫu và rubric), bảng khối cho Scratch Jr và App Inventor.
+   - Toán: A4 (code giải đáp án và đáp án nhiễu), hình vẽ bằng code từ tham số (hình học, biểu đồ, trục số; SVG, không chữ cứng), công thức LaTeX.
+   - Tiếng Anh: A5 (lọc từ vựng), câu và từ có audio TTS, flashcard.
+   - STEAM: khung hình mô tả cho đội chụp ảnh thật, kiểm an toàn theo tuổi.
+6. **Đa ngôn ngữ:** A9 (glossary, dịch `strings.<lang>.json`, kiểm cấu trúc sau dịch). Ảnh lấy từ file nguồn giữ nguyên khi dịch: ưu tiên ảnh không có chữ.
+
+### 9.3. Thứ tự đề nghị
+1. Course builder thành dịch vụ (9.2.1) + A15, chạy cho Lập trình (Scratch 3) để so với bản làm tay.
+2. A13, A14 (ảnh từ file nguồn): mở được cho mọi môn.
+3. Gói Toán (A4 + hình vẽ bằng code) khi chủ dự án chốt chuẩn kiến thức.
+4. A9 đa ngôn ngữ; A6, A8 cho lập trình; Tiếng Anh, STEAM sau.
