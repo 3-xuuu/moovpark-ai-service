@@ -4,6 +4,11 @@ Ngày: 16/12/2026. Mục tiêu: trung tâm chọn môn, điền thông số kho�
 
 Tài liệu mẫu (đã làm tay cho khoá Scratch 3.0, dùng làm chuẩn): thư mục `output/moov-app-viet-lai-giao-trinh-2026-12-15/`.
 
+**Tiến độ (kiểm code `main` ngày 17/12, commit `3ef01b0`):**
+- Đã có, không làm lại: course builder bước 1 cho Scratch 3 (A1, A2, A3; chỉ chạy bằng CLI `npm run course:build` / `course:check`, chưa có endpoint), đọc nguồn bằng OCR (A12), sinh `BLOCK_STAGE` và `BLOCK_JR`, dịch bài dự án, gợi ý đủ các loại bài, Buddy (cả ảnh chụp), Parent Pulse, TTS.
+- Chưa làm: A4 đến A11 (trừ A12), nghiệm thu A3, các bổ sung đa ngôn ngữ ghi trong A1, A6, A7, A9 và mục 4, mục 8.
+- Hướng đã chốt 17/12: khoá bán cho nhiều ngôn ngữ (en, es, zh, fr…), nên mọi ảnh và chữ phải dựng lại được theo ngôn ngữ, không làm tay từng ngôn ngữ.
+
 ---
 
 ## 0. Nguyên tắc chung
@@ -26,6 +31,11 @@ Tài liệu mẫu (đã làm tay cho khoá Scratch 3.0, dùng làm chuẩn): th�
 - Mỗi bài biết "đã dạy gì ở các bài trước" (danh sách khái niệm cộng dồn).
 - Đầu ra: JSON theo schema (xem mục 2).
 - **Nghiệm thu:** chạy được khoá mẫu Scratch 3.0 từ Khối 1, ra đủ 18–20 bài, 4 chặng, JSON hợp lệ.
+- **Bổ sung 17/12:**
+  - Đưa `course:build` thành endpoint chạy nền (xem A11), không chỉ CLI.
+  - Đầu vào có `locale` nguồn.
+  - Ảnh trong schema (`src/course-build/schema.ts`) không được chứa chữ: giá trị chữ trong ô khối, `caption`, mô tả ảnh sân khấu chuyển thành khoá `$t(...)`, chữ thật nằm trong `strings.<lang>.json` của khoá học.
+  - Mở rộng ngoài Scratch 3: Scratch Jr, App Inventor (gói prompt, bảng khối, luật kiểm riêng mỗi công cụ).
 
 ### A2. Prompt chung và prompt riêng từng môn
 - Prompt chung: khung Khoá → Chặng → Bài và 4 luật dùng cho mọi môn:
@@ -45,7 +55,7 @@ Kiểm tra bằng code, không bằng AI:
 - Đáp án khớp số trong bước hướng dẫn.
 - Không còn thẻ `[CẦN KIỂM TRA]` khi xuất bản.
 - Lỗi thì trả danh sách lỗi cụ thể và sinh lại phần bị lỗi. Giới hạn 3 lần thử.
-- **Nghiệm thu:** chạy trên khoá Scratch 3.0 cũ thì phát hiện lại được đúng các lỗi đã ghi trong `KHOI1-scratch3.md` ("LỖI PHẢI SỬA", 5 mục).
+- **Nghiệm thu:** chạy trên khoá Scratch 3.0 cũ thì phát hiện lại được đúng các lỗi đã ghi trong `KHOI1-scratch3.md` ("LỖI PHẢI SỬA", 5 mục). Trạng thái 17/12: bộ kiểm đã có (`src/course-build/check.ts`), nghiệm thu này chưa chạy.
 
 ### A4. Bộ giải đáp án bằng code (môn Toán)
 - AI chỉ sinh đề (dạng JSON có tham số). Code giải ra đáp án và các đáp án nhiễu hợp lý.
@@ -63,11 +73,18 @@ Kiểm tra bằng code, không bằng AI:
 - DSL **không chứa chữ**, chỉ opcode và giá trị. Nhãn khối lấy từ bảng ngôn ngữ (`vi.json`, `en.json`).
 - Có cache theo (hash DSL, locale).
 - **Nghiệm thu:** cùng một DSL ra ảnh `vi` và `en` đúng chữ trên khối; 50 ảnh một lần chạy không lỗi.
+- **Bổ sung 17/12:**
+  - Nhãn khối lấy từ bản dịch có sẵn của Scratch cho từng ngôn ngữ, không dịch tay. Cần kiểm gói Sân khấu Khối đang ghim (`web/stage.lock.json` của moov-app) có đủ locale cần bán.
+  - Bảng `src/course-build/labels.ts` hiện chỉ có `vi` và `en`, chép tay từ moov-app: đổi thành nhiều ngôn ngữ, sinh tự động từ cùng một nguồn với moov-app.
+  - Giá trị chữ trong ô khối lấy từ `strings.<lang>.json` (xem A1).
+  - Ảnh kết quả trên sân khấu (`kind: stage`): khuôn SVG không có chữ cứng; bóng nói là lớp chữ dựng theo ngôn ngữ; phông chữ có CJK (ví dụ Noto Sans) cho zh, ja, ko.
+  - Phương án thay thế, chủ dự án chọn sớm: moov-app thêm khối nội dung `BLOCKS` vẽ khối trực tiếp trên web theo ngôn ngữ học viên. Nếu chọn hướng này, A6 chỉ còn cần cho xuất ảnh tĩnh (PDF, tài liệu in).
 
 ### A7. Chụp ảnh giao diện tự động theo ngôn ngữ
 - Playwright, kịch bản chụp khai báo trong JSON (đi tới màn nào, bấm gì, chụp vùng nào).
 - Chạy lại cho từng `locale`.
 - **Nghiệm thu:** cùng kịch bản chụp được bộ ảnh `vi` và `en`.
+- **Bổ sung 17/12:** chạy được cho mọi `locale` giao diện moov-app hỗ trợ (hiện chỉ `vi`, `en`; moov-app mở thêm ngôn ngữ ở phía mình). Giữ số chú thích trên ảnh giống nhau ở mọi ngôn ngữ.
 
 ### A8. Sinh dự án mẫu `.sb3` và rubric chấm
 - Sinh `.sb3` đúng cho từng bài (mẫu hiện có toàn trống, B14 trùng B15: không làm lại như vậy).
@@ -80,10 +97,15 @@ Kiểm tra bằng code, không bằng AI:
 - Tên khối dịch theo bảng chuẩn, không để AI tự dịch.
 - Kiểm tra sau dịch: số khung hình, số câu hỏi, đáp án đúng giữ nguyên; không mất thẻ.
 - **Nghiệm thu:** dịch bài mẫu vi → en, cấu trúc JSON giống hệt, chỉ khác chữ.
+- **Bổ sung 17/12:**
+  - `POST /api/moov-app/activities/translate` và `/texts/translate` nhận thêm bảng thuật ngữ (glossary): nhãn khối của ngôn ngữ đích và `strings.<lang>.json` của ảnh. Bản dịch phải dùng đúng chữ trong bảng, để chữ trong bài khớp chữ trên khối và trong ảnh. Kiểm 17/12: hai endpoint này chưa nhận glossary.
+  - Dịch `strings.<lang>.json` trong cùng job, theo lô (giống cách moov-app dịch tên khoá, chương, bài: 40 ô mỗi lượt).
+  - Kiểm bằng code sau dịch: cấu trúc JSON y hệt, số khung hình, số câu, đáp án đúng giữ nguyên, không mất thẻ.
 
 ### A10. API nhập bài vào hệ thống trung tâm
 - Thay cho công cụ làm tay `nhap/api.py`, `nhap/up_images.py`, `nhap/khoa.py`.
 - Nhập khoá, chặng, bài, ảnh, dự án mẫu, đề. Chạy lại được (idempotent), có chế độ nháp.
+- Ảnh nhập theo `locale` (mỗi ảnh một bản cho từng ngôn ngữ, cùng `sourceId`). Cần moov-app có chỗ lưu ảnh theo ngôn ngữ trước (xem mục 8).
 - Không ghi mật khẩu vào tài liệu hay log.
 - **Nghiệm thu:** nhập khoá mẫu vào môi trường thử, mở ra đủ như bản làm tay.
 
@@ -143,6 +165,8 @@ Làm `chung/` và `lap-trinh/` trước. Ba môn còn lại chờ chủ dự án
 - Ảnh AI vẽ: yêu cầu **không có chữ**; chữ thêm bằng lớp riêng (SVG `<text>` hoặc HTML).
 - Ảnh kết quả trên sân khấu thường không có chữ, dùng chung.
 - Bảng nhãn khối mỗi ngôn ngữ phải đủ (hiện `vi.json` thiếu khoảng 50 nhãn, xem `OPCODE-scratch3.md`).
+- Chữ trong ảnh (giá trị ô khối, bóng nói, chú thích) nằm ở `strings.<lang>.json`, dịch cùng job dịch khoá và dùng làm bảng thuật ngữ (A9).
+- Ảnh giao diện chụp lại theo từng ngôn ngữ (A7); nên giảm số ảnh giao diện, chỉ giữ ở bước dễ lạc.
 
 ---
 
@@ -176,3 +200,15 @@ Làm `chung/` và `lap-trinh/` trước. Ba môn còn lại chờ chủ dự án
 - Dự án mẫu `.sb3` toàn trống (B14 = B15).
 - Hình xấp xỉ: 16.15, 16.16, 16.17, 19.2, 19.3, 19.13, 20.8, 20.11.
 - 50 nhãn khối thiếu ở `vi.json`.
+
+---
+
+## 8. Việc còn treo và phụ thuộc (cập nhật 17/12)
+
+- Chấm phát âm: `pronunciation/warrant` và `pronunciation/feedback` trả 503 `PRONUNCIATION_NOT_CONFIGURED` vì chưa có key Alibaba; hợp đồng với moov-app chưa thống nhất (xem `moov-app/docs/AI_SERVICE_YEU_CAU_BUDDY_ANH_VA_PHAT_AM.md`).
+- Lỗi L1 đến L7 và mục 8.4 (dịch câu ngắn cho Sân khấu Khối và khối `Translator`) trong `moov-app/docs/AI_SERVICE_YEU_CAU_SINH_BAI_VA_HINT.md`: chưa kiểm lại ngày 17/12.
+- Phía moov-app phải làm trước A6, A7, A9, A10:
+  - Lưu và phát ảnh theo ngôn ngữ, thiếu bản dịch thì lùi về ảnh gốc. Hiện khối ảnh chỉ có `mediaId` và `alt`, bản dịch không đổi được ảnh.
+  - Mở danh sách ngôn ngữ giao diện (hiện `locales = ['vi', 'en']`) cho es, zh, fr và các ngôn ngữ khác.
+  - Bù khoảng 50 nhãn khối còn thiếu ở `vi.json` và `en.json`.
+  - Nếu chọn khối `BLOCKS` vẽ trực tiếp (xem A6), làm thử trên một bài trước.
