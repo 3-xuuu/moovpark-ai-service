@@ -8,7 +8,7 @@ import { codeTextProblem, normalizeOutput } from "../src/evaluation/code-text.js
  * QuickJS 0.32.0 (CODE_RUNNER_URL=inline trong test/setup.ts); phần cách ly (giết lệnh lặp vô hạn, env rỗng) chạy qua server.
  */
 const input: ActivityGenerateRequestT = {
-    requested_type: "CODE_TEXT", lesson_kind: "STANDARD", instruction_language: "vi", content_language: "en",
+    requested_type: "CODE_TEXT", lesson_kind: "STANDARD", instruction_language: "vi", content_language: "vi",
     topic: "Loops", source: null, instructions: null, points: 10, section: null,
 };
 const content = (over: Record<string, unknown> = {}) => ({
