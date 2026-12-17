@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { COURSE_OUTLINE_PROMPT, COURSE_PLAN_PROMPT } from "../prompt/builder.js";
-import { languageName, obj, parseJson, scrub, screenSource, scrubSource, SOURCE_MAX_CHARS, str, SUPPORTED_TYPES, throwIfUnusable, unique, VI_MARKS, type ApiError } from "./activity-generate.js";
+import { languageName, obj, parseJson, scrub, screenSource, scrubSource, SOURCE_MAX_CHARS, str, SUPPORTED_TYPES, throwIfUnusable, unique, viShare, VI_MARKS, type ApiError } from "./activity-generate.js";
 
 /**
  * course-outline — "AI tạo cả khóa" bước 1 (tài liệu BE AI_COURSE_GENERATION_STRUCTURE.md §4.4): soạn DÀN BÀI
@@ -280,7 +280,7 @@ export function buildOutlineMessages(input: CourseOutlineRequestT): LlmMessage[]
         : `exactly ${sizes.length} modules; the lessons in each module, in order: ${sizes.map((m) => m.lessons).join(", ")}`;
     return [
         { role: "system", content: COURSE_OUTLINE_PROMPT },
-        { role: "user", content: `${dataBlock("course_outline_input", data)}\nWrite the skeleton in ${languageName(input.instruction_language)}: ${counts}. Return only the JSON object.` },
+        { role: "user", content: `${dataBlock("course_outline_input", data)}\nWrite the skeleton in ${languageName(input.content_language)} (translate the source if it is in another language): ${counts}. Return only the JSON object.` },
     ];
 }
 
@@ -340,16 +340,22 @@ export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton
             seenLessons.set(key, { title: lesson.title, module: moduleIndex });
         }
     }
-    // Test 27 file thật 2026-11-30: 9/24 dàn bài từ tài liệu tiếng Anh viết tên khóa/bài học bằng tiếng Anh hoặc tiếng Việt không dấu.
-    if (input.instruction_language === "vi") {
-        const texts = [title, description, ...modules.flatMap((m) => [m.title, ...m.lessons.flatMap((l) => [l.title, l.objective])])];
+    // Cả khoá viết theo ngôn ngữ của khoá (content_language), không theo ngôn ngữ giao diện giáo viên (instruction_language).
+    // Test 27 file thật 2026-11-30: model hay viết tiếng Anh/tiếng Việt không dấu khi khoá tiếng Việt; tài liệu tiếng Việt lại hay kéo khoá tiếng Anh về tiếng Việt.
+    const texts = [title, description, ...modules.flatMap((m) => [m.title, ...m.lessons.flatMap((l) => [l.title, l.objective])])];
+    if (input.content_language === "vi") {
         if (texts.filter((t) => !VI_MARKS.test(t)).length > texts.length * 0.2) {
             // "Mềm" như sinh bài: lượt cuối vẫn trả khung khóa (giáo viên sửa được), không làm hỏng cả dàn bài.
             throw Object.assign(
-                new Error('write the course title, description, module and lesson titles and objectives in Vietnamese with full tone marks (instruction_language "vi"), even when the source is in English; quote English words only when the lesson teaches them'),
+                new Error('write the course title, description, module and lesson titles and objectives in Vietnamese with full tone marks (content_language "vi"), even when the source is in English; quote English words only when the lesson teaches them'),
                 { soft: true, value: { title, description, modules } },
             );
         }
+    } else if (viShare(texts) > 0.3) {
+        throw Object.assign(
+            new Error(`write the course title, description, module and lesson titles and objectives in ${languageName(input.content_language)} (content_language "${input.content_language}"), translating the Vietnamese source; never write them in Vietnamese`),
+            { soft: true, value: { title, description, modules } },
+        );
     }
     return { title, description, modules };
 }
@@ -378,7 +384,7 @@ export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skelet
         {
             role: "user",
             // Nhắc lại các dạng được dùng ở câu lệnh cuối: gợi ý dạng trong prompt nêu cả 10 dạng, model hay chọn dạng không được phép (live 2026-12-01: 2/5 lượt 422).
-            content: `${dataBlock("course_plan_input", data)}\nPlan lessons ${ns.join(", ")}: ${entries}, every "type" one of ${effectiveTypes(input).join(", ")}. Return only the JSON object.`,
+            content: `${dataBlock("course_plan_input", data)}\nPlan lessons ${ns.join(", ")}: ${entries}, every "type" one of ${effectiveTypes(input).join(", ")}, every "topic" written in ${languageName(input.content_language)} (translate the source if it is in another language). Return only the JSON object.`,
         },
     ];
 }
@@ -419,6 +425,15 @@ export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]
         return plan;
     });
     if (replacements) logger.warn({ replacements }, "course outline replaced types unsuitable for the course (coding software or ORDER on a plain list)");
+    if (input.content_language !== "vi") {
+        const topics = result.flat().map((p) => p.topic);
+        if (viShare(topics) > 0.3) {
+            throw Object.assign(
+                new Error(`write every topic in ${languageName(input.content_language)} (content_language "${input.content_language}"), translating the Vietnamese source; never write topics in Vietnamese`),
+                { soft: true, value: result },
+            );
+        }
+    }
     return result;
 }
 

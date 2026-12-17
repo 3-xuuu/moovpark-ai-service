@@ -20,7 +20,7 @@ import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 /** POST /api/moov-app/courses/outline — "AI tạo cả khóa" bước 1 (dàn bài). */
 
 const base: CourseOutlineRequestT = {
-    subject: "ENGLISH", level: "A1", learner_age: 8, instruction_language: "vi", content_language: "en",
+    subject: "ENGLISH", level: "A1", learner_age: 8, instruction_language: "vi", content_language: "vi",
     topic: "Colors and fruits", objective: "Gọi tên màu và trái cây bằng tiếng Anh.",
     source: { kind: "TEXT", text: "A banana is yellow. An apple is red. The sky is blue." },
     instructions: null,
@@ -87,6 +87,26 @@ describe("bước 1: khung khóa", () => {
             expect(() => toSkeleton(base, raw)).toThrow(reason);
         });
     }
+
+    it("khoá tiếng Anh (content_language en) dù giao diện giáo viên là tiếng Việt: khung tiếng Việt bị từ chối mềm, tiếng Anh được nhận", () => {
+        const en = { ...base, content_language: "en", instruction_language: "vi" };
+        try {
+            toSkeleton(en, skeleton());
+            throw new Error("expected Vietnamese skeleton to be rejected");
+        } catch (error) {
+            expect(error).toMatchObject({ soft: true, value: expect.any(Object) });
+            expect((error as Error).message).toMatch(/in English \(content_language "en"\)/);
+        }
+        const english = {
+            title: "Colors and Fruits",
+            description: "A beginner English course.",
+            modules: [
+                { title: "Colors", lessons: [{ title: "Basic colors", objective: "Name basic colors." }, { title: "Colors around us", objective: "Spot colors around us." }] },
+                { title: "Fruits", lessons: [{ title: "Common fruits", objective: "Name common fruits." }, { title: "Fruit colors", objective: "Describe fruit colors." }] },
+            ],
+        };
+        expect(toSkeleton(en, english).title).toBe("Colors and Fruits");
+    });
 });
 
 describe("bước 2: kế hoạch bài tập", () => {
@@ -113,6 +133,20 @@ describe("bước 2: kế hoạch bài tập", () => {
             expect(() => toPlans(base, raw, [1, 2])).toThrow(reason);
         });
     }
+
+    it("khoá tiếng Anh: topic tiếng Việt bị từ chối mềm, topic tiếng Anh được nhận", () => {
+        const en = { ...base, content_language: "en", instruction_language: "vi" };
+        const raw = { lessons: [{ n: 1, plan: [entry("MCQ", "Nhận biết màu đỏ"), entry("MATCH", "Ghép màu với tên"), entry("FLASHCARD", "Từ vựng màu cơ bản")] }] };
+        try {
+            toPlans(en, raw, [1]);
+            throw new Error("expected Vietnamese topics to be rejected");
+        } catch (error) {
+            expect(error).toMatchObject({ soft: true, value: expect.any(Array) });
+            expect((error as Error).message).toMatch(/write every topic in English/);
+        }
+        const ok = { lessons: [{ n: 1, plan: [entry("MCQ", "Identify red"), entry("MATCH", "Match colors"), entry("FLASHCARD", "Basic color words")] }] };
+        expect(toPlans(en, ok, [1])[0]!.map((p) => p.topic)).toEqual(["Identify red", "Match colors", "Basic color words"]);
+    });
 
     it("activity_types giới hạn dạng bài model được chọn", () => {
         expect(() => toPlans({ ...base, activity_types: ["MCQ", "FLASHCARD"] }, plans([1]), [1])).toThrow(/is not allowed; use only MCQ, FLASHCARD/);

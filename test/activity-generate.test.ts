@@ -45,7 +45,7 @@ import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 // Input đúng ví dụ trang 2 hợp đồng Moov App V1 (miễn phí: không root_id/partner_id).
 const base: ActivityGenerateRequestT = {
     requested_type: "MCQ", lesson_kind: "STANDARD",
-    subject: "ENGLISH", level: "A1", learner_age: 8, instruction_language: "vi", content_language: "en",
+    subject: "ENGLISH", level: "A1", learner_age: 8, instruction_language: "vi", content_language: "vi",
     topic: "Colors", objective: "Nhận biết tên màu bằng tiếng Anh.",
     source: { kind: "TEXT", text: "A banana is yellow. The sky is blue." },
     instructions: "Tạo 1 câu trắc nghiệm chọn một đáp án, có lời giải ngắn.",
@@ -208,10 +208,10 @@ describe("activity contract shape (trang 3–6)", () => {
 
     it("MCQ: xáo vị trí đáp án nhưng giữ đúng đáp án, ID đánh lại a..d", () => {
         const raw = {
-            title: "Tiêu đề", question: "What color is a banana?", multiple: false, explanation: "Chuối màu vàng.",
+            title: "Title", question: "What color is a banana?", multiple: false, explanation: "A banana is yellow.",
             options: [{ text: "Yellow", correct: true }, { text: "Blue", correct: false }, { text: "Red", correct: false }, { text: "Green", correct: false }],
         };
-        const a = toActivity(base, raw, () => 0);
+        const a = toActivity(ofType("MCQ", { content_language: "en", instruction_language: "vi" }), raw, () => 0);
         const options = a.content.options as { id: string; text: string; correct: boolean }[];
         expect(options.map((o) => o.id)).toEqual(["a", "b", "c", "d"]);
         expect(options.filter((o) => o.correct)).toEqual([{ id: "d", text: "Yellow", correct: true }]);
@@ -265,8 +265,10 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(noMarks("Đà Nẵng, người ưa")).toBe("Da Nang, nguoi ua");
         expect(withTypedForms(["lục lạp", "Lục lạp"], "vi", undefined, true)).toEqual(["lục lạp", "Lục lạp", "luc lap", "Luc lap"]);
         expect(withTypedForms(["lục lạp"], "vi")).toEqual(["lục lạp"]);
-        const blank = (extra: Partial<ActivityGenerateRequestT>, text: string, answers: string[]) =>
-            (toActivity(ofType("FILL_BLANK", { content_language: "vi", subject: "Khoa học", topic: "Quang hợp", objective: null, instructions: null, source: null, ...extra }), { title: "Điền từ", explanation: "Giải thích.", text, blanks: [{ answers }] }).content.blanks as { answers: string[] }[])[0]!.answers;
+        const blank = (extra: Partial<ActivityGenerateRequestT>, text: string, answers: string[]) => {
+            const en = extra.content_language === "en";
+            return (toActivity(ofType("FILL_BLANK", { content_language: "vi", subject: "Khoa học", topic: "Quang hợp", objective: null, instructions: null, source: null, ...extra }), { title: en ? "Fill in" : "Điền từ", explanation: en ? "Explain." : "Giải thích.", text, blanks: [{ answers }] }).content.blanks as { answers: string[] }[])[0]!.answers;
+        };
         expect(blank({}, "Quang hợp diễn ra ở {{1}}.", ["lục lạp"])).toEqual(["lục lạp", "luc lap"]);
         // Bài dạy dấu, chính tả, vần, môn Tiếng Việt: dấu là thứ đang học → không nhận bản không dấu.
         expect(blank({ subject: "Tiếng Việt", topic: "Từ chỉ hoạt động" }, "Con mèo đang {{1}}.", ["ngủ"])).toEqual(["ngủ"]);
@@ -343,7 +345,7 @@ describe("activity contract shape (trang 3–6)", () => {
         const fill = toActivity(ofType("FILL_BLANK", { content_language: "vi", instructions: null, source: null }), { title: "Tổng lặp", explanation: "Số 6 được lấy 4 lần.", text: "Phép nhân 6 × 4 viết thành tổng là {{1}}.", blanks: [{ answers: ["6 + 6 + 6 + 6"] }] });
         expect((fill.content.blanks as { answers: string[] }[])[0]!.answers).toEqual(["6 + 6 + 6 + 6", "6+6+6+6"]);
         const passage = toActivity(ofType("PASSAGE", { content_language: "en", instructions: null }), {
-            title: "Đọc hiểu", passage: "The Moon is about 384,000 km from Earth.", explanation: "Giải thích.",
+            title: "Reading", passage: "The Moon is about 384,000 km from Earth.", explanation: "Explain.",
             questions: [{ kind: "FILL", prompt: "The Moon is about ___ km from Earth.", answers: ["384,000"] }],
         });
         expect((passage.content.questions as { answers: string[] }[])[0]!.answers).toEqual(["384,000", "384000"]);
@@ -471,7 +473,7 @@ describe("activity contract shape (trang 3–6)", () => {
         });
 
         it("review 13/12: lệch gấp đôi, sai dấu, sai hàng là lỗi cứng; π = 22/7, π = 3,14 không ghi, \"khoảng\", \"about how\", \"tính tròn\" là đáp án đúng", () => {
-            const mcq = (question: string, answer_expression: string, options: string[], key: string) => ({ title: "Toán", question, multiple: false, explanation: "Tính theo đề.", answer_expression, options: options.map((text) => ({ text, correct: text === key })) });
+            const mcq = (question: string, answer_expression: string, options: string[], key: string, en = false) => ({ title: en ? "Math" : "Toán", question, multiple: false, explanation: en ? "Solve the problem." : "Tính theo đề.", answer_expression, options: options.map((text) => ({ text, correct: text === key })) });
             const en = ofType("MCQ", { content_language: "en", instruction_language: "en", instructions: null, source: null });
             const ok = (input: typeof vi, raw: object) => expect(toActivity(input, raw).type).toBe("MCQ");
             const wrong = (input: typeof vi, raw: object) => expect(() => toActivity(input, raw)).toThrow(hard("no option has that value"));
@@ -479,11 +481,11 @@ describe("activity contract shape (trang 3–6)", () => {
             wrong(vi, mcq("Buổi sáng nhiệt độ là 3 °C, buổi tối giảm 5 °C. Buổi tối nhiệt độ là bao nhiêu?", "3 - 5", ["2 °C", "8 °C", "-8 °C", "15 °C"], "2 °C"));
             wrong(vi, mcq("Mỗi hộp có 125 viên kẹo. 8 hộp có bao nhiêu viên kẹo?", "125 * 8", ["100 viên", "800 viên", "1250 viên", "500 viên"], "100 viên"));
             // "playground" chứa chữ "round" nhưng không phải lời dặn làm tròn.
-            wrong(en, mcq("A rope in the playground is 7 m long. It is cut into 2 equal pieces. How long is each piece?", "7 / 2", ["4 m", "3 m", "5 m", "6 m"], "4 m"));
-            ok(en, mcq("A circle has a radius of 7 cm. Use π = 22/7. What is its area?", "pi * 7^2", ["154 cm²", "44 cm²", "22 cm²", "308 cm²"], "154 cm²"));
+            wrong(en, mcq("A rope in the playground is 7 m long. It is cut into 2 equal pieces. How long is each piece?", "7 / 2", ["4 m", "3 m", "5 m", "6 m"], "4 m", true));
+            ok(en, mcq("A circle has a radius of 7 cm. Use π = 22/7. What is its area?", "pi * 7^2", ["154 cm²", "44 cm²", "22 cm²", "308 cm²"], "154 cm²", true));
             ok(vi, mcq("Hình tròn có bán kính 10 cm. Diện tích hình tròn là bao nhiêu?", "pi * 10^2", ["314 cm²", "31,4 cm²", "62,8 cm²", "628 cm²"], "314 cm²"));
             ok(vi, mcq("Một năm có 365 ngày. Một năm có khoảng bao nhiêu tuần?", "365 / 7", ["52 tuần", "50 tuần", "48 tuần", "60 tuần"], "52 tuần"));
-            ok(en, mcq("A car goes 100 km in 3 hours. About how fast does it go?", "100 / 3", ["33 km/h", "30 km/h", "43 km/h", "300 km/h"], "33 km/h"));
+            ok(en, mcq("A car goes 100 km in 3 hours. About how fast does it go?", "100 / 3", ["33 km/h", "30 km/h", "43 km/h", "300 km/h"], "33 km/h", true));
             ok(vi, mcq("Chia đều 100.000 đồng cho 3 bạn, tính tròn đồng. Mỗi bạn được bao nhiêu?", "100000 / 3", ["33.333 đồng", "30.000 đồng", "33.000 đồng", "35.000 đồng"], "33.333 đồng"));
             // "khoảng cách" không phải lời dặn làm tròn.
             wrong(vi, mcq("Khoảng cách từ nhà An tới trường là 7 km, An đi được nửa đường. An đã đi bao nhiêu ki-lô-mét?", "7 / 2", ["4 km", "3 km", "5 km", "6 km"], "4 km"));
@@ -514,7 +516,7 @@ describe("activity contract shape (trang 3–6)", () => {
     });
 
     it("FILL_BLANK: ô trống nằm trong công thức $…$ (web prod 08/12) → đổi cụm đó thành chữ thường; không đổi được thì lỗi mềm", () => {
-        const fillIn = (text: string, lang = "vi") => toActivity(ofType("FILL_BLANK", { content_language: lang, instructions: null, source: null }), { title: "Phép nhân", explanation: "Số 2 được lấy 3 lần.", text, blanks: [{ answers: ["3"] }] }).content.text;
+        const fillIn = (text: string, lang = "vi") => toActivity(ofType("FILL_BLANK", { content_language: lang, instructions: null, source: null }), { title: lang === "en" ? "Multiplication" : "Phép nhân", explanation: lang === "en" ? "2 is taken 3 times." : "Số 2 được lấy 3 lần.", text, blanks: [{ answers: ["3"] }] }).content.text;
         expect(fillIn("Tổng $2 + 2 + 2$ được viết là $2 \\times {{1}}$.")).toBe("Tổng $2 + 2 + 2$ được viết là 2 × {{1}}.");
         expect(fillIn("Tính: $12 \\div {{1}} = 4$")).toBe("Tính: 12 : {{1}} = 4");
         expect(fillIn("Work out $12 \\div {{1}} = 4$", "en")).toBe("Work out 12 ÷ {{1}} = 4");
@@ -553,22 +555,26 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(() => toActivity(ofType("ORDER"), { title: "Tiêu đề", items: ["the", "cat", "the"], explanation: "Giải thích." })).toThrow(/items must not repeat/);
     });
 
-    it("ngôn ngữ và nguồn: tài liệu thật tiếng Anh, giáo viên Việt (test 27 file 2026-11-30)", () => {
-        const three = { source: { kind: "TEXT" as const, text: "A banana is yellow. An apple is red. The sky is blue." } };
+    it("ngôn ngữ: cả bài theo content_language; khoá tiếng Anh dịch cả tiêu đề/lời giải, tài liệu tiếng Việt vẫn ra tiếng Anh", () => {
+        const en = { content_language: "en", instruction_language: "vi" };
+        const three = { ...en, source: { kind: "TEXT" as const, text: "A banana is yellow. An apple is red. The sky is blue." } };
         const fill = (over: Record<string, unknown> = {}) => ({
-            title: "Điền từ màu sắc", explanation: "Câu trong bài: \"A banana is yellow\".", text: "A banana is {{1}}. The sky is {{2}}. An apple is {{3}}.",
+            title: "Color words", explanation: "A banana is yellow.", text: "A banana is {{1}}. The sky is {{2}}. An apple is {{3}}.",
             blanks: [{ answers: ["yellow"] }, { answers: ["blue"] }, { answers: ["red"] }], ...over,
         });
         expect(() => toActivity(ofType("FILL_BLANK", three), fill())).not.toThrow();
-        expect(() => toActivity(ofType("FILL_BLANK", three), fill({ title: "Colors" }))).toThrow(/"title" in Vietnamese/);
-        expect(() => toActivity(ofType("FILL_BLANK", three), fill({ explanation: "Because the sky is blue." }))).toThrow(/"explanation" in Vietnamese/);
-        expect(() => toActivity(ofType("FILL_BLANK", three), fill({ text: "Quả chuối màu {{1}}. Bầu trời màu {{2}}. Quả táo màu {{3}}." }))).toThrow(/in English, not in Vietnamese/);
+        expect(() => toActivity(ofType("FILL_BLANK", three), fill({ title: "Điền từ màu sắc" }))).toThrow(/write the title and explanation in English, not in Vietnamese/);
+        expect(() => toActivity(ofType("FILL_BLANK", three), fill({ explanation: "Quả chuối trong bài có màu vàng, còn bầu trời màu xanh." }))).toThrow(/write the title and explanation in English, not in Vietnamese/);
+        expect(() => toActivity(ofType("FILL_BLANK", three), fill({ text: "Quả chuối màu {{1}}. Bầu trời màu {{2}}. Quả táo màu {{3}}." }))).toThrow(/what the learner reads and answers in English, not in Vietnamese/);
+        // Tài liệu tiếng Việt, khoá tiếng Anh: câu ra tiếng Anh vẫn được.
+        const viSource = { ...en, source: { kind: "TEXT" as const, text: "Quả chuối màu vàng. Bầu trời màu xanh." } };
+        expect(() => toActivity(ofType("FILL_BLANK", viSource), fill({ blanks: [{ answers: ["yellow"] }, { answers: ["blue"] }, { answers: ["red"] }] }))).not.toThrow();
         // 1/3 ô lấy từ ngoài tài liệu (gõ sai, thêm từ) → làm lại; 0/3 khớp (tài liệu khác ngôn ngữ bài tập) → cho qua.
         expect(() => toActivity(ofType("FILL_BLANK", three), fill({ blanks: [{ answers: ["yellow"] }, { answers: ["blue"] }, { answers: ["purple"] }] }))).toThrow(/first answer of blank 3 does not appear/);
-        expect(() => toActivity(ofType("FILL_BLANK", { source: { kind: "TEXT", text: "Quả chuối màu vàng. Bầu trời màu xanh." } }), fill())).not.toThrow();
+        expect(() => toActivity(ofType("FILL_BLANK", { content_language: "en", instruction_language: "vi", source: { kind: "TEXT", text: "Quả chuối màu vàng. Bầu trời màu xanh." } }), fill())).not.toThrow();
         // Câu hỏi tiếng Anh trích 1 từ tiếng Việt vẫn được.
-        const mcq = { title: "Từ vựng trái cây", question: "What is the English word for 'quả táo'?", multiple: false, explanation: "Quả táo là apple.", options: [{ text: "apple", correct: true }, { text: "banana", correct: false }] };
-        expect(() => toActivity(base, mcq)).not.toThrow();
+        const mcq = { title: "Fruit vocabulary", question: "What is the English word for 'quả táo'?", multiple: false, explanation: "The Vietnamese word 'quả táo' means apple.", options: [{ text: "apple", correct: true }, { text: "banana", correct: false }] };
+        expect(() => toActivity(ofType("MCQ", en), mcq)).not.toThrow();
         // Đáp án đầu sai dấu so với tài liệu → làm lại; cách viết khác đứng sau thì được.
         expect(() => toActivity(ofType("FILL_BLANK", three), fill({ blanks: [{ answers: ["yelow", "yellow"] }, { answers: ["blue"] }, { answers: ["red"] }] }))).toThrow(/first answer of blank 1/);
         expect(() => toActivity(ofType("FILL_BLANK", three), fill({ blanks: [{ answers: ["yellow", "yelow"] }, { answers: ["blue"] }, { answers: ["red"] }] }))).not.toThrow();
@@ -602,7 +608,7 @@ describe("activity contract shape (trang 3–6)", () => {
         const reply = (o: object) => ({ content: JSON.stringify(o), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" });
         const viMcq = { title: "Sơ cứu", question: "Khi bị đứt tay, việc đầu tiên là gì?", multiple: false, explanation: "Rửa sạch vết cắt.", options: [{ text: "Rửa bằng nước sạch", correct: true }, { text: "Bỏ qua vết cắt", correct: false }] };
         const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue(reply(viMcq) as never);
-        const r = await generateActivity(base);
+        const r = await generateActivity({ ...base, content_language: "en", instruction_language: "vi" });
         expect(r.activity.title).toBe("Sơ cứu");
         expect(spy).toHaveBeenCalledTimes(2);
         spy.mockResolvedValue(reply({ title: "Điền từ", explanation: "Giải thích.", text: "A banana is {{1}}. The sky is {{2}}. It is {{3}}.", blanks: [{ answers: ["yelow"] }, { answers: ["blue"] }, { answers: ["yellow"] }] }) as never);
@@ -633,11 +639,11 @@ describe("activity contract shape (trang 3–6)", () => {
 
     it("tài liệu: che giấy tờ cá nhân trước khi gửi AI; câu lệnh cuối nhắc tên ngôn ngữ", () => {
         const src = "CURRICULUM VITAE - Lan. Address: 12 Tran Hung Dao, Hanoi. Date of birth: 03/04/1995. CCCD: 001195012345. Địa chỉ: 5 Lê Lợi\nSkills: Excel.";
-        const user = String(buildActivityMessages(ofType("MCQ", { source: { kind: "TEXT", text: src } }))[1]?.content);
+        const user = String(buildActivityMessages(ofType("MCQ", { instruction_language: "vi", content_language: "en", source: { kind: "TEXT", text: src } }))[1]?.content);
         for (const leak of ["Tran Hung Dao", "03/04/1995", "001195012345", "Lê Lợi"]) expect(user).not.toContain(leak);
         expect(user).not.toMatch(/Address|Date of birth|CCCD|Địa chỉ/);
         expect(user).toContain("Skills: Excel.");
-        expect(user).toMatch(/learner reads and answers in English, the title and explanation in Vietnamese/);
+        expect(user).toMatch(/the title, the explanation and what the learner reads and answers in English/);
         expect(() => toActivity(base, { title: "Đọc hiểu", question: "Where does Lan live? [personal]", multiple: false, explanation: "Giải thích.", options: [{ text: "Hanoi", correct: true }, { text: "Hue", correct: false }] })).toThrow(/removed contact/);
     });
 
@@ -1211,11 +1217,11 @@ describe("activity output validation", () => {
         await expect(generateActivity({ ...base, source: null, topic: "vu giet nguoi [violent]" })).rejects.toMatchObject({ status: 422 });
         expect(purposes(from)).toEqual(["source-check"]);
         from = llm.mock.calls.length;
-        await generateActivity({ ...base, source: { kind: "TEXT", text: "World War II ended in 1945. Millions of people were killed." } });
+        await generateActivity({ ...base, source: { kind: "TEXT", text: "World War II ended in 1945. Millions of people were killed. Quả chuối màu vàng. Bầu trời màu xanh." } });
         expect(purposes(from)).toEqual(["source-check", "activity-generate"]);
         // Không có từ khoá (cả "bạn", "màu", "dao động" bỏ dấu) → không tốn lượt kiểm.
         from = llm.mock.calls.length;
-        await generateActivity({ ...base, source: { kind: "TEXT", text: "Bạn Lan thích màu xanh. Con lắc dao động đều." } });
+        await generateActivity({ ...base, source: { kind: "TEXT", text: "Bạn Lan thích màu xanh. Quả chuối màu vàng. Con lắc dao động đều." } });
         expect(purposes(from)).toEqual(["activity-generate"]);
     });
 
@@ -1402,7 +1408,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
     });
 
     it("prompt bài khối kèm tên in trên khối theo ngôn ngữ lời giải; loại khác không có", () => {
-        const system = (type: string, lang: string) => String(buildActivityMessages(ofType(type, { instruction_language: lang }))[0]!.content);
+        const system = (type: string, lang: string) => String(buildActivityMessages(ofType(type, { content_language: lang }))[0]!.content);
         expect(system("BLOCK_STAGE", "vi")).toContain('control_forever "liên tục"');
         expect(system("BLOCK_JR", "en")).toContain('onflag "start on green flag"');
         expect(system("MCQ", "vi")).not.toContain("printed on it:");
@@ -1426,10 +1432,11 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
     });
 
     it("MCQ có lựa chọn sai cùng giá trị với đáp án đúng (3 × 4 và 4 × 3) → lỗi mềm", () => {
-        const opts = (wrong: string) => ({ title: "Phép nhân", question: "Which multiplication equals 4 + 4 + 4?", multiple: false, explanation: "Ba lần bốn.", options: [{ text: "$3 \\times 4$", correct: true }, { text: wrong, correct: false }, { text: "$3 + 4$", correct: false }] });
-        expect(() => toActivity(base, opts("$4 \\times 3$"))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining('"$4 \\times 3$"') }));
+        const en = ofType("MCQ", { content_language: "en", instruction_language: "vi", instructions: null, source: null });
+        const opts = (wrong: string) => ({ title: "Multiplication", question: "Which multiplication equals 4 + 4 + 4?", multiple: false, explanation: "Three times four.", options: [{ text: "$3 \\times 4$", correct: true }, { text: wrong, correct: false }, { text: "$3 + 4$", correct: false }] });
+        expect(() => toActivity(en, opts("$4 \\times 3$"))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining('"$4 \\times 3$"') }));
         // Lượt cuối trả bài đã đổi số cuối của lựa chọn trùng, vẫn đủ 3 lựa chọn. Số mới không lấy 3, 4 (có trong đáp án đúng) → 4 × 2.
-        const last = (raw: unknown) => { try { toActivity(base, raw); } catch (e) { return (e as { activity: { content: { options: { id: string; text: string; correct: boolean }[] } } }).activity.content.options; } };
+        const last = (raw: unknown) => { try { toActivity(en, raw); } catch (e) { return (e as { activity: { content: { options: { id: string; text: string; correct: boolean }[] } } }).activity.content.options; } };
         const kept = last(opts("$4 \\times 3$"));
         expect(kept?.map((o) => o.text).sort()).toEqual(["$3 + 4$", "$3 \\times 4$", "$4 \\times 2$"]);
         expect(kept?.map((o) => o.id)).toEqual(["a", "b", "c"]);
@@ -1440,17 +1447,17 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(dropped?.map((o) => o.text).sort()).toEqual(["$3 \\times 4$", "10", "11", "13", "14", "15"].sort());
         expect(dropped?.map((o) => o.id)).toEqual(["a", "b", "c", "d", "e", "f"]);
         // Câu hỏi về dạng: 3 × 2 không được thành 3 × 3 (cũng có thừa số thứ hai là 3).
-        const form = { title: "Phép nhân", question: "Which product has 3 as its second factor?", multiple: false, explanation: "Thừa số thứ hai là 3.", options: [{ text: "2 × 3", correct: true }, { text: "3 × 2", correct: false }, { text: "4 × 4", correct: false }] };
+        const form = { title: "Multiplication", question: "Which product has 3 as its second factor?", multiple: false, explanation: "The second factor is 3.", options: [{ text: "2 × 3", correct: true }, { text: "3 × 2", correct: false }, { text: "4 × 4", correct: false }] };
         expect(last(form)?.map((o) => o.text).sort()).toEqual(["2 × 3", "3 × 1", "4 × 4"]);
         // Hai lựa chọn, đổi số nào cũng vẫn bằng 0 → lỗi cứng, không trả bài có 2 đáp án cùng đúng.
-        const zero = { title: "Số 0", question: "Which is zero?", multiple: false, explanation: "Không.", options: [{ text: "0", correct: true }, { text: "0 × 4", correct: false }] };
-        expect(() => toActivity(base, zero)).toThrow(expect.objectContaining({ soft: false, message: expect.stringContaining("same value") }));
+        const zero = { title: "Zero", question: "Which is zero?", multiple: false, explanation: "None is zero.", options: [{ text: "0", correct: true }, { text: "0 × 4", correct: false }] };
+        expect(() => toActivity(en, zero)).toThrow(expect.objectContaining({ soft: false, message: expect.stringContaining("same value") }));
         // 4 × 14 = 56 đã có → thử 4 × 12.
         expect(shiftLastNumber("$4 \\times 13$", [52, 56])).toEqual({ text: "$4 \\times 12$", value: 48 });
         expect(shiftLastNumber("bốn", [])).toBeNull();
-        expect(() => toActivity(base, opts("4 x 3"))).toThrow(expect.objectContaining({ soft: true }));
-        expect(toActivity(base, opts("$4 \\times 4$")).type).toBe("MCQ");
-        expect(toActivity(base, opts("12 apples")).type).toBe("MCQ");
+        expect(() => toActivity(en, opts("4 x 3"))).toThrow(expect.objectContaining({ soft: true }));
+        expect(toActivity(en, opts("$4 \\times 4$")).type).toBe("MCQ");
+        expect(toActivity(en, opts("12 apples")).type).toBe("MCQ");
     });
 
     it("bài toán tiếng Việt viết phép nhân của tổng lặp ngược sách giáo khoa (4 × 2 thay vì 2 × 4) → lỗi mềm", () => {
@@ -1461,7 +1468,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(toActivity(vi, mcq("$2 \\times 4$", "Có thể viết $2 \\times 4$ hoặc $4 \\times 2$.")).type).toBe("MCQ");
         expect(() => toActivity(vi, mcq("$2 \\times 4$", "Tổng 2 + 2 + 2 + 2 có 4 số hạng, tức là 4 x 2."))).toThrow(expect.objectContaining({ soft: true }));
         // Khoá tiếng Anh: quy ước khác, không kiểm.
-        expect(() => toActivity(ofType("MCQ", { content_language: "en", instructions: null }), { ...mcq("$4 \\times 2$"), question: "Which product equals $2 + 2 + 2 + 2$?" })).not.toThrow();
+        expect(() => toActivity(ofType("MCQ", { content_language: "en", instructions: null }), { ...mcq("$4 \\times 2$"), title: "Multiplication", explanation: "Four times two.", question: "Which product equals $2 + 2 + 2 + 2$?" })).not.toThrow();
         const match = (right: string) => ({ title: "Ghép phép nhân", pairs: [{ left: "3 + 3", right }, { left: "5 + 5 + 5", right: "5 × 3" }], explanation: "Số hạng nhân số lần." });
         expect(() => toActivity(ofType("MATCH", { content_language: "vi", instructions: null }), match("2 × 3"))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("3 + 3 = 3 × 2") }));
         expect(toActivity(ofType("MATCH", { content_language: "vi", instructions: null }), match("3 × 2")).type).toBe("MATCH");
@@ -1504,9 +1511,10 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(() => toActivity(vi, page("Hai khối dính vào nhau và chạy từ trên xuống dưới."))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining('"trên xuống dưới"') }));
         expect(() => toActivity(vi, page("Nhóm Sự kiện có Màu Vàng."))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining('"màu vàng"') }));
         expect(() => toActivity(vi, page("Nhấn nút bên  phải để tạo trang. Bấm dấu X màu đỏ để xóa."))).not.toThrow();
-        // Khóa tiếng Anh (base): lời giải tiếng Việt dịch tên màu là đúng.
-        const mcq = { title: "Màu sắc", question: "What colour is a banana?", multiple: false, explanation: "Yellow nghĩa là màu vàng.", options: [{ text: "yellow", correct: true }, { text: "blue", correct: false }] };
-        expect(() => toActivity(base, mcq)).not.toThrow();
+        // Khóa tiếng Anh: cả tiêu đề và lời giải phải tiếng Anh; dịch tên màu bằng tiếng Việt là sai.
+        const mcqEn = { title: "Colors", question: "What colour is a banana?", multiple: false, explanation: "Yellow is the colour of a banana.", options: [{ text: "yellow", correct: true }, { text: "blue", correct: false }] };
+        expect(() => toActivity({ ...base, content_language: "en", instruction_language: "vi" }, mcqEn)).not.toThrow();
+        expect(() => toActivity({ ...base, content_language: "en", instruction_language: "vi" }, { ...mcqEn, explanation: "Yellow nghĩa là màu vàng." })).toThrow(/write the title and explanation in English/);
     });
 
     it("ORDER needs at least 3 items unless the teacher explicitly requested two", () => {
@@ -1547,8 +1555,9 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const [system, user] = buildActivityMessages(ofType("PASSAGE"));
         expect(String(system?.content)).toContain("## PASSAGE");
         expect(String(system?.content)).not.toMatch(/## (MCQ|DIALOGUE|NUMERIC)\n/);
-        expect(String(user?.content)).toMatch(/Write one PASSAGE activity: what the learner reads and answers in English, the title and explanation in Vietnamese/);
-        expect(String(buildActivityMessages(ofType("SPEAKING"))[1]?.content)).toMatch(/the sentences in English, the title and the instruction in Vietnamese/);
+        expect(String(user?.content)).toMatch(/Write one PASSAGE activity: the title, the explanation and what the learner reads and answers in Vietnamese/);
+        expect(String(buildActivityMessages(ofType("PASSAGE", { content_language: "en", instruction_language: "vi" }))[1]?.content)).toMatch(/the title, the explanation and what the learner reads and answers in English/);
+        expect(String(buildActivityMessages(ofType("SPEAKING"))[1]?.content)).toMatch(/the sentences, the title and the instruction all in Vietnamese/);
     });
 });
 

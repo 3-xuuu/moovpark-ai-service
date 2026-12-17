@@ -290,13 +290,12 @@ export const languageName = (code: string) => {
 const [PROMPT_COMMON = "", ...PROMPT_SECTIONS] = ACTIVITY_GENERATE_PROMPT.split(/^(?=## [A-Z_]+$)/m);
 export const TYPE_PROMPTS = new Map(PROMPT_SECTIONS.map((s) => [s.slice(3, s.indexOf("\n")).trim(), s.trim()]));
 
-/** Phần nào viết theo ngôn ngữ nào, nhắc ở câu lệnh cuối (model hay quên luật ngôn ngữ nằm giữa prompt dài). */
-function languageLine(type: string, content: string, instruction: string): string {
-    if (type === "CONTENT") return `the title and the explanations in ${instruction}, the words and examples being learned in ${content}`;
-    if (type === "SPEAKING") return `the sentences in ${content}, the title and the instruction in ${instruction}`;
-    if (type === "WRITING" || type === "CODE_GRID") return `the task in ${content}, the title in ${instruction}`;
-    if (type === "CODE_TEXT" || type === "APP_BUILDER" || type.startsWith("BLOCK_")) return `the task in ${content}, the title and explanation in ${instruction}`;
-    return `what the learner reads and answers in ${content}, the title and explanation in ${instruction}`;
+/** Cả bài (kể cả tiêu đề, lời giải, lời dặn) viết theo ngôn ngữ của khoá (`content_language`), nhắc ở câu lệnh cuối vì model hay quên luật nằm giữa prompt dài. */
+function languageLine(type: string, content: string): string {
+    if (type === "CONTENT") return `the title, the explanations, the words and examples being learned all in ${content}`;
+    if (type === "SPEAKING") return `the sentences, the title and the instruction all in ${content}`;
+    if (type === "WRITING" || type === "CODE_GRID") return `the task and the title in ${content}`;
+    return `the title, the explanation and what the learner reads and answers in ${content}`;
 }
 
 // Chữ hay gặp ở tiểu học mang dấu hỏi / dấu ngã: model ít khi tự nghĩ ra (đo 09/12: bài "phân biệt dấu hỏi, dấu ngã" ra "Mẹ đi chợ", ô "ra").
@@ -335,9 +334,9 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         avoid: input.avoid?.length ? input.avoid.map((q) => scrub(q)) : undefined,
         tone_words: toneWords(input),
     };
-    const languages = languageLine(input.requested_type, languageName(input.content_language), languageName(input.instruction_language));
+    const languages = languageLine(input.requested_type, languageName(input.content_language));
     return [
-        { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.instruction_language)}` },
+        { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
             role: "user",
             content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite one ${input.requested_type} activity: ${languages}. Return only the JSON object.`,
@@ -1066,7 +1065,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
             maxBlocks,
             starBlocks,
             sampleSolution,
-            explanation: describeProgram(sampleSolution, input.instruction_language),
+            explanation: describeProgram(sampleSolution, input.content_language),
         };
     },
     CODE_TEXT(o) {
@@ -1154,7 +1153,7 @@ function learnerTexts(type: SupportedType, c: C): string[] {
         case "MATCH": return (c.pairs as { left: string }[]).map((p) => p.left);
         case "ORDER": return texts(c.items);
         case "FLASHCARD": return (c.cards as { front: string }[]).map((x) => x.front);
-        // Trang lý thuyết cố ý trộn: giải thích theo instruction_language, ví dụ theo content_language.
+        // Trang lý thuyết cũng viết theo content_language như mọi phần khác.
         case "CONTENT": return [];
         case "NUMERIC": case "WRITING": case "CODE_GRID": case "APP_BUILDER": case "CODE_TEXT": case "BLOCK_STAGE": case "BLOCK_JR": return markdown(c.prompt);
         case "SPEAKING": return texts(c.sentences);
@@ -1297,15 +1296,15 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const wrong = type === "MCQ" ? wrongMcqAnswer(c, input.content_language === "vi") : null;
     if (wrong && !wrong.soft) return wrong;
     // Qwen thỉnh thoảng chen chữ Trung/Nhật/Hàn vào bài không phải ngôn ngữ đó → chặn trước luật title tiếng Việt.
-    if (!isCjkLanguage(input.instruction_language) && (CJK.test(title) || (typeof c.explanation === "string" && CJK.test(c.explanation)))) {
-        return soft(`write the title and explanation only in ${languageName(input.instruction_language)}, without Chinese, Japanese or Korean characters`);
+    if (!isCjkLanguage(input.content_language) && (CJK.test(title) || (typeof c.explanation === "string" && CJK.test(c.explanation)))) {
+        return soft(`write the title and explanation only in ${languageName(input.content_language)}, without Chinese, Japanese or Korean characters`);
     }
     if (!isCjkLanguage(input.content_language) && learnerTexts(type, c).some((t) => CJK.test(t))) {
         return soft(`write what the learner reads only in ${languageName(input.content_language)}, without Chinese, Japanese or Korean characters`);
     }
-    if (input.instruction_language === "vi") {
-        if (!VI_MARKS.test(title)) return soft('write "title" in Vietnamese (instruction_language "vi"), even when the source and the content are in another language');
-        if (typeof c.explanation === "string" && !VI_MARKS.test(c.explanation)) return soft('write "explanation" in Vietnamese (instruction_language "vi"), quoting content-language words when needed');
+    if (input.content_language === "vi") {
+        if (!VI_MARKS.test(title)) return soft('write "title" in Vietnamese (content_language "vi"), even when the source is in another language');
+        if (typeof c.explanation === "string" && !VI_MARKS.test(c.explanation)) return soft('write "explanation" in Vietnamese (content_language "vi"), quoting content-language words when needed');
     }
     // Eval 12/12: lời giải bài Bé ghi 'onclick', 'say' — trẻ không đọc được tên khối thô.
     if (type === "BLOCK_STAGE" || type === "BLOCK_JR") {
@@ -1328,13 +1327,18 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     if (tfng.length >= 3 && new Set(tfng).size < 3) {
         return soft(`with ${tfng.length} TFNG questions use each of TRUE, FALSE and NOT_GIVEN at least once (you used ${[...new Set(tfng)].join(", ")}); rewrite one or two statements so their answer is the missing one, NOT_GIVEN meaning the passage does not say whether it is true`);
     }
-    if (input.content_language !== "vi" && viShare(learnerTexts(type, c)) > 0.3) {
-        return soft(`write what the learner reads and answers in ${languageName(input.content_language)}, not in Vietnamese; keep only the title, the explanation and instructions to the learner in ${languageName(input.instruction_language)}`);
+    if (input.content_language !== "vi") {
+        if (viShare([title, ...(typeof c.explanation === "string" ? [c.explanation] : [])]) > 0.3) {
+            return soft(`write the title and explanation in ${languageName(input.content_language)}, not in Vietnamese; translate the Vietnamese source`);
+        }
+        if (viShare(learnerTexts(type, c)) > 0.3) {
+            return soft(`write what the learner reads and answers in ${languageName(input.content_language)}, not in Vietnamese; translate the Vietnamese source`);
+        }
     }
     // Web prod 09/12: "Chính tả: phân biệt dấu hỏi, dấu ngã" ra ô "chợ", "dọn", "ăn" — không ô nào luyện đúng dấu đang học.
     const tones = type === "FILL_BLANK" && input.content_language === "vi" ? practisedTones(input) : [];
     if (tones.length) {
-        const problem = fitToneLesson(c as { text: string; blanks: { answers: string[] }[]; explanation?: unknown }, tones, input.instruction_language);
+        const problem = fitToneLesson(c as { text: string; blanks: { answers: string[] }[]; explanation?: unknown }, tones, input.content_language);
         if (problem) return { message: problem, soft: false };
     }
     // Demo 07/12: "4 + 4 + 4 viết thành phép nhân nào?" có cả 3 × 4 (đúng) và 4 × 3 (sai) — học sinh chọn cái nào cũng cãi được.
@@ -1384,8 +1388,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const aboutIt = (m: string) => [...m.toLowerCase().matchAll(REF_NOUN)].some((n) => lesson.includes(n[0].replace(/\s+/g, " ")));
         const match = texts.flatMap((text) => [...text.normalize("NFC").matchAll(SOURCE_REF_ALL)].map((m) => m[0])).find((m) => !aboutIt(m));
         if (match) return soft(`do not point the learner to the uploaded document (found "${match}"): the learner never sees it or its lesson numbers, sections, pages, figures, table of contents, preface or appendix; state each fact directly`);
-        // Khóa tiếng Anh giải thích "red nghĩa là màu đỏ" là đúng → chỉ kiểm khi bài và nguồn cùng tiếng Việt.
-        if (input.source?.text && input.instruction_language === "vi" && input.content_language === "vi") {
+        // Mô tả màu/sắc/vị trí chỉ kiểm với khoá tiếng Việt (nguồn giáo trình Việt hay bị mất hình).
+        if (input.source?.text && input.content_language === "vi") {
             const src = input.source.text.normalize("NFC").toLowerCase().replace(/\s+/g, " ");
             const seen = texts.flatMap((text) => [...text.normalize("NFC").toLowerCase().matchAll(VISUAL)].map((m) => m[0].replace(/\s+/g, " ")));
             const visual = seen.find((v) => !src.includes(v));
@@ -1415,7 +1419,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     const content = BUILDERS[type](o, rng, input);
     if (type === "BLOCK_STAGE" || type === "BLOCK_JR") {
         for (const block of content.prompt as { markdown: string }[]) block.markdown = nameBlocks(block.markdown, input.content_language, type);
-        content.explanation = nameBlocks(String(content.explanation), input.instruction_language, type);
+        content.explanation = nameBlocks(String(content.explanation), input.content_language, type);
     }
     // Prompt chưa ngăn được cụm này; xóa trực tiếp rẻ hơn gọi model thử lại.
     if (type !== "PASSAGE") {
@@ -1691,12 +1695,12 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
     const tones = input.requested_type === "FILL_BLANK" && input.content_language === "vi" ? practisedTones(input) : [];
     const checkTone = async (a: Activity): Promise<{ activity: Activity } | { error: string }> => {
         const content = structuredClone(a.content) as { text: string; blanks: { answers: string[] }[]; explanation?: unknown };
-        const problem = fitToneLesson(content, tones, input.instruction_language);
+        const problem = fitToneLesson(content, tones, input.content_language);
         if (problem) return { error: problem };
         const odd = await oddToneBlanks(content, usage, signal);
         const kept = odd.length ? dropSentences(content, odd.map((v) => v.n)) : content;
         if (!kept) return { error: `no sentence makes sense with its answer (${odd.map((v) => `"${v.answer}" does not fit${v.better ? `, "${v.better}" would` : ""}`).join("; ")}); write natural sentences in which each blanked word with the practised mark is the right word in that place` };
-        const fixed = { ...a, content: { ...content, ...kept, explanation: toneExplanation(kept, tones, input.instruction_language) } };
+        const fixed = { ...a, content: { ...content, ...kept, explanation: toneExplanation(kept, tones, input.content_language) } };
         checkedBlanks.add(fixed);
         return { activity: fixed };
     };

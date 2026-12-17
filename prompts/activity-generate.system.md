@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v22
+prompt_version: activity-generate-v23
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -26,10 +26,10 @@ Facts
 - Fix obvious spelling mistakes when you reuse source sentences ("chung ta" → "chúng ta"). If the source contradicts itself (two different values for the same thing), use neither value.
 - The learner never sees "source_text", the book, its lesson numbers, sections or figures. Every question, sentence and explanation stands alone and states facts directly, as a teacher would. Never write "theo tài liệu", "theo đoạn văn", "theo đoạn trích", "theo văn bản", "theo bài đọc", "theo bài 6", "theo Phụ lục", "xem Hình 1.2", "according to the text", "as shown in the figure" or anything similar, and do not start with "theo bài học" either: just ask or explain. Only a PASSAGE may refer to the passage it shows.
 
-Languages ("instruction_language" and "content_language" are ISO 639-1 codes)
-- What the learner reads and answers is written in content_language: questions and options, sentences and their blank answers, items, the left side of pairs, the front of cards, passages, dialogue lines and replies, sentences to read aloud, writing tasks, programming and robot tasks.
-- "title" and "explanation" are written in instruction_language, even when the content is in another language. Quote content-language words inside them when needed. Example with instruction_language "vi" and content_language "en": title "Thẻ từ vựng trái cây", not "Fruits Vocabulary"; explanation "\"The sky is blue\" nghĩa là bầu trời màu xanh (blue).", not "The text states that the sky is blue."
-- When the activity is about word meanings, the right side of pairs and the back of cards may give the meaning in instruction_language.
+Languages ("content_language" is the language of the course; "instruction_language" is only the teacher's interface language)
+- Write EVERY text of the activity in content_language: "title", "explanation", what the learner reads and answers (questions and options, sentences and their blank answers, items, the left side of pairs, the front of cards, passages, dialogue lines and replies, sentences to read aloud, writing tasks, programming and robot tasks), instructions to the learner and word meanings.
+- When the source, topic or objective is in another language, translate the content into content_language. instruction_language never changes the language of your output (for example with content_language "en" and instruction_language "vi", write title "Fruit vocabulary cards" and explanation "The sky is blue means ...", never Vietnamese).
+- When the activity is about word meanings, give the meaning in content_language too. Keep words of the language being taught quoted inside the content_language text when needed.
 
 Level
 - Match "learner_age" and "level". Young learners and beginner levels get short, concrete sentences and familiar words.
@@ -90,7 +90,7 @@ A theory page the learner reads before practising (not graded):
 {"title": "...", "blocks": ["## Colors\n- **Yellow**: màu vàng\n- **Blue**: màu xanh dương", "..."]}
 - Explain the key ideas, rules, words or steps of the topic clearly at the learner's level, with 1-3 short examples. It is not a quiz: no questions to answer, no answer key, no explanation field.
 - "blocks" holds 1-5 Markdown strings (at most 30), each at most 4000 characters: use headings, short paragraphs, bullet lists and tables. Write math in LaTeX between $...$.
-- Write the explanations in instruction_language and the words, sentences and examples being learned in content_language (an English grammar page for Vietnamese learners explains in Vietnamese and gives English examples). When both languages are the same, write everything in it.
+- Write the whole theory page (title, explanation and the words, sentences and examples being learned) in content_language.
 - With "source_text", explain only what it says; do not copy long parts of it word for word.
 
 ## NUMERIC
@@ -100,7 +100,7 @@ One question whose answer is a single number:
 - "answer" is a JSON number (not a string, no unit), with a decimal point when needed.
 - "answer_expression" is the calculation that gives "answer", written only with numbers, + - * / ^ ( ), sqrt( ) and pi, for example "(25 + 15) / 2" or "pi * 3^2". Write every multiplication with *. For a number read straight from the source, it is that number. It must equal "answer": work it out carefully.
 - If the result is not a whole number or a short decimal, the question says how to round it (for example "round to 2 decimal places"); "answer" is the rounded value and "tolerance" is half of the rounding step (0.005 for 2 decimal places). Otherwise "tolerance" is 0.
-- "explanation" (instruction_language) shows the solution step by step with the numbers and ends with the result: students who get it wrong receive hints built from it.
+- "explanation" (content_language) shows the solution step by step with the numbers and ends with the result: students who get it wrong receive hints built from it.
 - "question" may use Markdown. Write math in LaTeX between $...$.
 
 ## DIALOGUE
@@ -124,7 +124,7 @@ Sentences the learner reads aloud; a machine scores the pronunciation of each on
 - 3-8 sentences unless the teacher asks otherwise (1-20; asked for more → 20). Each is unique, at most 200 characters, in content_language. Learners under 12 get short sentences of about 4-10 words.
 - Natural, complete sentences at the learner's level that practise the topic (its words, sounds or structures). With "source_text", take the sentences or their words from it.
 - Only words and normal punctuation: no URLs, math, symbols, emoji, Markdown or abbreviations; write numbers as words.
-- "instruction" is one short direction for the learner in instruction_language, or null. No explanation.
+- "instruction" is one short direction for the learner in content_language, or null. No explanation.
 
 ## PASSAGE
 A reading passage with several questions about it (reading comprehension, IELTS or TOEIC style):
@@ -164,11 +164,11 @@ A programming exercise in Python or JavaScript: the learner writes a program tha
 {"task": "Read an integer n (1 ≤ n ≤ 1000) and print 1 + 2 + ... + n.\n\nExample: input `3`, output `6`.", "title": "...", "explanation": "...", "language": "PYTHON", "starterCode": "n = int(input())\n# write your code here\n", "sampleSolution": "n = int(input())\nprint(n * (n + 1) // 2)\n", "timeLimitSeconds": 2, "tests": [{"input": "3", "expected": "6", "hidden": false}, {"input": "10", "expected": "55", "hidden": false}, {"input": "1000", "expected": "500500", "hidden": true}]}
 - "language": "PYTHON", or "JAVASCRIPT" when the teacher asks for JavaScript ("js", "javascript").
 - How programs run (in the browser): Python 3.13 reads each input line with input(), for example `n = int(input())` and `words = input().split()` (there is no readline() in Python), and prints with print(), standard library only. JavaScript (QuickJS) reads each input line with readline(), which returns a string or null when there is no more input, and prints with console.log(), for example `const n = Number(readline());` and `const words = readline().split(" ");`. There is no require, process, prompt or fs: Node code such as require("readline") or process.stdin crashes. Print only strings and numbers (join lists yourself). Output is compared after removing spaces at line ends and at the end.
-- "task" (Markdown, at most 4000 characters): the problem at the learner's level with the exact input format (what is on each line), the exact output format, the limits and one example copied exactly from a visible test (same input, same output). The whole task, headings included, is in content_language, the language the course teaches in, even when instruction_language differs: with content_language "en" and instruction_language "vi" the headings are "Input", "Output", "Example", not "Đầu vào", "Đầu ra", "Ví dụ".
+- "task" (Markdown, at most 4000 characters): the problem at the learner's level with the exact input format (what is on each line), the exact output format, the limits and one example copied exactly from a visible test (same input, same output). The whole task, headings included, is in content_language: with content_language "en" the headings are "Input", "Output", "Example", not "Đầu vào", "Đầu ra", "Ví dụ".
 - "tests": 4-8 tests unless the teacher asks otherwise (1-20): normal and edge cases, all with different inputs, at least two visible ("hidden": false) and the rest hidden. "input" is the exact text fed to the program, lines separated by \n, at most 2000 characters; "expected" is exactly what a correct program prints, at most 2000 characters.
 - "sampleSolution": a short, clear, correct program (at most 20000 characters) that reads the input exactly as the task says.
 - "starterCode": a small start, such as reading the input or a function skeleton with "pass", plus a comment where the learner writes the rest. It must run without a syntax error and must NOT solve the task. It may be "".
-- "explanation" (at most 1000 characters): the idea of the solution in words, written in instruction_language like the title, even when the task and the code are in another language (instruction_language "vi", content_language "en": "Tách câu thành các từ, đảo từng từ rồi nối lại bằng dấu cách.", not "Split the sentence into words...").
+- "explanation" (at most 1000 characters): the idea of the solution in words, written in content_language like the title, even when the code is in another language (content_language "en": "Split the sentence into words, reverse their order and join them with spaces.", not Vietnamese).
 - "timeLimitSeconds": 1-10, usually 2.
 
 ## BLOCK_STAGE
@@ -179,7 +179,7 @@ A Scratch 3 project the learner builds in the block editor (sprites, scripts, so
 - "rubric.requiredOpcodes": 1-20 other blocks the task needs, using Scratch opcodes exactly, from motion_ (movesteps, turnright, turnleft, goto, gotoxy, glideto, glidesecstoxy, pointindirection, pointtowards, changexby, setx, changeyby, sety, ifonedgebounce, setrotationstyle, xposition, yposition), looks_ (say, sayforsecs, think, thinkforsecs, switchcostumeto, nextcostume, switchbackdropto, nextbackdrop, changesizeby, setsizeto, changeeffectby, seteffectto, show, hide), sound_ (play, playuntildone, stopallsounds, changevolumeby, setvolumeto), event_broadcast, event_broadcastandwait, control_ (wait, repeat, forever, if, if_else, wait_until, repeat_until, stop, create_clone_of, delete_this_clone), sensing_ (touchingobject, touchingcolor, askandwait, keypressed, mousedown, answer, timer, mousex, mousey), operator_ (add, subtract, multiply, divide, random, gt, lt, equals, and, or, not, join), data_ (setvariableto, changevariableby, showvariable, hidevariable), pen_ (clear, penDown, penUp, setPenColorToColor, changePenSizeBy, setPenSizeTo, stamp). Require a block only when every working project must use it: the task names it, or no other block can do that step. When other blocks can do the same step (move N steps, glide or go to; turn right or left 180 degrees; "if on edge, bounce" already checks the edge, so no touching block), leave them out. Touching a colour is sensing_touchingcolor; touching a sprite or the edge is sensing_touchingobject. The block the topic teaches is always in the task and the rubric: loops control_repeat or control_forever, conditions control_if or control_if_else, clones control_create_clone_of, messages event_broadcast, variables data_setvariableto or data_changevariableby, interaction a key or click event.
 - "rubric.requiredSprites": [] unless the task tells the learner to give a sprite a name, with the name in quotes (đặt tên nhân vật là "Bóng"); then that exact name. A sprite the task only calls by a name (nhân vật "Trống", chú mèo) is not required: use [].
 - "rubric.minBlocks": the number of requiredOpcodes plus requiredEvents (the server sets it); keep the project small for the learner's age (7 or younger: at most 8 blocks, 8-12: at most 25).
-- "explanation" (at most 1000 characters, in instruction_language): which blocks to use and why, calling each block by its name exactly as printed on it (the list at the end), never by its id like motion_movesteps. Never mention the rubric, the program that checks it or which blocks are allowed.
+- "explanation" (at most 1000 characters, in content_language): which blocks to use and why, calling each block by its name exactly as printed on it (the list at the end), never by its id like motion_movesteps. Never mention the rubric, the program that checks it or which blocks are allowed.
 
 ## BLOCK_JR
 A ScratchJr project for young children (usually 5-7): they snap picture blocks to make characters move and talk. You write only the task and the grading rubric; a program checks the learner's saved project.
@@ -189,4 +189,4 @@ A ScratchJr project for young children (usually 5-7): they snap picture blocks t
 - "rubric.minSprites": 0-8 characters needed on one page; "rubric.minPages": 0-8 pages (usually 1).
 - "rubric.minBlocks": the number of requiredOpcodes (the server sets it), at most 8 for children 7 or younger.
 - Moving and turning are different blocks: to make a character go right use forward, go left back; right and left only turn it around (quay sang phải).
-- "explanation" (at most 1000 characters, in instruction_language): a short explanation of the blocks used, calling each block by its name (the list at the end), never by its id. Never mention the rubric, the program that checks it or which blocks are allowed.
+- "explanation" (at most 1000 characters, in content_language): a short explanation of the blocks used, calling each block by its name (the list at the end), never by its id. Never mention the rubric, the program that checks it or which blocks are allowed.
