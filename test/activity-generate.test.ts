@@ -201,6 +201,8 @@ describe("friendly emoji and display math", () => {
     it("review 18/12: leaves prices, code, blanks and sets alone; guards nested duplicates; catches emoji in nested answers", () => {
         expect(displayMath("Tickets cost $5-$10.")).toBe("Tickets cost $5-$10.");
         expect(displayPlain("Tickets cost $5-$10.")).toBe("Tickets cost $5-$10.");
+        expect(displayPlain("Phép tính là: $-20 - 10 = -30$. Vậy y = -30.")).toBe("Phép tính là: -20 - 10 = -30. Vậy y = -30.");
+        expect(displayPlain("Giá từ $-5 đến $10")).toBe("Giá từ $-5 đến $10");
         // Backtick hiện thô ở chữ thường: bỏ cặp backtick, không đụng ** bên trong code.
         expect(displayPlain("Python `2**3**2` is 512, a**3**b, __init__")).toBe("Python 2**3**2 is 512, a**3**b, __init__");
         expect(displayPlain("Biến `score` tăng 1 khi chạm sao.")).toBe("Biến score tăng 1 khi chạm sao.");

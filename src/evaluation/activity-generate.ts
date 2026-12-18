@@ -669,7 +669,8 @@ const SINGLE_DOLLAR_MATH = /(?<!\$)\$(?!\$)([^$\r\n]{1,200})\$(?!\$)/g;
 /** Chỉ nâng cụm ngắn trông như công thức; tiền và câu văn có dấu đô-la giữ nguyên. */
 /** Cụm giữa hai dấu $ là công thức (không phải tiền "$5 and $10", "$5-$10", "$5 + $3"). */
 function looksMath(expression: string): boolean {
-    if (/^\s|\s$/u.test(expression) || /^[-+×÷=/]|[-+×÷=/]$/u.test(expression)) return false;
+    // Số âm đầu công thức là toán ("$-20 - 10 = -30$", prod 18/12); dấu khác ở mép thường là tiền ("$5-$10").
+    if (/^\s|\s$/u.test(expression) || /^(?:[+×÷=/]|-(?!\d))|[-+×÷=/]$/u.test(expression)) return false;
     if (/\{\{\d+\}\}/u.test(expression)) return false;
     if (/^[A-Z]{2,4}$/u.test(expression)) return true; // đoạn thẳng, tam giác: $AB$, $ABC$
     const plain = expression.replace(/\\[a-z]+/gi, " ").replace(/\{[^{}]*\}/g, " ");
