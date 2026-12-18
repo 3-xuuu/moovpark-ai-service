@@ -360,19 +360,19 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
                 ? "Try the block \"move right\". Tap the green flag and watch your cat move forward and say hello."
                 : input.tool === "APP_BUILDER"
                   ? "Add the event \"when clicked\" to the component \"Button\". Then try changing the text on your screen."
-                  : "Start with the block \"when green flag clicked\". Then try the block \"move 10 steps\" and watch what your sprite does."
+                  : "Start with the block \"When green flag clicked\". Then try the block \"Move 10 steps\" and watch what your sprite does."
             : input.tool === "BLOCK_JR"
               ? "Em thử khối \"đi sang phải\" nhé. Em bấm cờ xanh để xem mèo đi nhé."
               : input.tool === "APP_BUILDER"
                 ? "Em thêm sự kiện \"khi bấm\" cho thành phần \"Nút (Button)\". Trong sự kiện đó, em thử thay đổi chữ trên màn hình nhé."
-                : "Em hãy bắt đầu bằng khối \"khi bấm cờ xanh\". Sau đó em thử khối \"di chuyển 10 bước\" và xem nhân vật thay đổi thế nào nhé.";
+                : "Em hãy bắt đầu bằng khối \"Khi bấm vào cờ xanh\". Sau đó em thử khối \"Di chuyển 10 bước\" và xem nhân vật thay đổi thế nào nhé.";
         // Marker trong câu hỏi dựng lỗi ở lượt đầu; lượt sửa trả câu tốt, riêng always-bad sai cả hai lượt.
         const bad = !retry || q.includes("[buddy-always-bad]")
             ? q.includes("[buddy-raw]") || q.includes("[buddy-always-bad]") ? "Em thử motion_movesteps nhé."
               : q.includes("[buddy-invented]") ? "Em thử khối \"đi theo chuột\" nhé."
-              : q.includes("[buddy-five]") ? "Em thử khối \"khi bấm cờ xanh\", khối \"di chuyển 10 bước\", khối \"xoay phải\", khối \"nói\" và khối \"đợi 1 giây\" nhé."
+              : q.includes("[buddy-five]") ? "Em thử khối \"Khi bấm vào cờ xanh\", khối \"Di chuyển 10 bước\", khối \"Xoay phải 15 độ\", khối \"Nói xin chào\" và khối \"Đợi 1 giây\" nhé."
               : q.includes("[buddy-fence]") ? "Em thử nhé:\n```\nđi tới\n```"
-              : q.includes("[buddy-cjk]") ? "Em thử khối \"di chuyển 10 bước\" để nhân vật đi tới 重置 nhé."
+              : q.includes("[buddy-cjk]") ? "Em thử khối \"Di chuyển 10 bước\" để nhân vật đi tới 重置 nhé."
               : q.includes("[buddy-phone]") ? "Em gọi 0912 345 678 để nhờ bạn giúp nhé."
               : q.includes("[buddy-long]") ? "ơ".repeat(1501)
               : null

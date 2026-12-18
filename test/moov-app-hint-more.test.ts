@@ -42,8 +42,8 @@ describe("bài dự án (APP_BUILDER, BLOCK_STAGE, BLOCK_JR)", () => {
 
     it("trọng tâm là tiêu chí sai đầu tiên, gửi model tên trên khối, không opcode, không số khối", () => {
         const d = data(prep(req(stage, missingSay)));
-        expect(d.focus).toEqual({ need: "missing_block", name: "nói", group: "Hiển thị" });
-        expect(d.student_used).toEqual(["khi bấm cờ xanh", "di chuyển … bước"]);
+        expect(d.focus).toEqual({ need: "missing_block", name: "Nói …", group: "Hiển thị" });
+        expect(d.student_used).toEqual(["Khi bấm vào cờ xanh", "Di chuyển … bước"]);
         expect(JSON.stringify(d)).not.toMatch(/looks_say|motion_movesteps|"3"/);
         const minOnly = data(prep(req(stage, stageAnswer([{ kind: "BLOCK", name: "looks_say", ok: true }, { kind: "MIN_BLOCKS", name: "3", ok: false }]))));
         expect(minOnly.focus).toEqual({ need: "more_blocks", name: null, group: null });
@@ -54,7 +54,7 @@ describe("bài dự án (APP_BUILDER, BLOCK_STAGE, BLOCK_JR)", () => {
         const appData = data(prep(req(app, { project: { blocks: 0, componentTypes: ["Button"], events: [], checks: [{ kind: "component", name: "Button", ok: true }, { kind: "event", name: "Button.Click", ok: false }] } })));
         expect(appData.focus).toEqual({ need: "missing_event_block", name: 'khối "khi bấm" của Nút (Button)', group: null });
         // Nhóm khối lấy từ bảng của đúng công cụ, theo ngôn ngữ gợi ý; ScratchJr là màu vì nút nhóm không có chữ.
-        expect(data(prep(req(stage, missingSay, { language: "en" }))).focus).toMatchObject({ name: "say", group: "Looks" });
+        expect(data(prep(req(stage, missingSay, { language: "en" }))).focus).toMatchObject({ name: "Say …", group: "Looks" });
         const jrTask = { type: "BLOCK_JR", title: "Mèo nhảy", content: { prompt: "Bấm cờ xanh thì mèo nhảy lên.", rubric: { requiredOpcodes: ["up"], requiredEvents: ["onflag"], minBlocks: 2 } } };
         const jrAnswer = { project: { blocks: 1, opcodes: { onflag: 1 }, events: ["onflag"], checks: [{ kind: "EVENT", name: "onflag", ok: true }, { kind: "BLOCK", name: "up", ok: false }] } };
         expect(data(prep(req(jrTask, jrAnswer))).focus).toMatchObject({ group: "nhóm khối màu xanh dương" });
@@ -79,7 +79,7 @@ describe("bài dự án (APP_BUILDER, BLOCK_STAGE, BLOCK_JR)", () => {
         // Khối thả vào vùng lập trình, không phải sân khấu (live 16/12); câu đúng có "sân khấu" ở vế khác hoặc nói về nhân vật thì không tính (review 16/12).
         const en = prep(req(stage, two, { language: "en" }));
         expect(leak("Em kéo khối 'khi bấm phím' từ nhóm Sự kiện ra sân khấu nhé.", p)).toMatch(/code area/);
-        expect(leak("Em kéo khối 'bắt đầu khi bấm cờ xanh' và khối 'đi sang phải' ra sân khấu nhé.", p)).toMatch(/code area/);
+        expect(leak("Em kéo khối 'Khi bấm cờ xanh' và khối 'đi sang phải' ra sân khấu nhé.", p)).toMatch(/code area/);
         expect(leak("Drag the 'say' block onto the stage.", en)).toMatch(/code area/);
         for (const ok of [
             "Em kéo khối 'nói' vào vùng lập trình, rồi xem mèo nói trên sân khấu nhé.",

@@ -3,14 +3,13 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { Value } from "@sinclair/typebox/value";
 import { checkCourse, checkLesson, checkPlan, checkTest, collectNeedsReview, type Plan, type Problem } from "./check.js";
 import { coursePrompt } from "./prompts.js";
-import { COURSE_BLOCK_IDS, COURSE_BLOCK_NAMES, COURSE_EVENT_IDS } from "./labels.js";
+import { TOOL_PACKS, toolIds, withoutRawIds } from "./tools.js";
 import { CourseSpec as CourseSpecSchema, type Course as CourseT, type CourseSpec, type DslBlock, type Exercise, type Image, type Lesson, type Test } from "./schema.js";
 
 type Meter = { promptTokens: number; completionTokens: number; model: string; calls: number };
 type PlannedLesson = { number: number; title: string; new_concepts: string[]; stage: number };
 type PlannedStage = { title: string; lessons: PlannedLesson[] };
 type Kind = "plan" | "lesson" | "test";
-const allConcepts = [...COURSE_EVENT_IDS, ...COURSE_BLOCK_IDS];
 const asObject = (value: unknown, where: string): Record<string, unknown> => {
     if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error(`${where} must be an object`);
     return value as Record<string, unknown>;
@@ -31,18 +30,18 @@ type Choice<T> = { value: T; problems: Problem[]; broken?: boolean };
 const score = (c: Choice<unknown>) => (c.broken ? Infinity : c.problems.length);
 const pick = <T>(choices: Choice<T>[]) => choices.reduce((a, b) => (score(b) < score(a) ? b : a));
 
-function parsePlan(raw: unknown): Plan {
+function parsePlan(raw: unknown, tool: CourseSpec["tool"]): Plan {
     const root = asObject(raw, "plan");
     return {
-        title: asString(root.title, "plan.title"),
+        title: withoutRawIds(asString(root.title, "plan.title"), tool),
         stages: asArray(root.stages, "plan.stages").map((item, i) => {
             const stage = asObject(item, `plan.stages[${i}]`);
             return {
-                title: asString(stage.title, `plan.stages[${i}].title`),
+                title: withoutRawIds(asString(stage.title, `plan.stages[${i}].title`), tool),
                 lessons: asArray(stage.lessons, `plan.stages[${i}].lessons`).map((entry, j) => {
                     const lesson = asObject(entry, `plan.stages[${i}].lessons[${j}]`);
                     return {
-                        title: asString(lesson.title, `plan.stages[${i}].lessons[${j}].title`),
+                        title: withoutRawIds(asString(lesson.title, `plan.stages[${i}].lessons[${j}].title`), tool),
                         new_concepts: asArray(lesson.new_concepts, `plan.stages[${i}].lessons[${j}].new_concepts`).map((id) => typeof id === "string" ? id : asString(asObject(id, "concept").id, "concept.id")),
                     };
                 }),
@@ -98,9 +97,10 @@ function parseImage(raw: unknown, where: string): Image {
     throw new Error(`${where}.kind must be blocks, screenshot, or stage`);
 }
 
-function parseLesson(raw: unknown, plan: PlannedLesson, language: "vi" | "en"): Lesson {
+function parseLesson(raw: unknown, plan: PlannedLesson, language: "vi" | "en", tool: CourseSpec["tool"]): Lesson {
     const item = asObject(raw, `lesson ${plan.number}`);
-    const concepts = plan.new_concepts.map((id) => ({ id, labels: COURSE_BLOCK_NAMES[id] ?? { vi: id, en: id } }));
+    const pack = TOOL_PACKS[tool];
+    const concepts = plan.new_concepts.map((id) => ({ id, labels: { vi: pack.label(id, "vi"), en: pack.label(id, "en") } }));
     const steps = asArray(item.steps, "lesson.steps").map((entry, i) => {
         const step = asObject(entry, `lesson.steps[${i}]`);
         const imageId = step.image_id;
@@ -125,12 +125,25 @@ function parseLesson(raw: unknown, plan: PlannedLesson, language: "vi" | "en"): 
     const rubricRaw = item.rubric;
     const rubric = rubricRaw === null ? null : (() => {
         const value = asObject(rubricRaw, "lesson.rubric");
-        return {
-            requiredEvents: asArray(value.requiredEvents, "lesson.rubric.requiredEvents").map((x) => asString(x, "required event")),
-            requiredOpcodes: asArray(value.requiredOpcodes, "lesson.rubric.requiredOpcodes").map((x) => asString(x, "required opcode")),
-            requiredSprites: asArray(value.requiredSprites, "lesson.rubric.requiredSprites").map((x) => asString(x, "required sprite")),
-            minBlocks: typeof value.minBlocks === "number" && Number.isInteger(value.minBlocks) ? value.minBlocks : (() => { throw new Error("lesson.rubric.minBlocks must be an integer"); })(),
-        };
+        const minBlocks = typeof value.minBlocks === "number" && Number.isInteger(value.minBlocks) ? value.minBlocks : (() => { throw new Error("lesson.rubric.minBlocks must be an integer"); })();
+        // ScratchJr: khối bắt đầu nằm trong requiredOpcodes (checkJrRubric không đọc requiredEvents); model hay để onflag ở requiredEvents
+        // theo khuôn chung (dựng thử 18/12: 11/26 bài) → code gộp lại thay vì bắt model sửa.
+        if (tool === "SCRATCHJR") {
+            const ids = [...(Array.isArray(value.requiredEvents) ? value.requiredEvents : []), ...asArray(value.requiredOpcodes, "lesson.rubric.requiredOpcodes")].map((x) => asString(x, "required opcode"));
+            return { requiredOpcodes: [...new Set(ids)], minSprites: typeof value.minSprites === "number" ? value.minSprites : 1, minPages: typeof value.minPages === "number" ? value.minPages : 1, minBlocks };
+        }
+        return "requiredEvents" in value
+            ? {
+                requiredEvents: asArray(value.requiredEvents, "lesson.rubric.requiredEvents").map((x) => asString(x, "required event")),
+                requiredOpcodes: asArray(value.requiredOpcodes, "lesson.rubric.requiredOpcodes").map((x) => asString(x, "required opcode")),
+                requiredSprites: asArray(value.requiredSprites, "lesson.rubric.requiredSprites").map((x) => asString(x, "required sprite")), minBlocks,
+            }
+            : {
+                requiredOpcodes: asArray(value.requiredOpcodes, "lesson.rubric.requiredOpcodes").map((x) => asString(x, "required opcode")),
+                minSprites: typeof value.minSprites === "number" ? value.minSprites : 1,
+                minPages: typeof value.minPages === "number" ? value.minPages : 1,
+                minBlocks,
+            };
     })();
     return {
         number: plan.number, title: plan.title, new_concepts: concepts, theory: asString(item.theory, "lesson.theory"), steps, images,
@@ -139,8 +152,9 @@ function parseLesson(raw: unknown, plan: PlannedLesson, language: "vi" | "en"): 
     };
 }
 
-function taughtData(ids: readonly string[], language: "vi" | "en") {
-    return ids.map((id) => ({ id, printed_name: COURSE_BLOCK_NAMES[id]?.[language] ?? id }));
+function taughtData(ids: readonly string[], language: "vi" | "en", tool: CourseSpec["tool"]) {
+    const pack = TOOL_PACKS[tool];
+    return ids.map((id) => ({ id, printed_name: pack.label(id, language) }));
 }
 
 function messages(system: string, kind: Kind, data: unknown, instruction: string, corrections: { output: string; problems: Problem[] }[]): LlmMessage[] {
@@ -202,16 +216,18 @@ function plannedStages(plan: Plan): PlannedStage[] {
 export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSignal; concurrency?: number } = {}) {
     if (!Value.Check(CourseSpecSchema, spec)) throw new Error("Invalid course spec");
     if (spec.age_min > spec.age_max || spec.lessons_min > spec.lessons_max) throw new Error("Course age and lesson ranges must be ordered");
-    const prompt = coursePrompt(spec.subject);
+    const pack = TOOL_PACKS[spec.tool];
+    const ids = toolIds(spec.tool);
+    const prompt = coursePrompt(spec.subject, spec.tool);
     const meter: Meter = { promptTokens: 0, completionTokens: 0, model: "", calls: 0 };
-    const specData = { prompt_version: prompt.version, spec, allowed_concepts: allConcepts.map((id) => ({ id, printed_names: COURSE_BLOCK_NAMES[id] })), tool: "Scratch 3" };
+    const specData = { prompt_version: prompt.version, spec, allowed_concepts: ids.map((id) => ({ id, printed_names: { vi: pack.label(id, "vi"), en: pack.label(id, "en") } })), tool: pack.displayName, tool_facts: pack.facts };
     const planChoices: Choice<Plan | null>[] = [];
     const planCorrections: { output: string; problems: Problem[] }[] = [];
     for (let attempt = 0; attempt < 3; attempt++) {
         const output = await callModel(messages(prompt.prompt, "plan", specData, `Plan call: write the course plan in ${languageName(spec.language)}. Required: exactly ${spec.stages} stages and ${spec.lessons_min} to ${spec.lessons_max} lessons in total.`, planCorrections), 6000, options.signal, meter);
         let choice: Choice<Plan | null>;
         try {
-            const plan = parsePlan(parseJson(output));
+            const plan = parsePlan(parseJson(output), spec.tool);
             choice = { value: plan, problems: checkPlan(plan, spec) };
         } catch (error) {
             choice = { value: null, problems: [{ where: "plan", code: "COUNTS", message: (error as Error).message }], broken: true };
@@ -231,17 +247,17 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
     const lessons = await mapLimit(allLessons, Math.max(1, Math.min(4, options.concurrency ?? 4)), async (planned) => {
         const prior = allLessons.filter((item) => item.number < planned.number).flatMap((item) => item.new_concepts);
         const upcoming = allLessons.filter((item) => item.number > planned.number).map((item) => item.title);
-        const data = { brief: spec.brief, course_title: plan.title, stage_title: outline[planned.stage - 1]!.title, lesson: { ...planned, new_concepts: taughtData(planned.new_concepts, spec.language) }, taught_before: taughtData(prior, spec.language), next_lessons: upcoming, language: spec.language, age_min: spec.age_min, age_max: spec.age_max };
+        const data = { brief: spec.brief, course_title: plan.title, stage_title: outline[planned.stage - 1]!.title, tool: pack.displayName, tool_facts: pack.facts, lesson: { ...planned, new_concepts: taughtData(planned.new_concepts, spec.language, spec.tool) }, taught_before: taughtData(prior, spec.language, spec.tool), next_lessons: upcoming, language: spec.language, age_min: spec.age_min, age_max: spec.age_max };
         const choices: Choice<Lesson>[] = [];
         const corrections: { output: string; problems: Problem[] }[] = [];
         for (let attempt = 0; attempt < 3; attempt++) {
             const output = await callModel(messages(prompt.prompt, "lesson", data, `Lesson call: write lesson ${planned.number} in ${languageName(spec.language)}. Its new concepts are exactly: ${planned.new_concepts.join(", ") || "none"}.`, corrections), 6000, options.signal, meter);
             let choice: Choice<Lesson>;
             try {
-                const lesson = parseLesson(parseJson(output), planned, spec.language);
+                const lesson = parseLesson(parseJson(output), planned, spec.language, spec.tool);
                 choice = { value: lesson, problems: checkLesson(lesson, prior, spec, { concepts: false }) };
             } catch (error) {
-                const empty = parseLesson({ theory: "", steps: [], images: [], exercises: [], extensions: [], sample_project: null, rubric: null, needs_review: [] }, planned, spec.language);
+                const empty = parseLesson({ theory: "", steps: [], images: [], exercises: [], extensions: [], sample_project: null, rubric: null, needs_review: [] }, planned, spec.language, spec.tool);
                 choice = { value: empty, problems: [{ where: `lesson ${planned.number}`, code: "COUNTS", message: (error as Error).message }], broken: true };
             }
             choices.push(choice);
@@ -258,13 +274,13 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
     for (const [index, stagePlan] of outline.entries()) {
         const stageLessons = stagePlan.lessons.map((planned) => lessonByNumber.get(planned.number)!.value);
         globalTaught = [...globalTaught, ...stageLessons.flatMap((lesson) => lesson.new_concepts.map((concept) => concept.id))];
-        const data = { brief: spec.brief, stage: stagePlan.title, taught: taughtData(globalTaught, spec.language), language: spec.language };
+        const data = { brief: spec.brief, stage: stagePlan.title, tool: pack.displayName, tool_facts: pack.facts, taught: taughtData(globalTaught, spec.language, spec.tool), language: spec.language };
         const choices: Choice<Test>[] = [];
         const corrections: { output: string; problems: Problem[] }[] = [];
         for (let attempt = 0; attempt < 3; attempt++) {
             const output = await callModel(messages(prompt.prompt, "test", data, `Test call: write the test for stage ${index + 1} in ${languageName(spec.language)}. Use only concepts in the taught list.`, corrections), 3500, options.signal, meter);
             let choice: Choice<Test>;
-            try { const test = parseTest(parseJson(output)); choice = { value: test, problems: checkTest(test, globalTaught, `stage ${index + 1} test`, { min: 6, max: 10 }) }; }
+            try { const test = parseTest(parseJson(output)); choice = { value: test, problems: checkTest(test, globalTaught, `stage ${index + 1} test`, { min: 6, max: 10 }, spec.tool) }; }
             catch (error) { choice = { value: { questions: [] }, problems: [{ where: `stage ${index + 1} test`, code: "COUNTS", message: (error as Error).message }], broken: true }; }
             choices.push(choice);
             const problems = choice.problems;
@@ -277,9 +293,9 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
     const certificateChoices: Choice<Test>[] = [];
     const certificateCorrections: { output: string; problems: Problem[] }[] = [];
     for (let attempt = 0; attempt < 3; attempt++) {
-        const output = await callModel(messages(prompt.prompt, "test", { brief: spec.brief, taught: taughtData(globalTaught, spec.language), language: spec.language }, `Test call: write the certificate exam in ${languageName(spec.language)}. Use only concepts in the taught list.`, certificateCorrections), 5000, options.signal, meter);
+        const output = await callModel(messages(prompt.prompt, "test", { brief: spec.brief, tool: pack.displayName, tool_facts: pack.facts, taught: taughtData(globalTaught, spec.language, spec.tool), language: spec.language }, `Test call: write the certificate exam in ${languageName(spec.language)}. Use only concepts in the taught list.`, certificateCorrections), 5000, options.signal, meter);
         let choice: Choice<Test>;
-        try { const test = parseTest(parseJson(output)); choice = { value: test, problems: checkTest(test, globalTaught, "certificate exam", { min: 12, max: 16 }) }; }
+        try { const test = parseTest(parseJson(output)); choice = { value: test, problems: checkTest(test, globalTaught, "certificate exam", { min: 12, max: 16 }, spec.tool) }; }
         catch (error) { choice = { value: { questions: [] }, problems: [{ where: "certificate exam", code: "COUNTS", message: (error as Error).message }], broken: true }; }
         certificateChoices.push(choice);
         const problems = choice.problems;

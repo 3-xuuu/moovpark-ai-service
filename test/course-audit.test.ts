@@ -154,6 +154,18 @@ describe("course audit", () => {
         expect(codes(changed)).toContain("PRACTICAL_UNTAUGHT");
     });
 
+    it("uses ScratchJr labels when auditing whether an exam block was taught", () => {
+        const course: AuditCourse = {
+            tool: "SCRATCHJR", title: "Jr", description: "Khóa ScratchJr", maxNewPerLesson: 1,
+            stages: [{ title: "Bắt đầu", lessons: [{
+                code: "B01", title: "Cờ xanh", sections: [{ heading: "Khối mới và phần ôn lại", markdown: '"Khi bấm cờ xanh"' }],
+                images: 1, exercises: [], newOpcodes: ["onflag"], usedOpcodes: ["onflag"], newConceptText: '"Khi bấm cờ xanh"',
+            }], checkpoint: { code: "EX1", title: "Kiểm tra", role: "CHECKPOINT", stageNumber: 1, questions: [{ type: "MCQ", text: 'Khối "Quay phải" dùng để làm gì?' }] } }],
+            exams: [],
+        };
+        expect(codes(course)).toContain("UNTAUGHT_EXAM");
+    });
+
     it("fails loudly on a missing activity or a checkpoint without a stage", () => {
         const dir = tempDir();
         const treeFile = path.join(dir, "tree.json");
@@ -183,5 +195,11 @@ describe("parseKhoi1", () => {
             maxNewPerLesson: 3, desiredLessons: "12–16", knownErrors: ["Lỗi đầu.", "Lỗi sau."],
         });
         expect(parseKhoi1("Số khái niệm mới tối đa mỗi bài: 1").maxNewPerLesson).toBe(1);
+    });
+
+    it("accepts the ScratchJr Khối 1 brief's age and lesson summary", () => {
+        expect(parseKhoi1("- Khoá: Lập trình Scratch Jr | Độ tuổi: 5–7 | Thiết bị: máy tính bảng, App chưa có tiếng Việt\n- Số bài mong muốn: 20, chia 4 chặng | Mỗi bài tối đa 1 khái niệm mới\n- LỖI PHẢI SỬA:\n  1. Thiếu hình ở một số bài.")).toMatchObject({
+            ageMin: 5, ageMax: 7, young: true, maxNewPerLesson: 1, desiredLessons: "20, chia 4 chặng", knownErrors: ["Thiếu hình ở một số bài."],
+        });
     });
 });

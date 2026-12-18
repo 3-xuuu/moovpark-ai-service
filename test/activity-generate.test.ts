@@ -933,6 +933,8 @@ describe("activity output validation", () => {
         expect(() => check("Mèo đi sang phải rồi quay sang trái.", ["forward", "left"])).not.toThrow();
         expect(() => check("Bấm cờ xanh, mèo rẽ sang phải.", ["onflag", "right"])).not.toThrow();
         expect(() => check("Chạm vào mèo, mèo nhìn sang phải.", ["onclick", "right"])).not.toThrow();
+        expect(() => check("Bấm cờ xanh. Tìm khối có hình mũi tên cong sang trái, mèo xoay mặt sang trái.", ["onflag", "left"])).not.toThrow();
+        expect(() => check("Tap the green flag. Find the curved arrow pointing left; the cat turns.", ["onflag", "left"])).not.toThrow();
         expect(() => check("Tap the cat to turn the cat to the right.", ["onclick", "right"])).not.toThrow();
         expect(() => check("The cat moves right.", ["right"])).toThrow(/use "forward"/);
         expect(() => check("Tap the cat to turn and move left.", ["onclick", "left"])).toThrow(/use "back"/);
@@ -961,15 +963,15 @@ describe("activity output validation", () => {
     });
 
     it("đổi id thô và id được trích dẫn theo ngôn ngữ", () => {
-        expect(nameBlocks("control_forever", "vi-VN")).toBe('"liên tục"');
-        expect(nameBlocks('"control_if_else"', "en")).toBe('"if … then … else"');
-        expect(nameBlocks("onflag", "vi")).toBe('"bắt đầu khi bấm cờ xanh"');
-        expect(nameBlocks('"hop" and `forward` (say)', "vi")).toBe('"nhảy lên" and `đi sang phải` (nói)');
+        expect(nameBlocks("control_forever", "vi-VN")).toBe('"Liên tục"');
+        expect(nameBlocks('"control_if_else"', "en")).toBe('"If … then … else"');
+        expect(nameBlocks("onflag", "vi")).toBe('"Khi bấm cờ xanh"');
+        expect(nameBlocks('"hop" and `forward` (say)', "vi")).toBe('"Nhảy" and `Đi sang phải` (Nói)');
         expect(nameBlocks('control_unknown and "unknown"', "en")).toBe('control_unknown and "unknown"');
-        expect(nameBlocks('"say" block', "en")).toBe('"say" block');
+        expect(nameBlocks('"say" block', "en")).toBe('"Say" block');
         // Bài Scratch 3 chỉ đổi id Scratch 3: phím "right" không thành khối xoay của ScratchJr.
-        expect(nameBlocks('Press the "right" arrow key, then control_forever.', "en", "BLOCK_STAGE")).toBe('Press the "right" arrow key, then "forever".');
-        expect(nameBlocks('Khối "right" rồi onflag, motion_movesteps.', "vi", "BLOCK_JR")).toBe('Khối "xoay phải" rồi "bắt đầu khi bấm cờ xanh", motion_movesteps.');
+        expect(nameBlocks('Press the "right" arrow key, then control_forever.', "en", "BLOCK_STAGE")).toBe('Press the "right" arrow key, then "Forever".');
+        expect(nameBlocks('Khối "right" rồi onflag, motion_movesteps.', "vi", "BLOCK_JR")).toBe('Khối "Quay phải" rồi "Khi bấm cờ xanh", motion_movesteps.');
     });
 
     it("BLOCK_* chuyển tên khối trong prompt và explanation trước khi kiểm tra", () => {
@@ -1534,7 +1536,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
     it("BLOCK_*: cuối đề có đúng tên các khối rubric đòi, khối mũ trước", () => {
         const s = toActivity(ofType("BLOCK_STAGE", { learner_age: 10, content_language: "vi" }), { title: "Mèo", task: "Bấm cờ xanh thì mèo đi 10 bước rồi nói xin chào.", explanation: "Dùng khối cờ xanh, khối đi và khối nói.",
             rubric: { requiredOpcodes: ["motion_movesteps", "looks_say"], requiredEvents: ["event_whenflagclicked"] } });
-        expect((s.content.prompt as { markdown: string }[])[0]!.markdown).toBe('Bấm cờ xanh thì mèo đi 10 bước rồi nói xin chào.\n\nEm cần dùng các khối: "khi bấm cờ xanh", "di chuyển … bước", "nói".');
+        expect((s.content.prompt as { markdown: string }[])[0]!.markdown).toBe('Bấm cờ xanh thì mèo đi 10 bước rồi nói xin chào.\n\nEm cần dùng các khối: "Khi bấm vào cờ xanh", "Di chuyển … bước", "Nói …".');
         const j = toActivity(ofType("BLOCK_JR", { learner_age: 6, content_language: "en", instruction_language: "en" }), { title: "Cat", task: "Tap the cat and it hops.", explanation: "Use the tap block and the hop block.", rubric: { requiredOpcodes: ["onclick", "hop"] } });
         expect((j.content.prompt as { markdown: string }[])[0]!.markdown).toMatch(/\n\nUse these blocks: "[^"]+", "[^"]+"\.$/);
         expect(withoutBlockList((j.content.prompt as { markdown: string }[])[0]!.markdown)).toBe("Tap the cat and it hops.");
@@ -1545,13 +1547,13 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             expect(BLOCK_NAMES[id]?.vi, id).toBeTruthy();
             expect(BLOCK_NAMES[id]?.en, id).toBeTruthy();
         }
-        expect(blockList(["right", "right", "left"], "vi-VN")).toBe('Em cần dùng các khối: "xoay phải", "xoay trái".');
+        expect(blockList(["right", "right", "left"], "vi-VN")).toBe('Em cần dùng các khối: "Quay phải", "Quay trái".');
     });
 
     it("prompt bài khối kèm tên in trên khối theo ngôn ngữ lời giải; loại khác không có", () => {
         const system = (type: string, lang: string) => String(buildActivityMessages(ofType(type, { content_language: lang }))[0]!.content);
-        expect(system("BLOCK_STAGE", "vi")).toContain('control_forever "liên tục"');
-        expect(system("BLOCK_JR", "en")).toContain('onflag "start on green flag"');
+        expect(system("BLOCK_STAGE", "vi")).toContain('control_forever "Liên tục"');
+        expect(system("BLOCK_JR", "en")).toContain('onflag "When the green flag is tapped"');
         expect(system("MCQ", "vi")).not.toContain("printed on it:");
     });
 

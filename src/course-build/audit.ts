@@ -1,7 +1,8 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { courseBlockMentions } from "./labels.js";
+import { BLOCK_LABELS, courseBlockMentions } from "../blocks/index.js";
 import type { Problem, ProblemCode } from "./check.js";
+import { toolIds, type CourseTool } from "./tools.js";
 
 export type AuditSection = { heading: string; markdown: string };
 export type AuditExercise = { type: string; text: string; frames: number; wrongOptions?: string[]; tests?: string; teachesAt?: string; spare?: boolean };
@@ -20,9 +21,9 @@ export type AuditLesson = {
     explicitNewConcepts?: number;
 };
 export type AuditQuestion = { code?: string; type: string; text: string; wrongOptions?: string[]; tests?: string; teachesAt?: string; spare?: boolean; frames?: number };
-export type AuditExam = { code: string; title: string; role: "CHECKPOINT" | "MOCK" | "CERT"; stageNumber?: number; questions: AuditQuestion[]; practical?: { title: string; text: string; rubric: string }[] };
+export type AuditExam = { code: string; title: string; role: "CHECKPOINT" | "MOCK" | "CERT"; stageNumber?: number; questions: AuditQuestion[]; practical?: { title: string; text: string; rubric: string; opcodes?: string[] }[] };
 export type AuditStage = { title: string; lessons: AuditLesson[]; checkpoint?: AuditExam; practice?: AuditExam };
-export type AuditCourse = { title: string; description: string; ageMax?: number; maxNewPerLesson: number; stages: AuditStage[]; exams: AuditExam[]; desiredLessons?: string; knownErrors?: string[] };
+export type AuditCourse = { title: string; description: string; ageMax?: number; maxNewPerLesson: number; stages: AuditStage[]; exams: AuditExam[]; tool?: CourseTool; desiredLessons?: string; knownErrors?: string[] };
 export type Khoi1 = { ageMin?: number; ageMax?: number; young: boolean; maxNewPerLesson: number; desiredLessons?: string; knownErrors: string[] };
 
 type Obj = Record<string, unknown>;
@@ -86,32 +87,34 @@ const FAMILY_WORDS: Record<string, RegExp> = {
     "ask/answer": /(?:hoi .*va doi|tra loi|cau tra loi)/u,
 };
 const nestedText = /(?:lặp\s+lồng|lồng\s+nhau|vòng\s+lặp\s+trong|nested\s+loops?)/iu;
-const requiresNestedLoops = (text: string, opcodes: string[]) => nestedText.test(text) || (opcodes.includes("control_repeat") && /mỗi\s+[^\n.]{1,80}\s+là\s+/iu.test(text) && /\b\d+\s+(?:cánh|ô|hình|phần)\b/iu.test(text));
+const requiresNestedLoops = (text: string, opcodes: string[], tool: CourseTool) => nestedText.test(text) || (opcodes.includes(tool === "SCRATCHJR" ? "repeat" : "control_repeat") && /mỗi\s+[^\n.]{1,80}\s+là\s+/iu.test(text) && /\b\d+\s+(?:cánh|ô|hình|phần)\b/iu.test(text));
 
-function familiesFor(opcodes: string[], text = ""): Set<string> {
-    const families = new Set(opcodes.map((id) => OPCODE_FAMILY.get(id)).filter((x): x is string => !!x));
+function familiesFor(opcodes: string[], text = "", tool: CourseTool = "SCRATCH3"): Set<string> {
+    const families = new Set(opcodes.map((id) => OPCODE_FAMILY.get(id) ?? id));
     const normalized = norm(text);
-    for (const [family, pattern] of Object.entries(FAMILY_WORDS)) if (pattern.test(normalized)) families.add(family);
+    if (tool === "SCRATCH3") for (const [family, pattern] of Object.entries(FAMILY_WORDS)) if (pattern.test(normalized)) families.add(family);
     if (nestedText.test(text)) families.add("nested loops");
     return families;
 }
 
-function auditBlockMentions(text: string): string[][] {
-    const groups = courseBlockMentions(text).map((group) => group.filter((opcode) => {
+function auditBlockMentions(text: string, tool: CourseTool = "SCRATCH3"): string[][] {
+    const groups = courseBlockMentions(text, toolIds(tool), BLOCK_LABELS).map((group) => group.filter((opcode) => {
         if (opcode === "motion_goto" && /đi tới (?:lớp|điểm)/iu.test(text)) return false;
         if (opcode === "operator_subtract" && (/(?:trái\s*-\s*phải|(?:lượng|thay đổi)\s*\([^)]*-\s*\d)/iu.test(text))) return false;
         if (opcode === "operator_and" && !/(?:<[^>\n]{1,60}>\s*và\s*<|\bvà\s*\/\s*không phải\b|["“]và["”]|operator_and)/iu.test(text)) return false;
         return true;
     })).filter((group) => group.length);
     const add = (opcode: string) => groups.push([opcode]);
-    if (/đi tới điểm/iu.test(text)) add("motion_gotoxy");
-    if (/(?:so sánh lớn hơn|<\s*\([^>\n]{0,60}>\s*\([^>\n]{0,60}\)\s*>)/iu.test(text)) add("operator_gt");
-    if (/(?:so sánh nhỏ hơn|<\s*\([^<\n]{0,60}<\s*\([^<\n]{0,60}\)\s*>)/iu.test(text)) add("operator_lt");
-    if (/<\s*\([^=\n]{0,60}=\s*\([^=\n]{0,60}\)\s*>/u.test(text)) add("operator_equals");
+    if (tool === "SCRATCH3") {
+        if (/đi tới điểm/iu.test(text)) add("motion_gotoxy");
+        if (/(?:so sánh lớn hơn|<\s*\([^>\n]{0,60}>\s*\([^>\n]{0,60}\)\s*>)/iu.test(text)) add("operator_gt");
+        if (/(?:so sánh nhỏ hơn|<\s*\([^<\n]{0,60}<\s*\([^<\n]{0,60}\)\s*>)/iu.test(text)) add("operator_lt");
+        if (/<\s*\([^=\n]{0,60}=\s*\([^=\n]{0,60}\)\s*>/u.test(text)) add("operator_equals");
+    }
     return groups.filter((group, index) => groups.findIndex((other) => other.join("|") === group.join("|")) === index);
 }
 
-const auditOpcodesInText = (text: string) => unique(auditBlockMentions(text).flat());
+const auditOpcodesInText = (text: string, tool: CourseTool = "SCRATCH3") => unique(auditBlockMentions(text, tool).flat());
 
 function splitSections(markdown: string): AuditSection[] {
     const result: AuditSection[] = [];
@@ -180,14 +183,14 @@ function taughtSection(sections: AuditSection[], backup: boolean): { text: strin
     return { text: taught, ...(groups.length ? { explicit: groups.length } : {}) };
 }
 
-function makeLesson(code: string, title: string, sections: AuditSection[], images: number, exercises: AuditExercise[], project?: AuditProject, backup = false): AuditLesson {
+function makeLesson(code: string, title: string, sections: AuditSection[], images: number, exercises: AuditExercise[], project?: AuditProject, backup = false, tool: CourseTool = "SCRATCH3"): AuditLesson {
     const extracted = taughtSection(sections, backup);
     return {
         code, title, sections, images, exercises, ...(project ? { project } : {}),
         newConceptText: extracted.text,
         // shortcut: dự án của bài là phần luyện của chính bài đó nên rubric tính là đã dạy; nhãn khối trong chữ bài còn bắt sót (vd. "chạm vào …?"), khi T10 đọc được DSL/khối mới của khuôn T1 thì bỏ.
-        newOpcodes: unique(auditOpcodesInText(extracted.text).concat(project?.requiredOpcodes ?? [], project?.requiredEvents ?? [])),
-        usedOpcodes: auditOpcodesInText(sections.filter((section) => !/thu thach mo rong|tuy chon|^du an$/u.test(norm(section.heading).trim())).map((section) => section.markdown.split(/(?:^|\n)\s*#{1,6}\s*Thử thách mở rộng/iu)[0]).join("\n")),
+        newOpcodes: unique(auditOpcodesInText(extracted.text, tool).concat(project?.requiredOpcodes ?? [], project?.requiredEvents ?? [])),
+        usedOpcodes: auditOpcodesInText(sections.filter((section) => !/thu thach mo rong|tuy chon|^du an$/u.test(norm(section.heading).trim())).map((section) => section.markdown.split(/(?:^|\n)\s*#{1,6}\s*Thử thách mở rộng/iu)[0]).join("\n"), tool),
         ...(extracted.explicit ? { explicitNewConcepts: extracted.explicit } : {}),
     };
 }
@@ -201,32 +204,35 @@ function makeProject(activity: Obj): AuditProject {
     return { rubric: `${visibleText(rubric)}\n${str(content.explanation)}`, prompt, requiredOpcodes, requiredEvents };
 }
 
-function lessonFromImport(raw: unknown): AuditLesson {
+// Bài dự án của cả hai công cụ: khoá ScratchJr dùng BLOCK_JR (review 18/12: trước chỉ nhận BLOCK_STAGE nên đề thực hành Jr lọt kiểm).
+const isProject = (activity: Record<string, unknown>) => ["BLOCK_STAGE", "BLOCK_JR"].includes(str(activity.type));
+
+function lessonFromImport(raw: unknown, tool: CourseTool): AuditLesson {
     const lesson = obj(raw);
     const activities = arr(lesson.activities).map(obj);
     const { sections, images } = sectionsAndImages(activities);
-    const projects = activities.filter((activity) => str(activity.type) === "BLOCK_STAGE").map(makeProject);
-    const exercises = activities.filter((activity) => !["CONTENT", "BLOCK_STAGE"].includes(str(activity.type))).map((activity) => {
+    const projects = activities.filter((activity) => isProject(activity)).map(makeProject);
+    const exercises = activities.filter((activity) => str(activity.type) !== "CONTENT" && !isProject(activity)).map((activity) => {
         const question = questionFromActivity(activity);
         return { type: question.type, text: question.text, frames: question.frames ?? 0, wrongOptions: question.wrongOptions };
     });
     const project = projects[0];
     if (project) sections.push({ heading: "Dự án", markdown: `${project.prompt}\n${project.rubric}` });
-    return makeLesson(str(lesson.code), str(lesson.title), sections, images, exercises, project, false);
+    return makeLesson(str(lesson.code), str(lesson.title), sections, images, exercises, project, false, tool);
 }
 
 function importExam(raw: unknown, role: AuditExam["role"], stageNumber?: number): AuditExam {
     const exam = obj(raw);
     const activities = arr(exam.activities).map(obj);
-    const questions = activities.filter((activity) => str(activity.type) !== "BLOCK_STAGE").map(questionFromActivity);
-    const practical = activities.filter((activity) => str(activity.type) === "BLOCK_STAGE").map((activity) => {
+    const questions = activities.filter((activity) => !isProject(activity)).map(questionFromActivity);
+    const practical = activities.filter((activity) => isProject(activity)).map((activity) => {
         const project = makeProject(activity);
-        return { title: str(activity.title), text: `${project.prompt}\n${project.rubric}`, rubric: project.rubric };
+        return { title: str(activity.title), text: `${project.prompt}\n${project.rubric}`, rubric: project.rubric, opcodes: [...project.requiredOpcodes, ...project.requiredEvents] };
     });
     return { code: str(exam.code), title: str(exam.title), role, ...(stageNumber ? { stageNumber } : {}), questions, ...(practical.length ? { practical } : {}) };
 }
 
-export function loadImportDir(dir: string): AuditCourse {
+export function loadImportDir(dir: string, tool: CourseTool = "SCRATCH3"): AuditCourse {
     const files = readdirSync(dir).filter((file) => file.endsWith(".json"));
     const read = (file: string) => JSON.parse(readFileSync(path.resolve(dir, file), "utf8")) as unknown;
     const lessonFiles = files.filter((file) => /^B\d+\.json$/u.test(file)).sort((a, b) => lessonNumber(a) - lessonNumber(b));
@@ -239,7 +245,7 @@ export function loadImportDir(dir: string): AuditCourse {
     const lessonsPerStage = Math.ceil(lessons.length / stageCount);
     for (let first = 0; first < lessons.length; first += lessonsPerStage) {
         const stageNumber = Math.floor(first / lessonsPerStage) + 1;
-        stages.push({ title: `Chặng ${stageNumber}`, lessons: lessons.slice(first, first + lessonsPerStage).map(lessonFromImport) });
+        stages.push({ title: `Chặng ${stageNumber}`, lessons: lessons.slice(first, first + lessonsPerStage).map((lesson) => lessonFromImport(lesson, tool)) });
     }
     for (let stageNumber = 1; stageNumber <= stages.length; stageNumber++) {
         const file = files.find((name) => name.toLowerCase() === `ex-chang${stageNumber}.json`);
@@ -260,20 +266,21 @@ export function loadImportDir(dir: string): AuditCourse {
             const activity = obj(item);
             const prompt = visibleText(activity.prompt);
             const rubric = visibleText(activity.rubric) + "\n" + visibleText(activity.graderRubric);
-            return { title: str(activity.title), text: `${prompt}\n${rubric}`, rubric };
+            const ids = obj(activity.rubric);
+            return { title: str(activity.title), text: `${prompt}\n${rubric}`, rubric, opcodes: [...arr(ids.requiredOpcodes), ...arr(ids.requiredEvents)].map(str).filter(Boolean) };
         });
         return { code: str(source.code), title: str(source.title), role, questions, ...(practical.length ? { practical } : {}) };
     });
     const first = obj(lessons[0]);
-    return { title: "Khoá học import", description: `${str(first.title)} ${stages.map((stage, index) => `Chặng ${index + 1}: ${stage.title}`).join("; ")}`, maxNewPerLesson: 2, stages, exams };
+    return { title: "Khoá học import", description: `${str(first.title)} ${stages.map((stage, index) => `Chặng ${index + 1}: ${stage.title}`).join("; ")}`, maxNewPerLesson: 2, stages, exams, tool };
 }
 
 function prodExam(lesson: Obj, activities: Obj, role: AuditExam["role"], stageNumber?: number): AuditExam {
     const entries = arr(lesson.activities).map((reference) => activityObject(activities[str(obj(reference).id)], str(obj(reference).id)));
-    const questions = entries.filter((activity) => str(activity.type) !== "BLOCK_STAGE").map(questionFromActivity);
-    const practical = entries.filter((activity) => str(activity.type) === "BLOCK_STAGE").map((activity) => {
+    const questions = entries.filter((activity) => !isProject(activity)).map(questionFromActivity);
+    const practical = entries.filter((activity) => isProject(activity)).map((activity) => {
         const project = makeProject(activity);
-        return { title: str(activity.title), text: `${project.prompt}\n${project.rubric}`, rubric: project.rubric };
+        return { title: str(activity.title), text: `${project.prompt}\n${project.rubric}`, rubric: project.rubric, opcodes: [...project.requiredOpcodes, ...project.requiredEvents] };
     });
     return { code: str(lesson.id), title: str(lesson.title), role, ...(stageNumber ? { stageNumber } : {}), questions, ...(practical.length ? { practical } : {}) };
 }
@@ -281,10 +288,10 @@ function prodExam(lesson: Obj, activities: Obj, role: AuditExam["role"], stageNu
 function prodLesson(lesson: Obj, activities: Obj): AuditLesson {
     const entries = arr(lesson.activities).map((reference) => activityObject(activities[str(obj(reference).id)], str(obj(reference).id)));
     const { sections, images } = sectionsAndImages(entries);
-    const projectActivity = entries.find((activity) => str(activity.type) === "BLOCK_STAGE");
+    const projectActivity = entries.find((activity) => isProject(activity));
     const project = projectActivity ? makeProject(projectActivity) : undefined;
     if (project) sections.push({ heading: "Dự án", markdown: `${project.prompt}\n${project.rubric}` });
-    const exercises = entries.filter((activity) => !["CONTENT", "BLOCK_STAGE"].includes(str(activity.type))).map((activity) => {
+    const exercises = entries.filter((activity) => str(activity.type) !== "CONTENT" && !isProject(activity)).map((activity) => {
         const question = questionFromActivity(activity);
         return { type: question.type, text: question.text, frames: question.frames ?? 0, wrongOptions: question.wrongOptions };
     });
@@ -323,7 +330,7 @@ export function loadProdBackup(treeFile: string, activitiesFile: string): AuditC
         if (title.includes("thi thu") || title.includes("chung chi") || title.includes("tot nghiep")) exams.push(prodExam(lesson, activities, title.includes("chung chi") ? "CERT" : "MOCK"));
     }
     const title = str(tree.title);
-    return { title, description: str(tree.description), ...(typeof tree.ageMax === "number" ? { ageMax: tree.ageMax } : {}), maxNewPerLesson: 2, stages, exams };
+    return { title, description: str(tree.description), ...(typeof tree.ageMax === "number" ? { ageMax: tree.ageMax } : {}), maxNewPerLesson: 2, stages, exams, tool: "SCRATCH3" };
 }
 
 export function parseKhoi1(text: string): Khoi1 {
@@ -331,7 +338,7 @@ export function parseKhoi1(text: string): Khoi1 {
     const ageMin = age ? Number(age[1]) : undefined;
     const ageMax = age ? (age[2]!.includes("+") ? Number.POSITIVE_INFINITY : Number(age[2]!.trim())) : undefined;
     const override = text.match(/Mỗi bài tối đa\s*:?\s*(\d+)\s*khái niệm mới/iu) ?? text.match(/Số khái niệm mới tối đa mỗi bài\s*:\s*(\d+)/iu);
-    const desiredLessons = text.match(/Số bài mong muốn\s*:\s*([^\r\n]+)/iu)?.[1]?.trim();
+    const desiredLessons = text.match(/Số bài mong muốn\s*:\s*([^|\r\n]+)/iu)?.[1]?.trim();
     const errorsLine = text.match(/LỖI PHẢI SỬA\s*:\s*([\s\S]*?)(?=\n\s*\n|$)/iu)?.[1] ?? "";
     const knownErrors = errorsLine.split(/\r?\n/u).map((line) => line.replace(/^\s*[-*]?\s*\d+[.)]\s*/u, "").trim()).filter(Boolean);
     const young = ageMax !== undefined && ageMax <= 7;
@@ -340,10 +347,11 @@ export function parseKhoi1(text: string): Khoi1 {
 
 type TaughtRecord = { opcode: string; lesson: AuditLesson; stageNumber: number };
 const lessonEvidence = (lesson: AuditLesson) => `${lesson.sections.map((section) => `${section.heading}\n${section.markdown}`).join("\n")}\n${lesson.exercises.map((exercise) => exercise.text).join("\n")}\n${lesson.project?.prompt ?? ""}\n${lesson.project?.rubric ?? ""}`;
-const examMentionGroups = (question: AuditQuestion) => [...auditBlockMentions(question.tests ?? ""), ...auditBlockMentions(question.text)];
+const examMentionGroups = (question: AuditQuestion, tool: CourseTool) => [...auditBlockMentions(question.tests ?? "", tool), ...auditBlockMentions(question.text, tool)];
 const issue = (where: string, code: ProblemCode, message: string): Problem => ({ where, code, message });
 
 export function auditCourse(course: AuditCourse): Problem[] {
+    const tool = course.tool ?? "SCRATCH3";
     const problems: Problem[] = [];
     const taught: TaughtRecord[] = [];
     const taughtFamilies = new Set<string>();
@@ -357,56 +365,56 @@ export function auditCourse(course: AuditCourse): Problem[] {
             const newOpcodes = codes.filter((opcode) => !beforeOpcodes.has(opcode));
             const extracted = { text: lesson.newConceptText, explicit: lesson.explicitNewConcepts };
             const explicitCount = lesson.explicitNewConcepts ?? extracted.explicit;
-            const newFamilies = explicitCount === undefined ? familiesFor(newOpcodes, extracted.text) : new Set(Array.from({ length: explicitCount }, (_, index) => `${lesson.code}:concept-${index + 1}`));
+            const newFamilies = explicitCount === undefined ? familiesFor(newOpcodes, extracted.text, tool) : new Set(Array.from({ length: explicitCount }, (_, index) => `${lesson.code}:concept-${index + 1}`));
             if (newFamilies.size > course.maxNewPerLesson) problems.push(issue(lesson.title, "TOO_MANY_NEW", `Bài giới thiệu ${newFamilies.size} khái niệm mới (tối đa ${course.maxNewPerLesson}); ${explicitCount !== undefined ? "đếm theo nhóm Khái niệm trong mục khối mới" : "ước lượng theo họ khái niệm/opcode mới (heuristic)"}.`));
-            const priorMentions = auditOpcodesInText(lessonEvidence(lesson)).some((opcode) => beforeOpcodes.has(opcode));
+            const priorMentions = auditOpcodesInText(lessonEvidence(lesson), tool).some((opcode) => beforeOpcodes.has(opcode));
             if (taught.length && !priorMentions) problems.push(issue(lesson.title, "NO_REUSE", "Không thấy opcode đã học ở bài trước được dùng lại trong nội dung, bài tập hoặc dự án."));
 
             const newText = extracted.text;
             for (const opcode of unique([...newOpcodes, ...lesson.usedOpcodes.filter((opcode) => !beforeOpcodes.has(opcode))])) taught.push({ opcode, lesson, stageNumber });
-            for (const family of familiesFor(newOpcodes, newText)) taughtFamilies.add(family);
-            for (const family of familiesFor(lesson.usedOpcodes)) taughtFamilies.add(family);
+            for (const family of familiesFor(newOpcodes, newText, tool)) taughtFamilies.add(family);
+            for (const family of familiesFor(lesson.usedOpcodes, "", tool)) taughtFamilies.add(family);
 
 
             const taughtNow = new Set(taught.map((record) => record.opcode));
             for (const exercise of lesson.exercises) {
                 const coreText = (exercise.wrongOptions ?? []).reduce((text, option) => text.replaceAll(option, ""), exercise.text);
-                const coreGroups = auditBlockMentions(coreText);
+                const coreGroups = auditBlockMentions(coreText, tool);
                 for (const group of coreGroups) if (!group.some((opcode) => taughtNow.has(opcode))) {
                     const first = course.stages.flatMap((laterStage, laterIndex) => laterStage.lessons.map((laterLesson) => ({ laterLesson, laterStage: laterIndex + 1 }))).find(({ laterLesson }) => group.some((opcode) => (laterLesson.newOpcodes.includes(opcode) || laterLesson.usedOpcodes.includes(opcode))));
                     const evidence = first ? `được dạy lần đầu ở bài “${first.laterLesson.title}” (chặng ${first.laterStage})` : "chưa dạy trong bài chính";
                     problems.push(issue(lesson.title, "UNTAUGHT", `${group.join(" / ")} xuất hiện trong ${exercise.type}, ${evidence}.`));
                 }
-                for (const option of exercise.wrongOptions ?? []) for (const group of auditBlockMentions(option)) if (!group.some((opcode) => taughtNow.has(opcode)) && !coreGroups.some((existing) => existing.some((opcode) => group.includes(opcode)))) {
+                for (const option of exercise.wrongOptions ?? []) for (const group of auditBlockMentions(option, tool)) if (!group.some((opcode) => taughtNow.has(opcode)) && !coreGroups.some((existing) => existing.some((opcode) => group.includes(opcode)))) {
                     const first = course.stages.flatMap((laterStage, laterIndex) => laterStage.lessons.map((laterLesson) => ({ laterLesson, laterStage: laterIndex + 1 }))).find(({ laterLesson }) => group.some((opcode) => (laterLesson.newOpcodes.includes(opcode) || laterLesson.usedOpcodes.includes(opcode))));
                     const evidence = first ? `; dạy lần đầu ở “${first.laterLesson.title}” (chặng ${first.laterStage})` : "; chưa dạy trong bài chính";
                     problems.push(issue(lesson.title, "UNTAUGHT_OPTION_WARNING", `${group.join(" / ")} chỉ xuất hiện trong phương án nhiễu của ${exercise.type}; đáp án được đánh dấu sai${evidence}.`));
                 }
             }
-            if (exerciseNeedsImage(lesson.exercises) || lesson.images < requiredStepImages(lesson)) {
-                problems.push(issue(lesson.title, "IMAGE_MISSING", `Thiếu hình minh hoạ theo heuristic: ${lesson.images} ảnh cho ${requiredStepImages(lesson)} bước có nhắc khối; hoặc bài tập trực quan không có frame.`));
+            if (exerciseNeedsImage(lesson.exercises) || lesson.images < requiredStepImages(lesson, tool)) {
+                problems.push(issue(lesson.title, "IMAGE_MISSING", `Thiếu hình minh hoạ theo heuristic: ${lesson.images} ảnh cho ${requiredStepImages(lesson, tool)} bước có nhắc khối; hoặc bài tập trực quan không có frame.`));
             }
         }
     }
 
     for (const stage of course.stages) {
         const stageNumber = stage.checkpoint?.stageNumber ?? course.stages.indexOf(stage) + 1;
-        if (stage.checkpoint) checkExam(stage.checkpoint, stageNumber, taught, lessonByCode, problems);
-        if (stage.practice) checkExam(stage.practice, stageNumber, taught, lessonByCode, problems);
+        if (stage.checkpoint) checkExam(stage.checkpoint, stageNumber, taught, lessonByCode, problems, tool);
+        if (stage.practice) checkExam(stage.practice, stageNumber, taught, lessonByCode, problems, tool);
     }
-    for (const exam of course.exams) checkExam(exam, undefined, taught, lessonByCode, problems);
+    for (const exam of course.exams) checkExam(exam, undefined, taught, lessonByCode, problems, tool);
 
     const describedStages = new Map<string, number>();
     course.stages.forEach((stage, index) => {
         const stageNumber = Number(norm(stage.title).match(/chang\s*(\d+)/u)?.[1] ?? index + 1);
-        for (const family of familiesFor([], stage.title)) describedStages.set(family, stageNumber);
+        for (const family of familiesFor([], stage.title, tool)) describedStages.set(family, stageNumber);
     });
     for (const match of course.description.matchAll(/chang\s*(\d+)\s*[:：-]\s*([^\n.;]+)/giu)) {
         const stageNumber = Number(match[1]);
-        for (const family of familiesFor([], match[2]!)) describedStages.set(family, stageNumber);
+        for (const family of familiesFor([], match[2]!, tool)) describedStages.set(family, stageNumber);
     }
     for (const [family, stageNumber] of describedStages) {
-        const first = taught.find((record) => OPCODE_FAMILY.get(record.opcode) === family || (family === "nested loops" && nestedText.test(record.lesson.newConceptText)));
+        const first = taught.find((record) => (OPCODE_FAMILY.get(record.opcode) ?? record.opcode) === family || (family === "nested loops" && nestedText.test(record.lesson.newConceptText)));
         if (first && first.stageNumber !== stageNumber) problems.push(issue(first.lesson.title, "DESCRIPTION_MISMATCH", `Họ khái niệm “${family}” được mô tả ở chặng ${stageNumber} nhưng lần đầu dạy ở chặng ${first.stageNumber}.`));
     }
 
@@ -417,12 +425,13 @@ export function auditCourse(course: AuditCourse): Problem[] {
     for (const { exam, maxStage } of practicals) for (const practical of exam.practical ?? []) {
         const inScope = taught.filter((record) => maxStage === undefined || record.stageNumber <= maxStage);
         const scopeOpcodes = new Set(inScope.map((record) => record.opcode));
-        const scopeFamilies = new Set([...familiesFor([...scopeOpcodes]), ...inScope.flatMap((record) => [...familiesFor([], record.lesson.newConceptText)])]);
+        const scopeFamilies = new Set([...familiesFor([...scopeOpcodes], "", tool), ...inScope.flatMap((record) => [...familiesFor([], record.lesson.newConceptText, tool)])]);
         const text = `${practical.title}\n${practical.text}\n${practical.rubric}`;
-        const requiredOpcodes = auditOpcodesInText(text);
+        const known = new Set(toolIds(tool));
+        const requiredOpcodes = [...new Set([...auditOpcodesInText(text, tool), ...(practical.opcodes ?? []).filter((id) => known.has(id))])];
         // Đoán họ khái niệm bằng từ khoá dễ báo nhầm nên chỉ dùng cho đề chứng chỉ; đề chặng và thi thử kiểm theo khối.
-        const requirements = exam.role === "CERT" ? familiesFor(requiredOpcodes, text) : new Set<string>();
-        if (requiresNestedLoops(text, requiredOpcodes)) requirements.add("nested loops");
+        const requirements = exam.role === "CERT" ? familiesFor(requiredOpcodes, text, tool) : new Set<string>();
+        if (requiresNestedLoops(text, requiredOpcodes, tool)) requirements.add("nested loops");
         const scope = maxStage === undefined ? "ở bài chính" : `tới chặng ${maxStage}`;
         for (const opcode of requiredOpcodes) if (!scopeOpcodes.has(opcode)) problems.push(issue(`${exam.title} / ${practical.title}`, "PRACTICAL_UNTAUGHT", `${opcode} trong yêu cầu thực hành chưa được dạy ${scope}.`));
         for (const family of requirements) if (!scopeFamilies.has(family) && !(maxStage === undefined && taughtFamilies.has(family))) problems.push(issue(`${exam.title} / ${practical.title}`, "PRACTICAL_UNTAUGHT", `Yêu cầu họ khái niệm “${family}” trong thực hành chưa thấy được dạy ${scope}${family === "nested loops" ? " (phát hiện lồng vòng lặp bằng cụm từ trong đề/nội dung)" : ""}.`));
@@ -434,7 +443,7 @@ function dedupe(problems: Problem[]) {
     return problems.filter((problem, index) => problems.findIndex((other) => other.where === problem.where && other.code === problem.code && other.message === problem.message) === index);
 }
 
-function checkExam(exam: AuditExam, maxStage: number | undefined, taught: TaughtRecord[], lessons: Map<string, { lesson: AuditLesson; stageNumber: number }>, problems: Problem[]) {
+function checkExam(exam: AuditExam, maxStage: number | undefined, taught: TaughtRecord[], lessons: Map<string, { lesson: AuditLesson; stageNumber: number }>, problems: Problem[], tool: CourseTool) {
     for (const question of exam.questions) {
         const where = `${exam.title} / ${question.code ?? question.type}`;
         const reference = question.teachesAt?.match(/(?:Bài\s*)?(\d+)/iu)?.[1];
@@ -443,7 +452,7 @@ function checkExam(exam: AuditExam, maxStage: number | undefined, taught: Taught
             if (!mapped) problems.push(issue(where, "INVALID_TEACHES_AT", `teachesAt “${question.teachesAt}” không trỏ tới bài chính có trong khoá.`));
             else if (maxStage !== undefined && mapped.stageNumber > maxStage) problems.push(issue(where, "WRONG_STAGE", `teachesAt “${question.teachesAt}” nằm ở chặng ${mapped.stageNumber}, sau chặng thi ${maxStage}.`));
         }
-        for (const group of examMentionGroups(question)) {
+        for (const group of examMentionGroups(question, tool)) {
             const first = group.map((opcode) => taught.find((record) => record.opcode === opcode)).filter((record): record is TaughtRecord => !!record);
             if (first.some((record) => maxStage === undefined || record.stageNumber <= maxStage)) continue;
             if (first.length && maxStage !== undefined) {
@@ -454,9 +463,9 @@ function checkExam(exam: AuditExam, maxStage: number | undefined, taught: Taught
     }
 }
 
-function requiredStepImages(lesson: AuditLesson) {
+function requiredStepImages(lesson: AuditLesson, tool: CourseTool) {
     const steps = lesson.sections.filter((section) => /(?:hướng dẫn từng bước|các bước làm)/iu.test(section.heading)).map((section) => section.markdown).join("\n");
-    return (steps.match(/^\s*(?:\d+[.)]|[-*])\s+[^\n]*$/gmu) ?? []).filter((line) => auditOpcodesInText(line).length > 0).length;
+    return (steps.match(/^\s*(?:\d+[.)]|[-*])\s+[^\n]*$/gmu) ?? []).filter((line) => auditOpcodesInText(line, tool).length > 0).length;
 }
 
 function exerciseNeedsImage(exercises: AuditExercise[]) {

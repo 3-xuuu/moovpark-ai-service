@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { Value } from "@sinclair/typebox/value";
-import { COURSE_BLOCK_NAMES, courseOpcodesInText } from "../src/course-build/labels.js";
+import { BLOCK_LABELS as COURSE_BLOCK_NAMES } from "../src/blocks/index.js";
+import { courseOpcodesInText } from "../src/course-build/labels.js";
 import { checkCourse, collectNeedsReview, type ProblemCode } from "../src/course-build/check.js";
 import { Course, type Course as CourseT, type CourseSpec } from "../src/course-build/schema.js";
 
@@ -36,6 +37,18 @@ describe("course-build schema and checks", () => {
         const value = course();
         value.stages[0]!.lessons[1]!.exercises[0] = { ...exercise(["event_whenflagclicked"]), question: 'Khối "lặp lại 3 lần" dùng để làm gì?' };
         expect(codes(value)).toContain("UNTAUGHT");
+    });
+
+    it("bắt tên ScratchJr chỉ xuất hiện trong câu hỏi nhưng chưa được dạy", () => {
+        const value = course();
+        value.tool = "SCRATCHJR";
+        value.stages[0]!.lessons = [lesson(1, "onflag"), lesson(2, "forward", "onflag")];
+        value.stages[1]!.lessons = [lesson(3, "say", "forward"), lesson(4, "repeat", "say")];
+        value.stages[0]!.stage_test = test(["onflag"]);
+        value.stages[1]!.stage_test = test(["onflag"]);
+        value.certificate_exam = test(["onflag"], 12);
+        value.stages[0]!.stage_test.questions[0] = { ...exercise(["onflag"]), question: 'Khối "Quay phải" làm gì?' };
+        expect(checkCourse(value).some((problem) => problem.code === "UNTAUGHT")).toBe(true);
     });
 
     it("extension không làm khái niệm trở thành đã dạy", () => {
@@ -96,6 +109,29 @@ describe("course-build schema and checks", () => {
         value.stages[0]!.lessons[0]!.rubric = { requiredEvents: ["unknown_event"], requiredOpcodes: [], requiredSprites: [], minBlocks: 1 };
         value.stages[1]!.stage_test = { questions: [] };
         expect(codes(value, { ...spec, stages: 3 })).toEqual(expect.arrayContaining(["RUBRIC", "COUNTS"]));
+    });
+
+    it("rubric Scratch 3: requiredSprites trống vẫn hợp lệ; tên nhân vật mà đề không dặn đặt tên thì báo rõ lý do cho model sửa", () => {
+        const value = course();
+        const second = value.stages[0]!.lessons[1]!;
+        second.steps[0] = { text: "Khi bấm cờ xanh, mèo di chuyển 10 bước.", image_id: null };
+        second.sample_project = { description: "Mèo đi khi bấm cờ xanh.", required_sprites: [] };
+        second.rubric = { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps"], requiredSprites: [], minBlocks: 2 };
+        expect(codes(value)).not.toContain("RUBRIC");
+        second.rubric = { ...second.rubric, requiredSprites: ["Mèo"] };
+        const problem = checkCourse(value, spec).find((p) => p.code === "RUBRIC");
+        expect(problem?.message).toContain('never tells the learner to name a sprite "Mèo"');
+        second.steps[1] = { text: 'Đặt tên nhân vật là "Mèo".', image_id: null };
+        expect(codes(value)).not.toContain("RUBRIC");
+    });
+
+    it("review 18/12: đáp số tính từ đề chỉ được nhận khi đề hỏi kết quả", () => {
+        const value = course();
+        const ex = value.stages[0]!.lessons[1]!.exercises;
+        ex[0] = { type: "FILL_BLANK", question: "Lặp lại 3 lần khối đợi 2 giây. Tổng thời gian chờ là ___ giây.", answer: "6", distractors: [], uses: ["motion_movesteps"] };
+        expect(codes(value)).not.toContain("ANSWER_MISMATCH");
+        ex[0] = { type: "FILL_BLANK", question: "Mèo đợi 2 giây rồi đi 3 bước. Em đi ___ bước.", answer: "5", distractors: [], uses: ["motion_movesteps"] };
+        expect(codes(value)).toContain("ANSWER_MISMATCH");
     });
 
     it("thu thập tag Việt/Anh mà không biến tag thành problem", () => {

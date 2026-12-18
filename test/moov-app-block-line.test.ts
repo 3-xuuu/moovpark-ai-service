@@ -16,9 +16,9 @@ describe("POST /api/moov-app/blocks/line", () => {
     it("giống hệt dòng lúc sinh bài; theo ngôn ngữ đề; id lạ bỏ ra unknown_ids; rỗng thì dòng rỗng", async () => {
         const stage = await post({ activity_type: "BLOCK_STAGE", content_language: "vi", block_ids: ["event_whenflagclicked", "control_start_as_clone", "motion_movesteps", "motion_movesteps"] });
         expect(stage.statusCode).toBe(200);
-        expect(stage.json()).toEqual({ line: 'Em cần dùng các khối: "khi bấm cờ xanh", "khi tôi bắt đầu là một bản sao", "di chuyển … bước".', unknown_ids: [] });
+        expect(stage.json()).toEqual({ line: 'Em cần dùng các khối: "Khi bấm vào cờ xanh", "Khi tôi bắt đầu là một bản sao", "Di chuyển … bước".', unknown_ids: [] });
         // Bản nháp BE gửi instruction_language: vẫn nhận; có content_language thì theo content_language (dòng nằm trong đề).
-        expect((await post({ activity_type: "BLOCK_JR", instruction_language: "en", block_ids: ["onflag", "forward"] })).json().line).toBe('Use these blocks: "start on green flag", "move right".');
+        expect((await post({ activity_type: "BLOCK_JR", instruction_language: "en", block_ids: ["onflag", "forward"] })).json().line).toBe('Use these blocks: "When the green flag is tapped", "Move right".');
         expect((await post({ activity_type: "BLOCK_JR", content_language: "en", instruction_language: "vi", block_ids: ["say"] })).json().line).toMatch(/^Use these blocks: /);
         // Id của công cụ khác hoặc khối không có trong danh sách thì không in tên thô.
         expect((await post({ activity_type: "BLOCK_JR", content_language: "vi", block_ids: ["say", "looks_say", "music_playDrumForBeats"] })).json()).toMatchObject({ unknown_ids: ["looks_say", "music_playDrumForBeats"] });

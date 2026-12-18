@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Value } from "@sinclair/typebox/value";
-import { COURSE_BLOCK_NAMES } from "../src/course-build/labels.js";
+import { BLOCK_LABELS as COURSE_BLOCK_NAMES } from "../src/blocks/index.js";
 import { buildCourse } from "../src/course-build/pipeline.js";
 import { Course } from "../src/course-build/schema.js";
 
@@ -9,9 +9,9 @@ vi.mock("../src/llm/gateway.js", () => ({ streamChat: fake.streamChat }));
 
 const spec = { subject: "programming" as const, tool: "SCRATCH3" as const, language: "vi" as const, age_min: 8, age_max: 11, stages: 2, lessons_min: 3, lessons_max: 3, brief: "Khóa Scratch 3 đứng thay." };
 const question = (uses: string[]) => ({ type: "MCQ", question: "Chọn câu trả lời đúng.", answer: "A", distractors: ["B", "C"], uses });
-const lesson = (theory: string, uses: string[], step = "Khi bấm cờ xanh, em thực hành với khối.") => ({
+const lesson = (theory: string, uses: string[], step = "Khi bấm cờ xanh, em thực hành với khối.", imageOpcode = "event_whenflagclicked") => ({
     theory, steps: Array.from({ length: 4 }, () => ({ text: step, image_id: "blocks-1" })),
-    images: [{ id: "blocks-1", kind: "blocks", caption: "Khối mẫu", source: { dsl: { scripts: [[{ opcode: "event_whenflagclicked" }]] } } }],
+        images: [{ id: "blocks-1", kind: "blocks", caption: "Khối mẫu", source: { dsl: { scripts: [[{ opcode: imageOpcode }]] } } }],
     exercises: Array.from({ length: 3 }, () => question(uses)), extensions: [{ text: "Thử thêm theo ý tưởng riêng.", uses: [] }], sample_project: null, rubric: null, needs_review: [],
 });
 const stageTest = () => ({ questions: Array.from({ length: 6 }, () => question(["event_whenflagclicked"])) });
@@ -61,6 +61,38 @@ describe("buildCourse pipeline", () => {
         expect(result.problems.some((problem) => problem.code === "UNTAUGHT" && problem.where === "lesson 3, exercise 1")).toBe(true);
         expect(result.usage).toEqual({ promptTokens: 110, completionTokens: 44, model: "mock-course", calls: 11 });
         expect(fake.calls.some((call) => call.messages.some((message) => typeof message.content === "string" && message.content.includes("lesson 3, exercise 1 uses control_repeat")))).toBe(true);
+    });
+
+    it("builds Scratch 3 and ScratchJr with the same pipeline and tool-specific concepts", async () => {
+        const run = async (tool: "SCRATCH3" | "SCRATCHJR", event: string, move: string, say: string) => {
+            const testWith = (uses: string[], count: number) => ({ questions: Array.from({ length: count }, () => question(uses)) });
+            fake.queue.push(
+                serialize({ title: "Khóa vui", stages: [
+                    { title: "Bắt đầu", lessons: [{ title: "Bắt đầu", new_concepts: [event] }, { title: "Di chuyển", new_concepts: [move] }] },
+                    { title: "Kể chuyện", lessons: [{ title: "Nói", new_concepts: [say] }] },
+                ] }),
+                serialize(lesson("Làm quen.", [event], undefined, event)),
+                serialize({ ...lesson("Bấm cờ xanh rồi di chuyển nhé.", [event, move], undefined, event), sample_project: { description: "Bấm cờ xanh, nhân vật di chuyển.", required_sprites: [] },
+                    rubric: { requiredEvents: [event], requiredOpcodes: [move], requiredSprites: [], minBlocks: 2 } }),
+                serialize(lesson("Kể chuyện nhé.", [event, say], undefined, event)),
+                serialize(testWith([event], 6)), serialize(testWith([event, move], 6)), serialize(testWith([say], 12)),
+            );
+            const result = await buildCourse({ ...spec, tool, age_min: 5, age_max: 7 }, { concurrency: 1 });
+            expect(Value.Check(Course, result.course)).toBe(true);
+            expect(result.problems).toEqual([]);
+            expect(result.course.tool).toBe(tool);
+            expect(result.course.stages[0]!.lessons[0]!.new_concepts[0]!.labels.vi).not.toBe(event);
+            return result;
+        };
+
+        const stage = await run("SCRATCH3", "event_whenflagclicked", "motion_movesteps", "looks_say");
+        const jr = await run("SCRATCHJR", "onflag", "forward", "say");
+        expect(stage.course.tool).toBe("SCRATCH3");
+        expect(jr.course.stages[0]!.lessons[1]!.new_concepts[0]!.labels.vi).toBe("Đi sang phải");
+        // Rubric ScratchJr theo khuôn chung (onflag ở requiredEvents) được code gộp về requiredOpcodes, đúng dạng moov-app chấm.
+        expect(jr.course.stages[0]!.lessons[1]!.rubric).toEqual({ requiredOpcodes: ["onflag", "forward"], minSprites: 1, minPages: 1, minBlocks: 2 });
+        expect(stage.course.stages[0]!.lessons[1]!.rubric).toMatchObject({ requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps"] });
+        expect(fake.calls.some((call) => call.messages.some((message) => typeof message.content === "string" && message.content.includes('"tool":"ScratchJr"')))).toBe(true);
     });
 
     it("bản JSON hỏng không được chọn thay bản thật có lỗi; dàn khoá hỏng cả 3 lần thì dừng", async () => {

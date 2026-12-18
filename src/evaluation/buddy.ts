@@ -4,6 +4,7 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { BUDDY_PROMPT } from "../prompt/builder.js";
 import { displayPlain, languageName, parseJson, scrub, VI_MARKS, viShare, type ApiError } from "./activity-generate.js";
+import { LEGACY_BLOCK_LABELS } from "../blocks/index.js";
 import { APP_NAMES, BLOCK_NAMES, JR_BLOCKS, JR_IDS, STAGE_BLOCKS, STAGE_EVENTS } from "./block-projects.js";
 import { scriptProblem } from "./hint.js";
 
@@ -58,10 +59,8 @@ const idsOf = (tool: Tool) => tool === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAG
 export function buddyNames(tool: Tool, language: string): string[] {
     const lang = langOf(language);
     if (tool === "APP_BUILDER") return Object.values(APP_NAMES).map((n) => n[lang]);
-    return idsOf(tool).flatMap((id) => {
-        const name = BLOCK_NAMES[id]?.[lang];
-        return name ? [name] : [];
-    });
+    // Tên cũ (trước 18/12) vẫn là tên đúng: model và bài đã lưu còn dùng ("xoay phải", "gửi tin nhắn"); bảng ALIASES khoá theo tên cũ.
+    return [...new Set(idsOf(tool).flatMap((id) => [BLOCK_NAMES[id]?.[lang], LEGACY_BLOCK_LABELS[id]?.[lang]].filter((x): x is string => !!x)))];
 }
 
 const DATA_URL = /^data:image\/(?:png|jpeg);base64,/u;
@@ -307,6 +306,9 @@ const ALIASES: Record<string, string[]> = { "xoay phải": ["xoay … độ"], "
  * bước" là khối bịa). Ghi riêng phần trước "…" ("lặp lại") hoặc một vế của tên App Builder "Nút (Button)" cũng là gọi đúng.
  */
 function samePrintedName(quoted: string, name: string): boolean {
+    // Nhãn chỉ có ký hiệu ("… - …", "… * …"): normalizeName xoá hết dấu nên so ký hiệu trên chữ gốc (review 18/12).
+    const symbol = name.replace(/…|\.\.\./gu, "").trim();
+    if (symbol && !/[\p{L}\p{N}]/u.test(symbol)) return quoted.length <= 30 && quoted.includes(symbol);
     const q = stem(normalizeName(quoted));
     if (!q) return false;
     const tokens = q.split(" ");
@@ -404,7 +406,7 @@ export function buddyProblem(answer: string, input: BuddyRequestT): string | nul
     };
     const said = (name: string) => quoted.some((q) => samePrintedName(q, name) || nameAppears(q, name)) || nextToBlock(name)
         || (distinctive(name) && nameAppears(answer, name) && !nameAppears(input.question, name));
-    if (missing.length >= 3 && missing.every((id) => said(BLOCK_NAMES[id]![lang]))) {
+    if (missing.length >= 3 && missing.every((id) => said(BLOCK_NAMES[id]![lang]) || (!!LEGACY_BLOCK_LABELS[id] && said(LEGACY_BLOCK_LABELS[id][lang])))) {
         return "the answer names every block the project still needs, which hands over the whole solution; explain only the first block to start with";
     }
     if (scrub(answer) !== answer) return "the answer contains a phone number or email; remove all contact details";
