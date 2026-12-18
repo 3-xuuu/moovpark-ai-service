@@ -28,9 +28,12 @@ async function main() {
         const prodIndex = process.argv.indexOf("--prod", 3);
         const khoi1File = option("--khoi1");
         const outFile = option("--out");
+        const toolOption = option("--tool");
+        const tool = toolOption === "scratchjr" ? "SCRATCHJR" : toolOption === "scratch3" || toolOption === undefined ? "SCRATCH3" : fail("--tool must be scratch3 or scratchjr");
         if (!!importDir === (prodIndex >= 0)) fail("Use exactly one of --import <dir> or --prod <tree.json> <activities.json>");
+        if (prodIndex >= 0 && tool !== "SCRATCH3") fail("--prod backups use the SCRATCH3 tool");
         const course = importDir
-            ? loadImportDir(importDir)
+            ? loadImportDir(importDir, tool)
             : loadProdBackup(process.argv[prodIndex + 1] ?? fail("--prod requires a tree file"), process.argv[prodIndex + 2] ?? fail("--prod requires an activities file"));
         if (khoi1File) {
             const settings = parseKhoi1(readFileSync(path.resolve(khoi1File), "utf8"));
@@ -53,6 +56,13 @@ async function main() {
         const { buildCourse } = await import("../src/course-build/pipeline.js");
         const { costUsd } = await import("../src/llm/cost.js");
         const raw = readJson(file);
+        const toolOption = args.indexOf("--tool");
+        if (toolOption >= 0) {
+            const value = args[toolOption + 1];
+            if (value !== "scratch3" && value !== "scratchjr") fail("--tool must be scratch3 or scratchjr");
+            if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail("Invalid CourseSpec JSON");
+            (raw as Record<string, unknown>).tool = value === "scratchjr" ? "SCRATCHJR" : "SCRATCH3";
+        }
         if (!Value.Check(CourseSpec, raw)) fail("Invalid CourseSpec JSON");
         const result = await buildCourse(raw as CourseSpecT);
         if (!Value.Check(Course, result.course)) fail("The assembled course does not match the Course schema");
@@ -77,7 +87,7 @@ async function main() {
         if (problems.length) process.exitCode = 1;
         return;
     }
-    fail("Usage: npx tsx evals/course-build.ts build <spec.json> [--out course.json] | check <course.json> | audit (--import <dir> | --prod <tree.json> <activities.json>) [--khoi1 <file>] [--out report.md]");
+    fail("Usage: npx tsx evals/course-build.ts build <spec.json> [--tool scratch3|scratchjr] [--out course.json] | check <course.json> | audit (--import <dir> | --prod <tree.json> <activities.json>) [--tool scratch3|scratchjr] [--khoi1 <file>] [--out report.md]");
 }
 
 main().catch((error: unknown) => {

@@ -5,28 +5,8 @@
  * không bao giờ đạt → ở đây chỉ nhận opcode trong danh sách cho phép.
  */
 
-// control_start_as_clone là khối mũ (BE 16/12 mục 3.3: web moov-app xếp nó vào danh sách sự kiện).
-export const STAGE_EVENTS = ["event_whenflagclicked", "event_whenkeypressed", "event_whenthisspriteclicked", "event_whenbroadcastreceived", "event_whenbackdropswitchesto", "event_whentouchingobject", "control_start_as_clone"];
-// Chỉ extension pen (và music) được phép trong dự án (Sb3Inspector); khối music không đưa vào rubric cho gọn.
-export const STAGE_BLOCKS = [
-    "event_broadcast", "event_broadcastandwait",
-    "motion_movesteps", "motion_turnright", "motion_turnleft", "motion_goto", "motion_gotoxy", "motion_glideto", "motion_glidesecstoxy", "motion_pointindirection",
-    "motion_pointtowards", "motion_changexby", "motion_setx", "motion_changeyby", "motion_sety", "motion_ifonedgebounce", "motion_setrotationstyle",
-    "motion_xposition", "motion_yposition",
-    "looks_say", "looks_sayforsecs", "looks_think", "looks_thinkforsecs", "looks_switchcostumeto", "looks_nextcostume", "looks_switchbackdropto", "looks_nextbackdrop",
-    "looks_changesizeby", "looks_setsizeto", "looks_changeeffectby", "looks_seteffectto", "looks_show", "looks_hide",
-    "sound_play", "sound_playuntildone", "sound_stopallsounds", "sound_changevolumeby", "sound_setvolumeto",
-    "control_wait", "control_repeat", "control_forever", "control_if", "control_if_else", "control_wait_until", "control_repeat_until", "control_stop",
-    "control_create_clone_of", "control_delete_this_clone",
-    "sensing_touchingobject", "sensing_touchingcolor", "sensing_askandwait", "sensing_keypressed", "sensing_mousedown", "sensing_answer", "sensing_timer", "sensing_mousex", "sensing_mousey",
-    "operator_add", "operator_subtract", "operator_multiply", "operator_divide", "operator_random", "operator_gt", "operator_lt", "operator_equals",
-    "operator_and", "operator_or", "operator_not", "operator_join",
-    "data_setvariableto", "data_changevariableby", "data_showvariable", "data_hidevariable",
-    "pen_clear", "pen_penDown", "pen_penUp", "pen_setPenColorToColor", "pen_changePenSizeBy", "pen_setPenSizeTo", "pen_stamp",
-];
-// JrInspector.OPCODES trừ 4 khối caret* (điểm chèn nội bộ của trình soạn).
-export const JR_BLOCKS = ["onflag", "onmessage", "onclick", "ontouch", "message", "repeat", "forward", "back", "up", "down", "right", "left", "home", "hop", "wait",
-    "setspeed", "stopmine", "say", "show", "hide", "grow", "shrink", "same", "playsnd", "playusersnd", "endstack", "forever", "gotopage"];
+import { BLOCK_LABELS, JR_BLOCKS, LEGACY_BLOCK_LABELS, STAGE_BLOCKS, STAGE_EVENTS, courseBlockMentions } from "../blocks/index.js";
+export { JR_BLOCKS, STAGE_BLOCKS, STAGE_EVENTS } from "../blocks/index.js";
 
 // Nhóm khối em bấm để tìm khối. Scratch 3 (TurboWarp): tên nhóm chuẩn, giáo trình công ty cũng gọi "phần Hiển thị"; ScratchJr: nút màu không có chữ.
 // Model tự đặt tên nhóm thì bịa ("nhóm Văn bản" cho khối "nói", prod 16/12).
@@ -51,123 +31,7 @@ export function blockGroup(id: string, type: string): { vi: string; en: string }
 }
 
 /** Tên hiển thị của khối cho gợi ý (không in opcode thô cho trẻ). Khối vắng thì gợi ý nói theo đề. */
-export const BLOCK_NAMES: Record<string, { vi: string; en: string }> = {
-    event_whenflagclicked: { vi: "khi bấm cờ xanh", en: "when green flag clicked" },
-    event_whenkeypressed: { vi: "khi bấm phím", en: "when key pressed" },
-    event_whenthisspriteclicked: { vi: "khi bấm vào nhân vật này", en: "when this sprite clicked" },
-    event_whenbroadcastreceived: { vi: "khi nhận tin nhắn", en: "when I receive" },
-    event_whenbackdropswitchesto: { vi: "khi phông nền chuyển thành", en: "when backdrop switches to" },
-    event_whentouchingobject: { vi: "khi chạm vào", en: "when touching" },
-    event_broadcast: { vi: "phát tin nhắn", en: "broadcast" },
-    event_broadcastandwait: { vi: "phát tin nhắn và đợi", en: "broadcast and wait" },
-    motion_movesteps: { vi: "di chuyển … bước", en: "move … steps" },
-    motion_turnright: { vi: "xoay phải", en: "turn right" },
-    motion_turnleft: { vi: "xoay trái", en: "turn left" },
-    motion_goto: { vi: "đi tới", en: "go to" },
-    motion_gotoxy: { vi: "đi tới x, y", en: "go to x, y" },
-    motion_glideto: { vi: "lướt tới", en: "glide to" },
-    motion_glidesecstoxy: { vi: "lướt trong … giây tới x, y", en: "glide … secs to x, y" },
-    motion_pointindirection: { vi: "đặt hướng bằng", en: "point in direction" },
-    motion_pointtowards: { vi: "hướng về phía đối tượng", en: "point towards" },
-    motion_changexby: { vi: "thay đổi x một lượng", en: "change x by" },
-    motion_setx: { vi: "đặt x bằng", en: "set x to" },
-    motion_changeyby: { vi: "thay đổi y một lượng", en: "change y by" },
-    motion_sety: { vi: "đặt y bằng", en: "set y to" },
-    motion_ifonedgebounce: { vi: "bật lại nếu chạm cạnh", en: "if on edge, bounce" },
-    motion_setrotationstyle: { vi: "đặt kiểu xoay", en: "set rotation style" },
-    motion_xposition: { vi: "tọa độ x", en: "x position" },
-    motion_yposition: { vi: "tọa độ y", en: "y position" },
-    looks_say: { vi: "nói", en: "say" },
-    looks_sayforsecs: { vi: "nói … trong … giây", en: "say … for … seconds" },
-    looks_think: { vi: "nghĩ", en: "think" },
-    looks_thinkforsecs: { vi: "nghĩ … trong … giây", en: "think … for … seconds" },
-    looks_switchcostumeto: { vi: "chuyển sang trang phục", en: "switch costume to" },
-    looks_nextcostume: { vi: "trang phục kế tiếp", en: "next costume" },
-    looks_switchbackdropto: { vi: "đổi phông nền thành", en: "switch backdrop to" },
-    looks_nextbackdrop: { vi: "phông nền tiếp theo", en: "next backdrop" },
-    looks_changesizeby: { vi: "đổi kích thước một lượng", en: "change size by" },
-    looks_setsizeto: { vi: "đặt kích thước", en: "set size to" },
-    looks_changeeffectby: { vi: "thay đổi hiệu ứng", en: "change effect by" },
-    looks_seteffectto: { vi: "đặt hiệu ứng", en: "set effect to" },
-    looks_show: { vi: "hiện", en: "show" },
-    looks_hide: { vi: "ẩn", en: "hide" },
-    sound_play: { vi: "bắt đầu âm thanh", en: "start sound" },
-    sound_playuntildone: { vi: "phát âm thanh đến hết", en: "play sound until done" },
-    sound_stopallsounds: { vi: "ngừng mọi âm thanh", en: "stop all sounds" },
-    sound_changevolumeby: { vi: "thay đổi âm lượng", en: "change volume by" },
-    sound_setvolumeto: { vi: "đặt âm lượng", en: "set volume to" },
-    control_wait: { vi: "đợi … giây", en: "wait … seconds" },
-    control_repeat: { vi: "lặp lại … lần", en: "repeat" },
-    control_forever: { vi: "liên tục", en: "forever" },
-    control_if: { vi: "nếu … thì", en: "if … then" },
-    control_if_else: { vi: "nếu … thì … nếu không thì", en: "if … then … else" },
-    control_wait_until: { vi: "đợi đến khi", en: "wait until" },
-    control_repeat_until: { vi: "lặp lại cho đến khi", en: "repeat until" },
-    control_stop: { vi: "dừng", en: "stop" },
-    control_start_as_clone: { vi: "khi tôi bắt đầu là một bản sao", en: "when I start as a clone" },
-    control_create_clone_of: { vi: "tạo bản sao của", en: "create clone of" },
-    control_delete_this_clone: { vi: "xóa bản sao này", en: "delete this clone" },
-    sensing_touchingobject: { vi: "đang chạm", en: "touching" },
-    sensing_touchingcolor: { vi: "đang chạm màu", en: "touching color" },
-    sensing_askandwait: { vi: "hỏi và đợi", en: "ask and wait" },
-    sensing_keypressed: { vi: "phím … được bấm", en: "key … pressed" },
-    sensing_mousedown: { vi: "chuột được nhấn", en: "mouse down" },
-    sensing_answer: { vi: "trả lời", en: "answer" },
-    sensing_timer: { vi: "đồng hồ bấm giờ", en: "timer" },
-    sensing_mousex: { vi: "tọa độ x con trỏ chuột", en: "mouse x" },
-    sensing_mousey: { vi: "tọa độ y con trỏ chuột", en: "mouse y" },
-    operator_add: { vi: "phép cộng", en: "add" },
-    operator_subtract: { vi: "phép trừ", en: "subtract" },
-    operator_multiply: { vi: "phép nhân", en: "multiply" },
-    operator_divide: { vi: "phép chia", en: "divide" },
-    operator_random: { vi: "lấy ngẫu nhiên", en: "pick random" },
-    operator_gt: { vi: "lớn hơn", en: "greater than" },
-    operator_lt: { vi: "nhỏ hơn", en: "less than" },
-    operator_equals: { vi: "bằng", en: "equals" },
-    operator_and: { vi: "và", en: "and" },
-    operator_or: { vi: "hoặc", en: "or" },
-    operator_not: { vi: "không phải", en: "not" },
-    operator_join: { vi: "kết hợp", en: "join" },
-    data_setvariableto: { vi: "đặt biến thành", en: "set variable to" },
-    data_changevariableby: { vi: "thay đổi biến một lượng", en: "change variable by" },
-    data_showvariable: { vi: "hiện biến", en: "show variable" },
-    data_hidevariable: { vi: "ẩn biến", en: "hide variable" },
-    pen_clear: { vi: "xóa tất cả", en: "erase all" },
-    pen_penDown: { vi: "đặt bút", en: "pen down" },
-    pen_penUp: { vi: "nhấc bút", en: "pen up" },
-    pen_setPenColorToColor: { vi: "chọn bút màu", en: "set pen color to" },
-    pen_changePenSizeBy: { vi: "thay đổi độ dày của nét bút", en: "change pen size by" },
-    pen_setPenSizeTo: { vi: "đặt kích thước bút vẽ bằng", en: "set pen size to" },
-    pen_stamp: { vi: "in hình", en: "stamp" },
-    onflag: { vi: "bắt đầu khi bấm cờ xanh", en: "start on green flag" },
-    onmessage: { vi: "bắt đầu khi nhận tin nhắn", en: "start on message" },
-    onclick: { vi: "bắt đầu khi chạm vào nhân vật", en: "start on tap" },
-    ontouch: { vi: "bắt đầu khi va chạm", en: "start on bump" },
-    message: { vi: "gửi tin nhắn", en: "send message" },
-    repeat: { vi: "lặp lại", en: "repeat" },
-    forward: { vi: "đi sang phải", en: "move right" },
-    back: { vi: "đi sang trái", en: "move left" },
-    up: { vi: "đi lên", en: "move up" },
-    down: { vi: "đi xuống", en: "move down" },
-    right: { vi: "xoay phải", en: "turn right" },
-    left: { vi: "xoay trái", en: "turn left" },
-    home: { vi: "về chỗ cũ", en: "go home" },
-    hop: { vi: "nhảy lên", en: "hop" },
-    wait: { vi: "đợi", en: "wait" },
-    setspeed: { vi: "đặt tốc độ", en: "set speed" },
-    stopmine: { vi: "dừng", en: "stop" },
-    say: { vi: "nói", en: "say" },
-    show: { vi: "hiện", en: "show" },
-    hide: { vi: "ẩn", en: "hide" },
-    grow: { vi: "phóng to", en: "grow" },
-    shrink: { vi: "thu nhỏ", en: "shrink" },
-    same: { vi: "về cỡ ban đầu", en: "reset size" },
-    playsnd: { vi: "phát tiếng", en: "play sound" },
-    playusersnd: { vi: "phát tiếng em ghi âm", en: "play recorded sound" },
-    endstack: { vi: "kết thúc", en: "end" },
-    forever: { vi: "lặp mãi mãi", en: "repeat forever" },
-    gotopage: { vi: "chuyển trang", en: "go to page" },
-};
+export const BLOCK_NAMES = BLOCK_LABELS;
 
 /** Tên thành phần và sự kiện Xưởng App (App Inventor) cho gợi ý; tên gốc giữ trong ngoặc vì màn hình Xưởng App hiện tên đó. */
 export const APP_NAMES: Record<string, { vi: string; en: string }> = {
@@ -270,7 +134,8 @@ export function checkStageRubric(raw: unknown, task: string, age: number | null 
     }
     // Khối mũ model để nhầm trong requiredOpcodes (hay gặp với "khi tôi bắt đầu là một bản sao": trước 16/12 nó là khối thường) chỉ chuyển sang
     // requiredEvents khi đề nói việc kích hoạt nó; không thì bỏ như opcode lạ (review 12/12: chuyển hết thì bắt khối đề không nhắc).
-    const misplaced = Array.isArray(r.requiredOpcodes) ? r.requiredOpcodes.filter((x): x is string => typeof x === "string" && STAGE_EVENTS.includes(x) && EVENT_WORDS[x]![0](t)) : [];
+    const stageEvents = new Set<string>(STAGE_EVENTS);
+    const misplaced = Array.isArray(r.requiredOpcodes) ? r.requiredOpcodes.filter((x): x is string => typeof x === "string" && stageEvents.has(x) && EVENT_WORDS[x]![0](t)) : [];
     const events = [...new Set([...names(r.requiredEvents, "rubric.requiredEvents", 10, STAGE_EVENTS, `use only ${STAGE_EVENTS.join(", ")}`), ...misplaced])];
     const opcodes = requiredOpcodes(r.requiredOpcodes, STAGE_BLOCKS,
         `requiredOpcodes takes blocks from this list only (hat blocks such as event_whenflagclicked go in requiredEvents): ${STAGE_BLOCKS.join(", ")}`);
@@ -296,8 +161,9 @@ export function checkJrRubric(raw: unknown, task: string, age: number | null | u
     if (opcodes.includes("onflag") && !FLAG.test(lower(task))) throw new Error("rubric requires onflag but the task never says to tap the green flag; say it in the task or use another start block");
     // Eval 12/12: "mèo chạy sang phải" ra khối right — trong ScratchJr right/left là XOAY, đi sang phải là forward.
     // Bỏ các cụm xoay/nhìn ("nhìn sang phải", "turn the cat to the right") trước khi tìm cụm đi sang một bên.
+    // "mũi tên cong sang trái" / "curved arrow pointing left" tả hình nút xoay, không phải đi (dựng khoá ScratchJr 18/12).
     // Giữa động từ xoay và hướng cho tối đa 3 chữ ("xoay nhân vật sang phải", "turn your sprite to the right") nhưng không qua "rồi/và/đi…"; "theo hướng" là đi.
-    const directions = lower(task).replace(/(?:quay|xoay|rẽ|nhìn|(?<!theo\s)hướng)(?:\s+(?!(?:rồi|và|đi|chạy|thì|sang|về)(?!\p{L}))\p{L}+){0,3}?\s+(?:sang|về)\s+(?:phía\s+)?(?:bên\s+)?(?:phải|trái)|\b(?:turn|turns|turning|rotate|rotates|face|faces|facing|look|looks|looking)\s+(?:(?!(?:and|then|to|towards?)\b)\p{L}+\s+){0,3}?(?:to(?:wards?)?\s+(?:the\s+)?)?(?:right|left)\b/giu, " ");
+    const directions = lower(task).replace(/(?:quay|xoay|rẽ|nhìn|cong|(?<!theo\s)hướng)(?:\s+(?!(?:rồi|và|đi|chạy|thì|sang|về)(?!\p{L}))\p{L}+){0,3}?\s+(?:sang|về)\s+(?:phía\s+)?(?:bên\s+)?(?:phải|trái)|\b(?:turn|turns|turning|rotate|rotates|face|faces|facing|look|looks|looking|curved|curving|pointing)\s+(?:(?!(?:and|then|to|towards?)\b)\p{L}+\s+){0,3}?(?:to(?:wards?)?\s+(?:the\s+)?)?(?:right|left)\b/giu, " ");
     const goes = "\\b(?:move|moves|moving|go|goes|walk|walks|run|runs)";
     for (const [turn, move, side] of [
         ["right", "forward", new RegExp(`(?:sang|về) (?:phía |hướng )?(?:bên )?phải|to the right|${goes} right\\b`, "u")],
@@ -383,8 +249,10 @@ export function blocksOf(type: "BLOCK_STAGE" | "BLOCK_JR", content: Record<strin
     const line = typeof last?.markdown === "string" ? BLOCK_LIST.exec(last.markdown)?.[0] ?? "" : "";
     const ids: readonly string[] = type === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAGE_BLOCKS] : JR_BLOCKS;
     return [...line.matchAll(/"([^"]+)"/gu)].map(([, name]) => {
-        const n = name!.normalize("NFC").toLowerCase();
-        return ids.find((id) => [BLOCK_NAMES[id]?.vi, BLOCK_NAMES[id]?.en].some((x) => x?.toLowerCase() === n)) ?? name!;
+        // Bài đã lưu có thể còn tên khối cũ ("nói", "bắt đầu khi bấm cờ xanh") → so cả tên cũ, bỏ dấu câu cuối.
+        const key = (x: string) => x.normalize("NFC").toLowerCase().replace(/[.!?:]+$/u, "").trim();
+        const n = key(name!);
+        return ids.find((id) => [BLOCK_NAMES[id]?.vi, BLOCK_NAMES[id]?.en, LEGACY_BLOCK_LABELS[id]?.vi, LEGACY_BLOCK_LABELS[id]?.en].some((x) => x !== undefined && key(x) === n)) ?? name!;
     });
 }
 
@@ -411,33 +279,13 @@ export function nameBlocks(text: string, lang: string, type?: "BLOCK_STAGE" | "B
 }
 
 // Tên in trên khối Scratch 3 (vi + en) thành mẫu khớp TRỌN một đoạn chữ, "…" là ô em điền; tên dài thử trước để "nói … trong … giây" không bị đếm thêm là "nói …".
-const STAGE_NAME_PATTERNS = [...STAGE_EVENTS, ...STAGE_BLOCKS].flatMap((id) => [BLOCK_NAMES[id]?.vi, BLOCK_NAMES[id]?.en].filter((x): x is string => !!x).map((label) => {
-    const parts = label.normalize("NFC").toLowerCase().split(/…|\.\.\./u).map((part) => part.trim().replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-    return { id, length: label.length, re: new RegExp(`^${parts.join("\\s*.{0,40}?\\s*")}$`, "u") };
-})).sort((a, b) => b.length - a.length);
-const STAGE_RAW_IDS = new RegExp(`(?<![\\w])(?:${[...STAGE_EVENTS, ...STAGE_BLOCKS].join("|")})(?![\\w])`, "gu");
-
-// Phần đầu tên trước ô điền ("nghĩ" của "nghĩ … trong … giây"): model hay gọi tắt khối bằng chữ này.
-const STAGE_NAME_HEADS = [...STAGE_EVENTS, ...STAGE_BLOCKS].flatMap((id) => [BLOCK_NAMES[id]?.vi, BLOCK_NAMES[id]?.en].filter((x): x is string => !!x && /…|\.\.\./u.test(x))
-    .map((label) => ({ id, head: label.normalize("NFC").toLowerCase().split(/…|\.\.\./u)[0]!.trim() })).filter((x) => x.head));
-
 /**
  * Các lần nhắc khối Scratch 3 trong chữ, mỗi lần là danh sách khối có thể (tên dài trước): mã thô ở bất cứ đâu; tên in trên khối chỉ khi nằm
  * trong ngoặc kép hoặc là cả đoạn chữ ngắn (một lựa chọn như "nói"). Tên trần giữa câu không tính: "Nếu em bấm cờ xanh thì mèo sẽ đi" là câu
  * thường. Gọi tắt "nghĩ" có thể là "nghĩ …" hay "nghĩ … trong … giây": người gọi coi là đã dạy khi một trong các khối đó đã dạy.
  */
 export function blockMentions(text: string): string[][] {
-    const t = text.normalize("NFC").toLowerCase();
-    const mentions: string[][] = (t.match(STAGE_RAW_IDS) ?? []).map((id) => [id]);
-    // Mỗi kiểu ngoặc tách riêng: "nghĩ 'Thắng rồi!' trong 2 giây" là một tên, không bị nháy đơn bên trong cắt đôi.
-    const segments = [/"([^"\n]{1,80})"/gu, /“([^”\n]{1,80})”/gu, /'([^'\n]{1,80})'/gu, /‘([^’\n]{1,80})’/gu].flatMap((re) => [...t.matchAll(re)].map((m) => m[1]!.trim()));
-    const whole = t.trim().replace(/^["“'‘]|["”'’]$/gu, "").replace(/[.!?:]+$/u, "").trim();
-    if (whole.length <= 40) segments.push(whole);
-    for (const segment of segments) {
-        const ids = [...new Set([...STAGE_NAME_PATTERNS.filter((p) => p.re.test(segment)).map((p) => p.id), ...STAGE_NAME_HEADS.filter((h) => h.head === segment).map((h) => h.id)])];
-        if (ids.length) mentions.push(ids);
-    }
-    return mentions;
+    return courseBlockMentions(text, [...STAGE_EVENTS, ...STAGE_BLOCKS], BLOCK_LABELS);
 }
 
 /** Mọi opcode có thể được nhắc trong chữ (gộp các khả năng của blockMentions). */

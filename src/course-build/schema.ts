@@ -14,24 +14,27 @@ const Image = Type.Union([
     Type.Object({ id: Type.String(), kind: Type.Literal("stage"), caption: Type.String(), source: Type.Object({ description: Type.String() }) }),
 ]);
 const Test = Type.Object({ questions: Type.Array(Exercise) });
+const StageRubric = Type.Object({ requiredEvents: Type.Array(Type.String()), requiredOpcodes: Type.Array(Type.String()), requiredSprites: Type.Array(Type.String()), minBlocks: Type.Integer({ minimum: 0 }) });
+const JrRubric = Type.Object({ requiredOpcodes: Type.Array(Type.String()), minSprites: Type.Integer({ minimum: 0 }), minPages: Type.Integer({ minimum: 0 }), minBlocks: Type.Integer({ minimum: 0 }) });
+const Rubric = Type.Union([StageRubric, JrRubric]);
 const Lesson = Type.Object({
     number: Type.Integer({ minimum: 1 }), title: Type.String(), new_concepts: Type.Array(Concept), theory: Type.String(),
     steps: Type.Array(Type.Object({ text: Type.String(), image_id: Type.Union([Type.String(), Type.Null()]) })), images: Type.Array(Image),
     exercises: Type.Array(Exercise), extensions: Type.Array(Type.Object({ label: Type.String(), text: Type.String(), uses: Type.Array(Type.String()) })),
     sample_project: Type.Union([Type.Object({ description: Type.String(), required_sprites: Type.Array(Type.String()) }), Type.Null()]),
-    rubric: Type.Union([Type.Object({ requiredEvents: Type.Array(Type.String()), requiredOpcodes: Type.Array(Type.String()), requiredSprites: Type.Array(Type.String()), minBlocks: Type.Integer({ minimum: 0 }) }), Type.Null()]),
+    rubric: Type.Union([Rubric, Type.Null()]),
     needs_review: Type.Array(Type.String()),
 });
 const Stage = Type.Object({ title: Type.String(), lessons: Type.Array(Lesson), stage_test: Test });
 
 export const CourseSpec = Type.Object({
-    subject: Type.Literal("programming"), tool: Type.Literal("SCRATCH3"), language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
+    subject: Type.Literal("programming"), tool: Type.Union([Type.Literal("SCRATCH3"), Type.Literal("SCRATCHJR")]), language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
     age_min: Type.Integer({ minimum: 2, maximum: 99 }), age_max: Type.Integer({ minimum: 2, maximum: 99 }),
     stages: Type.Integer({ minimum: 1, maximum: 20 }), lessons_min: Type.Integer({ minimum: 1, maximum: 100 }), lessons_max: Type.Integer({ minimum: 1, maximum: 100 }),
     brief: Type.String({ maxLength: 30000 }),
 }, { additionalProperties: false });
 export const Course = Type.Object({
-    subject: Type.Literal("programming"), tool: Type.Literal("SCRATCH3"), language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
+    subject: Type.Literal("programming"), tool: Type.Union([Type.Literal("SCRATCH3"), Type.Literal("SCRATCHJR")]), language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
     title: Type.String(), age_min: Type.Integer(), age_max: Type.Integer(), stages: Type.Array(Stage), certificate_exam: Test,
     needs_review: Type.Array(Type.String()), publishable: Type.Boolean(),
 });

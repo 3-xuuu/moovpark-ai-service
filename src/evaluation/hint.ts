@@ -4,6 +4,7 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { HINT_PROMPT } from "../prompt/builder.js";
 import { CJK, displayPlain, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, type ApiError } from "./activity-generate.js";
+import { LEGACY_BLOCK_LABELS } from "../blocks/index.js";
 import { APP_NAMES, BLOCK_NAMES, blockGroup, JR_IDS } from "./block-projects.js";
 
 /**
@@ -548,7 +549,7 @@ function projectLeak(hint: string, p: PreparedHint): string | null {
             const n = displayName(c.name, p.view.type as ProjectType);
             // "di chuyển … bước": mọi mảnh quanh "…" đều có trong gợi ý.
             const low = hint.toLowerCase();
-            return [n?.vi, n?.en, c.name].some((x) => x && x.length >= 3 && x.toLowerCase().split("…").map((y) => y.trim()).filter(Boolean).every((y) => low.includes(y)));
+            return [n?.vi, n?.en, LEGACY_BLOCK_LABELS[c.name]?.vi, LEGACY_BLOCK_LABELS[c.name]?.en, c.name].some((x) => x && x.length >= 3 && x.toLowerCase().split("…").map((y) => y.trim()).filter(Boolean).every((y) => low.includes(y)));
         });
         if (named.length >= 2) return "the hint names several missing blocks at once; talk about only one thing the project still needs";
     }

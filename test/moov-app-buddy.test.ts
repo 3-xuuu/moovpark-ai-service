@@ -38,8 +38,8 @@ describe("buddy input và tên khối", () => {
             history: [{ question: "mail em là lan@example.com", answer: "Em thử lại nhé" }],
         });
         const text = String(user?.content);
-        expect(text).toContain("di chuyển … bước");
-        expect(text).toContain('"id":"motion_movesteps","printed_name":"di chuyển … bước"');
+        expect(text).toContain("Di chuyển … bước");
+        expect(text).toContain('"id":"motion_movesteps","printed_name":"Di chuyển … bước"');
         expect(text).toContain('"id":"forward","printed_name":null');
         expect(text).toContain("[phone]");
         expect(text).toContain("[email]");
@@ -52,7 +52,7 @@ describe("buddy input và tên khối", () => {
         expect(buddyProblem('Em thử khối “di chuyển 10 bước” nhé.', base)).toBeNull();
         expect(buddyProblem('Em thử khối "lặp lại" nhé.', base)).toBeNull();
         expect(buddyProblem('Em thử khối "đi theo chuột" nhé.', base)).toMatch(/does not exist in Scratch 3/);
-        expect(buddyProblem('Em thử khối \'xoay phải\' nhé.', base)).toBeNull();
+        expect(buddyProblem('Em thử khối \'Xoay phải 15 độ\' nhé.', base)).toBeNull();
     });
 
     it("không chặn từ tiếng Anh thường trùng id ScratchJr, nhưng chặn id trong backtick và id App", () => {
@@ -140,9 +140,9 @@ describe("POST /api/moov-app/code/buddy", () => {
 
     it("nêu đủ mọi khối rubric còn thiếu (từ 3 khối) là lộ lời giải; khối đã có hoặc đã đạt không tính là còn thiếu", () => {
         const three = { ...base, project_summary: null, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps", "looks_say"] } };
-        const all = 'Em bắt đầu bằng khối "khi bấm cờ xanh", rồi khối "di chuyển 10 bước", cuối cùng khối "nói xin chào" nhé.';
+        const all = 'Em bắt đầu bằng khối "Khi bấm vào cờ xanh", rồi khối "Di chuyển 10 bước", cuối cùng khối "Nói xin chào" nhé.';
         expect(buddyProblem(all, three)).toMatch(/whole solution/);
-        expect(buddyProblem('Em bắt đầu bằng khối "khi bấm cờ xanh" nhé, rồi thử tìm khối cho mèo đi.', three)).toBeNull();
+        expect(buddyProblem('Em bắt đầu bằng khối "Khi bấm vào cờ xanh" nhé, rồi thử tìm khối cho mèo đi.', three)).toBeNull();
         // Dự án đã có khối cờ xanh → chỉ còn 2 khối thiếu, nêu cả hai vẫn được.
         expect(buddyProblem(all, { ...three, project_summary: { opcodes: { event_whenflagclicked: 1 } } })).toBeNull();
         expect(buddyProblem(all, { ...three, project_summary: { checks: [{ kind: "BLOCK", name: "looks_say", ok: true }] } })).toBeNull();
@@ -157,21 +157,34 @@ describe("POST /api/moov-app/code/buddy", () => {
 
     it("review 12/12: kiểm lộ lời giải không phụ thuộc kiểu ngoặc; nháy đơn cũng tính vào trần 4 khối", () => {
         const three = { ...base, project_summary: null, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps", "looks_say"] } };
-        expect(buddyProblem("Em dùng khối 'khi bấm cờ xanh', khối 'di chuyển 10 bước', rồi khối 'nói xin chào'.", three)).toMatch(/whole solution/);
+        expect(buddyProblem("Em dùng khối 'Khi bấm vào cờ xanh', khối 'Di chuyển 10 bước', rồi khối 'Nói xin chào'.", three)).toMatch(/whole solution/);
         // Tên không ngoặc chỉ tính khi có cụm từ 2 chữ liền: "nói" một chữ là chữ thường trong câu (review lần 2) → câu này không bị coi là lộ.
-        expect(buddyProblem("Em đặt khi bấm cờ xanh lên đầu, rồi di chuyển 10 bước, cuối cùng nói xin chào nhé.", three)).toBeNull();
+        expect(buddyProblem("Em đặt Khi bấm vào cờ xanh lên đầu, rồi di chuyển 10 bước, cuối cùng nói xin chào nhé.", three)).toBeNull();
         const sound = { ...three, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps", "sound_playuntildone"] } };
-        expect(buddyProblem("Em đặt khi bấm cờ xanh lên đầu, rồi di chuyển 10 bước, cuối cùng phát âm thanh đến hết nhé.", sound)).toMatch(/whole solution/);
+        expect(buddyProblem("Em đặt Khi bấm vào cờ xanh lên đầu, rồi di chuyển 10 bước, cuối cùng phát âm thanh đến hết nhé.", sound)).toMatch(/whole solution/);
         const jr = { ...base, tool: "BLOCK_JR" as const, language: "en" };
         expect(buddyProblem("Use the 'say' block, the 'hop' block, the 'wait' block, the 'show' block and the 'hide' block.", jr)).toMatch(/more than 4 blocks/);
     });
 
+    it("review 18/12: tên khối cũ, tên gốc Scratch và nhãn ký hiệu vẫn là tên thật", () => {
+        for (const name of ["xoay phải", "xoay 15 độ", "khi bấm cờ xanh", "di chuyển 10 bước", "nói xin chào", "… - …", "10 - 3", "… * …", "… / …"]) {
+            expect(buddyProblem(`Em thử dùng khối "${name}" nhé.`, base), name).toBeNull();
+        }
+        const en = { ...base, language: "en", question: "how do I turn?" };
+        for (const name of ["turn 15 degrees", "turn right", "… - …"]) expect(buddyProblem(`Try the "${name}" block.`, en), name).toBeNull();
+        const jr = { ...base, tool: "BLOCK_JR" as const };
+        for (const name of ["gửi tin nhắn", "Gửi thư", "xoay phải", "Quay phải"]) expect(buddyProblem(`Em thử khối "${name}" nhé.`, jr), name).toBeNull();
+        // Tên cũ vẫn tính khi kiểm lộ lời giải.
+        const three = { ...base, project_summary: null, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps", "looks_say"] } };
+        expect(buddyProblem('Em bắt đầu bằng khối "khi bấm cờ xanh", rồi khối "di chuyển 10 bước", cuối cùng khối "nói xin chào" nhé.', three)).toMatch(/whole solution/);
+    });
+
     it("review lần 2: tên khối có chữ em điền ở giữa vẫn là tên thật; chữ trước tên vẫn là khối bịa", () => {
-        for (const name of ["đặt điểm thành 0", "thay đổi điểm một lượng 1", "phát âm thanh Meo đến hết", "lướt trong 1 giây tới vị trí ngẫu nhiên", "hỏi Tên em là gì? và đợi", "khi bấm vào cờ xanh", "xoay 15 độ"]) {
+        for (const name of ["đặt điểm thành 0", "thay đổi điểm một lượng 1", "phát âm thanh Meo đến hết", "lướt trong 1 giây tới vị trí ngẫu nhiên", "hỏi Tên em là gì? và đợi", "Khi bấm vào cờ xanh", "Xoay phải 15 độ"]) {
             expect(buddyProblem(`Em thử dùng khối "${name}" nhé.`, base), name).toBeNull();
         }
         const en = { ...base, language: "en", question: "how do I keep score?" };
-        for (const name of ["when space key pressed", "change score by 1", "set score to 0", "play sound Meow until done", "glide 1 secs to random position", "ask What's your name? and wait", "change color effect by 25", "turn 15 degrees"]) {
+        for (const name of ["When space key pressed", "Change score by 1", "Set score to 0", "Play sound Meow until done", "Glide 1 secs to random position", "Ask What's your name? and wait", "Change color effect by 25", "Turn right 15 degrees"]) {
             expect(buddyProblem(`Try the "${name}" block.`, en), name).toBeNull();
         }
         expect(buddyProblem('Em dùng khối "bay di chuyển 10 bước" nhé.', base)).toMatch(/does not exist/);
@@ -179,10 +192,10 @@ describe("POST /api/moov-app/code/buddy", () => {
 
     it("review lần 2: chữ thường trùng tên khối một chữ hay tên có chỗ điền không tính là nêu khối; chữ em vừa gõ cũng không", () => {
         const ifAnd = { ...base, project_summary: null, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["control_if", "operator_and"] } };
-        expect(buddyProblem('Em bắt đầu bằng khối "khi bấm cờ xanh", rồi nếu mèo chạm bóng thì cho mèo kêu và nhảy nhé.', ifAnd)).toBeNull();
-        expect(buddyProblem('Em dùng khối "khi bấm cờ xanh", khối "nếu … thì" và khối "và" nhé.', ifAnd)).toMatch(/whole solution/);
+        expect(buddyProblem('Em bắt đầu bằng khối "Khi bấm vào cờ xanh", rồi nếu mèo chạm bóng thì cho mèo kêu và nhảy nhé.', ifAnd)).toBeNull();
+        expect(buddyProblem('Em dùng khối "Khi bấm vào cờ xanh", khối "Nếu … thì" và khối "… và …" nhé.', ifAnd)).toMatch(/whole solution/);
         const jr = { ...base, tool: "BLOCK_JR" as const, question: "làm sao cho mèo đi sang phải và nhảy lên?", project_summary: null, rubric: { requiredOpcodes: ["onflag", "forward", "hop"] } };
-        expect(buddyProblem('Em dùng khối "bắt đầu khi bấm cờ xanh" trước, rồi tìm cách cho mèo đi sang phải và nhảy lên nhé.', jr)).toBeNull();
+        expect(buddyProblem('Em dùng khối "Khi bấm cờ xanh" trước, rồi tìm cách cho mèo đi sang phải và nhảy lên nhé.', jr)).toBeNull();
     });
 
     it("review lần 2: chữ trong backtick chỉ là id thô khi đúng nguyên id ScratchJr, ở bài ScratchJr", () => {
@@ -226,11 +239,11 @@ describe("POST /api/moov-app/code/buddy", () => {
         expect(buddyProblem(`Em dùng khối "khi ${"tôi bắt đầu là một bản ".repeat(60)}" nhé.`, base)).toMatch(/does not exist/);
         expect(Date.now() - t0).toBeLessThan(200);
         const three = { ...base, project_summary: null, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["looks_say", "control_wait"] } };
-        expect(buddyProblem('Em kéo khối "khi bấm cờ xanh", rồi thêm khối nói "Xin chào", sau đó khối đợi 2 giây nhé.', three)).toMatch(/whole solution/);
-        expect(buddyProblem('Em ghép thế này nhé: "khi bấm cờ xanh, nói Xin chào, đợi 2 giây".', three)).toMatch(/whole solution/);
+        expect(buddyProblem('Em kéo khối "Khi bấm vào cờ xanh", rồi thêm khối nói "Xin chào", sau đó khối đợi 2 giây nhé.', three)).toMatch(/whole solution/);
+        expect(buddyProblem('Em ghép thế này nhé: "Khi bấm vào cờ xanh, nói Xin chào, đợi 2 giây".', three)).toMatch(/whole solution/);
         const en = { ...three, language: "en", question: "how do I make it talk?" };
-        expect(buddyProblem('First use the "when green flag clicked" block, then the say block with "Hello", then the wait block for 2 seconds.', en)).toMatch(/whole solution/);
-        expect(buddyProblem('Em bắt đầu bằng khối "khi bấm cờ xanh", rồi tìm khối cho mèo nói nhé.', three)).toBeNull();
+        expect(buddyProblem('First use the "When green flag clicked" block, then the say block with "Hello", then the wait block for 2 seconds.', en)).toMatch(/whole solution/);
+        expect(buddyProblem('Em bắt đầu bằng khối "Khi bấm vào cờ xanh", rồi tìm khối cho mèo nói nhé.', three)).toBeNull();
     });
 
     describe("ảnh chụp màn hình (BE 14/12 mục 1)", () => {
@@ -336,21 +349,21 @@ describe("block_tree → danh sách khối (BE 16/12)", () => {
         expect(blockListing(stageTree, "BLOCK_STAGE", "vi")).toBe([
             "Nhân vật 1:",
             "  Script 1:",
-            '    "khi bấm cờ xanh"',
-            '    "nói … trong … giây" (…, …)',
-            '    "nếu … thì … nếu không thì" ("đang chạm" (…))',
-            '      "di chuyển … bước" (…)',
+            '    "Khi bấm vào cờ xanh"',
+            '    "Nói … trong … giây" (…, …)',
+            '    "Nếu … thì … nếu không thì" ("Đang chạm vào …?" (…))',
+            '      "Di chuyển … bước" (…)',
             "    else:",
             "      (empty)",
             "  Script 2 [NOT UNDER A HAT BLOCK: never runs]:",
-            '    "di chuyển … bước" ("lấy ngẫu nhiên" (…, …))',
+            '    "Di chuyển … bước" ("Lấy ngẫu nhiên từ … đến …" (…, …))',
             "    [other block]",
             "  Script 3 [hat block only, nothing attached below]:",
-            '    "khi bấm phím" [space]',
+            '    "Khi bấm phím …" [space]',
             "Nhân vật 2: (no blocks)",
         ].join("\n"));
         const en = blockListing(stageTree, "BLOCK_STAGE", "en-US")!;
-        expect(en).toContain('Sprite 1:\n  Script 1:\n    "when green flag clicked"');
+        expect(en).toContain('Sprite 1:\n  Script 1:\n    "When green flag clicked"');
         expect(en).not.toMatch(/looks_gotofrontback|sensing_touchingobjectmenu|sprite_1|ignore/);
     });
 
@@ -404,8 +417,8 @@ describe("block_tree → danh sách khối (BE 16/12)", () => {
         ] }] };
         const listing = blockListing(tree, "BLOCK_STAGE", "vi")!;
         expect(listing).toMatch(/^Nhân vật 3:/);
-        expect(listing.indexOf('"di chuyển … bước"')).toBeLessThan(listing.indexOf("else:"));
-        expect(listing.indexOf("else:")).toBeLessThan(listing.indexOf("xoay"));
+        expect(listing.indexOf('"Di chuyển … bước"')).toBeLessThan(listing.indexOf("else:"));
+        expect(listing.indexOf("else:")).toBeLessThan(listing.indexOf("Xoay"));
         expect(listing).not.toContain("0912345678");
         const app = { targets: [{ id: "screen_1", kind: "screen", scripts: [{ opcode: "event", mutation: { component_type: "toString", event_name: "valueOf" } }] }] };
         expect(blockListing(app, "APP_BUILDER", "vi")).toBe("Màn hình 1:\n  Script 1:\n    sự kiện");
@@ -426,7 +439,7 @@ describe("block_tree → danh sách khối (BE 16/12)", () => {
             expect(() => blockListing(junk, "BLOCK_STAGE", "vi")).not.toThrow();
         }
         expect(blockListing({ targets: [null, { kind: "sprite", scripts: [null, 1, "a", { opcode: 5 }, { opcode: "event_whenflagclicked", next: "x", inputs: [1, 2], fields: "x" }] }] }, "BLOCK_STAGE", "vi"))
-            .toBe('Nhân vật 1:\n  Script 1 [hat block only, nothing attached below]:\n    "khi bấm cờ xanh"');
+            .toBe('Nhân vật 1:\n  Script 1 [hat block only, nothing attached below]:\n    "Khi bấm vào cờ xanh"');
         expect(blockListing(stageTree, "BLOCK_JR", "vi")).toBeNull();
     });
 
