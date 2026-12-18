@@ -2,9 +2,8 @@ import { readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Value } from "@sinclair/typebox/value";
 import { checkCourse, collectNeedsReview, type Problem } from "../src/course-build/check.js";
-import { buildCourse } from "../src/course-build/pipeline.js";
+import { auditCourse, formatAuditReport, loadImportDir, loadProdBackup, parseKhoi1 } from "../src/course-build/audit.js";
 import { Course, CourseSpec, type Course as CourseT, type CourseSpec as CourseSpecT } from "../src/course-build/schema.js";
-import { costUsd } from "../src/llm/cost.js";
 
 const fail = (message: string): never => { throw new Error(message); };
 const readJson = (file: string): unknown => JSON.parse(readFileSync(path.resolve(file), "utf8"));
@@ -20,7 +19,39 @@ const printProblems = (problems: Problem[]) => {
 
 async function main() {
     const [command, file, ...args] = process.argv.slice(2);
+    if (command === "audit") {
+        const option = (name: string) => {
+            const index = process.argv.indexOf(name, 3);
+            return index < 0 ? undefined : process.argv[index + 1];
+        };
+        const importDir = option("--import");
+        const prodIndex = process.argv.indexOf("--prod", 3);
+        const khoi1File = option("--khoi1");
+        const outFile = option("--out");
+        if (!!importDir === (prodIndex >= 0)) fail("Use exactly one of --import <dir> or --prod <tree.json> <activities.json>");
+        const course = importDir
+            ? loadImportDir(importDir)
+            : loadProdBackup(process.argv[prodIndex + 1] ?? fail("--prod requires a tree file"), process.argv[prodIndex + 2] ?? fail("--prod requires an activities file"));
+        if (khoi1File) {
+            const settings = parseKhoi1(readFileSync(path.resolve(khoi1File), "utf8"));
+            course.ageMax = settings.ageMax;
+            course.maxNewPerLesson = settings.maxNewPerLesson;
+            course.desiredLessons = settings.desiredLessons;
+            course.knownErrors = settings.knownErrors;
+        }
+        const problems = auditCourse(course);
+        const report = formatAuditReport(course, problems);
+        if (outFile) writeFileSync(path.resolve(outFile), report);
+        else process.stdout.write(report);
+        const warnings = problems.filter((problem) => problem.code === "UNTAUGHT_OPTION_WARNING").length;
+        const errors = problems.length - warnings;
+        console.log(`${errors} problem(s), ${warnings} warning(s)${outFile ? `; report: ${path.resolve(outFile)}` : ""}`);
+        if (errors) process.exitCode = 1;
+        return;
+    }
     if (command === "build" && file) {
+        const { buildCourse } = await import("../src/course-build/pipeline.js");
+        const { costUsd } = await import("../src/llm/cost.js");
         const raw = readJson(file);
         if (!Value.Check(CourseSpec, raw)) fail("Invalid CourseSpec JSON");
         const result = await buildCourse(raw as CourseSpecT);
@@ -46,7 +77,7 @@ async function main() {
         if (problems.length) process.exitCode = 1;
         return;
     }
-    fail("Usage: npx tsx evals/course-build.ts build <spec.json> [--out course.json] | check <course.json>");
+    fail("Usage: npx tsx evals/course-build.ts build <spec.json> [--out course.json] | check <course.json> | audit (--import <dir> | --prod <tree.json> <activities.json>) [--khoi1 <file>] [--out report.md]");
 }
 
 main().catch((error: unknown) => {
