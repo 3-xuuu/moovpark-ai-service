@@ -295,6 +295,8 @@ function languageLine(type: string, content: string): string {
     if (type === "CONTENT") return `the title, the explanations, the words and examples being learned all in ${content}`;
     if (type === "SPEAKING") return `the sentences, the title and the instruction all in ${content}`;
     if (type === "WRITING" || type === "CODE_GRID") return `the task and the title in ${content}`;
+    if (type === "FLASHCARD") return `the title, both sides of every card and the examples in ${content} (the back explains the front in simple ${content} words, never a translation into another language)`;
+    if (type === "MATCH") return `the title, both sides of every pair and the explanation in ${content} (never a translation into another language)`;
     return `the title, the explanation and what the learner reads and answers in ${content}`;
 }
 
@@ -1464,7 +1466,9 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         if (viShare([title, ...(typeof c.explanation === "string" ? [c.explanation] : [])]) > 0.3) {
             return soft(`write the title and explanation in ${languageName(input.content_language)}, not in Vietnamese; translate the Vietnamese source`);
         }
-        if (viShare(learnerTexts(type, c)) > 0.3) {
+        // Vế phải, mặt sau thẻ cũng theo content_language (user chốt 18/12: "Apple" → "Quả táo" ở khoá tiếng Anh là sai).
+        const meanings = type === "MATCH" ? (c.pairs as { right: string }[]).map((p) => p.right) : type === "FLASHCARD" ? (c.cards as { back: string; example?: string | null }[]).flatMap((x) => [x.back, x.example ?? ""]) : [];
+        if (viShare([...learnerTexts(type, c), ...meanings]) > 0.3) {
             return soft(`write what the learner reads and answers in ${languageName(input.content_language)}, not in Vietnamese; translate the Vietnamese source`);
         }
     }

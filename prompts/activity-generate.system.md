@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v25
+prompt_version: activity-generate-v26
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -73,7 +73,8 @@ A text with blanks to fill in:
 
 ## MATCH
 Pairs to match:
-{"title": "...", "pairs": [{"left": "Yellow", "right": "Màu vàng"}, {"left": "Blue", "right": "Màu xanh dương"}], "explanation": "..."}
+{"title": "...", "pairs": [{"left": "Yellow", "right": "The colour of a banana"}, {"left": "Blue", "right": "The colour of the sky"}], "explanation": "..."}
+- Both sides are in content_language: a word and its meaning in simple words, a picture emoji, a definition or a result; never the same word translated into another language.
 - 3-6 pairs unless the teacher asks otherwise (2-10; asked for more → 10). Give each pair correctly matched; the app shuffles them. Left texts are unique, right texts are unique, each at most 300 characters.
 
 ## ORDER
@@ -86,7 +87,8 @@ Items to put in order:
 
 ## FLASHCARD
 Flashcards (not graded):
-{"title": "...", "cards": [{"front": "Yellow", "back": "Màu vàng", "phonetic": "/ˈjel.əʊ/", "example": "A banana is yellow."}]}
+{"title": "...", "cards": [{"front": "Yellow", "back": "The colour of a banana 🍌", "phonetic": "/ˈjel.əʊ/", "example": "A banana is yellow."}]}
+- Both sides are in content_language: the back explains the front in simple words a learner of that age knows (a picture emoji is welcome); never a translation into another language.
 - 4-12 cards unless the teacher asks otherwise (1-60; asked for more → 60). Front and back are non-empty and at most 300 characters. Fronts are unique. No explanation.
 - "phonetic": the IPA pronunciation of the front between slashes, at most 100 characters, only when the front is a word or short phrase of a language being learned; otherwise null.
 - "example": one short sentence in content_language that uses the front, at most 500 characters; copy it from "source_text" when the source has one, otherwise write a simple sentence at the learner's level. null when no sentence fits (for example a card that defines a term).
