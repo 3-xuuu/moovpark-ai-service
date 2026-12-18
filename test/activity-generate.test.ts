@@ -657,6 +657,16 @@ describe("activity contract shape (trang 3–6)", () => {
         // 1/3 ô lấy từ ngoài tài liệu (gõ sai, thêm từ) → làm lại; 0/3 khớp (tài liệu khác ngôn ngữ bài tập) → cho qua.
         expect(() => toActivity(ofType("FILL_BLANK", three), fill({ blanks: [{ answers: ["yellow"] }, { answers: ["blue"] }, { answers: ["purple"] }] }))).toThrow(/first answer of blank 3 does not appear/);
         expect(() => toActivity(ofType("FILL_BLANK", { content_language: "en", instruction_language: "vi", source: { kind: "TEXT", text: "Quả chuối màu vàng. Bầu trời màu xanh." } }), fill())).not.toThrow();
+        // Prod 18/12: thẻ "Apple" → "Quả táo", nối "Yellow" → "Màu vàng" ở khoá tiếng Anh → làm lại; nghĩa tiếng Anh hoặc hình emoji thì được.
+        const cards = (backs: string[]) => ({ title: "Fruit cards", cards: ["Apple", "Banana", "Orange"].map((front, i) => ({ front, back: backs[i] })) });
+        expect(() => toActivity(ofType("FLASHCARD", en), cards(["Quả táo", "Quả chuối", "Quả cam"]))).toThrow(/what the learner reads and answers in English, not in Vietnamese/);
+        expect(() => toActivity(ofType("FLASHCARD", en), cards(["A round red fruit 🍎", "A long yellow fruit", "An orange fruit"]))).not.toThrow();
+        const viExamples = cards(["A round red fruit", "A long yellow fruit", "An orange fruit"]);
+        viExamples.cards.forEach((card, i) => Object.assign(card, { example: ["Mẹ mua táo đỏ.", "Em thích ăn chuối.", "Cam rất ngọt."][i] }));
+        expect(() => toActivity(ofType("FLASHCARD", en), viExamples)).toThrow(/what the learner reads and answers in English, not in Vietnamese/);
+        const pairs = (rights: string[]) => ({ title: "Colours", explanation: "Match each colour.", pairs: ["Yellow", "Blue", "Red"].map((left, i) => ({ left, right: rights[i] })) });
+        expect(() => toActivity(ofType("MATCH", en), pairs(["Màu vàng", "Màu xanh dương", "Màu đỏ"]))).toThrow(/what the learner reads and answers in English, not in Vietnamese/);
+        expect(() => toActivity(ofType("MATCH", en), pairs(["🍌", "🌊", "🍎"]))).not.toThrow();
         // Câu hỏi tiếng Anh trích 1 từ tiếng Việt vẫn được.
         const mcq = { title: "Fruit vocabulary", question: "What is the English word for 'quả táo'?", multiple: false, explanation: "The Vietnamese word 'quả táo' means apple.", options: [{ text: "apple", correct: true }, { text: "banana", correct: false }] };
         expect(() => toActivity(ofType("MCQ", en), mcq)).not.toThrow();
