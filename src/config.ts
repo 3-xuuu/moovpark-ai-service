@@ -81,6 +81,8 @@ export const config = {
         inPerM: num("MOOV_APP_PRICE_IN_PER_M", priceInPerM),
         outPerM: num("MOOV_APP_PRICE_OUT_PER_M", priceOutPerM),
     },
+    /** moov-app web hiện được bảng Markdown chưa (RichText cần remark-gfm). Chưa thì server đổi bảng thành gạch đầu dòng. */
+    moovAppMarkdownTables: str("MOOV_APP_MARKDOWN_TABLES", "") === "true",
     /** Giá model OCR khi khác model Moov App (trùng thì dùng moovAppPrice). Mặc định = giá qwen3.8-flash. */
     visionPrice: {
         inPerM: num("VISION_PRICE_IN_PER_M", 0.15),

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { config } from "../config.js";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { maskPii } from "../chat/pii.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
@@ -678,8 +679,13 @@ function looksMath(expression: string): boolean {
 const outsideCode = (text: string, convert: (part: string) => string) => text.split(/(```[\s\S]*?```|`[^`\n]*`)/).map((part, i) => (i % 2 ? part : convert(part))).join("");
 
 export function displayMath(text: string): string {
-    return outsideCode(text, (part) => part.replace(SINGLE_DOLLAR_MATH, (span, expression: string) => (looksMath(expression) ? `$$${expression}$$` : span)));
+    return outsideCode(text, (part) => arrows(part).replace(SINGLE_DOLLAR_MATH, (span, expression: string) => (looksMath(expression) ? `$$${expression}$$` : span)));
 }
+/**
+ * Mũi tên gõ bằng ký tự ("He play -> He plays", live 18/12) hiện thô trên web: đổi thành →, chỉ khi có khoảng trắng hai bên và chỉ trong khối Markdown
+ * (code ở đó nằm trong backtick). Không đổi "=>" và không đổi ở chữ thường: lựa chọn MCQ lập trình hay chứa code không backtick ("(x) => x", "def f() -> int").
+ */
+const arrows = (text: string) => text.replace(/(?<=\s)-{1,2}>(?=\s)/gu, "→");
 
 const NON_MARKDOWN_FIELDS = new Set(["design", "rubric", "solutionBlocks", "tests", "sampleSolution", "starterCode", "input", "expected", "rows", "answers", "id", "type", "lang", "section", "code", "solution", "language"]);
 const SUPERSCRIPT: Record<string, string> = { 0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹", "-": "⁻", "+": "⁺" };
@@ -717,7 +723,63 @@ export function displayPlain(text: string): string {
         // Model đôi khi viết LaTeX trần không có $ ("\frac{5}{7}" ở lựa chọn, eval 18/12): đổi luôn nếu đổi trọn được.
         .replace(/(?:[\w.+\-×÷=()]*\\[a-zA-Z]+(?:\{[^{}\n]*\})*[\w.+\-×÷=()^{}]*)+/g, (latex) => latexToPlain(latex) ?? latex)
         // In đậm Markdown; không đụng "a**3**b" (luỹ thừa) hay "__init__".
-        .replace(/(?<![\w*])\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*(?![\w*])/g, "$1"));
+        .replace(/(?<![\w*])\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*(?![\w*])/g, "$1"))
+        // Chữ thường không hiện code: bỏ cặp backtick quanh code một dòng ("`score`" → "score"), giữ nguyên chữ bên trong.
+        .replace(/(?<!`)`([^`\n]+)`(?!`)/gu, "$1");
+}
+
+/**
+ * moov-app chưa hiện bảng Markdown (RichText không có remark-gfm): bảng thành dòng "| a | b |" thô. Đổi mỗi hàng thành một gạch đầu dòng,
+ * ô đầu in đậm, các ô sau kèm tên cột ("- **Ai dùng được?** — Biến toàn cục: Mọi nhân vật; Biến riêng: 1 nhân vật"). Bảng 2 cột: "- **A**: B".
+ * Không đụng khối code (```), giữ thụt lề/dấu ">" khi bảng nằm trong danh sách hay trích dẫn; "|" trong `code` hay "\|" không tách ô.
+ */
+export function tablesToLists(markdown: string): string {
+    const lines = markdown.split("\n");
+    const cells = (line: string): string[] => {
+        const out: string[] = [];
+        let cell = "";
+        let inCode = false;
+        for (let i = 0; i < line.length; i++) {
+            const ch = line[i]!;
+            if (ch === "\\" && line[i + 1] === "|") { cell += "|"; i++; continue; }
+            if (ch === "`") inCode = !inCode;
+            if (ch === "|" && !inCode) { out.push(cell.trim()); cell = ""; continue; }
+            cell += ch;
+        }
+        out.push(cell.trim());
+        // Ô rỗng do "|" mở đầu/kết thúc dòng.
+        if (out.length > 1 && out[0] === "") out.shift();
+        if (out.length > 1 && out[out.length - 1] === "") out.pop();
+        return out;
+    };
+    const PREFIX = /^(\s*(?:>\s*)*)/u;
+    const body = (line: string) => line.slice(PREFIX.exec(line)![1]!.length);
+    const isRow = (line: string | undefined) => line !== undefined && body(line).trim() !== "" && cells(body(line)).length >= 2;
+    const isSeparator = (line: string | undefined, width: number) => line !== undefined
+        && /^\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)+\|?\s*$/u.test(body(line).trim()) && cells(body(line)).length === width;
+    const bold = (text: string) => (!text || text.includes("**") ? text : `**${text}**`);
+    const out: string[] = [];
+    let fence: string | null = null;
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!;
+        const marker = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1];
+        if (marker && (fence === null || marker[0] === fence[0])) fence = fence === null ? marker : null;
+        if (fence !== null || marker || !isRow(line) || !isSeparator(lines[i + 1], cells(body(line)).length)) { out.push(line); continue; }
+        const prefix = PREFIX.exec(line)![1]!;
+        const nested = prefix !== "";
+        const head = cells(body(line));
+        if (!nested && out.length && out[out.length - 1]!.trim() !== "") out.push("");
+        for (i += 2; i < lines.length && isRow(lines[i]) && PREFIX.exec(lines[i]!)![1] === prefix; i++) {
+            const [first = "", ...rest] = cells(body(lines[i]!));
+            const values = rest.map((value, k) => ({ value, name: head[k + 1] ?? "" })).filter((cell) => cell.value);
+            const tail = values.length === 1 && head.length <= 2 ? `: ${values[0]!.value}`
+                : values.length ? ` — ${values.map((cell) => (cell.name ? `${cell.name}: ${cell.value}` : cell.value)).join("; ")}` : "";
+            out.push(`${prefix}- ${bold(first)}${tail}`);
+        }
+        i--;
+        if (!nested && lines[i + 1] !== undefined && lines[i + 1]!.trim() !== "") out.push("");
+    }
+    return out.join("\n");
 }
 
 /** Sau mọi kiểm tra: khối TEXT/STEP (Markdown) dùng $$…$$ cho KaTeX; các trường chữ thuần bỏ ký hiệu Markdown/LaTeX. Không sửa code, dữ liệu chạy mẫu, đáp án ô trống. */
@@ -728,8 +790,9 @@ export function displayActivityMath<T>(activity: T): T {
             // Tên bài hiện ở danh sách bài và mục lục: không emoji.
             if (key === "title") return stripEmoji(displayPlain(value)).replace(/\s+/g, " ").trim() || value;
             if (key === "markdown" || (key === "text" && parent?.type === "STEP")) {
-                const shown = displayMath(value);
-                return shown.length > 4000 ? value : shown; // kiểm độ dài đã chạy trước bước này
+                const tables = (text: string) => (config.moovAppMarkdownTables ? text : tablesToLists(text));
+                // Kiểm độ dài đã chạy trước bước này: bản đổi dài quá 4000 thì thử bỏ bước đổi công thức, vẫn quá mới giữ nguyên (bảng thô hiếm hơn bài bị từ chối).
+                return [tables(displayMath(value)), tables(value)].find((shown) => shown.length <= 4000) ?? value;
             }
             return displayPlain(value);
         }
@@ -1424,6 +1487,14 @@ export function requestedCount(type: SupportedType, instructions: string | null 
  * Luật ngôn ngữ và nguồn mà model hay bỏ qua với tài liệu thật (test 27 file 2026-11-30, tài liệu tiếng Anh, giáo viên Việt):
  * 54% title và 40% explanation viết tiếng Anh, 12% bài viết phần học sinh đọc bằng tiếng Việt, đáp án điền từ lấy ngoài tài liệu.
  */
+/** Số dòng trong đề MCQ dạng "A) <chữ của một lựa chọn>" / "1. …": đề đang chép lại danh sách lựa chọn. */
+export function listedOptions(c: C): number {
+    const norm = (s: string) => s.normalize("NFC").replace(/\*\*/gu, "").trim().replace(/[.。]$/u, "").toLowerCase();
+    const options = new Set((c.options as { text: string }[]).map((o) => norm(o.text)));
+    const prompt = ((c.prompt ?? []) as { markdown?: string }[]).map((b) => b.markdown ?? "").join("\n");
+    return [...prompt.matchAll(/^\s*(?:[-*]\s*)?(?:\(?[A-Ha-h]\)|[A-Ha-h][.:]|\(?[1-8]\)|[1-8][.:])\s+(.+?)\s*$/gmu)].filter((m) => options.has(norm(m[1]!))).length;
+}
+
 function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, title: string, c: C): { message: string; soft: boolean } | null {
     // Sai ngôn ngữ = "mềm": thử lại 1 lần, vẫn sai thì vẫn trả bài (chặn cứng làm 45/120 lượt test thật thành 422).
     const soft = (message: string) => ({ message, soft: true });
@@ -1478,6 +1549,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const problem = fitToneLesson(c as { text: string; blanks: { answers: string[] }[]; explanation?: unknown }, tones, input.content_language);
         if (problem) return { message: problem, soft: false };
     }
+    // Live 18/12: đề tự liệt kê "A) Apple\nB) Banana…" trong khi app hiện lựa chọn thành nút bên dưới và xáo thứ tự → chữ cái trong đề lệch nút.
+    if (type === "MCQ" && listedOptions(c) >= 2) return soft("do not list the options (A) ..., B) ...) in the question: the app shows them as buttons below the question, in a shuffled order");
     // Demo 07/12: "4 + 4 + 4 viết thành phép nhân nào?" có cả 3 × 4 (đúng) và 4 × 3 (sai) — học sinh chọn cái nào cũng cãi được.
     if (type === "MCQ") {
         const vi = input.content_language === "vi";

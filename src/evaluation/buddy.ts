@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { BUDDY_PROMPT } from "../prompt/builder.js";
-import { languageName, parseJson, scrub, VI_MARKS, viShare, type ApiError } from "./activity-generate.js";
+import { displayPlain, languageName, parseJson, scrub, VI_MARKS, viShare, type ApiError } from "./activity-generate.js";
 import { APP_NAMES, BLOCK_NAMES, JR_BLOCKS, JR_IDS, STAGE_BLOCKS, STAGE_EVENTS } from "./block-projects.js";
 import { scriptProblem } from "./hint.js";
 
@@ -418,7 +418,8 @@ function readAnswer(raw: unknown, input: BuddyRequestT): string {
     const answer = typeof o.answer === "string" ? o.answer.normalize("NFC").trim() : "";
     const problem = buddyProblem(answer, input);
     if (problem) throw new Error(problem);
-    return answer;
+    // Kiểm trên chữ gốc (id thô trong backtick, tên khối); app hiện câu trả lời là chữ thường nên bỏ $…$, **, backtick sau cùng.
+    return displayPlain(answer).trim();
 }
 
 /** Hai lượt model tối đa; log chỉ giữ độ dài để câu hỏi/trả lời của trẻ không đi vào log. */

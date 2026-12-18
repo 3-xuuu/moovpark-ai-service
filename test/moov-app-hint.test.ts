@@ -194,6 +194,28 @@ describe("câu có hình/âm thanh model không xem được (user 09/12: nói c
         expect(unseenMedia(numeric.content)).toEqual([]);
     });
 
+    it("gợi ý là chữ thường trên web: LaTeX trong $…$ đổi thành phép tính đọc được (prod 18/12)", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (hint: string) => ({ content: JSON.stringify({ hint }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const cases: [string, string][] = [
+            ["Em hãy thử tính $10 - 3$ xem sao nhé.", "Em hãy thử tính 10 - 3 xem sao nhé."],
+            ["Em viết công thức $I = U / R$ rồi thay số vào.", "Em viết công thức I = U / R rồi thay số vào."],
+            ["Em chọn 14, nhưng $14 \\times 14$ lớn hơn 144 nhiều.", "Em chọn 14, nhưng 14 × 14 lớn hơn 144 nhiều."],
+            ["Sợi dây dài **10 cm**, em xem lại phép trừ nhé.", "Sợi dây dài 10 cm, em xem lại phép trừ nhé."],
+        ];
+        // Kiểm lộ đáp án chạy trên chữ gốc: "$\\frac{12}{2}$" (= 6, đáp án) vẫn bị bắt dù chữ hiện ra là "12/2" (review 18/12).
+        const leak = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(reply("Kết quả là $\\frac{12}{2}$ cm nhé.")).mockResolvedValueOnce(reply("Em lấy 10 trừ 4 xem sao nhé."));
+        expect((await generateHint(prep(req(numeric, { value: 20 }, { hint_level: 3 })))).hint).toBe("Em lấy 10 trừ 4 xem sao nhé.");
+        expect(leak).toHaveBeenCalledTimes(2);
+        leak.mockRestore();
+        // Mỗi ca một đáp án riêng: gợi ý được nhớ trong RAM theo đáp án, dùng chung thì đụng test route bên dưới.
+        for (const [i, [raw, shown]] of cases.entries()) {
+            const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(reply(raw));
+            expect((await generateHint(prep(req(numeric, { value: 21 + i }, { hint_level: 2 })))).hint).toBe(shown);
+            spy.mockRestore();
+        }
+    });
+
     it("báo model có hình; gợi ý nói \"không thấy hình\" → làm lại", async () => {
         const p = prep(req(mcq, { selected: ["a"] }));
         const data = (q: PreparedHint) => JSON.parse(/<data type="hint_input">(.*)<\/data>/s.exec(String(buildHintMessages(q)[1]?.content))![1]!);

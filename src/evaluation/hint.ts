@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { HINT_PROMPT } from "../prompt/builder.js";
-import { CJK, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, type ApiError } from "./activity-generate.js";
+import { CJK, displayPlain, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, type ApiError } from "./activity-generate.js";
 import { APP_NAMES, BLOCK_NAMES, blockGroup, JR_IDS } from "./block-projects.js";
 
 /**
@@ -1031,8 +1031,10 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             if (tonedAnswer(p.view) && assertsMark(hint)) throw new Error("the hint says which mark (dấu hỏi or dấu ngã) or which letter a blank needs, which gives the answer away; ask whether each blank needs dấu hỏi or dấu ngã and let the student choose");
             const leak = findLeak(hint, p.view, p.grade, p.input.language, p) ?? slipProblem(hint, p);
             if (leak) throw new Error(leak);
-            remember(p.key, { hint, model: result.model });
-            return { hint, model: result.model, usage };
+            // Kiểm trên chữ gốc (findLeak đọc được phân số LaTeX); moov-app hiện gợi ý là chữ thường: "$8 \times 5$" ra nguyên dấu $ (prod 18/12) → "8 × 5".
+            const shown = displayPlain(hint);
+            remember(p.key, { hint: shown, model: result.model });
+            return { hint: shown, model: result.model, usage };
         } catch (error) {
             lastError = (error as Error).message;
             lastOutput = result.content;
