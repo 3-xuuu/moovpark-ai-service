@@ -1,7 +1,7 @@
 import { COURSE_ALL_IDS, COURSE_BLOCK_IDS, COURSE_BLOCK_NAMES, COURSE_EVENT_IDS, courseBlockMentions, courseOpcodesInText } from "./labels.js";
 import type { Course, CourseSpec, DslBlock, Exercise, Lesson, Test } from "./schema.js";
 
-export type ProblemCode = "UNTAUGHT" | "TOO_MANY_NEW" | "NO_REUSE" | "UNKNOWN_CONCEPT" | "REINTRODUCED" | "IMAGE_MISSING" | "IMAGE_REF" | "IMAGE_TEXT" | "ANSWER_MISMATCH" | "RUBRIC" | "COUNTS";
+export type ProblemCode = "UNTAUGHT" | "UNTAUGHT_OPTION_WARNING" | "UNTAUGHT_EXAM" | "WRONG_STAGE" | "DESCRIPTION_MISMATCH" | "PRACTICAL_UNTAUGHT" | "INVALID_TEACHES_AT" | "TOO_MANY_NEW" | "NO_REUSE" | "UNKNOWN_CONCEPT" | "REINTRODUCED" | "IMAGE_MISSING" | "IMAGE_REF" | "IMAGE_TEXT" | "ANSWER_MISMATCH" | "RUBRIC" | "COUNTS";
 export type Problem = { where: string; code: ProblemCode; message: string };
 export type Plan = { title: string; stages: { title: string; lessons: { title: string; new_concepts: string[] }[] }[] };
 const ALLOWED = new Set(COURSE_ALL_IDS);

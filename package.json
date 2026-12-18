@@ -34,6 +34,7 @@
     "eval:course-outline-range": "tsx evals/run-eval-course-outline-range.ts",
     "course:build": "tsx evals/course-build.ts build",
     "course:check": "tsx evals/course-build.ts check",
+    "course:audit": "tsx evals/course-build.ts audit",
     "eval:pronunciation": "tsx evals/run-eval-pronunciation.ts",
     "db:migrate": "tsx src/db/migrate.ts",
     "eval:exam-difficulty": "tsx evals/run-eval-exam-difficulty.ts"
