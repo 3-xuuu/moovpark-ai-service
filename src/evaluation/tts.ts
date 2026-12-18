@@ -1,3 +1,4 @@
+import { stripEmoji } from "./activity-generate.js";
 import { Type, type Static } from "@sinclair/typebox";
 import { config } from "../config.js";
 import { speak, type SpeakResult } from "../llm/tts.js";
@@ -28,7 +29,8 @@ export type PreparedTts = { text: string; language: string; voice: string; rate:
 
 /** Lỗi đầu vào theo hợp đồng (400). "vi-VN" tính là "vi". */
 export function prepareTts(input: TtsRequestT): PreparedTts | { error: { code: string; message: string } } {
-    const text = input.text.replace(/\s+/gu, " ").trim();
+    // Emoji trang trí và icon đếm ("🍎🍎🍎") không đọc thành lời: bỏ trước khi đọc.
+    const text = stripEmoji(input.text).replace(/\s+/gu, " ").trim();
     if (!text) return { error: { code: "INVALID_REQUEST", message: "text không được để trống." } };
     const language = input.language.toLowerCase().split(/[-_]/u)[0]!;
     if (!(TTS_LANGS as readonly string[]).includes(language)) return { error: { code: "LANGUAGE_NOT_SUPPORTED", message: `Chưa đọc được ngôn ngữ "${input.language}" (có: ${TTS_LANGS.join(", ")}).` } };
