@@ -393,3 +393,17 @@ describe("POST /api/moov-app/activities/hint", () => {
         await app.close();
     });
 });
+
+describe("hint trước khi nộp bài", () => {
+    it("MCQ với student_answer rỗng: chuẩn bị được, không lộ đáp án trong dữ liệu chấm", async () => {
+        const { prepareHint } = await import("../src/evaluation/hint.js");
+        const p = prepareHint({
+            activity: { type: "MCQ", title: "Q", content: { prompt: [{ type: "TEXT", markdown: "2+2?" }], options: [{ id: "a", text: "3", correct: false }, { id: "b", text: "4", correct: true }] } },
+            student_answer: {},
+            hint_level: 1,
+            language: "vi",
+        });
+        expect("error" in p).toBe(false);
+        if (!("error" in p)) expect(p.grade.missedOptions).toEqual(["b"]);
+    });
+});

@@ -64,6 +64,7 @@ type View = { title: string; media: string[]; explanation: string | null } & (
 type Check = { kind: string; name: string; ok: boolean };
 type SubAnswer = { optionIds: string[] } | { value: string } | { text: string };
 type Answer =
+    | { unanswered: true }
     | { selected: string[] }
     | { blanks: string[] }
     | { value: number }
@@ -299,7 +300,12 @@ function subCorrect(q: SubQuestion, a: SubAnswer | undefined): boolean {
  */
 export function gradeAnswer(v: View, a: Answer, focusId?: string | null) {
     const out = { wrongOptions: [] as string[], missedOptions: [] as string[], wrongBlanks: [] as number[], wrongValue: false, wrong: [] as string[], focus: null as string | null };
-    if (v.type === "MCQ" && "selected" in a) {
+    if ("unanswered" in a) {
+        // Chưa nộp bài (gợi ý xin trước): mọi phần còn phải làm, không có chỗ sai cụ thể nào.
+        if (v.type === "MCQ") out.missedOptions = v.options.filter((o) => o.correct).map((o) => o.id);
+        else if (v.type === "FILL_BLANK") out.wrongBlanks = v.blanks.map((_, i) => i + 1);
+        else if (v.type === "NUMERIC") out.wrongValue = true;
+    } else if (v.type === "MCQ" && "selected" in a) {
         out.wrongOptions = a.selected.filter((id) => !v.options.find((o) => o.id === id)?.correct);
         out.missedOptions = v.options.filter((o) => o.correct && !a.selected.includes(o.id)).map((o) => o.id);
     } else if (v.type === "FILL_BLANK" && "blanks" in a) {
@@ -783,7 +789,8 @@ export function prepareHint(input: HintRequestT): PreparedHint | { error: ApiErr
     let answer: Answer;
     try {
         view = readView(input.activity);
-        answer = readAnswer(view, input.student_answer);
+        // student_answer rỗng = em chưa làm bài, xin gợi ý trước (chỉ loại có đáp án một chỗ: trắc nghiệm, điền chỗ trống, nhập số).
+        answer = Object.keys(input.student_answer).length === 0 && (view.type === "MCQ" || view.type === "FILL_BLANK" || view.type === "NUMERIC") ? { unanswered: true } : readAnswer(view, input.student_answer);
     } catch (e) {
         return { error: { code: "INVALID_REQUEST", message: (e as Error).message } };
     }
@@ -910,12 +917,15 @@ export function buildHintMessages(p: PreparedHint): LlmMessage[] {
                     student_answer: { value: "value" in a ? a.value : null, unit: v.unit },
                     wrong: { value: true, near_miss: "value" in a && v.type === "NUMERIC" ? numericNearMiss(a.value, v.answer) : null },
                 });
+    const unanswered = "unanswered" in a;
     const data = {
         language: input.language,
+        ...(unanswered ? { attempted: false } : {}),
         learner_age: input.learner_age ?? null,
         level: input.level ?? null,
         activity_type: v.type,
         ...task,
+        ...(unanswered ? { student_answer: null, wrong: null } : {}),
         ...(v.media.length ? { unseen_media: v.media } : {}),
         explanation: scrub(v.explanation),
         hint_level: input.hint_level,
@@ -997,7 +1007,7 @@ const remember = (key: string, value: { hint: string; model: string }) => {
 /** Gọi model, thử lại 1 lần kèm lý do nếu gợi ý lộ đáp án / sai luật; vẫn sai → 422. Lỗi gọi LLM ném thẳng ra (route trả 502). */
 export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
     const usage = { promptTokens: 0, completionTokens: 0 };
-    const own = toneLessonHint(p) ?? unreadableHint(p) ?? nearMissHint(p) ?? oneWrongHint(p);
+    const own = "unanswered" in p.answer ? null : (toneLessonHint(p) ?? unreadableHint(p) ?? nearMissHint(p) ?? oneWrongHint(p));
     if (own) return { hint: own, model: "template", usage };
     const messages = buildHintMessages(p);
     let lastError = "";
