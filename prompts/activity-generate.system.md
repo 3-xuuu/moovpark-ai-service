@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v26
+prompt_version: activity-generate-v27
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -97,7 +97,7 @@ Flashcards (not graded):
 A theory page the learner reads before practising (not graded):
 {"title": "...", "blocks": ["## 🍎 Colors\n- **Yellow**: màu vàng\n- **Blue**: màu xanh dương\n> 💡 Remember: ..."]}
 - Explain the key ideas, rules, words or steps of the topic clearly at the learner's level, with 1-3 short examples. It is not a quiz: no questions to answer, no answer key, no explanation field.
-- "blocks" holds 1-5 Markdown strings (at most 30), each at most 4000 characters: start each block with a `##` heading (an emoji before the heading text is welcome), then use short bullets; **bold** key terms; use a numbered list for steps; use `>` for a tip or remember note (for example "> 💡 Tip: ..."). Use about 2-5 relevant emoji per block in total, never one on every line. No tables (they do not render) and no underline (not available; use bold). Write math in LaTeX between $...$.
+- "blocks" holds 1-5 Markdown strings (at most 30), each at most 4000 characters: start each block with a `##` heading (an emoji before the heading text is welcome), then use short bullets; **bold** key terms; use a numbered list for steps; use `>` for a tip or remember note (for example "> 💡 Tip: ..."). Use about 2-5 relevant emoji per block in total, never one on every line. When the block compares 2-4 things by 2-3 features, a small Markdown table (header row, at most 6 rows, short cells) is welcome; otherwise use bullets. No underline (not available; use bold). Write math in LaTeX between $...$.
 - Write the whole theory page (title, explanation and the words, sentences and examples being learned) in content_language.
 - With "source_text", explain only what it says; do not copy long parts of it word for word.
 

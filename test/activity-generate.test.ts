@@ -1,6 +1,8 @@
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import {
+    tablesToLists,
+    listedOptions,
     blankInMath,
     buildActivityMessages,
     evalArithmetic,
@@ -170,10 +172,43 @@ describe("friendly emoji and display math", () => {
         })).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("use fewer emoji") }));
     });
 
+    it("MCQ: đề tự liệt kê lại lựa chọn (A) Apple…) → làm lại, vì app xáo nút lựa chọn (live 18/12)", () => {
+        const options = ["Apple", "Banana", "Orange", "Grape"].map((text, i) => ({ text, correct: i === 1 }));
+        const q = (markdown: string) => ({ prompt: [{ type: "TEXT", markdown }], options });
+        expect(listedOptions(q("Which fruit is yellow? 🍌\n\nA) Apple\nB) Banana\nC) Orange\nD) Grape"))).toBe(4);
+        expect(listedOptions(q("Which fruit?\n- **a.** Apple\n- **b.** Banana"))).toBe(0); // in đậm quanh chữ cái: không khớp mẫu, để yên
+        expect(listedOptions(q("Which fruit?\n1. Apple\n2. Banana."))).toBe(2);
+        // Các bước đánh số trong đề không phải lựa chọn → 0.
+        expect(listedOptions(q("Làm theo các bước:\n1. Mở Scratch\n2. Kéo khối\nKết quả là gì?"))).toBe(0);
+        const mcq = { title: "Fruits", question: "Which fruit is yellow?\n\nA) Apple\nB) Banana\nC) Orange", multiple: false, explanation: "A banana is yellow.", options: options.slice(0, 3) };
+        expect(() => toActivity(ofType("MCQ", { content_language: "en" }), mcq)).toThrow(/do not list the options/);
+    });
+
+    it("bảng Markdown → gạch đầu dòng vì moov-app chưa hiện bảng (prod 18/12: dòng \"| a | b |\" thô)", () => {
+        const three = "## ⚖️ So sánh nhanh\n| Đặc điểm | Biến toàn cục | Biến riêng |\n| :--- | :--- | :--- |\n| **Ai dùng được?** | Mọi nhân vật | Chỉ 1 nhân vật |\n| Khi nào dùng | Điểm số | Máu của nhân vật |\n> 💡 Nhớ nhé";
+        expect(tablesToLists(three)).toBe("## ⚖️ So sánh nhanh\n\n- **Ai dùng được?** — Biến toàn cục: Mọi nhân vật; Biến riêng: Chỉ 1 nhân vật\n- **Khi nào dùng** — Biến toàn cục: Điểm số; Biến riêng: Máu của nhân vật\n\n> 💡 Nhớ nhé");
+        // Hai cột: "- **A**: B"; bảng không có | ở hai đầu; ô có \| giữ dấu |.
+        expect(tablesToLists("Hành động | Mô tả\n---|---\nGhi âm | Tự tạo âm thanh\nThêm | Chọn A \\| B")).toBe("- **Ghi âm**: Tự tạo âm thanh\n- **Thêm**: Chọn A | B");
+        // Không phải bảng: giữ nguyên (dòng có | lẻ, đường kẻ ngang, công thức).
+        for (const text of ["Giá trị |x| luôn dương.", "Phần 1\n\n---\n\nPhần 2", "$$|x - 2| = 3$$", "- a | b\n- c", "a | b\n---\nc"]) expect(tablesToLists(text)).toBe(text);
+        // Review 18/12: bảng trong khối code giữ nguyên; bảng trong danh sách giữ thụt lề; "|" trong `code` không tách ô.
+        const fenced = "```\n| a | b |\n|---|---|\n| 1 | 2 |\n```";
+        expect(tablesToLists(fenced)).toBe(fenced);
+        expect(tablesToLists("- Bảng:\n  | Khối | Việc |\n  |---|---|\n  | `a | b` | nối |\n- Hết")).toBe("- Bảng:\n  - **`a | b`**: nối\n- Hết");
+        expect(tablesToLists("> | A | B |\n> |---|---|\n> | x | y |")).toBe("> - **x**: y");
+    });
+
     it("review 18/12: leaves prices, code, blanks and sets alone; guards nested duplicates; catches emoji in nested answers", () => {
         expect(displayMath("Tickets cost $5-$10.")).toBe("Tickets cost $5-$10.");
         expect(displayPlain("Tickets cost $5-$10.")).toBe("Tickets cost $5-$10.");
-        expect(displayPlain("Python `2**3**2` is 512, a**3**b, __init__")).toBe("Python `2**3**2` is 512, a**3**b, __init__");
+        // Backtick hiện thô ở chữ thường: bỏ cặp backtick, không đụng ** bên trong code.
+        expect(displayPlain("Python `2**3**2` is 512, a**3**b, __init__")).toBe("Python 2**3**2 is 512, a**3**b, __init__");
+        expect(displayPlain("Biến `score` tăng 1 khi chạm sao.")).toBe("Biến score tăng 1 khi chạm sao.");
+        // Mũi tên gõ tay (live 18/12 "He play -> He plays") → → chỉ trong khối Markdown, ngoài code; chữ thường (lựa chọn lập trình) giữ nguyên.
+        expect(displayMath("❌ He play -> ✅ He plays")).toBe("❌ He play → ✅ He plays");
+        expect(displayMath("Rắn -> lỏng: `a -> b` giữ trong code, x->y giữ, (x) => x giữ")).toBe("Rắn → lỏng: `a -> b` giữ trong code, x->y giữ, (x) => x giữ");
+        expect(displayPlain("(x) => x * 2")).toBe("(x) => x * 2");
+        expect(displayPlain("def f() -> int")).toBe("def f() -> int");
         expect(displayPlain("$x^{2} + {{1}} = 4$")).toBe("$x^{2} + {{1}} = 4$");
         expect(displayMath("Length $AB$")).toBe("Length $$AB$$");
         expect(emojiProblem("PASSAGE", { questions: [{ kind: "FILL", answers: ["🍎"] }] })).toContain("answers the learner must type");
