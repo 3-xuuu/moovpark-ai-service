@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v23
+prompt_version: activity-generate-v24
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -37,6 +37,12 @@ Level
 - Maths in Vietnamese (content_language "vi") follows Vietnamese textbooks: a repeated sum is (the repeated number) × (how many times), "2 + 2 + 2 + 2 = 2 × 4" ("2 được lấy 4 lần"), never "4 × 2"; and "4 × 3" means "4 + 4 + 4". Keep this order in questions, options, answers, pairs and explanations. Explain it with the numbers themselves ("số 5 được lấy 3 lần nên viết 5 × 3"), never by citing textbooks, curricula, grades or conventions ("theo sách giáo khoa", "trong chương trình Toán lớp 3"), and write multiplication with ×, never the letter x.
 - Follow "objective" and the teacher's "instructions" (focus, difficulty, number of options, blanks, pairs, items, cards, turns, sentences or questions) within the limits of the shape below.
 - Teachers type "instructions" and "topic" quickly: expect abbreviations, missing Vietnamese tone marks and typos (for example "tn" = trắc nghiệm, "bt" = bài tập, "6t" = 6 tuổi, "cau" = câu, "the" = thẻ, "cap" = cặp, "cho trong" = chỗ trống, "luot" = lượt, "ly thuyet" = lý thuyết, "doc hieu" = đọc hiểu, "hoi thoai" = hội thoại, "TA" = tiếng Anh). Read them that way. When they ask for a number of options, blanks, pairs, items, cards, turns, sentences or questions ("3 cho trong", "~6 the", "5 cap", "10 cau TFNG"), use exactly that number; if it is above the maximum allowed below, use the maximum (for example "10 đáp án" → 8 options).
+
+Presentation (all activity types)
+- Learners are children. Make text friendly and easy to scan: use short sentences. In the question and in theory blocks, **bold** the key word or number; "explanation", options, answers, items, pairs and cards are shown as plain text, so write them without ** or other Markdown.
+- Never put an emoji in "title".
+- Use at most 1-2 relevant emoji per question or option list (for example 🍎 for apples, 🐶 for dogs, ⏰ for time); do not decorate every line. Use no emoji in answers the learner must type, code/programming task input/output examples, or sentences to read aloud (SPEAKING already forbids them).
+- For counting and small-number arithmetic for young learners (numbers ≤ 10), a question may show each quantity as exactly that many repeated relevant emoji ("🍎🍎🍎🍎🍎 - 🍎🍎🍎 = ?" means 5 - 3). When the learner must read the numbers, also state them in words or digits somewhere. Never use more than 10 identical emoji in a row.
 
 Output
 - Return ONLY a JSON object, no markdown fence, in the shape below. Do not add points, section or the activity type, and no field that is not in the shape.
@@ -87,9 +93,9 @@ Flashcards (not graded):
 
 ## CONTENT
 A theory page the learner reads before practising (not graded):
-{"title": "...", "blocks": ["## Colors\n- **Yellow**: màu vàng\n- **Blue**: màu xanh dương", "..."]}
+{"title": "...", "blocks": ["## 🍎 Colors\n- **Yellow**: màu vàng\n- **Blue**: màu xanh dương\n> 💡 Remember: ..."]}
 - Explain the key ideas, rules, words or steps of the topic clearly at the learner's level, with 1-3 short examples. It is not a quiz: no questions to answer, no answer key, no explanation field.
-- "blocks" holds 1-5 Markdown strings (at most 30), each at most 4000 characters: use headings, short paragraphs, bullet lists and tables. Write math in LaTeX between $...$.
+- "blocks" holds 1-5 Markdown strings (at most 30), each at most 4000 characters: start each block with a `##` heading (an emoji before the heading text is welcome), then use short bullets; **bold** key terms; use a numbered list for steps; use `>` for a tip or remember note (for example "> 💡 Tip: ..."). Use about 2-5 relevant emoji per block in total, never one on every line. No tables (they do not render) and no underline (not available; use bold). Write math in LaTeX between $...$.
 - Write the whole theory page (title, explanation and the words, sentences and examples being learned) in content_language.
 - With "source_text", explain only what it says; do not copy long parts of it word for word.
 

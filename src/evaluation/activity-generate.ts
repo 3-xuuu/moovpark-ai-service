@@ -613,12 +613,145 @@ export function strayNumber(c: C, source: string | null | undefined, vi: boolean
     const used = (expression?.match(/\d+(?:\.\d+)?/g) ?? []).map((n) => [Number(n), ...(vi && /\.\d{3}$/.test(n) ? [Number(n.replace(".", ""))] : [])]);
     if (used.length < 2) return null;
     const text = [...(c.prompt as { markdown: string }[]).map((b) => b.markdown), source ?? ""].join(" ").normalize("NFC");
-    const given = [...COMMON_NUMBERS, ...numbersIn(text, vi), ...(text.toLowerCase().match(/\p{L}+/gu) ?? []).flatMap((w) => NUMBER_WORDS[w] ?? [])];
+    const emojiNumbers = emojiStats(text).runs.filter((run) => run.count >= 2).map((run) => run.count);
+    const given = [...COMMON_NUMBERS, ...numbersIn(text, vi), ...emojiNumbers, ...(text.toLowerCase().match(/\p{L}+/gu) ?? []).flatMap((w) => NUMBER_WORDS[w] ?? [])];
     return used.find((readings) => !readings.some((n) => given.some((g) => sameNumber(n, g))))?.[0] ?? null;
 }
 // Bài tiếng Việt: "1.200" là 1200, "2,5" là 2,5; tiếng Anh: "1,200" là 1200.
 const numbersIn = (text: string, vi: boolean) =>
     (text.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => Number(vi ? n.replace(/\.(?=\d{3}(?!\d))/g, "").replace(",", ".") : n.replace(/,(?=\d{3}(?!\d))/g, "")));
+
+const EMOJI_TOKEN = /\p{Regional_Indicator}{2}|\p{Extended_Pictographic}[\u{1F3FB}-\u{1F3FF}]?\uFE0F?(?:\u200D\p{Extended_Pictographic}[\u{1F3FB}-\u{1F3FF}]?\uFE0F?)*/gu;
+/** Bỏ emoji khỏi chữ (tên bài, đọc to): cả cờ, màu da, keycap. */
+export const stripEmoji = (text: string) => text.replace(EMOJI_TOKEN, " ").replace(/\uFE0F|\u200D|\u20E3/gu, "");
+export type EmojiStats = { count: number; maxRun: number; runs: { emoji: string; count: number }[] };
+/** Nhóm emoji liền nhau giống hệt nhau thành một lần dùng, đồng thời giữ độ dài để nhận dạng số đếm. */
+export function emojiStats(text: string): EmojiStats {
+    const runs: EmojiStats["runs"] = [];
+    let end = -1;
+    for (const match of text.matchAll(EMOJI_TOKEN)) {
+        const emoji = match[0];
+        const at = match.index;
+        const last = runs.at(-1);
+        if (last && at === end && last.emoji.replace(/\uFE0F/g, "") === emoji.replace(/\uFE0F/g, "")) last.count++;
+        else runs.push({ emoji, count: 1 });
+        end = at + emoji.length;
+    }
+    return { count: runs.length, maxRun: Math.max(0, ...runs.map((run) => run.count)), runs };
+}
+
+function stringFields(value: unknown): string[] {
+    if (typeof value === "string") return [value];
+    if (Array.isArray(value)) return value.flatMap(stringFields);
+    if (value && typeof value === "object") return Object.values(value).flatMap(stringFields);
+    return [];
+}
+
+/** Luật trình bày là lỗi mềm để lượt thử lại có thể sửa emoji thừa hoặc emoji trong đáp án nhập. */
+export function emojiProblem(_type: SupportedType, content: C): string | null {
+    const fields = stringFields(content);
+    // Mọi đáp án học sinh gõ (FILL_BLANK, câu điền của PASSAGE…) nằm ở "answers"/"answer".
+    const typed = (value: unknown, key = ""): string[] => typeof value === "string" ? (key === "answers" || key === "answer" ? [value] : [])
+        : Array.isArray(value) ? value.flatMap((item) => typed(item, key))
+        : value && typeof value === "object" ? Object.entries(value).flatMap(([k, v]) => typed(v, k)) : [];
+    if (typed(content).some((answer) => emojiStats(answer).count)) return "do not put emoji in answers the learner must type";
+    if (fields.some((field) => emojiStats(field).maxRun > 10)) return "never use more than 10 identical emoji in a row";
+    if (fields.some((field) => emojiStats(field).count > 6)) return "use fewer emoji: at most 1-2 per question or option list and a few per theory block; do not decorate every line";
+    const options = Array.isArray(content.options) ? (content.options as { text?: unknown }[]).map((o) => String(o?.text ?? "")) : [];
+    if (options.reduce((sum, text) => sum + emojiStats(text).count, 0) > 4) return "use at most 1-2 emoji in the whole option list";
+    return null;
+}
+
+const SINGLE_DOLLAR_MATH = /(?<!\$)\$(?!\$)([^$\r\n]{1,200})\$(?!\$)/g;
+/** Chỉ nâng cụm ngắn trông như công thức; tiền và câu văn có dấu đô-la giữ nguyên. */
+/** Cụm giữa hai dấu $ là công thức (không phải tiền "$5 and $10", "$5-$10", "$5 + $3"). */
+function looksMath(expression: string): boolean {
+    if (/^\s|\s$/u.test(expression) || /^[-+×÷=/]|[-+×÷=/]$/u.test(expression)) return false;
+    if (/\{\{\d+\}\}/u.test(expression)) return false;
+    if (/^[A-Z]{2,4}$/u.test(expression)) return true; // đoạn thẳng, tam giác: $AB$, $ABC$
+    const plain = expression.replace(/\\[a-z]+/gi, " ").replace(/\{[^{}]*\}/g, " ");
+    if (!/\\[a-z]+|[\^_=+\-×÷/]/iu.test(expression) && /\b[\p{L}]{2,}\b/u.test(plain)) return false;
+    return /\d|\\[a-z]+|[\^_=+\-×÷/]|(?:^|[^\p{L}])\p{L}(?:$|[^\p{L}])/iu.test(expression);
+}
+const outsideCode = (text: string, convert: (part: string) => string) => text.split(/(```[\s\S]*?```|`[^`\n]*`)/).map((part, i) => (i % 2 ? part : convert(part))).join("");
+
+export function displayMath(text: string): string {
+    return outsideCode(text, (part) => part.replace(SINGLE_DOLLAR_MATH, (span, expression: string) => (looksMath(expression) ? `$$${expression}$$` : span)));
+}
+
+const NON_MARKDOWN_FIELDS = new Set(["design", "rubric", "solutionBlocks", "tests", "sampleSolution", "starterCode", "input", "expected", "rows", "answers", "id", "type", "lang", "section", "code", "solution", "language"]);
+const SUPERSCRIPT: Record<string, string> = { 0: "⁰", 1: "¹", 2: "²", 3: "³", 4: "⁴", 5: "⁵", 6: "⁶", 7: "⁷", 8: "⁸", 9: "⁹", "-": "⁻", "+": "⁺" };
+const SUBSCRIPT: Record<string, string> = { 0: "₀", 1: "₁", 2: "₂", 3: "₃", 4: "₄", 5: "₅", 6: "₆", 7: "₇", 8: "₈", 9: "₉" };
+const LATEX_SYMBOLS: Record<string, string> = {
+    times: "×", div: "÷", cdot: "·", pm: "±", le: "≤", leq: "≤", ge: "≥", geq: "≥", ne: "≠", neq: "≠", approx: "≈", pi: "π",
+    degree: "°", circ: "°", infty: "∞", to: "→", rightarrow: "→", angle: "∠", triangle: "△", perp: "⊥", parallel: "∥", ldots: "…", dots: "…",
+};
+/** LaTeX đơn giản → chữ thường đọc được ("\\frac{3}{7}" → "3/7", "x^2" → "x²"); còn lệnh lạ thì trả null để giữ nguyên. */
+export function latexToPlain(latex: string): string | null {
+    if (/\{\{\d+\}\}|\\[{}]/u.test(latex)) return null;
+    let t = latex;
+    for (let i = 0; i < 5 && /\\[dt]?frac\{[^{}]*\}\{[^{}]*\}/.test(t); i++) {
+        t = t.replace(/\\[dt]?frac\{([^{}]*)\}\{([^{}]*)\}/g, (_, a: string, b: string) => `${/^[\w.]+$/u.test(a) ? a : `(${a})`}/${/^[\w.]+$/u.test(b) ? b : `(${b})`}`);
+    }
+    t = t.replace(/\\(?:text|mathrm|mathbf|textbf|operatorname)\{([^{}]*)\}/g, "$1")
+        .replace(/\\sqrt\{([^{}]*)\}/g, (_, x: string) => (/^\w+$/u.test(x) ? `√${x}` : `√(${x})`))
+        .replace(/\\(?:left|right)\s*([()[\]|])/g, "$1").replace(/\\[{}]/g, (m) => m[1]!)
+        .replace(/\\[,;:! ]|\\q?quad/g, " ").replace(/\\%/g, "%")
+        .replace(/\^\{([-+\d]+)\}|\^([-+]?\d)/g, (_, a?: string, b?: string) => [...(a ?? b ?? "")].map((c) => SUPERSCRIPT[c] ?? c).join(""))
+        .replace(/\^\{?\\circ\}?/g, "°")
+        .replace(/_\{(\d+)\}|_(\d)/g, (_, a?: string, b?: string) => [...(a ?? b ?? "")].map((c) => SUBSCRIPT[c] ?? c).join(""))
+        .replace(/\\([a-zA-Z]+)/g, (m, name: string) => LATEX_SYMBOLS[name] ?? m);
+    if (/\\[a-zA-Z]/.test(t)) return null;
+    return t.replace(/[{}]/g, "").replace(/\s+/g, " ").trim();
+}
+
+/** Chữ thuần của moov-app (lời giải, lựa chọn MCQ, câu điền, cặp nối, mục sắp xếp, thẻ): app không hiện Markdown/KaTeX ở đây (moov-app web: chỉ khối TEXT/STEP qua RichText). */
+export function displayPlain(text: string): string {
+    return outsideCode(text, (part) => part
+        .replace(/\$\$([^$\r\n]{1,200})\$\$|(?<!\$)\$(?!\$)([^$\r\n]{1,200})\$(?!\$)/g, (span, display?: string, inline?: string) => {
+            if (inline !== undefined && !looksMath(inline)) return span;
+            return latexToPlain(display ?? inline!) ?? span;
+        })
+        // Model đôi khi viết LaTeX trần không có $ ("\frac{5}{7}" ở lựa chọn, eval 18/12): đổi luôn nếu đổi trọn được.
+        .replace(/(?:[\w.+\-×÷=()]*\\[a-zA-Z]+(?:\{[^{}\n]*\})*[\w.+\-×÷=()^{}]*)+/g, (latex) => latexToPlain(latex) ?? latex)
+        // In đậm Markdown; không đụng "a**3**b" (luỹ thừa) hay "__init__".
+        .replace(/(?<![\w*])\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*(?![\w*])/g, "$1"));
+}
+
+/** Sau mọi kiểm tra: khối TEXT/STEP (Markdown) dùng $$…$$ cho KaTeX; các trường chữ thuần bỏ ký hiệu Markdown/LaTeX. Không sửa code, dữ liệu chạy mẫu, đáp án ô trống. */
+export function displayActivityMath<T>(activity: T): T {
+    const visit = (value: unknown, key = "", parent: Record<string, unknown> | null = null): unknown => {
+        if (typeof value === "string") {
+            if (NON_MARKDOWN_FIELDS.has(key)) return value;
+            // Tên bài hiện ở danh sách bài và mục lục: không emoji.
+            if (key === "title") return stripEmoji(displayPlain(value)).replace(/\s+/g, " ").trim() || value;
+            if (key === "markdown" || (key === "text" && parent?.type === "STEP")) {
+                const shown = displayMath(value);
+                return shown.length > 4000 ? value : shown; // kiểm độ dài đã chạy trước bước này
+            }
+            return displayPlain(value);
+        }
+        if (Array.isArray(value)) {
+            const shown = value.map((item) => visit(item, key, parent));
+            // moov-app từ chối lựa chọn/mục/vế trùng sau chuẩn hoá: đổi sang chữ thuần mà làm trùng ("$\frac{2}{4}$" và "2/4") thì giữ nguyên mảng.
+            const norm = (x: unknown) => String(x).normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
+            const field = (item: unknown, name: string | null) => (name === null ? item : (item as Record<string, unknown> | null)?.[name]);
+            const distinct = (items: unknown[], name: string | null) => new Set(items.map((item) => norm(field(item, name)))).size;
+            const names = value.every((item) => typeof item === "string") ? [null]
+                : [...new Set(value.flatMap((item) => (item && typeof item === "object" ? Object.keys(item).filter((k) => typeof (item as Record<string, unknown>)[k] === "string") : [])))];
+            return names.some((name) => distinct(shown, name) < distinct(value, name)) ? value : shown;
+        }
+        if (value && typeof value === "object") {
+            const record = value as Record<string, unknown>;
+            return Object.fromEntries(Object.entries(record).map(([childKey, child]) => [childKey, visit(child, childKey, record)]));
+        }
+        return value;
+    };
+    return visit(activity) as T;
+}
+
+// Model "nghĩ ra miệng" trong lời giải (prod 18/12: "count back: 5, 4, 3... wait, taking away 3 means…"). Không bắt "wait" trơn: tên khối Scratch "wait 1 seconds".
+const THINKING_ALOUD = /(?:\.\.\.|…)\s*(?:wait|hmm+|oops|à|ơ)(?!\p{L})|(?<!\p{L})(?:wait|hold on|oops|hmm+),|(?<!\p{L})actually,? no(?!\p{L})|(?<!\p{L})(?:à (?:không|nhầm)|nhầm rồi)(?!\p{L})/iu;
 
 // Máy chấm phát âm chấm theo đúng câu mẫu: URL, công thức, ký hiệu, emoji không đọc to được (hợp đồng V2 trang 10).
 const UNREADABLE = /https?:\/\/|www\.|\p{Extended_Pictographic}|[=+*/\\^<>{}[\]$#@_|~%]/u;
@@ -1410,6 +1543,11 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const stray = type === "MCQ" || type === "NUMERIC" ? strayNumber(c, input.source?.text, input.content_language === "vi") : null;
     // Không bảo model "bỏ số đó": số đúng mà đề quên ghi (hình lập phương 6 mặt) thì sửa phép tính là làm sai đáp án (review 12/12).
     if (stray !== null) return soft(`answer_expression uses ${stray}, a number the question does not give: make the question and the calculation use the same numbers (write ${stray} into the question if the calculation needs it, otherwise fix the calculation), then make the answer and the explanation agree`);
+    const aloud = typeof c.explanation === "string" ? c.explanation.match(THINKING_ALOUD)?.[0] : undefined;
+    if (aloud) return soft(`write the explanation as a clean final solution for the learner, without thinking aloud or correcting yourself (found "${aloud.trim()}")`);
+    // Trình bày (emoji) xếp cuối cùng: lỗi nhẹ nhất, không được che các lỗi mềm ở trên.
+    const emoji = emojiProblem(type, c);
+    if (emoji) return soft(emoji);
     return null;
 }
 
@@ -1859,12 +1997,12 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         }
         const summary = `${activity.title}${answer === null ? "" : ` (answer ${answer})`}: ${learnerTexts(activity.type, activity.content).join(" | ")}`;
         rememberActivity(key, { summary: summary.replace(/\s+/g, " ").slice(0, 200), question: questionOf(activity), answer });
-        return { activity, model: result.model, usage };
+        return { activity: displayActivityMath(activity), model: result.model, usage };
     }
     // Lượt cuối hỏng ở bước chạy lời giải mẫu: bài lượt đầu (lỗi mềm, chưa chạy code) chạy đúng thì trả bài đó.
     if (fallback?.type === "CODE_TEXT" && !(await codeTextProblem(fallback.content as unknown as Parameters<typeof codeTextProblem>[0], signal, true))) {
         logger.warn({ type: input.requested_type, reason: lastError }, "retry failed, first usable activity returned");
-        return { activity: fallback, model, usage };
+        return { activity: displayActivityMath(fallback), model, usage };
     }
     // Ghi một đoạn output hỏng để biết model sai kiểu gì khi sửa prompt (nội dung đã che SĐT/email từ input).
     logger.warn({ type: input.requested_type, reason: lastError, usage, output: lastOutput.slice(0, 500) }, "activity generation invalid after retry");

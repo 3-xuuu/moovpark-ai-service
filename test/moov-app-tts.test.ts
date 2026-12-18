@@ -117,3 +117,13 @@ describe("tải file đọc to (review 12/12)", () => {
         fetchSpy.mockRestore();
     });
 });
+
+describe("prepareTts", () => {
+    it("bỏ emoji trước khi đọc (icon đếm 🍎🍎🍎 không đọc thành lời)", async () => {
+        const { prepareTts } = await import("../src/evaluation/tts.js");
+        const prepared = prepareTts({ text: "🍎🍎🍎🍎🍎 - 🍎🍎🍎 = ? 👍", language: "vi" } as Parameters<typeof prepareTts>[0]);
+        expect(prepared).toMatchObject({ text: "- = ?" });
+        expect(prepareTts({ text: "🇻🇳 Việt Nam 👍🏽", language: "vi" } as Parameters<typeof prepareTts>[0])).toMatchObject({ text: "Việt Nam" });
+        expect(prepareTts({ text: "🍎🍎", language: "vi" } as Parameters<typeof prepareTts>[0])).toMatchObject({ error: { code: "INVALID_REQUEST" } });
+    });
+});

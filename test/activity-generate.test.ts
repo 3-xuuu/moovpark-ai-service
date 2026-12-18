@@ -33,6 +33,12 @@ import {
     isTypedFormOf,
     acceptsUnmarked,
     dropEchoes,
+    displayActivityMath,
+    displayMath,
+    displayPlain,
+    latexToPlain,
+    emojiProblem,
+    emojiStats,
     practisedTones,
     fitToneBlanks,
     dropSentences,
@@ -142,6 +148,85 @@ describe("uploaded source references", () => {
         expect(SOURCE_REF.flags).toBe("iu");
         for (const text of matches) expect(SOURCE_REF.test(text.normalize("NFC")), text).toBe(true);
         for (const text of misses) expect(SOURCE_REF.test(text.normalize("NFC")), text).toBe(false);
+    });
+});
+
+describe("friendly emoji and display math", () => {
+    it("counts repeated emoji runs once and exposes their quantity", () => {
+        expect(emojiStats("🍎🍎🍎🍎🍎 - 🍎🍎🍎")).toEqual({
+            count: 2, maxRun: 5, runs: [{ emoji: "🍎", count: 5 }, { emoji: "🍎", count: 3 }],
+        });
+    });
+
+    it("soft-checks emoji overuse, long runs, and typed answers", () => {
+        const excessive = { title: "Colors", question: "🍎🐶⏰🌻🐟🚲⭐", answer_expression: null, options: [], prompt: [] };
+        expect(emojiProblem("MCQ", excessive)).toContain("use fewer emoji");
+        expect(emojiProblem("MCQ", { ...excessive, question: "🍎".repeat(11) })).toContain("more than 10");
+        expect(emojiProblem("FILL_BLANK", { text: "Fruit: {{1}}", blanks: [{ answers: ["🍎"] }] })).toContain("answers the learner must type");
+        expect(emojiProblem("NUMERIC", { answer: "🍎 5" })).toContain("answers the learner must type");
+        expect(() => toActivity(ofType("MCQ", { content_language: "en", source: null }), {
+            title: "Colors", question: excessive.question, answer_expression: null, multiple: false, explanation: "Choose one.",
+            options: [{ text: "A", correct: true }, { text: "B", correct: false }],
+        })).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("use fewer emoji") }));
+    });
+
+    it("review 18/12: leaves prices, code, blanks and sets alone; guards nested duplicates; catches emoji in nested answers", () => {
+        expect(displayMath("Tickets cost $5-$10.")).toBe("Tickets cost $5-$10.");
+        expect(displayPlain("Tickets cost $5-$10.")).toBe("Tickets cost $5-$10.");
+        expect(displayPlain("Python `2**3**2` is 512, a**3**b, __init__")).toBe("Python `2**3**2` is 512, a**3**b, __init__");
+        expect(displayPlain("$x^{2} + {{1}} = 4$")).toBe("$x^{2} + {{1}} = 4$");
+        expect(displayMath("Length $AB$")).toBe("Length $$AB$$");
+        expect(emojiProblem("PASSAGE", { questions: [{ kind: "FILL", answers: ["🍎"] }] })).toContain("answers the learner must type");
+        const dialogue = { type: "DIALOGUE", section: "Unit__1__", content: { turns: [{ options: [{ text: "$\\frac{2}{4}$", correct: true }, { text: "2/4", correct: false }] }] } };
+        expect(displayActivityMath(dialogue)).toEqual(dialogue);
+    });
+
+    it("asks for a clean explanation when the model thinks aloud", () => {
+        const make = (explanation: string) => () => toActivity(ofType("MCQ", { content_language: "en", source: null }), {
+            title: "Take away", question: "There are 5 apples. You eat 3. How many are left?", answer_expression: "5 - 3", multiple: false, explanation,
+            options: [{ text: "2", correct: true }, { text: "3", correct: false }, { text: "8", correct: false }],
+        });
+        expect(make("Count back: 5, 4, 3... wait, taking away 3 means 5 minus 3 equals 2.")).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("thinking aloud") }));
+        expect(make("Take away 3 from 5: 5 - 3 = 2.")).not.toThrow();
+    });
+
+    it("counts repeated emoji quantities as numbers in strayNumber", () => {
+        const question = "🍎🍎🍎🍎🍎 - 🍎🍎🍎 = ?";
+        expect(strayNumber({ prompt: [{ markdown: question }], answer_expression: "5 - 3" }, null, true)).toBeNull();
+    });
+
+    it("shows plain-text fields without Markdown or LaTeX (moov-app renders only TEXT/STEP blocks as Markdown)", () => {
+        expect(latexToPlain("\\frac{3}{7} + x^2 \\times 4")).toBe("3/7 + x² × 4");
+        expect(latexToPlain("\\int x dx")).toBeNull();
+        expect(displayPlain("Lúc đầu có **5** quả: $$5 - 2 = 3$$.")).toBe("Lúc đầu có 5 quả: 5 - 2 = 3.");
+        expect(displayPlain("Con **{{1}}** sủa")).toBe("Con {{1}} sủa");
+        expect(displayPlain("\\frac{5}{14}")).toBe("5/14");
+        expect(displayPlain("Kết quả là \\frac{5}{7} nhé")).toBe("Kết quả là 5/7 nhé");
+        expect(displayPlain("It costs $5 + $3")).toBe("It costs $5 + $3");
+        const shown = displayActivityMath({ type: "MCQ", title: "Phân số 🍎", content: {
+            prompt: [{ type: "TEXT", markdown: "Tính $\\frac{3}{7} + \\frac{2}{7}$ **nhé**" }],
+            options: [{ id: "a", text: "$\\frac{5}{7}$", correct: true }, { id: "b", text: "$\\frac{6}{7}$", correct: false }],
+            explanation: "**5/7** vì $3 + 2 = 5$",
+        } });
+        expect(shown).toEqual({ type: "MCQ", title: "Phân số", content: {
+            prompt: [{ type: "TEXT", markdown: "Tính $$\\frac{3}{7} + \\frac{2}{7}$$ **nhé**" }],
+            options: [{ id: "a", text: "5/7", correct: true }, { id: "b", text: "6/7", correct: false }],
+            explanation: "5/7 vì 3 + 2 = 5",
+        } });
+        // Đổi sang chữ thuần mà trùng lựa chọn thì giữ nguyên mảng (moov-app từ chối lựa chọn trùng).
+        const clash = { type: "MCQ", content: { options: [{ id: "a", text: "$\\frac{2}{4}$" }, { id: "b", text: "2/4" }] } };
+        expect(displayActivityMath(clash).content.options).toEqual(clash.content.options);
+        expect(displayActivityMath({ type: "FILL_BLANK", content: { text: "x", blanks: [{ answers: ["$\\frac{1}{2}$"] }] } }).content.blanks[0]!.answers).toEqual(["$\\frac{1}{2}$"]);
+    });
+
+    it("converts only short math spans and preserves money, existing display math, code, and blanks", () => {
+        expect(displayMath("$5 + 3$; $x$; $$8 - 2$$; $5 and $10; {{1}}"))
+            .toBe("$$5 + 3$$; $$x$$; $$8 - 2$$; $5 and $10; {{1}}");
+        expect(displayMath("`$5 + 3$` and $5 + 3$")).toBe("`$5 + 3$` and $$5 + 3$$");
+        expect(displayMath("It costs $5 + $3 = ?")).toBe("It costs $5 + $3 = ?");
+        expect(displayMath("$" + "x".repeat(201) + "$ and $lone")).toBe("$" + "x".repeat(201) + "$ and $lone");
+        expect(displayActivityMath({ prompt: [{ markdown: "$2 + 2$" }], sampleSolution: "const x = '$2 + 2$';" }))
+            .toEqual({ prompt: [{ markdown: "$$2 + 2$$" }], sampleSolution: "const x = '$2 + 2$';" });
     });
 });
 
@@ -863,6 +948,17 @@ describe("activity output validation", () => {
 
     it("output hỏng 2 lần → 422 đúng hợp đồng", async () => {
         await expect(generateActivity({ ...base, instructions: "[invalid]" })).rejects.toMatchObject({ status: 422, body: { error: GENERATION_INVALID } });
+    });
+
+    it("chuyển công thức sang display math ở Activity cuối trả về", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue({
+            content: JSON.stringify({ title: "Phép cộng", question: "Tính $5 + 3$.", answer_expression: "5 + 3", multiple: false, explanation: "Năm cộng ba bằng tám.", options: [{ text: "8", correct: true }, { text: "9", correct: false }] }),
+            usage: { promptTokens: 10, completionTokens: 5 }, model: "test",
+        } as never);
+        const result = await generateActivity(ofType("MCQ", { content_language: "vi", source: null, topic: "Phép cộng display math" }));
+        expect((result.activity.content.prompt as { markdown: string }[])[0]!.markdown).toBe("Tính $$5 + 3$$.");
+        spy.mockRestore();
     });
 
     it("tài liệu không phù hợp học sinh / không có gì để dạy → 422 riêng, không thử lại", async () => {
