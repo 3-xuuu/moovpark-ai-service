@@ -49,7 +49,7 @@ export const TOOL_PACKS: Record<CourseTool, ToolPack> = {
         imageKinds: ["blocks", "screenshot", "stage"],
         stepImageKind: null,
         mentions: (text) => courseBlockMentions(text, toolIds("SCRATCHJR"), BLOCK_LABELS),
-        facts: "ScratchJr is for young children and has no Vietnamese interface. Teach with icons rather than requiring children to read; each block affects only its own character. Forward moves right and back moves left, while right and left turn. Messages are orange envelopes, not speech bubbles. Sound recording and the camera are turned off.",
+        facts: "ScratchJr is for young children and has no Vietnamese interface. Teach with icons rather than requiring children to read; each block affects only its own character. Forward moves right and back moves left, while right and left turn. Messages are orange envelopes, not speech bubbles. Block palettes by colour: yellow = start (triggering), blue = motion (move, turn, hop, go home), purple = looks (say, grow, shrink, reset size, hide, show), green = sound, orange = control (wait, stop, set speed, repeat), red = end (end, repeat forever, go to page). A program runs when the child taps the green flag above the stage; there is no triangle Play button. Sound recording and the camera are turned off.",
     },
     APPINVENTOR: {
         displayName: "Xưởng App",

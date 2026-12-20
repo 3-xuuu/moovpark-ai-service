@@ -54,6 +54,8 @@ export const config = {
         /** OCR ảnh/PDF scan (sources/extract). Eval 16/12: qwen3.8-flash đọc đúng 46/46 phép tính, qwen-vl-ocr bỏ qua prompt (trả LaTeX/HTML, mất hình). */
         visionModel: str("VISION_MODEL", "qwen3.8-flash"),
         fallbackModel: str("LLM_FALLBACK_MODEL", ""),
+        /** Kiểm chéo khoá (T11): model KHÁC họ model sinh khoá để lỗi không trùng kiểu. Giá 18/12 (Singapore, giờ cao điểm): 0,3/1,2 USD mỗi triệu token. */
+        crossCheckModel: str("CROSSCHECK_MODEL", "deepseek-v4.1-flash"),
     },
     /** Embedding luôn qua endpoint OpenAI-compatible (DashScope/OpenAI/Gemini/Voyage đều có). Mặc định dùng chung LLM_*. */
     emb: {
@@ -87,6 +89,10 @@ export const config = {
     visionPrice: {
         inPerM: num("VISION_PRICE_IN_PER_M", 0.15),
         outPerM: num("VISION_PRICE_OUT_PER_M", 0.47),
+    },
+    crossCheckPrice: {
+        inPerM: num("CROSSCHECK_PRICE_IN_PER_M", 0.3),
+        outPerM: num("CROSSCHECK_PRICE_OUT_PER_M", 1.2),
     },
     ocr: {
         maxPages: num("OCR_MAX_PAGES", 10),
