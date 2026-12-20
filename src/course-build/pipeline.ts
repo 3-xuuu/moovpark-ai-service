@@ -6,7 +6,7 @@ import { coursePrompt } from "./prompts.js";
 import { TOOL_PACKS, toolIds, withoutRawIds } from "./tools.js";
 import { CourseSpec as CourseSpecSchema, type Course as CourseT, type CourseSpec, type DslBlock, type Exercise, type Image, type Lesson, type Test } from "./schema.js";
 
-type Meter = { promptTokens: number; completionTokens: number; model: string; calls: number };
+export type Meter = { promptTokens: number; completionTokens: number; model: string; calls: number };
 type PlannedLesson = { number: number; title: string; new_concepts: string[]; stage: number };
 type PlannedStage = { title: string; lessons: PlannedLesson[] };
 type Kind = "plan" | "lesson" | "test";
@@ -169,7 +169,7 @@ function messages(system: string, kind: Kind, data: unknown, instruction: string
     ];
 }
 
-async function callModel(messages: LlmMessage[], maxTokens: number, signal: AbortSignal | undefined, meter: Meter) {
+export async function callModel(messages: LlmMessage[], maxTokens: number, signal: AbortSignal | undefined, meter: Meter) {
     for (let attempt = 0; attempt < 2; attempt++) {
         meter.calls++;
         try {
@@ -185,7 +185,7 @@ async function callModel(messages: LlmMessage[], maxTokens: number, signal: Abor
     throw new Error("Course build model call failed twice");
 }
 
-async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+export async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
     const out = new Array<R>(items.length);
     let next = 0;
     // Một bài hỏng hẳn (lỗi gọi model) thì dừng nhận bài mới: các bài sau sinh ra cũng bị bỏ.

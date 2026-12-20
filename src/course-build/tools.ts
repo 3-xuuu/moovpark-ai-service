@@ -31,10 +31,11 @@ export const TOOL_PACKS: Record<CourseTool, ToolPack> = {
         displayName: "ScratchJr",
         promptPackName: "programming-scratchjr",
         eventIds: JR_EVENTS,
-        blockIds: JR_BLOCKS.filter((id) => !JR_EVENTS.includes(id as (typeof JR_EVENTS)[number])),
+        // Sân khấu Bé của moov-app tắt thu âm (tools/jr-build moov-jr-shim.js): khối "phát tiếng em thu" không dạy được.
+        blockIds: JR_BLOCKS.filter((id) => !JR_EVENTS.includes(id as (typeof JR_EVENTS)[number]) && id !== "playusersnd"),
         label: (id, language) => blockLabel(id, language),
         rubricChecker: checkJrRubric,
-        facts: "ScratchJr is for young children and has no Vietnamese interface. Teach with icons rather than requiring children to read; each block affects only its own character. Forward moves right and back moves left, while right and left turn. Messages are orange envelopes, not speech bubbles.",
+        facts: "ScratchJr is for young children and has no Vietnamese interface. Teach with icons rather than requiring children to read; each block affects only its own character. Forward moves right and back moves left, while right and left turn. Messages are orange envelopes, not speech bubbles. Sound recording and the camera are turned off.",
     },
 };
 

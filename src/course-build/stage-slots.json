@@ -1,0 +1,1064 @@
+{
+ "source": "Sân khấu Khối (TurboWarp b644dd6) vi build, read from the live editor 15/12",
+ "opcodes": {
+  "control_create_clone_of": [
+   {
+    "kind": "value",
+    "name": "CLONE_OPTION",
+    "shadow": "control_create_clone_of_menu",
+    "default": "_myself_"
+   }
+  ],
+  "control_delete_this_clone": [],
+  "control_forever": [
+   {
+    "kind": "statement",
+    "name": "SUBSTACK"
+   }
+  ],
+  "control_if": [
+   {
+    "kind": "value",
+    "name": "CONDITION"
+   },
+   {
+    "kind": "statement",
+    "name": "SUBSTACK"
+   }
+  ],
+  "control_if_else": [
+   {
+    "kind": "value",
+    "name": "CONDITION"
+   },
+   {
+    "kind": "statement",
+    "name": "SUBSTACK"
+   },
+   {
+    "kind": "statement",
+    "name": "SUBSTACK2"
+   }
+  ],
+  "control_repeat": [
+   {
+    "kind": "value",
+    "name": "TIMES",
+    "shadow": "math_whole_number",
+    "default": "10"
+   },
+   {
+    "kind": "statement",
+    "name": "SUBSTACK"
+   }
+  ],
+  "control_repeat_until": [
+   {
+    "kind": "value",
+    "name": "CONDITION"
+   },
+   {
+    "kind": "statement",
+    "name": "SUBSTACK"
+   }
+  ],
+  "control_start_as_clone": [],
+  "control_stop": [
+   {
+    "kind": "field",
+    "name": "STOP_OPTION",
+    "choices": {
+     "all": "tất cả",
+     "this script": "kịch bản này",
+     "other scripts in sprite": "các kịch bản khác cho nhân vật"
+    },
+    "default": "all"
+   }
+  ],
+  "control_wait": [
+   {
+    "kind": "value",
+    "name": "DURATION",
+    "shadow": "math_positive_number",
+    "default": "1"
+   }
+  ],
+  "control_wait_until": [
+   {
+    "kind": "value",
+    "name": "CONDITION"
+   }
+  ],
+  "control_while": [
+   {
+    "kind": "value",
+    "name": "CONDITION"
+   },
+   {
+    "kind": "statement",
+    "name": "SUBSTACK"
+   }
+  ],
+  "event_broadcast": [
+   {
+    "kind": "value",
+    "name": "BROADCAST_INPUT",
+    "shadow": "event_broadcast_menu",
+    "default": "tin nhắn 1"
+   }
+  ],
+  "event_broadcastandwait": [
+   {
+    "kind": "value",
+    "name": "BROADCAST_INPUT",
+    "shadow": "event_broadcast_menu",
+    "default": "tin nhắn 1"
+   }
+  ],
+  "event_whenbackdropswitchesto": [
+   {
+    "kind": "field",
+    "name": "BACKDROP",
+    "choices": {
+     "backdrop1": "backdrop1"
+    },
+    "default": "backdrop1"
+   }
+  ],
+  "event_whenbroadcastreceived": [
+   {
+    "kind": "field",
+    "name": "BROADCAST_OPTION",
+    "choices": {
+     "NEW_BROADCAST_MESSAGE_ID": "Thông báo mới",
+     "q(%%yMxsJAP-iQV^YQu(": "tin nhắn 1"
+    },
+    "default": "q(%%yMxsJAP-iQV^YQu("
+   }
+  ],
+  "event_whenflagclicked": [],
+  "event_whengreaterthan": [
+   {
+    "kind": "field",
+    "name": "WHENGREATERTHANMENU",
+    "choices": {
+     "LOUDNESS": "độ ồn",
+     "TIMER": "đồng hồ bấm giờ"
+    },
+    "default": "LOUDNESS"
+   },
+   {
+    "kind": "value",
+    "name": "VALUE",
+    "shadow": "math_number",
+    "default": "10"
+   }
+  ],
+  "event_whenkeypressed": [
+   {
+    "kind": "field",
+    "name": "KEY_OPTION",
+    "choices": {
+     "space": "phím trắng",
+     "up arrow": "mũi tên lên",
+     "down arrow": "mũi tên xuống",
+     "right arrow": "mũi tên phải",
+     "left arrow": "mũi tên trái",
+     "any": "bất kỳ",
+     "a": "a",
+     "b": "b",
+     "c": "c",
+     "d": "d",
+     "e": "e",
+     "f": "f",
+     "g": "g",
+     "h": "h",
+     "i": "i",
+     "j": "j",
+     "k": "k",
+     "l": "l",
+     "m": "m",
+     "n": "n",
+     "o": "o",
+     "p": "p",
+     "q": "q",
+     "r": "r",
+     "s": "s",
+     "t": "t",
+     "u": "u",
+     "v": "v",
+     "w": "w",
+     "x": "x",
+     "y": "y",
+     "z": "z",
+     "0": "0",
+     "1": "1",
+     "2": "2",
+     "3": "3",
+     "4": "4",
+     "5": "5",
+     "6": "6",
+     "7": "7",
+     "8": "8",
+     "9": "9"
+    },
+    "default": "space"
+   }
+  ],
+  "event_whenthisspriteclicked": [],
+  "looks_backdropnumbername": [
+   {
+    "kind": "field",
+    "name": "NUMBER_NAME",
+    "choices": {
+     "number": "số",
+     "name": "tên"
+    },
+    "default": "number"
+   }
+  ],
+  "looks_changeeffectby": [
+   {
+    "kind": "field",
+    "name": "EFFECT",
+    "choices": {
+     "COLOR": "màu",
+     "FISHEYE": "gương cầu",
+     "WHIRL": "xoay",
+     "PIXELATE": "nhòe",
+     "MOSAIC": "khảm",
+     "BRIGHTNESS": "độ sáng",
+     "GHOST": "bóng ma"
+    },
+    "default": "COLOR"
+   },
+   {
+    "kind": "value",
+    "name": "CHANGE",
+    "shadow": "math_number",
+    "default": "25"
+   }
+  ],
+  "looks_changesizeby": [
+   {
+    "kind": "value",
+    "name": "CHANGE",
+    "shadow": "math_number",
+    "default": "10"
+   }
+  ],
+  "looks_cleargraphiceffects": [],
+  "looks_costumenumbername": [
+   {
+    "kind": "field",
+    "name": "NUMBER_NAME",
+    "choices": {
+     "number": "số",
+     "name": "tên"
+    },
+    "default": "number"
+   }
+  ],
+  "looks_goforwardbackwardlayers": [
+   {
+    "kind": "field",
+    "name": "FORWARD_BACKWARD",
+    "choices": {
+     "forward": "tới",
+     "backward": "lùi"
+    },
+    "default": "forward"
+   },
+   {
+    "kind": "value",
+    "name": "NUM",
+    "shadow": "math_integer",
+    "default": "1"
+   }
+  ],
+  "looks_gotofrontback": [
+   {
+    "kind": "field",
+    "name": "FRONT_BACK",
+    "choices": {
+     "front": "phía trên cùng",
+     "back": "phía sau cùng"
+    },
+    "default": "front"
+   }
+  ],
+  "looks_hide": [],
+  "looks_nextbackdrop": [],
+  "looks_nextcostume": [],
+  "looks_say": [
+   {
+    "kind": "value",
+    "name": "MESSAGE",
+    "shadow": "text",
+    "default": "Xin chào!"
+   }
+  ],
+  "looks_sayforsecs": [
+   {
+    "kind": "value",
+    "name": "MESSAGE",
+    "shadow": "text",
+    "default": "Xin chào!"
+   },
+   {
+    "kind": "value",
+    "name": "SECS",
+    "shadow": "math_number",
+    "default": "2"
+   }
+  ],
+  "looks_seteffectto": [
+   {
+    "kind": "field",
+    "name": "EFFECT",
+    "choices": {
+     "COLOR": "màu",
+     "FISHEYE": "gương cầu",
+     "WHIRL": "xoay",
+     "PIXELATE": "nhòe",
+     "MOSAIC": "khảm",
+     "BRIGHTNESS": "độ sáng",
+     "GHOST": "bóng ma"
+    },
+    "default": "COLOR"
+   },
+   {
+    "kind": "value",
+    "name": "VALUE",
+    "shadow": "math_number",
+    "default": "0"
+   }
+  ],
+  "looks_setsizeto": [
+   {
+    "kind": "value",
+    "name": "SIZE",
+    "shadow": "math_number",
+    "default": "100"
+   }
+  ],
+  "looks_show": [],
+  "looks_size": [],
+  "looks_switchbackdropto": [
+   {
+    "kind": "value",
+    "name": "BACKDROP",
+    "shadow": "looks_backdrops",
+    "default": "backdrop1"
+   }
+  ],
+  "looks_switchcostumeto": [
+   {
+    "kind": "value",
+    "name": "COSTUME",
+    "shadow": "looks_costume",
+    "default": "costume1"
+   }
+  ],
+  "looks_think": [
+   {
+    "kind": "value",
+    "name": "MESSAGE",
+    "shadow": "text",
+    "default": "Hmm..."
+   }
+  ],
+  "looks_thinkforsecs": [
+   {
+    "kind": "value",
+    "name": "MESSAGE",
+    "shadow": "text",
+    "default": "Hmm..."
+   },
+   {
+    "kind": "value",
+    "name": "SECS",
+    "shadow": "math_number",
+    "default": "2"
+   }
+  ],
+  "motion_changexby": [
+   {
+    "kind": "value",
+    "name": "DX",
+    "shadow": "math_number",
+    "default": "10"
+   }
+  ],
+  "motion_changeyby": [
+   {
+    "kind": "value",
+    "name": "DY",
+    "shadow": "math_number",
+    "default": "10"
+   }
+  ],
+  "motion_direction": [],
+  "motion_glidesecstoxy": [
+   {
+    "kind": "value",
+    "name": "SECS",
+    "shadow": "math_number",
+    "default": "1"
+   },
+   {
+    "kind": "value",
+    "name": "X",
+    "shadow": "math_number",
+    "default": "0"
+   },
+   {
+    "kind": "value",
+    "name": "Y",
+    "shadow": "math_number",
+    "default": "0"
+   }
+  ],
+  "motion_glideto": [
+   {
+    "kind": "value",
+    "name": "SECS",
+    "shadow": "math_number",
+    "default": "1"
+   },
+   {
+    "kind": "value",
+    "name": "TO",
+    "shadow": "motion_glideto_menu",
+    "default": "_random_"
+   }
+  ],
+  "motion_goto": [
+   {
+    "kind": "value",
+    "name": "TO",
+    "shadow": "motion_goto_menu",
+    "default": "_random_"
+   }
+  ],
+  "motion_gotoxy": [
+   {
+    "kind": "value",
+    "name": "X",
+    "shadow": "math_number",
+    "default": "0"
+   },
+   {
+    "kind": "value",
+    "name": "Y",
+    "shadow": "math_number",
+    "default": "0"
+   }
+  ],
+  "motion_ifonedgebounce": [],
+  "motion_movesteps": [
+   {
+    "kind": "value",
+    "name": "STEPS",
+    "shadow": "math_number",
+    "default": "10"
+   }
+  ],
+  "motion_pointindirection": [
+   {
+    "kind": "value",
+    "name": "DIRECTION",
+    "shadow": "math_angle",
+    "default": "90"
+   }
+  ],
+  "motion_pointtowards": [
+   {
+    "kind": "value",
+    "name": "TOWARDS",
+    "shadow": "motion_pointtowards_menu",
+    "default": "_mouse_"
+   }
+  ],
+  "motion_setrotationstyle": [
+   {
+    "kind": "field",
+    "name": "STYLE",
+    "choices": {
+     "left-right": "trái - phải",
+     "don't rotate": "không xoay",
+     "all around": "xung quanh"
+    },
+    "default": "left-right"
+   }
+  ],
+  "motion_setx": [
+   {
+    "kind": "value",
+    "name": "X",
+    "shadow": "math_number",
+    "default": "0"
+   }
+  ],
+  "motion_sety": [
+   {
+    "kind": "value",
+    "name": "Y",
+    "shadow": "math_number",
+    "default": "0"
+   }
+  ],
+  "motion_turnleft": [
+   {
+    "kind": "value",
+    "name": "DEGREES",
+    "shadow": "math_number",
+    "default": "15"
+   }
+  ],
+  "motion_turnright": [
+   {
+    "kind": "value",
+    "name": "DEGREES",
+    "shadow": "math_number",
+    "default": "15"
+   }
+  ],
+  "motion_xposition": [],
+  "motion_yposition": [],
+  "music_changeTempo": [
+   {
+    "kind": "value",
+    "name": "TEMPO",
+    "shadow": "math_number",
+    "default": "20"
+   }
+  ],
+  "music_getTempo": [],
+  "music_playDrumForBeats": [
+   {
+    "kind": "value",
+    "name": "DRUM",
+    "shadow": "music_menu_DRUM",
+    "default": "1"
+   },
+   {
+    "kind": "value",
+    "name": "BEATS",
+    "shadow": "math_number",
+    "default": "0.25"
+   }
+  ],
+  "music_playNoteForBeats": [
+   {
+    "kind": "value",
+    "name": "NOTE",
+    "shadow": "note",
+    "default": "60"
+   },
+   {
+    "kind": "value",
+    "name": "BEATS",
+    "shadow": "math_number",
+    "default": "0.25"
+   }
+  ],
+  "music_restForBeats": [
+   {
+    "kind": "value",
+    "name": "BEATS",
+    "shadow": "math_number",
+    "default": "0.25"
+   }
+  ],
+  "music_setInstrument": [
+   {
+    "kind": "value",
+    "name": "INSTRUMENT",
+    "shadow": "music_menu_INSTRUMENT",
+    "default": "1"
+   }
+  ],
+  "music_setTempo": [
+   {
+    "kind": "value",
+    "name": "TEMPO",
+    "shadow": "math_number",
+    "default": "60"
+   }
+  ],
+  "operator_add": [
+   {
+    "kind": "value",
+    "name": "NUM1",
+    "shadow": "math_number",
+    "default": ""
+   },
+   {
+    "kind": "value",
+    "name": "NUM2",
+    "shadow": "math_number",
+    "default": ""
+   }
+  ],
+  "operator_and": [
+   {
+    "kind": "value",
+    "name": "OPERAND1"
+   },
+   {
+    "kind": "value",
+    "name": "OPERAND2"
+   }
+  ],
+  "operator_contains": [
+   {
+    "kind": "value",
+    "name": "STRING1",
+    "shadow": "text",
+    "default": "táo"
+   },
+   {
+    "kind": "value",
+    "name": "STRING2",
+    "shadow": "text",
+    "default": "t"
+   }
+  ],
+  "operator_divide": [
+   {
+    "kind": "value",
+    "name": "NUM1",
+    "shadow": "math_number",
+    "default": ""
+   },
+   {
+    "kind": "value",
+    "name": "NUM2",
+    "shadow": "math_number",
+    "default": ""
+   }
+  ],
+  "operator_equals": [
+   {
+    "kind": "value",
+    "name": "OPERAND1",
+    "shadow": "text",
+    "default": ""
+   },
+   {
+    "kind": "value",
+    "name": "OPERAND2",
+    "shadow": "text",
+    "default": "50"
+   }
+  ],
+  "operator_gt": [
+   {
+    "kind": "value",
+    "name": "OPERAND1",
+    "shadow": "text",
+    "default": ""
+   },
+   {
+    "kind": "value",
+    "name": "OPERAND2",
+    "shadow": "text",
+    "default": "50"
+   }
+  ],
+  "operator_join": [
+   {
+    "kind": "value",
+    "name": "STRING1",
+    "shadow": "text",
+    "default": "táo "
+   },
+   {
+    "kind": "value",
+    "name": "STRING2",
+    "shadow": "text",
+    "default": "chuối"
+   }
+  ],
+  "operator_length": [
+   {
+    "kind": "value",
+    "name": "STRING",
+    "shadow": "text",
+    "default": "táo"
+   }
+  ],
+  "operator_letter_of": [
+   {
+    "kind": "value",
+    "name": "LETTER",
+    "shadow": "math_whole_number",
+    "default": "1"
+   },
+   {
+    "kind": "value",
+    "name": "STRING",
+    "shadow": "text",
+    "default": "táo"
+   }
+  ],
+  "operator_lt": [
+   {
+    "kind": "value",
+    "name": "OPERAND1",
+    "shadow": "text",
+    "default": ""
+   },
+   {
+    "kind": "value",
+    "name": "OPERAND2",
+    "shadow": "text",
+    "default": "50"
+   }
+  ],
+  "operator_mathop": [
+   {
+    "kind": "field",
+    "name": "OPERATOR",
+    "choices": {
+     "abs": "giá trị tuyệt đối",
+     "floor": "làm tròn xuống",
+     "ceiling": "trần",
+     "sqrt": "căn bậc hai",
+     "sin": "sin",
+     "cos": "cos",
+     "tan": "tan",
+     "asin": "asin",
+     "acos": "acos",
+     "atan": "atan",
+     "ln": "trong",
+     "log": "log",
+     "e ^": "e ^",
+     "10 ^": "10 ^"
+    },
+    "default": "abs"
+   },
+   {
+    "kind": "value",
+    "name": "NUM",
+    "shadow": "math_number",
+    "default": ""
+   }
+  ],
+  "operator_mod": [
+   {
+    "kind": "value",
+    "name": "NUM1",
+    "shadow": "math_number",
+    "default": ""
+   },
+   {
+    "kind": "value",
+    "name": "NUM2",
+    "shadow": "math_number",
+    "default": ""
+   }
+  ],
+  "operator_multiply": [
+   {
+    "kind": "value",
+    "name": "NUM1",
+    "shadow": "math_number",
+    "default": ""
+   },
+   {
+    "kind": "value",
+    "name": "NUM2",
+    "shadow": "math_number",
+    "default": ""
+   }
+  ],
+  "operator_not": [
+   {
+    "kind": "value",
+    "name": "OPERAND"
+   }
+  ],
+  "operator_or": [
+   {
+    "kind": "value",
+    "name": "OPERAND1"
+   },
+   {
+    "kind": "value",
+    "name": "OPERAND2"
+   }
+  ],
+  "operator_random": [
+   {
+    "kind": "value",
+    "name": "FROM",
+    "shadow": "math_number",
+    "default": "1"
+   },
+   {
+    "kind": "value",
+    "name": "TO",
+    "shadow": "math_number",
+    "default": "10"
+   }
+  ],
+  "operator_round": [
+   {
+    "kind": "value",
+    "name": "NUM",
+    "shadow": "math_number",
+    "default": ""
+   }
+  ],
+  "operator_subtract": [
+   {
+    "kind": "value",
+    "name": "NUM1",
+    "shadow": "math_number",
+    "default": ""
+   },
+   {
+    "kind": "value",
+    "name": "NUM2",
+    "shadow": "math_number",
+    "default": ""
+   }
+  ],
+  "pen_changePenColorParamBy": [
+   {
+    "kind": "value",
+    "name": "COLOR_PARAM",
+    "shadow": "pen_menu_colorParam",
+    "default": "color"
+   },
+   {
+    "kind": "value",
+    "name": "VALUE",
+    "shadow": "math_number",
+    "default": "10"
+   }
+  ],
+  "pen_changePenSizeBy": [
+   {
+    "kind": "value",
+    "name": "SIZE",
+    "shadow": "math_number",
+    "default": "1"
+   }
+  ],
+  "pen_clear": [],
+  "pen_penDown": [],
+  "pen_penUp": [],
+  "pen_setPenColorParamTo": [
+   {
+    "kind": "value",
+    "name": "COLOR_PARAM",
+    "shadow": "pen_menu_colorParam",
+    "default": "color"
+   },
+   {
+    "kind": "value",
+    "name": "VALUE",
+    "shadow": "math_number",
+    "default": "50"
+   }
+  ],
+  "pen_setPenColorToColor": [
+   {
+    "kind": "value",
+    "name": "COLOR",
+    "shadow": "colour_picker",
+    "default": "#7e8e03"
+   }
+  ],
+  "pen_setPenSizeTo": [
+   {
+    "kind": "value",
+    "name": "SIZE",
+    "shadow": "math_number",
+    "default": "1"
+   }
+  ],
+  "pen_stamp": [],
+  "sensing_answer": [],
+  "sensing_askandwait": [
+   {
+    "kind": "value",
+    "name": "QUESTION",
+    "shadow": "text",
+    "default": "Tên của bạn là gì?"
+   }
+  ],
+  "sensing_coloristouchingcolor": [
+   {
+    "kind": "value",
+    "name": "COLOR",
+    "shadow": "colour_picker",
+    "default": "#e07eaf"
+   },
+   {
+    "kind": "value",
+    "name": "COLOR2",
+    "shadow": "colour_picker",
+    "default": "#02650b"
+   }
+  ],
+  "sensing_current": [
+   {
+    "kind": "field",
+    "name": "CURRENTMENU",
+    "choices": {
+     "YEAR": "năm",
+     "MONTH": "tháng",
+     "DATE": "ngày",
+     "DAYOFWEEK": "ngày trong tuần",
+     "HOUR": "giờ",
+     "MINUTE": "phút",
+     "SECOND": "giây"
+    },
+    "default": "YEAR"
+   }
+  ],
+  "sensing_dayssince2000": [],
+  "sensing_distanceto": [
+   {
+    "kind": "value",
+    "name": "DISTANCETOMENU",
+    "shadow": "sensing_distancetomenu",
+    "default": "_mouse_"
+   }
+  ],
+  "sensing_keypressed": [
+   {
+    "kind": "value",
+    "name": "KEY_OPTION",
+    "shadow": "sensing_keyoptions",
+    "default": "space"
+   }
+  ],
+  "sensing_loudness": [],
+  "sensing_mousedown": [],
+  "sensing_mousex": [],
+  "sensing_mousey": [],
+  "sensing_of": [
+   {
+    "kind": "field",
+    "name": "PROPERTY",
+    "choices": {
+     "backdrop #": "phông nền #",
+     "backdrop name": "tên phông nền",
+     "volume": "âm lượng"
+    },
+    "default": "backdrop #"
+   },
+   {
+    "kind": "value",
+    "name": "OBJECT",
+    "shadow": "sensing_of_object_menu",
+    "default": "_stage_"
+   }
+  ],
+  "sensing_online": [],
+  "sensing_resettimer": [],
+  "sensing_setdragmode": [
+   {
+    "kind": "field",
+    "name": "DRAG_MODE",
+    "choices": {
+     "draggable": "kéo thả được",
+     "not draggable": "không kéo thả được"
+    },
+    "default": "draggable"
+   }
+  ],
+  "sensing_timer": [],
+  "sensing_touchingcolor": [
+   {
+    "kind": "value",
+    "name": "COLOR",
+    "shadow": "colour_picker",
+    "default": "#9659ba"
+   }
+  ],
+  "sensing_touchingobject": [
+   {
+    "kind": "value",
+    "name": "TOUCHINGOBJECTMENU",
+    "shadow": "sensing_touchingobjectmenu",
+    "default": "_mouse_"
+   }
+  ],
+  "sensing_username": [],
+  "sound_changeeffectby": [
+   {
+    "kind": "field",
+    "name": "EFFECT",
+    "choices": {
+     "PITCH": "cao độ",
+     "PAN": "pan trái/phải"
+    },
+    "default": "PITCH"
+   },
+   {
+    "kind": "value",
+    "name": "VALUE",
+    "shadow": "math_number",
+    "default": "10"
+   }
+  ],
+  "sound_changevolumeby": [
+   {
+    "kind": "value",
+    "name": "VOLUME",
+    "shadow": "math_number",
+    "default": "-10"
+   }
+  ],
+  "sound_cleareffects": [],
+  "sound_play": [
+   {
+    "kind": "value",
+    "name": "SOUND_MENU",
+    "shadow": "sound_sounds_menu",
+    "default": ""
+   }
+  ],
+  "sound_playuntildone": [
+   {
+    "kind": "value",
+    "name": "SOUND_MENU",
+    "shadow": "sound_sounds_menu",
+    "default": ""
+   }
+  ],
+  "sound_seteffectto": [
+   {
+    "kind": "field",
+    "name": "EFFECT",
+    "choices": {
+     "PITCH": "cao độ",
+     "PAN": "pan trái/phải"
+    },
+    "default": "PITCH"
+   },
+   {
+    "kind": "value",
+    "name": "VALUE",
+    "shadow": "math_number",
+    "default": "100"
+   }
+  ],
+  "sound_setvolumeto": [
+   {
+    "kind": "value",
+    "name": "VOLUME",
+    "shadow": "math_number",
+    "default": "100"
+   }
+  ],
+  "sound_stopallsounds": [],
+  "sound_volume": []
+ }
+}
