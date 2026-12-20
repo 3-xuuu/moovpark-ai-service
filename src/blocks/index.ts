@@ -14,6 +14,8 @@ export const BLOCK_LABELS: BlockLabels = Object.fromEntries([
     ...snapshot.scratchjr_opcodes.map((id) => [id, { vi: jrVi[id]!, en: jrEn[id]! }]),
 ]);
 export { LEGACY_BLOCK_LABELS };
+export { APP_ALL_IDS, APP_BLOCK_TYPES, APP_CODE_IDS, APP_COMPONENT_TYPES, APP_CONCEPT_IDS, APP_CONTAINERS, APP_EVENT_IDS, APP_HIDDEN, APP_LABELS, APP_METHOD_IDS, APP_SENSORS, APP_SPRITES } from "./app.js";
+import { APP_ALL_IDS, APP_COMPONENT_TYPES, APP_LABELS } from "./app.js";
 export const STAGE_LABEL_IDS = Object.keys(stageEn);
 
 export { STAGE_EVENTS };
@@ -83,3 +85,22 @@ export function courseBlockMentions(text: string, ids: readonly string[], labels
 
 export const courseOpcodesInText = (text: string, ids: readonly string[], labels: BlockLabels = BLOCK_LABELS): string[] =>
     [...new Set(courseBlockMentions(text, ids, labels).flat())];
+
+// "Biến …" không có trên khối lấy biến (chỉ có ô chọn tên) và bắt nhầm "biến mất", "biến đổi" (review 18/12).
+const APP_MATCH_LABELS: BlockLabels = Object.fromEntries(Object.entries(APP_LABELS).filter(([id]) => id !== "ws_get_var"));
+const APP_TYPE_ALT = [...APP_COMPONENT_TYPES, "Screen"].sort((a, b) => b.length - a.length).join("|");
+const APP_RAW = new RegExp(`(?<![\\p{L}\\p{N}_])(\\()?(${APP_TYPE_ALT})(\\d*)(?:[ .]([A-Z][A-Za-z]*))?(\\))?(?![\\p{L}\\p{N}_])`, "gu");
+
+/** Khối App: tên thành phần viết như trên màn hình (Button1, Notifier1.ShowAlert, "Khi Button1 Click") hoặc "(Button)"; nhãn dịch dò như khối Scratch. */
+export function appConceptMentions(text: string, ids: readonly string[] = APP_ALL_IDS): string[][] {
+    const mentions: string[][] = [];
+    for (const [, open, type, digits, member, close] of text.matchAll(APP_RAW)) {
+        if (member && ids.includes(`${type}.${member}`)) mentions.push([`${type}.${member}`]);
+        // Chữ hoa trần ("Ball rolls", "Label the picture") là tiếng Anh thường: chỉ tính khi có số thứ tự, .Thành_viên hoặc ngoặc "(Button)".
+        else if (ids.includes(type!) && (digits || (member && text.includes(`${type}${digits}.${member}`)) || (open && close))) mentions.push([type!]);
+    }
+    mentions.push(...courseBlockMentions(text, ids, APP_MATCH_LABELS));
+    return mentions.filter((group, index) => mentions.findIndex((other) => other.join("|") === group.join("|")) === index);
+}
+
+export const appConceptsInText = (text: string, ids: readonly string[] = APP_ALL_IDS) => [...new Set(appConceptMentions(text, ids).flat())];

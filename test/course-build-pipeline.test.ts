@@ -3,6 +3,7 @@ import { Value } from "@sinclair/typebox/value";
 import { BLOCK_LABELS as COURSE_BLOCK_NAMES } from "../src/blocks/index.js";
 import { buildCourse } from "../src/course-build/pipeline.js";
 import { Course } from "../src/course-build/schema.js";
+import { checkCourse } from "../src/course-build/check.js";
 
 const fake = vi.hoisted(() => ({ streamChat: vi.fn(), queue: [] as string[], calls: [] as { messages: { role: string; content: unknown }[] }[] }));
 vi.mock("../src/llm/gateway.js", () => ({ streamChat: fake.streamChat }));
@@ -93,6 +94,40 @@ describe("buildCourse pipeline", () => {
         expect(jr.course.stages[0]!.lessons[1]!.rubric).toEqual({ requiredOpcodes: ["onflag", "forward"], minSprites: 1, minPages: 1, minBlocks: 2 });
         expect(stage.course.stages[0]!.lessons[1]!.rubric).toMatchObject({ requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps"] });
         expect(fake.calls.some((call) => call.messages.some((message) => typeof message.content === "string" && message.content.includes('"tool":"ScratchJr"')))).toBe(true);
+    });
+
+    it("builds App Inventor with the shared pipeline and checks its rubric and screenshot rules", async () => {
+        const appSpec = { ...spec, tool: "APPINVENTOR" as const, age_min: 11, age_max: 15, stages: 1, lessons_min: 2, lessons_max: 2 };
+        const appLesson = (theory: string, uses: string[], conceptText: string, rubric: unknown = null) => ({
+            theory,
+            steps: Array.from({ length: 4 }, () => ({ text: conceptText, image_id: "editor" })),
+            images: [{ id: "editor", kind: "screenshot", caption: "Editor", source: { scenario: "Show the Khối tab and the component event handler." } }],
+            exercises: Array.from({ length: 3 }, () => question(uses)),
+            extensions: [], sample_project: null, rubric, needs_review: [],
+        });
+        fake.queue.push(
+            serialize({ title: "Ứng dụng đầu tiên", stages: [{ title: "Nút bấm", lessons: [
+                { title: "Thành phần", new_concepts: ["Button"] }, { title: "Sự kiện", new_concepts: ["Button.Click"] },
+            ] }] }),
+            serialize(appLesson("Thành phần Button tạo nút trên màn hình.", ["Button"], "Thêm Button ở tab Thiết kế.")),
+            serialize(appLesson("Button.Click xử lý thao tác bấm nút.", ["Button", "Button.Click"], "Dùng sự kiện Button.Click ở tab Khối.", { requiredComponents: ["Button"], requiredEvents: ["Button.Click"], minBlocks: 2 })),
+            serialize({ questions: Array.from({ length: 6 }, () => question(["Button.Click"])) }),
+            serialize({ questions: Array.from({ length: 12 }, () => question(["Button"])) }),
+        );
+        const result = await buildCourse(appSpec, { concurrency: 1 });
+        expect(fake.queue).toHaveLength(0);
+        expect(Value.Check(Course, result.course)).toBe(true);
+        expect(result.problems).toEqual([]);
+        expect(result.course.tool).toBe("APPINVENTOR");
+        expect(result.course.stages[0]!.lessons[1]!.rubric).toEqual({ requiredComponents: ["Button"], requiredEvents: ["Button.Click"], minBlocks: 2 });
+        expect(fake.calls.some((call) => call.messages.some((message) => typeof message.content === "string" && message.content.includes("course-programming-appinventor-v1")))).toBe(true);
+
+        const second = result.course.stages[0]!.lessons[1]!;
+        second.rubric = { requiredComponents: [], requiredEvents: ["Button.Click"], minBlocks: 2 };
+        second.images = [{ id: "editor", kind: "blocks", caption: "Not an App screenshot", source: { dsl: { scripts: [[{ opcode: "ws_if" }]] } } }];
+        const problems = checkCourse(result.course, appSpec);
+        expect(problems.find((problem) => problem.code === "RUBRIC")?.message).toContain("Button is not in requiredComponents");
+        expect(problems.some((problem) => problem.code === "IMAGE_TEXT" && problem.message.includes("must reference a screenshot"))).toBe(true);
     });
 
     it("bản JSON hỏng không được chọn thay bản thật có lỗi; dàn khoá hỏng cả 3 lần thì dừng", async () => {

@@ -126,9 +126,15 @@ function parseLesson(raw: unknown, plan: PlannedLesson, language: "vi" | "en", t
     const rubric = rubricRaw === null ? null : (() => {
         const value = asObject(rubricRaw, "lesson.rubric");
         const minBlocks = typeof value.minBlocks === "number" && Number.isInteger(value.minBlocks) ? value.minBlocks : (() => { throw new Error("lesson.rubric.minBlocks must be an integer"); })();
-        // ScratchJr: khối bắt đầu nằm trong requiredOpcodes (checkJrRubric không đọc requiredEvents); model hay để onflag ở requiredEvents
-        // theo khuôn chung (dựng thử 18/12: 11/26 bài) → code gộp lại thay vì bắt model sửa.
-        if (tool === "SCRATCHJR") {
+        // ScratchJr đặt cả khối bắt đầu trong requiredOpcodes; Xưởng App dùng requiredComponents thay cho sprites/opcodes.
+        if (pack.rubricKind === "app") {
+            return {
+                requiredComponents: asArray(value.requiredComponents, "lesson.rubric.requiredComponents").map((x) => asString(x, "required component")),
+                requiredEvents: asArray(value.requiredEvents, "lesson.rubric.requiredEvents").map((x) => asString(x, "required event")),
+                minBlocks,
+            };
+        }
+        if (pack.rubricKind === "jr") {
             const ids = [...(Array.isArray(value.requiredEvents) ? value.requiredEvents : []), ...asArray(value.requiredOpcodes, "lesson.rubric.requiredOpcodes")].map((x) => asString(x, "required opcode"));
             return { requiredOpcodes: [...new Set(ids)], minSprites: typeof value.minSprites === "number" ? value.minSprites : 1, minPages: typeof value.minPages === "number" ? value.minPages : 1, minBlocks };
         }

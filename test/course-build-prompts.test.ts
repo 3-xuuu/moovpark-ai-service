@@ -8,6 +8,12 @@ describe("course prompt packs", () => {
         expect(result.prompt).toContain("`forward` moves right");
         expect(result.version.split("+")).toHaveLength(3);
     });
+    it("loads the App Inventor tool-specific prompt", () => {
+        const result = coursePrompt("programming", "APPINVENTOR");
+        expect(result.version).toContain("course-programming-appinventor-v1");
+        expect(result.prompt).toContain("browser-based App Inventor clone");
+        expect(result.prompt).toContain("never a Scratch `blocks` DSL image");
+    });
 });
 
 describe("withoutRawIds (review 18/12)", async () => {

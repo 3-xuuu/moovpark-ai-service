@@ -1,12 +1,11 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { BLOCK_LABELS, courseBlockMentions } from "../blocks/index.js";
 import type { Problem, ProblemCode } from "./check.js";
-import { toolIds, type CourseTool } from "./tools.js";
+import { TOOL_PACKS, toolIds, type CourseTool } from "./tools.js";
 
 export type AuditSection = { heading: string; markdown: string };
 export type AuditExercise = { type: string; text: string; frames: number; wrongOptions?: string[]; tests?: string; teachesAt?: string; spare?: boolean };
-export type AuditProject = { rubric: string; prompt: string; requiredOpcodes: string[]; requiredEvents: string[] };
+export type AuditProject = { rubric: string; prompt: string; requiredOpcodes: string[]; requiredEvents: string[]; requiredComponents?: string[] };
 export type AuditLesson = {
     code: string;
     title: string;
@@ -98,7 +97,7 @@ function familiesFor(opcodes: string[], text = "", tool: CourseTool = "SCRATCH3"
 }
 
 function auditBlockMentions(text: string, tool: CourseTool = "SCRATCH3"): string[][] {
-    const groups = courseBlockMentions(text, toolIds(tool), BLOCK_LABELS).map((group) => group.filter((opcode) => {
+    const groups = TOOL_PACKS[tool].mentions(text).map((group) => group.filter((opcode) => {
         if (opcode === "motion_goto" && /đi tới (?:lớp|điểm)/iu.test(text)) return false;
         if (opcode === "operator_subtract" && (/(?:trái\s*-\s*phải|(?:lượng|thay đổi)\s*\([^)]*-\s*\d)/iu.test(text))) return false;
         if (opcode === "operator_and" && !/(?:<[^>\n]{1,60}>\s*và\s*<|\bvà\s*\/\s*không phải\b|["“]và["”]|operator_and)/iu.test(text)) return false;
@@ -189,7 +188,7 @@ function makeLesson(code: string, title: string, sections: AuditSection[], image
         code, title, sections, images, exercises, ...(project ? { project } : {}),
         newConceptText: extracted.text,
         // shortcut: dự án của bài là phần luyện của chính bài đó nên rubric tính là đã dạy; nhãn khối trong chữ bài còn bắt sót (vd. "chạm vào …?"), khi T10 đọc được DSL/khối mới của khuôn T1 thì bỏ.
-        newOpcodes: unique(auditOpcodesInText(extracted.text, tool).concat(project?.requiredOpcodes ?? [], project?.requiredEvents ?? [])),
+        newOpcodes: unique(auditOpcodesInText(extracted.text, tool).concat(project?.requiredComponents ?? [], project?.requiredOpcodes ?? [], project?.requiredEvents ?? [])),
         usedOpcodes: auditOpcodesInText(sections.filter((section) => !/thu thach mo rong|tuy chon|^du an$/u.test(norm(section.heading).trim())).map((section) => section.markdown.split(/(?:^|\n)\s*#{1,6}\s*Thử thách mở rộng/iu)[0]).join("\n"), tool),
         ...(extracted.explicit ? { explicitNewConcepts: extracted.explicit } : {}),
     };
@@ -201,18 +200,19 @@ function makeProject(activity: Obj): AuditProject {
     const prompt = visibleText(content.prompt);
     const requiredOpcodes = arr(rubric.requiredOpcodes).map(str).filter(Boolean);
     const requiredEvents = arr(rubric.requiredEvents).map(str).filter(Boolean);
-    return { rubric: `${visibleText(rubric)}\n${str(content.explanation)}`, prompt, requiredOpcodes, requiredEvents };
+    const requiredComponents = arr(rubric.requiredComponents).map(str).filter(Boolean);
+    return { rubric: `${visibleText(rubric)}\n${str(content.explanation)}`, prompt, requiredOpcodes, requiredEvents, ...(requiredComponents.length ? { requiredComponents } : {}) };
 }
 
-// Bài dự án của cả hai công cụ: khoá ScratchJr dùng BLOCK_JR (review 18/12: trước chỉ nhận BLOCK_STAGE nên đề thực hành Jr lọt kiểm).
-const isProject = (activity: Record<string, unknown>) => ["BLOCK_STAGE", "BLOCK_JR"].includes(str(activity.type));
+// APP_BUILDER chỉ là dự án khi audit App Inventor để không đổi cách đọc khoá Scratch.
+const isProject = (activity: Record<string, unknown>, tool: CourseTool = "SCRATCH3") => ["BLOCK_STAGE", "BLOCK_JR"].includes(str(activity.type)) || (tool === "APPINVENTOR" && str(activity.type) === "APP_BUILDER");
 
 function lessonFromImport(raw: unknown, tool: CourseTool): AuditLesson {
     const lesson = obj(raw);
     const activities = arr(lesson.activities).map(obj);
     const { sections, images } = sectionsAndImages(activities);
-    const projects = activities.filter((activity) => isProject(activity)).map(makeProject);
-    const exercises = activities.filter((activity) => str(activity.type) !== "CONTENT" && !isProject(activity)).map((activity) => {
+    const projects = activities.filter((activity) => isProject(activity, tool)).map(makeProject);
+    const exercises = activities.filter((activity) => str(activity.type) !== "CONTENT" && !isProject(activity, tool)).map((activity) => {
         const question = questionFromActivity(activity);
         return { type: question.type, text: question.text, frames: question.frames ?? 0, wrongOptions: question.wrongOptions };
     });
@@ -221,13 +221,13 @@ function lessonFromImport(raw: unknown, tool: CourseTool): AuditLesson {
     return makeLesson(str(lesson.code), str(lesson.title), sections, images, exercises, project, false, tool);
 }
 
-function importExam(raw: unknown, role: AuditExam["role"], stageNumber?: number): AuditExam {
+function importExam(raw: unknown, role: AuditExam["role"], stageNumber?: number, tool: CourseTool = "SCRATCH3"): AuditExam {
     const exam = obj(raw);
     const activities = arr(exam.activities).map(obj);
-    const questions = activities.filter((activity) => !isProject(activity)).map(questionFromActivity);
-    const practical = activities.filter((activity) => isProject(activity)).map((activity) => {
+    const questions = activities.filter((activity) => !isProject(activity, tool)).map(questionFromActivity);
+    const practical = activities.filter((activity) => isProject(activity, tool)).map((activity) => {
         const project = makeProject(activity);
-        return { title: str(activity.title), text: `${project.prompt}\n${project.rubric}`, rubric: project.rubric, opcodes: [...project.requiredOpcodes, ...project.requiredEvents] };
+        return { title: str(activity.title), text: `${project.prompt}\n${project.rubric}`, rubric: project.rubric, opcodes: [...(project.requiredComponents ?? []), ...project.requiredOpcodes, ...project.requiredEvents] };
     });
     return { code: str(exam.code), title: str(exam.title), role, ...(stageNumber ? { stageNumber } : {}), questions, ...(practical.length ? { practical } : {}) };
 }
@@ -250,11 +250,11 @@ export function loadImportDir(dir: string, tool: CourseTool = "SCRATCH3"): Audit
     for (let stageNumber = 1; stageNumber <= stages.length; stageNumber++) {
         const file = files.find((name) => name.toLowerCase() === `ex-chang${stageNumber}.json`);
         if (file) {
-            stages[stageNumber - 1]!.checkpoint = importExam(read(file), "CHECKPOINT", stageNumber);
+            stages[stageNumber - 1]!.checkpoint = importExam(read(file), "CHECKPOINT", stageNumber, tool);
             stages[stageNumber - 1]!.title = stages[stageNumber - 1]!.checkpoint!.title.replace(/^Thử thách chặng\s*\d+\s*[:：-]\s*/iu, "");
         }
         const practiceFile = files.find((name) => name.toLowerCase() === `th-chang${stageNumber}.json`);
-        if (practiceFile) stages[stageNumber - 1]!.practice = importExam(read(practiceFile), "CHECKPOINT", stageNumber);
+        if (practiceFile) stages[stageNumber - 1]!.practice = importExam(read(practiceFile), "CHECKPOINT", stageNumber, tool);
     }
     if (checkpointCount > stages.length) throw new Error(`${dir}: EX-chang${checkpointCount}.json has no matching stage (only ${stages.length} stages from ${lessons.length} lessons)`);
     const exams = files.filter((file) => /^EX-(?:mock\d+|cert)\.json$/iu.test(file)).map((file) => {
@@ -267,7 +267,7 @@ export function loadImportDir(dir: string, tool: CourseTool = "SCRATCH3"): Audit
             const prompt = visibleText(activity.prompt);
             const rubric = visibleText(activity.rubric) + "\n" + visibleText(activity.graderRubric);
             const ids = obj(activity.rubric);
-            return { title: str(activity.title), text: `${prompt}\n${rubric}`, rubric, opcodes: [...arr(ids.requiredOpcodes), ...arr(ids.requiredEvents)].map(str).filter(Boolean) };
+            return { title: str(activity.title), text: `${prompt}\n${rubric}`, rubric, opcodes: [...arr(ids.requiredComponents), ...arr(ids.requiredOpcodes), ...arr(ids.requiredEvents)].map(str).filter(Boolean) };
         });
         return { code: str(source.code), title: str(source.title), role, questions, ...(practical.length ? { practical } : {}) };
     });
@@ -280,7 +280,7 @@ function prodExam(lesson: Obj, activities: Obj, role: AuditExam["role"], stageNu
     const questions = entries.filter((activity) => !isProject(activity)).map(questionFromActivity);
     const practical = entries.filter((activity) => isProject(activity)).map((activity) => {
         const project = makeProject(activity);
-        return { title: str(activity.title), text: `${project.prompt}\n${project.rubric}`, rubric: project.rubric, opcodes: [...project.requiredOpcodes, ...project.requiredEvents] };
+        return { title: str(activity.title), text: `${project.prompt}\n${project.rubric}`, rubric: project.rubric, opcodes: [...(project.requiredComponents ?? []), ...project.requiredOpcodes, ...project.requiredEvents] };
     });
     return { code: str(lesson.id), title: str(lesson.title), role, ...(stageNumber ? { stageNumber } : {}), questions, ...(practical.length ? { practical } : {}) };
 }

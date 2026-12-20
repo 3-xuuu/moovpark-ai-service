@@ -166,6 +166,23 @@ describe("course audit", () => {
         expect(codes(course)).toContain("UNTAUGHT_EXAM");
     });
 
+    it("uses App Inventor raw ids in audit without treating ordinary words as concepts", () => {
+        const course: AuditCourse = {
+            tool: "APPINVENTOR", title: "App", description: "Xưởng App", maxNewPerLesson: 2,
+            stages: [{ title: "Thông báo", lessons: [{
+                code: "B01", title: "Thông báo", sections: [{ heading: "Khối mới", markdown: "Notifier.ShowAlert" }],
+                images: 1, exercises: [], newOpcodes: ["Notifier.ShowAlert"], usedOpcodes: ["Notifier.ShowAlert"], newConceptText: "Notifier.ShowAlert",
+            }], checkpoint: { code: "EX1", title: "Kiểm tra", role: "CHECKPOINT", stageNumber: 1, questions: [
+                { type: "MCQ", text: "Notifier.ShowAlert" }, { type: "MCQ", text: "Em bấm nút rồi xem kết quả." },
+            ] } }],
+            exams: [],
+        };
+        expect(codes(course)).not.toContain("UNTAUGHT_EXAM");
+        const notTaught = clone(course);
+        notTaught.stages[0]!.checkpoint!.questions[0]!.text = "Notifier.ShowChooseDialog";
+        expect(codes(notTaught)).toContain("UNTAUGHT_EXAM");
+    });
+
     it("fails loudly on a missing activity or a checkpoint without a stage", () => {
         const dir = tempDir();
         const treeFile = path.join(dir, "tree.json");
