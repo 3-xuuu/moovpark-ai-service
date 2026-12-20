@@ -29,7 +29,9 @@ describe("buildCourse pipeline", () => {
     beforeEach(() => {
         fake.queue = [];
         fake.calls = [];
-        fake.streamChat.mockReset().mockImplementation(async (params: { messages: { role: string; content: unknown }[] }) => {
+        fake.streamChat.mockReset().mockImplementation(async (params: { purpose?: string; messages: { role: string; content: unknown }[] }) => {
+            // Lượt kiểm chéo T11 có test riêng (course-crosscheck.test.ts): ở đây luôn trả "không có lỗi".
+            if (params.purpose === "course-crosscheck") return { content: "{\"issues\":[]}", usage: { promptTokens: 5, completionTokens: 2 }, model: "mock-check" };
             fake.calls.push(params);
             const content = fake.queue.shift();
             if (content === undefined) throw new Error("mock response queue empty");
@@ -62,6 +64,34 @@ describe("buildCourse pipeline", () => {
         expect(result.problems.some((problem) => problem.code === "UNTAUGHT" && problem.where === "lesson 3, exercise 1")).toBe(true);
         expect(result.usage).toEqual({ promptTokens: 110, completionTokens: 44, model: "mock-course", calls: 11 });
         expect(fake.calls.some((call) => call.messages.some((message) => typeof message.content === "string" && message.content.includes("lesson 3, exercise 1 uses control_repeat")))).toBe(true);
+    });
+
+    it("cross-checks by default and tags the lesson; crossCheck:false skips it", async () => {
+        const fill = () => fake.queue.push(serialize(validPlan),
+            serialize(lesson("Luyện cờ xanh.", ["event_whenflagclicked"])),
+            serialize(lesson("Luyện chuyển động.", ["event_whenflagclicked", "motion_movesteps"])),
+            serialize(lesson("Bài luyện lời thoại.", ["looks_say"])),
+            serialize(stageTest()), serialize(stageTest()), serialize(cert()));
+        const checked: string[] = [];
+        const base = fake.streamChat.getMockImplementation()!;
+        fake.streamChat.mockImplementation(async (params: { purpose?: string; messages: { content: unknown }[] }) => {
+            if (params.purpose !== "course-crosscheck") return base(params);
+            const body = String(params.messages[1]!.content);
+            checked.push(body);
+            const issues = body.includes('"where":"lesson 2"') ? [{ item: "THEORY", kind: "INVENTED", quote: "Luyện chuyển động", reason: "Khối này không có trong công cụ." }] : [];
+            return { content: JSON.stringify({ issues }), usage: { promptTokens: 5, completionTokens: 2 }, model: "mock-check" };
+        });
+        fill();
+        const result = await buildCourse(spec, { concurrency: 1 });
+        expect(checked.length).toBeGreaterThan(0);
+        expect(result.crossCheck?.issues).toHaveLength(1);
+        expect(result.course.stages[0]!.lessons[1]!.needs_review[0]).toMatch(/^\[CẦN KIỂM TRA: lesson 2, THEORY/u);
+        expect(result.course.publishable).toBe(false);
+        checked.length = 0;
+        fill();
+        const skipped = await buildCourse(spec, { concurrency: 1, crossCheck: false });
+        expect(checked).toEqual([]);
+        expect(skipped.crossCheck).toBeNull();
     });
 
     it("builds Scratch 3 and ScratchJr with the same pipeline and tool-specific concepts", async () => {

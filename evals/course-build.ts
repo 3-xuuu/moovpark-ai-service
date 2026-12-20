@@ -17,24 +17,64 @@ const printProblems = (problems: Problem[]) => {
     }
 };
 
+const option = (name: string) => {
+    const index = process.argv.indexOf(name, 3);
+    return index < 0 ? undefined : process.argv[index + 1];
+};
+const toolOf = (value: string | undefined) => value === "scratchjr" ? "SCRATCHJR" as const : value === "appinventor" ? "APPINVENTOR" as const : value === "scratch3" || value === undefined ? "SCRATCH3" as const : fail("--tool must be scratch3, scratchjr, or appinventor");
+const vnd = async (usage: { promptTokens: number; completionTokens: number; model: string }) => {
+    const { costUsd } = await import("../src/llm/cost.js");
+    return (costUsd({ promptTokens: usage.promptTokens, cachedTokens: 0, completionTokens: usage.completionTokens }, usage.model) * 26000).toFixed(2);
+};
+
+/** Khoá có sẵn để soát/kiểm chéo: --import <dir> hoặc --prod <tree.json> <activities.json>. */
+function loadExisting() {
+    const importDir = option("--import");
+    const prodIndex = process.argv.indexOf("--prod", 3);
+    const tool = toolOf(option("--tool"));
+    if (!!importDir === (prodIndex >= 0)) fail("Use exactly one of --import <dir> or --prod <tree.json> <activities.json>");
+    if (prodIndex >= 0 && tool !== "SCRATCH3") fail("--prod backups use the SCRATCH3 tool");
+    return importDir
+        ? loadImportDir(importDir, tool)
+        : loadProdBackup(process.argv[prodIndex + 1] ?? fail("--prod requires a tree file"), process.argv[prodIndex + 2] ?? fail("--prod requires an activities file"));
+}
+
 async function main() {
     const [command, file, ...args] = process.argv.slice(2);
+    if (command === "crosscheck") {
+        const { crossCheckUnits, formatCrossCheckReport, unitsFromAudit, unitsFromCourse } = await import("../src/course-build/crosscheck.js");
+        const facts = option("--facts") ? readFileSync(path.resolve(option("--facts")!), "utf8") : undefined;
+        const model = option("--model");
+        const outFile = option("--out");
+        let title: string;
+        let units;
+        let context: { tool: "SCRATCH3" | "SCRATCHJR"; language: "vi" | "en" };
+        if (file && !file.startsWith("--")) {
+            const course = readJson(file);
+            if (!Value.Check(Course, course)) fail("Invalid Course JSON");
+            const built = course as CourseT;
+            title = built.title;
+            units = unitsFromCourse(built);
+            context = { tool: built.tool, language: built.language };
+        } else {
+            const course = loadExisting();
+            title = course.title;
+            units = unitsFromAudit(course);
+            context = { tool: course.tool ?? "SCRATCH3", language: "vi" };
+        }
+        const only = option("--only");
+        if (only) units = units.filter((unit) => only.split(",").includes(unit.where));
+        const result = await crossCheckUnits(units, { ...context, ...(facts ? { facts } : {}) }, { ...(model ? { model } : {}) });
+        const report = formatCrossCheckReport(title, result);
+        if (outFile) writeFileSync(path.resolve(outFile), report);
+        else process.stdout.write(report);
+        console.log(`${units.length} unit(s); ${result.issues.length} issue(s); ${result.dropped} dropped; failed: ${result.failed.length}; calls ${result.usage.calls}; ${result.usage.promptTokens}+${result.usage.completionTokens} tokens; cost ${await vnd(result.usage)} VND (${result.usage.model})`);
+        return;
+    }
     if (command === "audit") {
-        const option = (name: string) => {
-            const index = process.argv.indexOf(name, 3);
-            return index < 0 ? undefined : process.argv[index + 1];
-        };
-        const importDir = option("--import");
-        const prodIndex = process.argv.indexOf("--prod", 3);
         const khoi1File = option("--khoi1");
         const outFile = option("--out");
-        const toolOption = option("--tool");
-        const tool = toolOption === "scratchjr" ? "SCRATCHJR" : toolOption === "appinventor" ? "APPINVENTOR" : toolOption === "scratch3" || toolOption === undefined ? "SCRATCH3" : fail("--tool must be scratch3, scratchjr, or appinventor");
-        if (!!importDir === (prodIndex >= 0)) fail("Use exactly one of --import <dir> or --prod <tree.json> <activities.json>");
-        if (prodIndex >= 0 && tool !== "SCRATCH3") fail("--prod backups use the SCRATCH3 tool");
-        const course = importDir
-            ? loadImportDir(importDir, tool)
-            : loadProdBackup(process.argv[prodIndex + 1] ?? fail("--prod requires a tree file"), process.argv[prodIndex + 2] ?? fail("--prod requires an activities file"));
+        const course = loadExisting();
         if (khoi1File) {
             const settings = parseKhoi1(readFileSync(path.resolve(khoi1File), "utf8"));
             course.ageMax = settings.ageMax;
@@ -54,7 +94,6 @@ async function main() {
     }
     if (command === "build" && file) {
         const { buildCourse } = await import("../src/course-build/pipeline.js");
-        const { costUsd } = await import("../src/llm/cost.js");
         const raw = readJson(file);
         const toolOption = args.indexOf("--tool");
         if (toolOption >= 0) {
@@ -64,7 +103,7 @@ async function main() {
             (raw as Record<string, unknown>).tool = value === "scratchjr" ? "SCRATCHJR" : value === "appinventor" ? "APPINVENTOR" : "SCRATCH3";
         }
         if (!Value.Check(CourseSpec, raw)) fail("Invalid CourseSpec JSON");
-        const result = await buildCourse(raw as CourseSpecT);
+        const result = await buildCourse(raw as CourseSpecT, { crossCheck: !args.includes("--no-crosscheck") });
         if (!Value.Check(Course, result.course)) fail("The assembled course does not match the Course schema");
         const outArg = args.indexOf("--out");
         const target = outArg >= 0 ? args[outArg + 1] : path.resolve(path.dirname(path.resolve(file)), "course.json");
@@ -74,7 +113,8 @@ async function main() {
         printProblems(result.problems);
         console.log(`Needs review: ${result.course.needs_review.length ? result.course.needs_review.join("; ") : "none"}`);
         console.log(`Publishable: ${result.course.publishable ? "yes" : "no"}`);
-        console.log(`Calls: ${result.usage.calls}; tokens: ${result.usage.promptTokens} prompt + ${result.usage.completionTokens} completion; cost: ${(costUsd({ promptTokens: result.usage.promptTokens, cachedTokens: 0, completionTokens: result.usage.completionTokens }, result.usage.model) * 26000).toFixed(2)} VND`);
+        console.log(`Calls: ${result.usage.calls}; tokens: ${result.usage.promptTokens} prompt + ${result.usage.completionTokens} completion; cost: ${await vnd(result.usage)} VND`);
+        if (result.crossCheck) console.log(`Cross-check (${result.crossCheck.usage.model}): ${result.crossCheck.issues.length} issue(s), ${result.crossCheck.dropped} dropped, failed: ${result.crossCheck.failed.join(", ") || "none"}; calls ${result.crossCheck.usage.calls}; cost: ${await vnd(result.crossCheck.usage)} VND`);
         return;
     }
     if (command === "check" && file) {
@@ -108,7 +148,7 @@ async function main() {
         if (bad.length) process.exitCode = 1;
         return;
     }
-    fail("Usage: npx tsx evals/course-build.ts build <spec.json> [--tool scratch3|scratchjr|appinventor] [--out course.json] | check <course.json> | projects <course.json> --out <dir> | audit (--import <dir> | --prod <tree.json> <activities.json>) [--tool scratch3|scratchjr|appinventor] [--khoi1 <file>] [--out report.md]");
+    fail("Usage: npx tsx evals/course-build.ts build <spec.json> [--tool scratch3|scratchjr|appinventor] [--out course.json] [--no-crosscheck] | crosscheck (<course.json> | --import <dir> | --prod <tree.json> <activities.json>) [--tool] [--facts <file>] [--model <id>] [--only <where,...>] [--out report.md] | check <course.json> | projects <course.json> --out <dir> | audit (--import <dir> | --prod <tree.json> <activities.json>) [--tool scratch3|scratchjr|appinventor] [--khoi1 <file>] [--out report.md]");
 }
 
 main().catch((error: unknown) => {

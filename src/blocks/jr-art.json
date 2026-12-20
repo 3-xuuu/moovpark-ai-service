@@ -1,0 +1,488 @@
+{
+ "source_commit": "6ebe5ec",
+ "defaultSound": "pop",
+ "characters": [
+  {
+   "name": "Cat",
+   "sounds": [
+    "ding",
+    "boing"
+   ]
+  },
+  {
+   "name": "Dog",
+   "sounds": [
+    "drum",
+    "boing"
+   ]
+  },
+  {
+   "name": "Rabbit",
+   "sounds": [
+    "boing",
+    "bubble"
+   ]
+  },
+  {
+   "name": "Frog",
+   "sounds": [
+    "bubble",
+    "boing"
+   ]
+  },
+  {
+   "name": "Fish",
+   "sounds": [
+    "bubble",
+    "ding"
+   ]
+  },
+  {
+   "name": "Duck",
+   "sounds": [
+    "honk",
+    "bubble"
+   ]
+  },
+  {
+   "name": "Pig",
+   "sounds": [
+    "boing",
+    "drum"
+   ]
+  },
+  {
+   "name": "Bear",
+   "sounds": [
+    "drum",
+    "cheer"
+   ]
+  },
+  {
+   "name": "Girl",
+   "sounds": [
+    "cheer",
+    "ding"
+   ]
+  },
+  {
+   "name": "Boy",
+   "sounds": [
+    "cheer",
+    "drum"
+   ]
+  },
+  {
+   "name": "Robot",
+   "sounds": [
+    "beep",
+    "laser"
+   ]
+  },
+  {
+   "name": "Rocket",
+   "sounds": [
+    "whoosh",
+    "laser"
+   ]
+  },
+  {
+   "name": "Car",
+   "sounds": [
+    "honk",
+    "whoosh"
+   ]
+  },
+  {
+   "name": "Ball",
+   "sounds": [
+    "boing",
+    "drum"
+   ]
+  },
+  {
+   "name": "Star",
+   "sounds": [
+    "ding",
+    "cheer"
+   ]
+  },
+  {
+   "name": "Tree",
+   "sounds": [
+    "whoosh",
+    "bubble"
+   ]
+  },
+  {
+   "name": "Lion",
+   "sounds": [
+    "bell",
+    "fanfare"
+   ]
+  },
+  {
+   "name": "Elephant",
+   "sounds": [
+    "drum",
+    "boing"
+   ]
+  },
+  {
+   "name": "Penguin",
+   "sounds": [
+    "chime",
+    "splash"
+   ]
+  },
+  {
+   "name": "Owl",
+   "sounds": [
+    "chime",
+    "whoosh"
+   ]
+  },
+  {
+   "name": "Butterfly",
+   "sounds": [
+    "chime",
+    "bubble"
+   ]
+  },
+  {
+   "name": "Bee",
+   "sounds": [
+    "bubble",
+    "chime"
+   ]
+  },
+  {
+   "name": "Turtle",
+   "sounds": [
+    "splash",
+    "boing"
+   ]
+  },
+  {
+   "name": "Dolphin",
+   "sounds": [
+    "splash",
+    "chime"
+   ]
+  },
+  {
+   "name": "Dinosaur",
+   "sounds": [
+    "drum",
+    "powerup"
+   ]
+  },
+  {
+   "name": "Unicorn",
+   "sounds": [
+    "bell",
+    "chime"
+   ]
+  },
+  {
+   "name": "Princess",
+   "sounds": [
+    "fanfare",
+    "chime"
+   ]
+  },
+  {
+   "name": "Knight",
+   "sounds": [
+    "clap",
+    "powerup"
+   ]
+  },
+  {
+   "name": "Wizard",
+   "sounds": [
+    "powerup",
+    "bell"
+   ]
+  },
+  {
+   "name": "Alien",
+   "sounds": [
+    "laser",
+    "chime"
+   ]
+  },
+  {
+   "name": "Planet",
+   "sounds": [
+    "whoosh",
+    "chime"
+   ]
+  },
+  {
+   "name": "Cloud",
+   "sounds": [
+    "whoosh",
+    "splash"
+   ]
+  },
+  {
+   "name": "Horse",
+   "sounds": [
+    "tick",
+    "drum"
+   ]
+  },
+  {
+   "name": "Cow",
+   "sounds": [
+    "bell",
+    "bloop"
+   ]
+  },
+  {
+   "name": "Sheep",
+   "sounds": [
+    "flute",
+    "bell"
+   ]
+  },
+  {
+   "name": "Monkey",
+   "sounds": [
+    "xylophone",
+    "bloop"
+   ]
+  },
+  {
+   "name": "Tiger",
+   "sounds": [
+    "drum",
+    "buzz"
+   ]
+  },
+  {
+   "name": "Panda",
+   "sounds": [
+    "flute",
+    "chime"
+   ]
+  },
+  {
+   "name": "Fox",
+   "sounds": [
+    "click",
+    "sparkle"
+   ]
+  },
+  {
+   "name": "Deer",
+   "sounds": [
+    "bell",
+    "twinkle"
+   ]
+  },
+  {
+   "name": "Squirrel",
+   "sounds": [
+    "tick",
+    "xylophone"
+   ]
+  },
+  {
+   "name": "Hedgehog",
+   "sounds": [
+    "boing",
+    "pop"
+   ]
+  },
+  {
+   "name": "Bat",
+   "sounds": [
+    "swoosh",
+    "whoosh"
+   ]
+  },
+  {
+   "name": "Shark",
+   "sounds": [
+    "splash",
+    "swoosh"
+   ]
+  },
+  {
+   "name": "Octopus",
+   "sounds": [
+    "bubble",
+    "bloop"
+   ]
+  },
+  {
+   "name": "Crab",
+   "sounds": [
+    "click",
+    "bubble"
+   ]
+  },
+  {
+   "name": "Seahorse",
+   "sounds": [
+    "twinkle",
+    "bubble"
+   ]
+  },
+  {
+   "name": "Crocodile",
+   "sounds": [
+    "drum",
+    "splash"
+   ]
+  },
+  {
+   "name": "Snake",
+   "sounds": [
+    "buzz",
+    "swoosh"
+   ]
+  },
+  {
+   "name": "Snail",
+   "sounds": [
+    "tick",
+    "bloop"
+   ]
+  },
+  {
+   "name": "Ladybug",
+   "sounds": [
+    "twinkle",
+    "pop"
+   ]
+  },
+  {
+   "name": "Spider",
+   "sounds": [
+    "tick",
+    "click"
+   ]
+  },
+  {
+   "name": "Dragon",
+   "sounds": [
+    "thunder",
+    "powerup"
+   ]
+  },
+  {
+   "name": "Fairy",
+   "sounds": [
+    "sparkle",
+    "twinkle"
+   ]
+  },
+  {
+   "name": "Pirate",
+   "sounds": [
+    "boom",
+    "clap"
+   ]
+  },
+  {
+   "name": "Astronaut",
+   "sounds": [
+    "laser",
+    "whoosh"
+   ]
+  },
+  {
+   "name": "Chef",
+   "sounds": [
+    "click",
+    "ding"
+   ]
+  },
+  {
+   "name": "Doctor",
+   "sounds": [
+    "chime",
+    "ding"
+   ]
+  },
+  {
+   "name": "Explorer",
+   "sounds": [
+    "flute",
+    "bird"
+   ]
+  },
+  {
+   "name": "Artist",
+   "sounds": [
+    "xylophone",
+    "pop"
+   ]
+  },
+  {
+   "name": "Train",
+   "sounds": [
+    "alarm",
+    "whoosh"
+   ]
+  },
+  {
+   "name": "Boat",
+   "sounds": [
+    "wind",
+    "splash"
+   ]
+  },
+  {
+   "name": "Airplane",
+   "sounds": [
+    "swoosh",
+    "whoosh"
+   ]
+  },
+  {
+   "name": "Bicycle",
+   "sounds": [
+    "tick",
+    "bell"
+   ]
+  }
+ ],
+ "backgrounds": [
+  "Blank",
+  "Farm",
+  "Room",
+  "Beach",
+  "Space",
+  "Forest",
+  "City",
+  "Playground",
+  "Desert",
+  "Snow",
+  "Underwater",
+  "Moon",
+  "Castle",
+  "Jungle",
+  "Night City",
+  "Rainbow",
+  "Classroom",
+  "Library",
+  "Kitchen",
+  "Bedroom",
+  "Garden",
+  "Mountain",
+  "River",
+  "Island",
+  "Savanna",
+  "Cave",
+  "Volcano",
+  "Stadium",
+  "Train Station",
+  "Harbor",
+  "Lab",
+  "Sunset"
+ ]
+}

@@ -3,6 +3,7 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { Value } from "@sinclair/typebox/value";
 import { checkCourse, checkLesson, checkPlan, checkTest, collectNeedsReview, type Plan, type Problem } from "./check.js";
 import { coursePrompt } from "./prompts.js";
+import { applyCrossCheck, crossCheckUnits, unitsFromCourse, type CrossCheckResult } from "./crosscheck.js";
 import { TOOL_PACKS, toolIds, withoutRawIds } from "./tools.js";
 import { CourseSpec as CourseSpecSchema, type Course as CourseT, type CourseSpec, type DslBlock, type Exercise, type Image, type Lesson, type Test } from "./schema.js";
 
@@ -219,7 +220,8 @@ function plannedStages(plan: Plan): PlannedStage[] {
     }));
 }
 
-export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSignal; concurrency?: number } = {}) {
+/** `crossCheck: false` bỏ lượt kiểm chéo T11 (chỉ dùng khi thử nhanh: khoá không kiểm chéo thì không nên xuất bản). */
+export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSignal; concurrency?: number; crossCheck?: boolean } = {}) {
     if (!Value.Check(CourseSpecSchema, spec)) throw new Error("Invalid course spec");
     if (spec.age_min > spec.age_max || spec.lessons_min > spec.lessons_max) throw new Error("Course age and lesson ranges must be ordered");
     const pack = TOOL_PACKS[spec.tool];
@@ -314,9 +316,14 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
         age_min: spec.age_min, age_max: spec.age_max, stages, certificate_exam: certificate,
         needs_review: [] as string[], publishable: false,
     };
+    let crossCheck: CrossCheckResult | null = null;
+    if (options.crossCheck !== false) {
+        crossCheck = await crossCheckUnits(unitsFromCourse(course), { tool: spec.tool, language: spec.language, source: spec.brief }, { signal: options.signal, concurrency: options.concurrency });
+        applyCrossCheck(course, crossCheck);
+    }
     const review = collectNeedsReview(course);
     course.needs_review = review;
     const problems = [...planProblems, ...lessons.flatMap((entry) => entry.problems), ...checkCourse(course, spec)].filter((problem, i, all) => all.findIndex((other) => other.where === problem.where && other.code === problem.code && other.message === problem.message) === i);
     course.publishable = review.length === 0 && problems.length === 0;
-    return { course, problems, usage: meter };
+    return { course, problems, usage: meter, crossCheck };
 }

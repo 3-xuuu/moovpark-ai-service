@@ -41,6 +41,8 @@ export interface StreamParams {
     thinkingBudget?: number;
     jsonMode?: boolean;
     signal?: AbortSignal;
+    /** false: không chuyển sang LLM_FALLBACK_MODEL (kiểm chéo phải là model khác model sinh bài). */
+    fallback?: false;
     /** Gọi mỗi token text (KHÔNG gồm tool call). */
     onToken?: (token: string) => void;
     /** Nhãn để log/mock chọn kịch bản (consultant | evaluation | eval-judge | course-build). */
@@ -124,7 +126,7 @@ export async function streamChat(p: StreamParams): Promise<StreamResult> {
         return await streamWithModel(model, tracked);
     } catch (e) {
         const fb = config.llm.fallbackModel;
-        if (!fb || fb === model || p.signal?.aborted || emitted) throw e;
+        if (!fb || fb === model || p.fallback === false || p.signal?.aborted || emitted) throw e;
         // Không log nguyên lỗi: chữ lỗi phía AI có thể chép lại request (ảnh base64 của Buddy).
         logger.warn({ err: String((e as Error)?.message ?? e).replace(/data:[^"'\s]+/g, "data:…").slice(0, 300), purpose: p.purpose }, "primary model failed → fallback");
         return streamWithModel(fb, tracked);
