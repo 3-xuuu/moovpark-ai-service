@@ -94,7 +94,7 @@ describe("POST /api/moov-app/code/buddy", () => {
     it.each(["BLOCK_STAGE", "BLOCK_JR", "APP_BUILDER"] as const)("200 cho %s, đúng meta và câu trả lời hợp lệ", async (tool) => {
         const r = await post({ ...base, tool });
         expect(r.statusCode).toBe(200);
-        expect(r.json().meta).toMatchObject({ model: "mock", prompt_version: "buddy-v4" });
+        expect(r.json().meta).toMatchObject({ model: "mock", prompt_version: "buddy-v5" });
         expect(r.json().answer.length).toBeLessThanOrEqual(1500);
         expect(buddyProblem(r.json().answer, { ...base, tool })).toBeNull();
     });
