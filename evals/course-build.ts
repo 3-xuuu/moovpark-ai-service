@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { Value } from "@sinclair/typebox/value";
 import { checkCourse, collectNeedsReview, type Problem } from "../src/course-build/check.js";
@@ -87,7 +87,28 @@ async function main() {
         if (problems.length) process.exitCode = 1;
         return;
     }
-    fail("Usage: npx tsx evals/course-build.ts build <spec.json> [--tool scratch3|scratchjr] [--out course.json] | check <course.json> | audit (--import <dir> | --prod <tree.json> <activities.json>) [--tool scratch3|scratchjr] [--khoi1 <file>] [--out report.md]");
+    if (command === "projects" && file) {
+        // T9: lời giải + bài khởi đầu cho mỗi bài có rubric, chấm bằng bản chép luật moov-app.
+        // Import muộn như build: gateway đọc cấu hình LLM, check/audit chạy không cần khoá.
+        const { applySampleProjects, buildSampleProjects } = await import("../src/course-build/sample-projects.js");
+        const { costUsd } = await import("../src/llm/cost.js");
+        const course = readJson(file);
+        if (!Value.Check(Course, course)) fail("Invalid Course JSON");
+        const outIndex = args.indexOf("--out");
+        const dir = outIndex >= 0 ? args[outIndex + 1] ?? fail("--out requires a directory") : fail("projects needs --out <dir>");
+        const result = await buildSampleProjects(course as CourseT);
+        mkdirSync(dir, { recursive: true });
+        for (const project of result.projects) for (const f of project.files) writeFileSync(path.join(dir, f.name), f.data);
+        applySampleProjects(course as CourseT, result);
+        writeFileSync(path.join(dir, "course-with-projects.json"), JSON.stringify(course, null, 1));
+        const bad = result.projects.filter((project) => project.problems.length);
+        console.log(`Projects: ${result.projects.length - bad.length}/${result.projects.length} ok`);
+        for (const project of bad) console.log(`  lesson ${project.lesson}: ${project.problems.join("; ")}`);
+        console.log(`Calls: ${result.usage.calls}; cost: ${(costUsd({ promptTokens: result.usage.promptTokens, cachedTokens: 0, completionTokens: result.usage.completionTokens }, result.usage.model) * 26000).toFixed(2)} VND`);
+        if (bad.length) process.exitCode = 1;
+        return;
+    }
+    fail("Usage: npx tsx evals/course-build.ts build <spec.json> [--tool scratch3|scratchjr] [--out course.json] | check <course.json> | projects <course.json> --out <dir> | audit (--import <dir> | --prod <tree.json> <activities.json>) [--tool scratch3|scratchjr] [--khoi1 <file>] [--out report.md]");
 }
 
 main().catch((error: unknown) => {
