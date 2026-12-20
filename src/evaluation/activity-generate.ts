@@ -1505,7 +1505,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     // Bài bé không làm được nặng hơn lỗi chữ: kiểm trước các lỗi mềm khác (mỗi lượt chỉ báo một lỗi, chỉ làm lại một lần).
     if (type === "BLOCK_JR") {
         const off = JR_OFF_FEATURE.exec([title, String(c.explanation ?? ""), ...learnerTexts(type, c)].join("\n").normalize("NFC"));
-        if (off) return soft(`this app cannot record sound or use the camera ("${off[0]}"): rewrite the title, the task and the explanation so the character plays a sound it already has (the play sound block) and never mention recording, the microphone or the camera`);
+        if (off) return soft(`this app cannot record sound or use the camera ("${off[0]}"): rewrite the title, the task and the explanation: use a sound the character already has (the play sound block) instead of a recording, a ready-made character instead of a photo, and never mention recording, the microphone or the camera`);
     }
     // Qwen thỉnh thoảng chen chữ Trung/Nhật/Hàn vào bài không phải ngôn ngữ đó → chặn trước luật title tiếng Việt.
     if (!isCjkLanguage(input.content_language) && (CJK.test(title) || (typeof c.explanation === "string" && CJK.test(c.explanation)))) {
