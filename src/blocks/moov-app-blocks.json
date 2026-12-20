@@ -314,5 +314,353 @@
     "text2speech",
     "translate",
     "tw"
-  ]
+  ],
+  "app": {
+    "types": [
+      "AccelerometerSensor",
+      "Ball",
+      "BarcodeScanner",
+      "Button",
+      "Canvas",
+      "CheckBox",
+      "HorizontalArrangement",
+      "Image",
+      "ImageSprite",
+      "Label",
+      "LocationSensor",
+      "Notifier",
+      "OrientationSensor",
+      "Pedometer",
+      "ShakeSensor",
+      "Slider",
+      "Sound",
+      "SpeechRecognizer",
+      "TextBox",
+      "TextToSpeech",
+      "Timer",
+      "TinyDB",
+      "Translator",
+      "VerticalArrangement"
+    ],
+    "containers": [
+      "HorizontalArrangement",
+      "VerticalArrangement"
+    ],
+    "sprites": [
+      "Ball",
+      "ImageSprite"
+    ],
+    "hidden": [
+      "AccelerometerSensor",
+      "BarcodeScanner",
+      "LocationSensor",
+      "Notifier",
+      "OrientationSensor",
+      "Pedometer",
+      "ShakeSensor",
+      "Sound",
+      "SpeechRecognizer",
+      "TextToSpeech",
+      "Timer",
+      "TinyDB",
+      "Translator"
+    ],
+    "sensors": [
+      "AccelerometerSensor",
+      "BarcodeScanner",
+      "LocationSensor",
+      "OrientationSensor",
+      "Pedometer",
+      "SpeechRecognizer"
+    ],
+    "events": {
+      "AccelerometerSensor": [
+        "AccelerationChanged"
+      ],
+      "Ball": [
+        "CollidedWith",
+        "Dragged",
+        "EdgeReached",
+        "Touched"
+      ],
+      "BarcodeScanner": [
+        "AfterScan"
+      ],
+      "Button": [
+        "Click"
+      ],
+      "Canvas": [
+        "Dragged",
+        "Touched"
+      ],
+      "CheckBox": [
+        "Changed"
+      ],
+      "ImageSprite": [
+        "CollidedWith",
+        "Dragged",
+        "EdgeReached",
+        "Touched"
+      ],
+      "LocationSensor": [
+        "LocationChanged"
+      ],
+      "Notifier": [
+        "AfterChoosing"
+      ],
+      "OrientationSensor": [
+        "OrientationChanged"
+      ],
+      "Screen": [
+        "Initialize"
+      ],
+      "ShakeSensor": [
+        "Shaking"
+      ],
+      "Slider": [
+        "ValueChanged"
+      ],
+      "SpeechRecognizer": [
+        "AfterGettingText"
+      ],
+      "TextBox": [
+        "TextChanged"
+      ],
+      "Timer": [
+        "Tick"
+      ],
+      "Translator": [
+        "AfterTranslate"
+      ]
+    },
+    "methods": {
+      "Ball": {
+        "Bounce": 1,
+        "MoveTo": 2
+      },
+      "BarcodeScanner": {
+        "DoScan": 0
+      },
+      "Canvas": {
+        "Clear": 0,
+        "DrawCircle": 3,
+        "DrawLine": 4,
+        "DrawPoint": 2
+      },
+      "ImageSprite": {
+        "Bounce": 1,
+        "MoveTo": 2
+      },
+      "Notifier": {
+        "ShowAlert": 1,
+        "ShowChooseDialog": 3
+      },
+      "Pedometer": {
+        "Reset": 0,
+        "Start": 0,
+        "Stop": 0
+      },
+      "Sound": {
+        "Play": 0,
+        "Stop": 0
+      },
+      "SpeechRecognizer": {
+        "GetText": 0
+      },
+      "TextToSpeech": {
+        "Speak": 1,
+        "Stop": 0
+      },
+      "TinyDB": {
+        "ClearAll": 0,
+        "ClearTag": 1,
+        "StoreValue": 2
+      },
+      "Translator": {
+        "Translate": 2
+      }
+    },
+    "block_types": [
+      "ws_bool",
+      "ws_close_screen",
+      "ws_compare",
+      "ws_db_get",
+      "ws_declare",
+      "ws_event",
+      "ws_get_prop",
+      "ws_get_var",
+      "ws_if",
+      "ws_join",
+      "ws_list_add",
+      "ws_list_create",
+      "ws_list_get",
+      "ws_list_length",
+      "ws_logic",
+      "ws_math",
+      "ws_not",
+      "ws_num",
+      "ws_open_screen",
+      "ws_proc_call",
+      "ws_proc_def",
+      "ws_random_int",
+      "ws_repeat",
+      "ws_set_prop",
+      "ws_set_var",
+      "ws_text",
+      "ws_text_length",
+      "ws_while"
+    ],
+    "locales": {
+      "en": {
+        "type": {
+          "AccelerometerSensor": "Tilt sensor",
+          "Ball": "Ball",
+          "BarcodeScanner": "Code scanner",
+          "Button": "Button",
+          "Canvas": "Canvas",
+          "CheckBox": "Checkbox",
+          "HorizontalArrangement": "Horizontal",
+          "Image": "Image",
+          "ImageSprite": "Picture sprite",
+          "Label": "Label",
+          "LocationSensor": "Location",
+          "Notifier": "Notifier",
+          "OrientationSensor": "Compass",
+          "Pedometer": "Step counter",
+          "ShakeSensor": "Shake sensor",
+          "Slider": "Slider",
+          "Sound": "Sound",
+          "SpeechRecognizer": "Speech recognizer",
+          "TextBox": "Text box",
+          "TextToSpeech": "Text to speech",
+          "Timer": "Timer",
+          "TinyDB": "Saved data",
+          "Translator": "Translate",
+          "VerticalArrangement": "Vertical"
+        },
+        "blk": {
+          "and": "and",
+          "call": "Call",
+          "catComponents": "Components",
+          "catControl": "Control",
+          "catList": "Lists",
+          "catLogic": "Logic",
+          "catMath": "Math",
+          "catProc": "Procedures",
+          "catText": "Text",
+          "catVar": "Variables",
+          "closeScreen": "Close this screen",
+          "dbFallback": "if none, then",
+          "dbGet": "Saved value named",
+          "dbIn": "in",
+          "declare": "Variable",
+          "declareTo": "is",
+          "do": "do",
+          "else": "Else",
+          "false": "false",
+          "if": "If",
+          "join": "Join",
+          "listAdd": "Add",
+          "listCreate": "List",
+          "listGet": "Item number",
+          "listLength": "length of list",
+          "listOf": "of",
+          "listTo": "to list",
+          "not": "not",
+          "openScreen": "Open screen",
+          "or": "or",
+          "procCall": "Run procedure",
+          "procDef": "Procedure",
+          "procParams": "takes",
+          "random": "Random number from",
+          "randomTo": "to",
+          "remainder": "remainder",
+          "repeat": "Repeat",
+          "set": "Set",
+          "textLength": "length of text",
+          "then": "then",
+          "times": "times",
+          "to": "to",
+          "true": "true",
+          "when": "When",
+          "while": "While"
+        }
+      },
+      "vi": {
+        "type": {
+          "AccelerometerSensor": "Cảm biến nghiêng",
+          "Ball": "Quả bóng",
+          "BarcodeScanner": "Quét mã",
+          "Button": "Nút",
+          "Canvas": "Khung vẽ",
+          "CheckBox": "Ô chọn",
+          "HorizontalArrangement": "Xếp ngang",
+          "Image": "Ảnh",
+          "ImageSprite": "Nhân vật ảnh",
+          "Label": "Nhãn",
+          "LocationSensor": "Vị trí",
+          "Notifier": "Hộp thông báo",
+          "OrientationSensor": "La bàn",
+          "Pedometer": "Đếm bước",
+          "ShakeSensor": "Cảm biến lắc",
+          "Slider": "Thanh trượt",
+          "Sound": "Âm thanh",
+          "SpeechRecognizer": "Nhận giọng nói",
+          "TextBox": "Ô nhập",
+          "TextToSpeech": "Đọc to",
+          "Timer": "Hẹn giờ",
+          "TinyDB": "Lưu dữ liệu",
+          "Translator": "Dịch",
+          "VerticalArrangement": "Xếp dọc"
+        },
+        "blk": {
+          "and": "và",
+          "call": "Gọi",
+          "catComponents": "Thành phần",
+          "catControl": "Điều khiển",
+          "catList": "Danh sách",
+          "catLogic": "Logic",
+          "catMath": "Toán",
+          "catProc": "Thủ tục",
+          "catText": "Văn bản",
+          "catVar": "Biến",
+          "closeScreen": "Đóng màn hình này",
+          "dbFallback": "nếu chưa có thì",
+          "dbGet": "Dữ liệu đã lưu với tên",
+          "dbIn": "trong",
+          "declare": "Biến",
+          "declareTo": "bằng",
+          "do": "thì",
+          "else": "Nếu không",
+          "false": "sai",
+          "if": "Nếu",
+          "join": "Nối chữ",
+          "listAdd": "Thêm",
+          "listCreate": "Danh sách",
+          "listGet": "Phần tử số",
+          "listLength": "số phần tử",
+          "listOf": "của",
+          "listTo": "vào danh sách",
+          "not": "không",
+          "openScreen": "Mở màn hình",
+          "or": "hoặc",
+          "procCall": "Chạy thủ tục",
+          "procDef": "Thủ tục",
+          "procParams": "nhận",
+          "random": "Số ngẫu nhiên từ",
+          "randomTo": "đến",
+          "remainder": "chia dư",
+          "repeat": "Lặp",
+          "set": "Đặt",
+          "textLength": "độ dài chữ",
+          "then": "thì",
+          "times": "lần",
+          "to": "thành",
+          "true": "đúng",
+          "when": "Khi",
+          "while": "Khi còn"
+        }
+      }
+    }
+  }
 }

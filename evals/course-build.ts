@@ -29,7 +29,7 @@ async function main() {
         const khoi1File = option("--khoi1");
         const outFile = option("--out");
         const toolOption = option("--tool");
-        const tool = toolOption === "scratchjr" ? "SCRATCHJR" : toolOption === "scratch3" || toolOption === undefined ? "SCRATCH3" : fail("--tool must be scratch3 or scratchjr");
+        const tool = toolOption === "scratchjr" ? "SCRATCHJR" : toolOption === "appinventor" ? "APPINVENTOR" : toolOption === "scratch3" || toolOption === undefined ? "SCRATCH3" : fail("--tool must be scratch3, scratchjr, or appinventor");
         if (!!importDir === (prodIndex >= 0)) fail("Use exactly one of --import <dir> or --prod <tree.json> <activities.json>");
         if (prodIndex >= 0 && tool !== "SCRATCH3") fail("--prod backups use the SCRATCH3 tool");
         const course = importDir
@@ -59,9 +59,9 @@ async function main() {
         const toolOption = args.indexOf("--tool");
         if (toolOption >= 0) {
             const value = args[toolOption + 1];
-            if (value !== "scratch3" && value !== "scratchjr") fail("--tool must be scratch3 or scratchjr");
+            if (value !== "scratch3" && value !== "scratchjr" && value !== "appinventor") fail("--tool must be scratch3, scratchjr, or appinventor");
             if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail("Invalid CourseSpec JSON");
-            (raw as Record<string, unknown>).tool = value === "scratchjr" ? "SCRATCHJR" : "SCRATCH3";
+            (raw as Record<string, unknown>).tool = value === "scratchjr" ? "SCRATCHJR" : value === "appinventor" ? "APPINVENTOR" : "SCRATCH3";
         }
         if (!Value.Check(CourseSpec, raw)) fail("Invalid CourseSpec JSON");
         const result = await buildCourse(raw as CourseSpecT);
@@ -108,7 +108,7 @@ async function main() {
         if (bad.length) process.exitCode = 1;
         return;
     }
-    fail("Usage: npx tsx evals/course-build.ts build <spec.json> [--tool scratch3|scratchjr] [--out course.json] | check <course.json> | projects <course.json> --out <dir> | audit (--import <dir> | --prod <tree.json> <activities.json>) [--tool scratch3|scratchjr] [--khoi1 <file>] [--out report.md]");
+    fail("Usage: npx tsx evals/course-build.ts build <spec.json> [--tool scratch3|scratchjr|appinventor] [--out course.json] | check <course.json> | projects <course.json> --out <dir> | audit (--import <dir> | --prod <tree.json> <activities.json>) [--tool scratch3|scratchjr|appinventor] [--khoi1 <file>] [--out report.md]");
 }
 
 main().catch((error: unknown) => {

@@ -16,7 +16,8 @@ const Image = Type.Union([
 const Test = Type.Object({ questions: Type.Array(Exercise) });
 const StageRubric = Type.Object({ requiredEvents: Type.Array(Type.String()), requiredOpcodes: Type.Array(Type.String()), requiredSprites: Type.Array(Type.String()), minBlocks: Type.Integer({ minimum: 0 }) });
 const JrRubric = Type.Object({ requiredOpcodes: Type.Array(Type.String()), minSprites: Type.Integer({ minimum: 0 }), minPages: Type.Integer({ minimum: 0 }), minBlocks: Type.Integer({ minimum: 0 }) });
-const Rubric = Type.Union([StageRubric, JrRubric]);
+const AppRubric = Type.Object({ requiredComponents: Type.Array(Type.String()), requiredEvents: Type.Array(Type.String()), minBlocks: Type.Integer({ minimum: 0 }) });
+const Rubric = Type.Union([StageRubric, JrRubric, AppRubric]);
 const Lesson = Type.Object({
     number: Type.Integer({ minimum: 1 }), title: Type.String(), new_concepts: Type.Array(Concept), theory: Type.String(),
     steps: Type.Array(Type.Object({ text: Type.String(), image_id: Type.Union([Type.String(), Type.Null()]) })), images: Type.Array(Image),
@@ -28,13 +29,13 @@ const Lesson = Type.Object({
 const Stage = Type.Object({ title: Type.String(), lessons: Type.Array(Lesson), stage_test: Test });
 
 export const CourseSpec = Type.Object({
-    subject: Type.Literal("programming"), tool: Type.Union([Type.Literal("SCRATCH3"), Type.Literal("SCRATCHJR")]), language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
+    subject: Type.Literal("programming"), tool: Type.Union([Type.Literal("SCRATCH3"), Type.Literal("SCRATCHJR"), Type.Literal("APPINVENTOR")]), language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
     age_min: Type.Integer({ minimum: 2, maximum: 99 }), age_max: Type.Integer({ minimum: 2, maximum: 99 }),
     stages: Type.Integer({ minimum: 1, maximum: 20 }), lessons_min: Type.Integer({ minimum: 1, maximum: 100 }), lessons_max: Type.Integer({ minimum: 1, maximum: 100 }),
     brief: Type.String({ maxLength: 30000 }),
 }, { additionalProperties: false });
 export const Course = Type.Object({
-    subject: Type.Literal("programming"), tool: Type.Union([Type.Literal("SCRATCH3"), Type.Literal("SCRATCHJR")]), language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
+    subject: Type.Literal("programming"), tool: Type.Union([Type.Literal("SCRATCH3"), Type.Literal("SCRATCHJR"), Type.Literal("APPINVENTOR")]), language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
     title: Type.String(), age_min: Type.Integer(), age_max: Type.Integer(), stages: Type.Array(Stage), certificate_exam: Test,
     needs_review: Type.Array(Type.String()), publishable: Type.Boolean(),
 });

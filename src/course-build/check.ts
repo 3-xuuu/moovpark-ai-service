@@ -1,4 +1,3 @@
-import { BLOCK_LABELS, courseBlockMentions, courseOpcodesInText } from "../blocks/index.js";
 import type { Course, CourseSpec, DslBlock, Exercise, Lesson, Test } from "./schema.js";
 import { TOOL_PACKS, toolIds, type CourseTool } from "./tools.js";
 
@@ -9,12 +8,12 @@ export type Plan = { title: string; stages: { title: string; lessons: { title: s
 const SHORT_VALUE = /^[^\n<>]{1,30}$/u;
 // Thẻ cần kiểm tra: không phân biệt hoa thường, lý do tuỳ chọn ("[CẦN KIỂM TRA]" như file giao việc viết).
 const REVIEW = /\[\s*(?:cần kiểm tra|needs review)\b[^\]]*\]/giu;
-const named = (id: string, tool: CourseTool) => (BLOCK_LABELS[id] ? `${id} ("${TOOL_PACKS[tool].label(id, "vi")}" / "${TOOL_PACKS[tool].label(id, "en")}")` : id);
-const mentions = (text: string, tool: CourseTool) => courseBlockMentions(text, toolIds(tool), BLOCK_LABELS);
-const opcodes = (text: string, tool: CourseTool) => courseOpcodesInText(text, toolIds(tool), BLOCK_LABELS);
+const named = (id: string, tool: CourseTool) => (toolIds(tool).includes(id) ? `${id} ("${TOOL_PACKS[tool].label(id, "vi")}" / "${TOOL_PACKS[tool].label(id, "en")}")` : id);
+const mentions = (text: string, tool: CourseTool) => TOOL_PACKS[tool].mentions(text);
+const opcodes = (text: string, tool: CourseTool) => [...new Set(mentions(text, tool).flat())];
 const rubricIds = (rubric: NonNullable<Lesson["rubric"]>): string[] => {
     const value = rubric as Record<string, unknown>;
-    return [...(Array.isArray(value.requiredEvents) ? value.requiredEvents : []), ...(Array.isArray(value.requiredOpcodes) ? value.requiredOpcodes : [])].filter((id): id is string => typeof id === "string");
+    return [...(Array.isArray(value.requiredComponents) ? value.requiredComponents : []), ...(Array.isArray(value.requiredEvents) ? value.requiredEvents : []), ...(Array.isArray(value.requiredOpcodes) ? value.requiredOpcodes : [])].filter((id): id is string => typeof id === "string");
 };
 /** Mọi khối trong ảnh, kể cả khối lồng trong ô và chuỗi khối bên trong khối chữ C. */
 const dslBlocks = (block: DslBlock): DslBlock[] => [block, ...Object.values(block.inputs ?? {}).flatMap((v) => (Array.isArray(v) ? v.flatMap(dslBlocks) : typeof v === "object" ? dslBlocks(v) : []))];
@@ -112,12 +111,16 @@ export function checkLesson(lesson: Lesson, taughtBefore: readonly (string | { i
     for (const [i, step] of lesson.steps.entries()) {
         const stepWhere = `${where}, step ${i + 1}`;
         const foundMentions = mentions(step.text, tool);
-        if (foundMentions.length && step.image_id === null) out.push({ where: stepWhere, code: "IMAGE_MISSING", message: `${stepWhere} names a programming block but has no image_id.` });
+        if (foundMentions.length && step.image_id === null) out.push({ where: stepWhere, code: "IMAGE_MISSING", message: `${stepWhere} names a programming concept but has no ${pack.stepImageKind ?? "image"} image_id.` });
         for (const ids of foundMentions.filter((m) => !m.some((x) => taught.has(x)))) out.push({ where: stepWhere, code: "UNTAUGHT", message: `${stepWhere} uses ${named(ids[0]!, tool)}, which is not taught yet.` });
         if (step.image_id !== null && !imageIds.has(step.image_id)) out.push({ where: stepWhere, code: "IMAGE_REF", message: `${stepWhere} references missing image ${step.image_id}.` });
+        else if (foundMentions.length && pack.stepImageKind && step.image_id !== null && lesson.images.find((image) => image.id === step.image_id)?.kind !== pack.stepImageKind) {
+            out.push({ where: stepWhere, code: "IMAGE_TEXT", message: `${stepWhere} names an App component or block and must reference a ${pack.stepImageKind} image, not a blocks DSL image.` });
+        }
     }
     for (const [i, image] of lesson.images.entries()) {
         if (!image.caption.trim()) out.push({ where: `${where}, image ${i + 1}`, code: "IMAGE_MISSING", message: `${where} image ${i + 1} has an empty caption.` });
+        if (!pack.imageKinds.includes(image.kind)) out.push({ where: `${where}, image ${i + 1}`, code: "IMAGE_TEXT", message: `${where} image ${i + 1} has kind ${image.kind}; ${pack.displayName} only allows ${pack.imageKinds.join(", ")} images.` });
         if (image.kind === "screenshot" && !image.source.scenario.trim()) out.push({ where: `${where}, image ${i + 1}`, code: "IMAGE_MISSING", message: `${where} image ${i + 1} has an empty screenshot scenario.` });
         if (image.kind === "stage" && !image.source.description.trim()) out.push({ where: `${where}, image ${i + 1}`, code: "IMAGE_MISSING", message: `${where} image ${i + 1} has an empty stage description.` });
         if (image.kind !== "blocks" || !("dsl" in image.source)) continue;
@@ -150,13 +153,13 @@ export function checkLesson(lesson: Lesson, taughtBefore: readonly (string | { i
         const requiredOpcodes = Array.isArray(value.requiredOpcodes) ? value.requiredOpcodes.filter((id): id is string => typeof id === "string") : [];
         const requiredEvents = Array.isArray(value.requiredEvents) ? value.requiredEvents.filter((id): id is string => typeof id === "string") : [];
         const wrongEvents = requiredEvents.some((id) => !pack.eventIds.includes(id));
-        const wrongBlocks = requiredOpcodes.some((id) => !pack.blockIds.includes(id) && !(tool === "SCRATCHJR" && pack.eventIds.includes(id)));
+        const wrongBlocks = requiredOpcodes.some((id) => !pack.blockIds.includes(id) && !(pack.rubricKind === "jr" && pack.eventIds.includes(id)));
         const task = [lesson.theory, ...lesson.steps.map((step) => step.text), lesson.sample_project?.description ?? ""].join("\n");
         // Lý do cụ thể gửi lại model để nó sửa được (câu chung chung thì 18/18 bài Scratch 3 sửa mãi không qua, 18/12).
         const reasons: string[] = [];
-        if (wrongEvents || wrongBlocks || ids.some((id) => !allowed.has(id))) reasons.push(`requiredEvents takes ${pack.displayName} hat blocks only and requiredOpcodes takes non-hat blocks only`);
+        if (pack.rubricKind !== "app" && (wrongEvents || wrongBlocks || ids.some((id) => !allowed.has(id)))) reasons.push(`requiredEvents takes ${pack.displayName} hat blocks only and requiredOpcodes takes non-hat blocks only`);
         // checkJrRubric bỏ qua requiredEvents → khối bắt đầu để ở đó sẽ không được chấm (review 18/12).
-        if (tool === "SCRATCHJR" && requiredEvents.length) reasons.push("a ScratchJr rubric lists every required block, start blocks included, in requiredOpcodes; requiredEvents must be []");
+        if (pack.rubricKind === "jr" && requiredEvents.length) reasons.push("a ScratchJr rubric lists every required block, start blocks included, in requiredOpcodes; requiredEvents must be []");
         const untaught = ids.filter((id) => allowed.has(id) && !taught.has(id));
         if (untaught.length) reasons.push(`${untaught.join(", ")} not taught by this lesson or earlier`);
         // requiredSprites chỉ khi đề dặn đặt tên nhân vật (file giao việc BE 18/12); checker báo khi đề không dặn.
