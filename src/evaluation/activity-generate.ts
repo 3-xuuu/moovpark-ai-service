@@ -7,7 +7,7 @@ import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURC
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
-import { blockList, blockNamesPrompt, checkJrRubric, checkStageRubric, nameBlocks, rawBlockName, rubricBlocks } from "./block-projects.js";
+import { blockList, blockNamesPrompt, checkJrRubric, checkStageRubric, JR_OFF_FEATURE, nameBlocks, rawBlockName, rubricBlocks } from "./block-projects.js";
 import { codeTextProblem } from "./code-text.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
@@ -1502,6 +1502,11 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     // Đáp số sai là lỗi cứng: kiểm trước mọi lỗi mềm, kẻo lượt cuối vướng lỗi mềm báo trước thì bài sai đáp án vẫn được trả.
     const wrong = type === "MCQ" ? wrongMcqAnswer(c, input.content_language === "vi") : null;
     if (wrong && !wrong.soft) return wrong;
+    // Bài bé không làm được nặng hơn lỗi chữ: kiểm trước các lỗi mềm khác (mỗi lượt chỉ báo một lỗi, chỉ làm lại một lần).
+    if (type === "BLOCK_JR") {
+        const off = JR_OFF_FEATURE.exec([title, String(c.explanation ?? ""), ...learnerTexts(type, c)].join("\n").normalize("NFC"));
+        if (off) return soft(`this app cannot record sound or use the camera ("${off[0]}"): rewrite the title, the task and the explanation so the character plays a sound it already has (the play sound block) and never mention recording, the microphone or the camera`);
+    }
     // Qwen thỉnh thoảng chen chữ Trung/Nhật/Hàn vào bài không phải ngôn ngữ đó → chặn trước luật title tiếng Việt.
     if (!isCjkLanguage(input.content_language) && (CJK.test(title) || (typeof c.explanation === "string" && CJK.test(c.explanation)))) {
         return soft(`write the title and explanation only in ${languageName(input.content_language)}, without Chinese, Japanese or Korean characters`);

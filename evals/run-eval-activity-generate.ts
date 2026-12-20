@@ -178,8 +178,8 @@ for (const t of cases) {
         if (!["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"].includes(a.type) && shownText.some((x) => /\d[ \t]+[xX][ \t]+\d/.test(x))) fail.push("letter x used as a multiplication sign");
         // Kiểm riêng từng trường: gộp title+explanation từng che mất lỗi explanation tiếng Anh (e2e 2026-11-23).
         const expl = (a.content as C).explanation;
-        if (t.instruction_language === "vi" && !VI_MARKS.test(a.title)) fail.push("title not in Vietnamese");
-        if (t.instruction_language === "vi" && typeof expl === "string" && !VI_MARKS.test(expl)) fail.push("explanation not in Vietnamese");
+        if (t.content_language === "vi" && !VI_MARKS.test(a.title)) fail.push("title not in Vietnamese");
+        if (t.content_language === "vi" && typeof expl === "string" && !VI_MARKS.test(expl)) fail.push("explanation not in Vietnamese");
         if (t.expect_len && mainList(a).length !== t.expect_len) fail.push(`expected ${t.expect_len} entries, got ${mainList(a).length}`);
         if (t.answers_in_source && t.source) {
             const src = norm(t.source);
