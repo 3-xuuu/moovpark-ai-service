@@ -7,6 +7,11 @@
 
 import { BLOCK_LABELS, JR_BLOCKS, LEGACY_BLOCK_LABELS, STAGE_BLOCKS, STAGE_EVENTS, courseBlockMentions } from "../blocks/index.js";
 export { JR_BLOCKS, STAGE_BLOCKS, STAGE_EVENTS } from "../blocks/index.js";
+// Sân khấu Bé của moov-app tắt thu âm (tools/jr-build moov-jr-shim.js): bài mới, gợi ý và Buddy không dùng khối "phát tiếng em thu".
+// Đường chỉ đọc tên (dòng tên khối giáo viên chọn, dịch bài cũ) vẫn dùng JR_BLOCKS để bài đã có không hỏng.
+export const JR_TEACHABLE = JR_BLOCKS.filter((id) => id !== "playusersnd");
+// Live 20/12: chủ đề giáo viên ghi "thu âm" thì model vẫn chép "Thu âm giọng nói của em" vào đề dù rubric chỉ có "Phát âm thanh".
+export const JR_OFF_FEATURE = /(?<![\p{L}])(?:thu(?:\s+lại)?\s+(?:âm|giọng|tiếng)|ghi(?:\s+lại)?\s+(?:âm|giọng)|ghi\s+lại\s+tiếng|tiếng\s+em\s+(?:thu|ghi)|camera|máy\s+ảnh|chụp\s+(?:ảnh|hình)|micro(?:phone)?(?!:)|record(?:ings?|ers?)|record(?:s|ed)?\s+(?:(?:your|my|a|the|his|her)\s+)?(?:own\s+)?(?:voice|sound|song)|take\s+a\s+(?:photo|picture))(?![\p{L}])/iu;
 
 // Nhóm khối em bấm để tìm khối. Scratch 3 (TurboWarp): tên nhóm chuẩn, giáo trình công ty cũng gọi "phần Hiển thị"; ScratchJr: nút màu không có chữ.
 // Model tự đặt tên nhóm thì bịa ("nhóm Văn bản" cho khối "nói", prod 16/12).
@@ -156,7 +161,9 @@ export function checkStageRubric(raw: unknown, task: string, age: number | null 
 /** Rubric Sân khấu Bé (ScratchJr): sự kiện là opcode onflag/onclick/… nằm trong requiredOpcodes. */
 export function checkJrRubric(raw: unknown, task: string, age: number | null | undefined) {
     const r = asObj(raw, "rubric");
-    const opcodes = requiredOpcodes(r.requiredOpcodes, JR_BLOCKS, `use only ScratchJr blocks: ${JR_BLOCKS.join(", ")}`);
+    // Khối thu âm bị tắt: đổi sang "Phát âm thanh" (âm có sẵn) để bài vẫn đòi một khối âm thanh như đề muốn.
+    if (Array.isArray(r.requiredOpcodes)) r.requiredOpcodes = [...new Set(r.requiredOpcodes.map((id) => (id === "playusersnd" ? "playsnd" : id)))];
+    const opcodes = requiredOpcodes(r.requiredOpcodes, JR_TEACHABLE, `use only these ScratchJr blocks (sound recording is turned off, so there is no playusersnd): ${JR_TEACHABLE.join(", ")}`);
     if (!opcodes.length) throw new Error("rubric.requiredOpcodes needs at least one block the learner must use");
     if (opcodes.includes("onflag") && !FLAG.test(lower(task))) throw new Error("rubric requires onflag but the task never says to tap the green flag; say it in the task or use another start block");
     // Eval 12/12: "mèo chạy sang phải" ra khối right — trong ScratchJr right/left là XOAY, đi sang phải là forward.
@@ -232,7 +239,7 @@ export function blockNamePairs(ids: readonly string[], target: string): [string,
 }
 /** Tên in trên từng khối, gửi kèm prompt bài khối: model tự đặt tên ("lặp mãi mãi") lệch dòng tên khối cuối đề (đo 12/12). */
 export function blockNamesPrompt(type: string, lang: string): string {
-    const ids = type === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAGE_BLOCKS] : type === "BLOCK_JR" ? JR_BLOCKS : [];
+    const ids = type === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAGE_BLOCKS] : type === "BLOCK_JR" ? JR_TEACHABLE : [];
     const language = lang.toLowerCase().split(/[-_]/u)[0] === "vi" ? "vi" : "en";
     return ids.length ? `\n\nThe name of each block, as printed on it: ${ids.map((id) => `${id} "${BLOCK_NAMES[id]![language]}"`).join(", ")}.` : "";
 }

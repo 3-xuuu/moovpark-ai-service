@@ -1,5 +1,5 @@
-import { APP_ALL_IDS, APP_CODE_IDS, APP_COMPONENT_TYPES, APP_EVENT_IDS, APP_LABELS, APP_METHOD_IDS, APP_SENSORS, BLOCK_LABELS, JR_BLOCKS, STAGE_EVENTS, STAGE_LABEL_IDS, appConceptMentions, blockLabel, courseBlockMentions } from "../blocks/index.js";
-import { checkJrRubric, checkStageRubric, maxBlocksForAge } from "../evaluation/block-projects.js";
+import { APP_ALL_IDS, APP_CODE_IDS, APP_COMPONENT_TYPES, APP_EVENT_IDS, APP_LABELS, APP_METHOD_IDS, APP_SENSORS, BLOCK_LABELS, STAGE_EVENTS, STAGE_LABEL_IDS, appConceptMentions, blockLabel, courseBlockMentions } from "../blocks/index.js";
+import { checkJrRubric, checkStageRubric, JR_TEACHABLE, maxBlocksForAge } from "../evaluation/block-projects.js";
 
 export const TOOL_KEYS = ["SCRATCH3", "SCRATCHJR", "APPINVENTOR"] as const;
 export type CourseTool = (typeof TOOL_KEYS)[number];
@@ -41,8 +41,7 @@ export const TOOL_PACKS: Record<CourseTool, ToolPack> = {
         displayName: "ScratchJr",
         promptPackName: "programming-scratchjr",
         eventIds: JR_EVENTS,
-        // Sân khấu Bé của moov-app tắt thu âm (tools/jr-build moov-jr-shim.js): khối "phát tiếng em thu" không dạy được.
-        blockIds: JR_BLOCKS.filter((id) => !JR_EVENTS.includes(id as (typeof JR_EVENTS)[number]) && id !== "playusersnd"),
+        blockIds: JR_TEACHABLE.filter((id) => !JR_EVENTS.includes(id as (typeof JR_EVENTS)[number])),
         label: (id, language) => blockLabel(id, language),
         rubricChecker: checkJrRubric,
         rubricKind: "jr",

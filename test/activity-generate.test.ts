@@ -47,7 +47,7 @@ import {
     listedBlanks,
     type ActivityGenerateRequestT,
 } from "../src/evaluation/activity-generate.js";
-import { BLOCK_NAMES, blockList, checkJrRubric, checkStageRubric, JR_BLOCKS, nameBlocks, STAGE_BLOCKS, STAGE_EVENTS, withoutBlockList } from "../src/evaluation/block-projects.js";
+import { BLOCK_NAMES, blockList, blockNamesPrompt, blocksOf, checkJrRubric, checkStageRubric, JR_BLOCKS, nameBlocks, rubricLine, STAGE_BLOCKS, STAGE_EVENTS, withoutBlockList } from "../src/evaluation/block-projects.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 
 // Input đúng ví dụ trang 2 hợp đồng Moov App V1 (miễn phí: không root_id/partner_id).
@@ -962,6 +962,32 @@ describe("activity output validation", () => {
             .toMatchObject({ requiredOpcodes: ["looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: 2 });
         expect(checkJrRubric({ requiredOpcodes: ["onflag", "caretstart", "hop"] }, "Bấm cờ xanh.", 8).requiredOpcodes).toEqual(["onflag", "hop"]);
         expect(() => checkJrRubric({ requiredOpcodes: ["caretstart"] }, "Bấm cờ xanh.", 8)).toThrow(/caretstart.*is not allowed/);
+    });
+
+    it("không đòi khối thu âm: Sân khấu Bé của moov-app tắt thu âm", () => {
+        // Khối thu âm đổi thành "Phát âm thanh": bài vẫn đòi một khối âm thanh.
+        expect(checkJrRubric({ requiredOpcodes: ["playusersnd"] }, "Bấm cờ xanh.", 8).requiredOpcodes).toEqual(["playsnd"]);
+        expect(checkJrRubric({ requiredOpcodes: ["onflag", "playsnd", "playusersnd"] }, "Bấm cờ xanh.", 8).requiredOpcodes).toEqual(["onflag", "playsnd"]);
+        // Bài đã lưu có khối thu âm vẫn đọc được tên (dòng tên khối, dịch bài): đừng đổi các đường chỉ đọc sang JR_TEACHABLE.
+        expect(rubricLine("BLOCK_JR", ["onflag", "playusersnd"], "vi").unknown_ids).toEqual([]);
+        expect(nameBlocks('"playusersnd"', "en", "BLOCK_JR")).toBe('"Play my recording"');
+        expect(blocksOf("BLOCK_JR", { prompt: [{ type: "TEXT", markdown: 'Bấm cờ xanh.\n\nEm cần dùng các khối: "Khi bấm cờ xanh", "Phát tiếng em thu".' }] })).toContain("playusersnd");
+        expect(blockNamesPrompt("BLOCK_JR", "vi")).not.toContain("playusersnd");
+        expect(blockNamesPrompt("BLOCK_JR", "vi")).toContain("playsnd");
+        // Chủ đề "thu âm": đề vẫn bảo bé thu giọng dù rubric chỉ có "Phát âm thanh" → lỗi mềm, làm lại.
+        const rec = (task: string, explanation = "Nối hai khối.") => toActivity(ofType("BLOCK_JR", { content_language: "vi" }), { title: "Mèo biết nói", task, explanation, rubric: { requiredOpcodes: ["onflag", "playsnd"] } });
+        expect(() => rec("Thu âm giọng nói của em. Bấm cờ xanh thì mèo phát lại.")).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("cannot record sound") }));
+        expect(() => rec("Bấm cờ xanh thì mèo kêu.", "Em ghi âm tiếng của mình trước.")).toThrow(expect.objectContaining({ soft: true }));
+        // Review: tên bài chép chủ đề, cách nói "thu lại giọng", tên khối thu âm (kể cả id thô đã được đổi thành tên).
+        expect(() => toActivity(ofType("BLOCK_JR", { content_language: "vi" }), { title: "Thu âm giọng nói của em", task: "Bấm cờ xanh thì mèo phát âm thanh.", explanation: "Nối hai khối.", rubric: { requiredOpcodes: ["onflag", "playsnd"] } })).toThrow(expect.objectContaining({ soft: true }));
+        for (const task of ['Bấm cờ xanh rồi dùng khối "Phát tiếng em thu".', "Bấm cờ xanh rồi dùng khối playusersnd để mèo nói.", "Em hãy thu lại giọng nói của mình. Bấm cờ xanh thì mèo phát lại.", "Ghi lại tiếng em hát rồi bấm cờ xanh."]) {
+            expect(() => rec(task)).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("cannot record sound") }));
+        }
+        // Chữ thường không bị bắt nhầm: thu nhỏ, nhỏ lại, ghi tiếng Anh, kỷ lục, micro:bit.
+        for (const task of ["Bấm cờ xanh thì mèo thu nhỏ rồi nhỏ lại, sau đó phát âm thanh.", "Bấm cờ xanh, mèo phát âm thanh. Ghi tiếng Anh của từ mèo: cat."]) expect(rec(task).content.rubric).toBeTruthy();
+        expect(toActivity(ofType("BLOCK_JR", { content_language: "en" }), { title: "Cat", task: "Tap the green flag so the cat beats its record and plays a sound.", explanation: "Like a micro:bit buzzer.", rubric: { requiredOpcodes: ["onflag", "playsnd"] } }).content.rubric).toBeTruthy();
+        expect(() => toActivity(ofType("BLOCK_JR", { content_language: "en" }), { title: "Cat", task: "Record your voice, then tap the green flag.", explanation: "x", rubric: { requiredOpcodes: ["onflag", "playsnd"] } })).toThrow(expect.objectContaining({ soft: true }));
+        expect(rec("Bấm cờ xanh thì mèo phát âm thanh.").content.rubric).toMatchObject({ requiredOpcodes: ["onflag", "playsnd"] });
     });
 
     it("đổi id thô và id được trích dẫn theo ngôn ngữ", () => {

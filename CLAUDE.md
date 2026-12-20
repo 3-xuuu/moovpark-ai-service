@@ -278,6 +278,8 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   Khối mũ Stage chỉ bắt buộc khi đề nói việc kích hoạt nó (`EVENT_WORDS`; "chạm vào" ở Scratch 3 là hai nhân vật chạm nhau, không phải bấm).
   **2026-12-16:** gợi ý bài khối gửi `focus.group` (`blockGroup`: tên nhóm Scratch 3/TurboWarp, màu nút nhóm ScratchJr) vì model tự bịa "nhóm Văn bản"; `projectLeak` chặn vế câu bảo
   kéo/thả khối "ra sân khấu" (xét từng vế, có "vùng lập trình" thì thôi; regex cả câu chặn nhầm câu đúng).
+  **2026-12-20:** Sân khấu Bé moov-app TẮT thu âm + camera: đường tạo bài/Buddy/sinh khoá dùng `JR_TEACHABLE` (không `playusersnd`, rubric ghi nó thì đổi `playsnd`), đường chỉ đọc tên giữ `JR_BLOCKS`;
+  `JR_OFF_FEATURE` (thu âm/ghi âm/camera… trong tên bài, đề, lời giải BLOCK_JR) = lỗi mềm kiểm trước các lỗi mềm khác. Prompt không thắng chủ đề "Thu âm…" của giáo viên.
 
 ## Bất biến (KHÔNG được phá)
 - WS contract `chat.generate → chunk/resource/done/stop` + REST `/api/conversation/*`

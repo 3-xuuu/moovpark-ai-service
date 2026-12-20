@@ -60,6 +60,15 @@ describe("buddy input và tên khối", () => {
         expect(buddyProblem("move forward and say hello", jr)).toBeNull();
         expect(buddyProblem("Try `forward`.", jr)).toMatch(/raw block/);
         expect(buddyProblem("Use Button.Click.", { ...base, tool: "APP_BUILDER", language: "en" })).toMatch(/Button.Click/);
+        // Sân khấu Bé của moov-app tắt thu âm: Buddy không được bảo em dùng khối thu âm, kể cả tên cũ của ScratchJr
+        // ("Play recorded sound", "Phát tiếng em ghi âm" khớp tên cũ "play sound"/"phát tiếng" của khối phát âm thanh).
+        const jrVi: BuddyRequestT = { ...jr, language: "vi" };
+        for (const answer of ['Try the "Play my recording" block.', 'Try the "Play recorded sound" block.', "Use the play recorded sound block."]) expect(buddyProblem(answer, jr)).toMatch(/recording is turned off/);
+        for (const answer of ['Em thử khối "Phát tiếng em thu" nhé!', 'Em thử khối "Phát tiếng em ghi âm" nhé!']) expect(buddyProblem(answer, jrVi)).toMatch(/recording is turned off/);
+        expect(buddyProblem('Try the "Play sound" block.', jr)).toBeNull();
+        expect(buddyProblem('Ứng dụng này chưa thu âm được em ạ. Em thử khối "Phát âm thanh" để mèo kêu nhé!', jrVi)).toBeNull();
+        // Bài Scratch 3 không bị luật này.
+        expect(buddyProblem('Try the "Play my recording" block.', { ...base, language: "en" })).not.toMatch(/recording is turned off/);
         const [, user] = buildBuddyMessages({ ...base, tool: "APP_BUILDER", language: "en", rubric: { requiredEvents: ["Button.Click"] } });
         expect(String(user?.content)).toContain(String.raw`the \"when clicked\" event of component \"Button\"`);
     });
@@ -85,7 +94,7 @@ describe("POST /api/moov-app/code/buddy", () => {
     it.each(["BLOCK_STAGE", "BLOCK_JR", "APP_BUILDER"] as const)("200 cho %s, đúng meta và câu trả lời hợp lệ", async (tool) => {
         const r = await post({ ...base, tool });
         expect(r.statusCode).toBe(200);
-        expect(r.json().meta).toMatchObject({ model: "mock", prompt_version: "buddy-v3" });
+        expect(r.json().meta).toMatchObject({ model: "mock", prompt_version: "buddy-v4" });
         expect(r.json().answer.length).toBeLessThanOrEqual(1500);
         expect(buddyProblem(r.json().answer, { ...base, tool })).toBeNull();
     });

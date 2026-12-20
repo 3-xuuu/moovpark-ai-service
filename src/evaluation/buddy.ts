@@ -5,7 +5,7 @@ import { logger } from "../logger.js";
 import { BUDDY_PROMPT } from "../prompt/builder.js";
 import { displayPlain, languageName, parseJson, scrub, VI_MARKS, viShare, type ApiError } from "./activity-generate.js";
 import { LEGACY_BLOCK_LABELS } from "../blocks/index.js";
-import { APP_NAMES, BLOCK_NAMES, JR_BLOCKS, JR_IDS, STAGE_BLOCKS, STAGE_EVENTS } from "./block-projects.js";
+import { APP_NAMES, BLOCK_NAMES, JR_BLOCKS, JR_IDS, JR_TEACHABLE, STAGE_BLOCKS, STAGE_EVENTS } from "./block-projects.js";
 import { scriptProblem } from "./hint.js";
 
 /** Trần ảnh sau khi giải base64: ảnh chụp màn hình dự án vài trăm KB, 2 MB là dư. */
@@ -53,7 +53,7 @@ export const BUDDY_MAX_CHARS = 1500;
 export const BUDDY_INVALID: ApiError = { code: "BUDDY_INVALID", message: "Buddy chưa trả lời được câu này. Em thử hỏi lại nhé." };
 const TOOL_NAME: Record<Tool, string> = { BLOCK_STAGE: "Scratch 3", BLOCK_JR: "ScratchJr", APP_BUILDER: "App Builder" };
 const langOf = (language: string): Lang => (language.toLowerCase().split(/[-_]/u)[0] === "vi" ? "vi" : "en");
-const idsOf = (tool: Tool) => tool === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAGE_BLOCKS] : tool === "BLOCK_JR" ? JR_BLOCKS : [];
+const idsOf = (tool: Tool) => tool === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAGE_BLOCKS] : tool === "BLOCK_JR" ? JR_TEACHABLE : [];
 
 /** Chỉ tên in trên khối/thành phần của đúng công cụ và ngôn ngữ trả lời. */
 export function buddyNames(tool: Tool, language: string): string[] {
@@ -292,6 +292,7 @@ export function buildBuddyMessages(input: BuddyRequestT): LlmMessage[] {
 
 /** Bỏ chỗ điền, số, ngoặc và dấu câu để so tên khối trẻ đọc được với tên in trên khối. */
 const normalizeName = (s: string) => s.normalize("NFC").toLowerCase().replace(/…|\.\.\./gu, " ").replace(/[\p{N}\p{P}]/gu, " ").replace(/\s+/gu, " ").trim();
+const RECORD_NAMES = [BLOCK_NAMES.playusersnd, LEGACY_BLOCK_LABELS.playusersnd].flatMap((n) => (n ? [n.vi, n.en] : [])).map(normalizeName);
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // So số ít/số nhiều như nhau ("wait 1 second" của "wait … seconds"); chữ Việt không tận cùng bằng "s".
 const stem = (s: string) => s.replace(/(?<=\p{L}{2})s(?![\p{L}])/gu, "");
@@ -384,6 +385,8 @@ export function buddyProblem(answer: string, input: BuddyRequestT): string | nul
     // Tên khối gửi model theo đúng ngôn ngữ trả lời: câu trả lời lệch ngôn ngữ thì em không tìm được khối (review 12/12).
     if (langOf(input.language) === "en" ? viShare([answer]) > 0.2 : !VI_MARKS.test(answer)) return `write the whole answer in ${languageName(langOf(input.language))}`;
     if (langOf(input.language) === "vi" && WRONG_PRONOUN.test(answer)) return 'call the child "em" and yourself "Buddy", never "bạn", "mình" or "tôi"';
+    // "Play recorded sound" / "Phát tiếng em thu" lọt samePrintedName vì khớp tên cũ "play sound" / "phát tiếng" của playsnd.
+    if (input.tool === "BLOCK_JR" && RECORD_NAMES.some((name) => ` ${normalizeName(answer)} `.includes(` ${name} `))) return 'sound recording is turned off in this app; suggest the play sound block ("Phát âm thanh" / "Play sound") instead';
     const names = buddyNames(input.tool, input.language);
     const invented = quotedNames(answer, input.tool).find((q) => !names.some((name) => samePrintedName(q, name)));
     if (invented) return `block "${invented}" does not exist in ${TOOL_NAME[input.tool]}; use only the printed block names you were given`;
