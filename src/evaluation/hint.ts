@@ -572,6 +572,11 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
                 const b = v.blanks[n - 1];
                 const given = b?.answers.find((ans) => mentions(hint, ans, visible, b.caseSensitive, 0, language));
                 if (given) return `the hint writes the answer of blank ${n}; remove that word and point at the slip without writing the word`;
+                // Ô âm đầu "{{1}}ợ" đáp án "ch": viết cả chữ "chợ" là lộ âm đầu (live 21/12: "Em thử đọc to từ "chợ"").
+                const [, head = "", tail = ""] = v.sentence.match(new RegExp(String.raw`(\p{L}*)\{\{${n}\}\}(\p{L}*)`, "u")) ?? [];
+                if ((head || tail) && b?.answers.some((ans) => mentions(hint, head + ans + tail, visible, false, 0, language))) {
+                    return `the hint writes the whole word of blank ${n}, which shows the missing letters; describe what the word means without writing it`;
+                }
             }
             return null;
         }
@@ -665,6 +670,37 @@ export function slipProblem(hint: string, p: PreparedHint): string | null {
     return (miss === "diacritics" || miss === "spelling") && NAMED_MARK.test(hint)
         ? "the hint names exact tone marks or letters; only ask the student to check the marks or spelling, without saying which"
         : null;
+}
+
+const GAP_WORDS = ["", "one|một", "two|hai", "three|ba", "four|bốn|tư", "five|năm", "six|sáu", "seven|bảy", "eight|tám", "nine|chín", "ten|mười"];
+const toNumber = (t: string) => (/^\s*-?\d+(?:[.,]\d+)?\s*$/.test(t) ? Number(t.trim().replace(",", ".")) : null);
+/**
+ * Gợi ý nói đáp án em chọn lệch đáp án đúng bao nhiêu (prod 21/12: "You chose 6, but that is one less than the correct answer") = lộ đáp án.
+ * Chỉ xét đúng khoảng lệch (≤ 10) giữa số em chọn/gõ và đáp án; khoảng lệch là số đề cho hay cụm có sẵn trong đề thì thôi.
+ */
+export function gapLeak(hint: string, p: PreparedHint): string | null {
+    const { view: v, answer: a } = p;
+    const pairs: [number | null, number | null][] = [];
+    if (v.type === "NUMERIC" && "value" in a) pairs.push([a.value, v.answer]);
+    if (v.type === "MCQ" && "selected" in a) {
+        const right = v.options.filter((o) => o.correct);
+        if (right.length === 1) for (const o of v.options) if (a.selected.includes(o.id) && !o.correct) pairs.push([toNumber(o.text), toNumber(right[0]!.text)]);
+    }
+    if (v.type === "FILL_BLANK" && "blanks" in a) for (const n of p.grade.wrongBlanks) pairs.push([toNumber(a.blanks[n - 1] ?? ""), toNumber(v.blanks[n - 1]?.answers[0] ?? "")]);
+    const visible = (v.type === "FILL_BLANK" ? v.sentence : v.type === "MCQ" || v.type === "NUMERIC" ? v.question : "").normalize("NFC").toLowerCase();
+    const text = hint.normalize("NFC").toLowerCase();
+    for (const [mine, right] of pairs) {
+        const gap = mine === null || right === null ? 0 : Math.abs(mine - right);
+        // Khoảng lệch trùng số đề cho ("nhiều hơn Lan 2 quả") thì cụm đó có thể chỉ là nhắc lại đề.
+        if (!Number.isInteger(gap) || gap < 1 || gap > 10 || new RegExp(String.raw`(?<![\d.,])${gap}(?![\d]|[.,]\d)`).test(visible)) continue;
+        const n = `(?:${gap}|${GAP_WORDS[gap]})`;
+        // Tiếng Anh: "N more/less" phải đi với than/from/of hay hết vế ("one more look", "one more step" là câu thường; review 21/12).
+        // Tiếng Việt: phải nói so với đáp án ("hơn đáp án (đúng) 1") hoặc em là chủ ngữ ("em thừa 2"): "nhiều hơn một viên", "con kém ba", "kém năm phút" là câu thường.
+        const re = new RegExp(String.raw`(?<![\p{L}\d])(?:off by ${n}|${n} (?:less|more|fewer|lower|higher|smaller|bigger|too many|too few|too high|too low|too big|too small|away|short)(?=\s+(?:than|from|of)(?!\p{L})|\s*(?:[.,!?;:)]|$))|(?:(?:em|bạn)\s+(?:(?:đang|bị|còn|đã)\s+)?(?:thừa|thiếu|lệch|dư)|(?:thừa|thiếu|lệch|hơn|kém|dư)\s+(?:đáp án|kết quả|số đúng)(?:\s+đúng)?)\s+${n})(?![\p{L}\d])(?!\s*(?:time|try|chút|ít|xíu|tí|lần|bước|chữ|ý|phần|điều)(?!\p{L}))`, "u");
+        const m = text.match(re);
+        if (m && !visible.includes(m[0])) return "the hint says how far the student's answer is from the right one, which gives the answer away; only ask the student to count or work it out again";
+    }
+    return null;
 }
 
 // "vi-VN" → "vi" (schema nhận mã tới 10 ký tự).
@@ -1045,7 +1081,7 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             if (BLIND.test(hint)) throw new Error("the hint says you cannot see the picture or recording; never mention that, guide the student to look at (or listen to) the right part of it again");
             if (tonedAnswer(p.view) && describesToneSound(hint)) throw new Error("the hint describes how a tone mark sounds (voice, pitch or reading aloud); such tips are often wrong, so never describe the sound of a mark: quote the words around the blank and ask the student to check its mark");
             if (tonedAnswer(p.view) && assertsMark(hint)) throw new Error("the hint says which mark (dấu hỏi or dấu ngã) or which letter a blank needs, which gives the answer away; ask whether each blank needs dấu hỏi or dấu ngã and let the student choose");
-            const leak = findLeak(hint, p.view, p.grade, p.input.language, p) ?? slipProblem(hint, p);
+            const leak = findLeak(hint, p.view, p.grade, p.input.language, p) ?? slipProblem(hint, p) ?? gapLeak(hint, p);
             if (leak) throw new Error(leak);
             // Kiểm trên chữ gốc (findLeak đọc được phân số LaTeX); moov-app hiện gợi ý là chữ thường: "$8 \times 5$" ra nguyên dấu $ (prod 18/12) → "8 × 5".
             const shown = displayPlain(hint);

@@ -43,6 +43,9 @@ import {
     countingRowProblem,
     dropSentenceCounters,
     letterLesson,
+    letterExplanation,
+    blankInitials,
+    lessonInitials,
     emojiStats,
     practisedTones,
     fitToneBlanks,
@@ -1246,6 +1249,33 @@ describe("activity output validation", () => {
         const fill = (text: string) => ({ title: "Điền ch hoặc tr", text, blanks: [{ answers: ["ch"] }, { answers: ["tr"] }], explanation: "Chữ chợ viết ch, chữ trâu viết tr." });
         expect(() => toActivity(vi, fill("Mẹ đi {{1}}ợ. Con {{2}} là bạn của em."))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("blank {{2}} holds only the first letters") }));
         expect(() => toActivity(vi, fill("Mẹ đi {{1}}ợ. Con {{2}}âu gặm cỏ."))).not.toThrow();
+        // Ô cả chữ → chỉ để trống âm đầu (live 21/12: "Con {{1}} đang gặm cỏ" đáp án "trâu" thì "bò" cũng hợp).
+        expect(toActivity(vi, { ...fill("Con {{1}} đang gặm cỏ. Mẹ đi {{2}}."), blanks: [{ answers: ["trâu"] }, { answers: ["Chợ"] }] }).content).toMatchObject({ text: "Con {{1}}âu đang gặm cỏ. Mẹ đi {{2}}ợ.", blanks: [{ answers: ["tr"] }, { answers: ["Ch"] }] });
+        expect(blankInitials("Bé {{1}} sách.", b("đọc"), ["ch", "tr"])).toBe("Bé {{1}} sách.");
+        expect(blankInitials("Cây {{1}} xanh.", b("tre"), ["t", "tr"])).toBe("Cây {{1}}e xanh.");
+        expect(blankInitials("Con {{1}}âu.", b("tr"), ["ch", "tr"])).toBe("Con {{1}}âu.");
+        expect(blankInitials("Bé {{1}} mẹ.", b("chờ đợi"), ["ch", "tr"])).toBe("Bé {{1}} mẹ.");
+        expect(lessonInitials({ content_language: "vi", topic: "Phân biệt s hay x" })).toEqual(["s", "x"]);
+        expect(lessonInitials({ content_language: "vi", topic: "Chính tả: nghe viết" })).toEqual([]);
+        // Review 21/12: đơn vị, công thức, mệnh đề không phải bài âm đầu; chuỗi 3 âm đủ cả.
+        for (const topic of ["Tốc độ, đơn vị m/s", "Công thức v = s/t", "Mệnh đề p hoặc q", "Phân số b/c"]) {
+            expect(lessonInitials({ content_language: "vi", topic }), topic).toEqual([]);
+            expect(letterLesson({ content_language: "vi", topic }), topic).toBe(false);
+        }
+        expect(lessonInitials({ content_language: "vi", topic: "Chính tả d/gi/r" })).toEqual(["d", "gi", "r"]);
+        expect(lessonInitials({ content_language: "vi", subject: "Vật lý", topic: "Phân biệt đơn vị m/s và km/h" })).toEqual([]);
+        expect(lessonInitials({ content_language: "vi", topic: "Phân biệt s/x" })).toEqual(["s", "x"]);
+        // Bài thường có tài liệu: đáp án khớp tài liệu thì thôi, dù chữ dính sau ô ("{{1}}cm").
+        const ruler = ofType("FILL_BLANK", { content_language: "vi", source: { kind: "TEXT", text: "Cây bút dài 15 cm. Quyển vở dài 20 cm. Cái thước dài 30 cm." }, topic: "Đo độ dài" });
+        expect(() => toActivity(ruler, { title: "Điền số đo", text: "Cây bút dài {{1}}cm. Quyển vở dài {{2}} cm. Cái thước dài {{3}} cm.", blanks: [{ answers: ["15"] }, { answers: ["20"] }, { answers: ["30"] }], explanation: "Đọc số đo trên thước." })).not.toThrow();
+        expect(lessonInitials({ content_language: "vi", subject: "Tiếng Việt", topic: "Luyện l/n" })).toEqual(["l", "n"]);
+        // Model đã viết phần còn lại sau ô mà đáp án là cả chữ: chỉ sửa đáp án, không thành "trâuâu".
+        const glued = b("trâu");
+        expect(blankInitials("Con {{1}}âu gặm cỏ.", glued, ["ch", "tr"])).toBe("Con {{1}}âu gặm cỏ.");
+        expect(glued[0]!.answers).toEqual(["tr"]);
+        // Bài có tài liệu: so cả chữ "trâu" với tài liệu, không phải "tr" (review 21/12: lỗi cứng rồi 422).
+        const withSource = ofType("FILL_BLANK", { content_language: "vi", source: { kind: "TEXT", text: "Con trâu gặm cỏ. Bé đọc sách. Mẹ hái rau." }, topic: "Chính tả: phân biệt ch/tr" });
+        expect(() => toActivity(withSource, { title: "Điền ch hoặc tr", text: "Con {{1}} gặm cỏ. Bé {{2}} sách. Mẹ hái {{3}}.", blanks: [{ answers: ["trâu"] }, { answers: ["đọc"] }, { answers: ["rau"] }], explanation: "Trâu viết tr." })).not.toThrow();
         // Bài không phải chính tả: ô chữ viết tắt đơn vị đứng riêng là đúng.
         const units = ofType("FILL_BLANK", { content_language: "vi", source: null, topic: "Đơn vị đo" });
         expect(() => toActivity(units, { title: "Viết tắt đơn vị", text: "Mét viết tắt là {{1}}. Ki-lô-gam viết tắt là {{2}}.", blanks: [{ answers: ["m"] }, { answers: ["kg"] }], explanation: "Mét là m, ki-lô-gam là kg." })).not.toThrow();
@@ -1331,6 +1361,59 @@ describe("activity output validation", () => {
         const back = await generateActivity({ ...input, topic: "Chính tả: luyện dấu hỏi, dấu ngã" });
         expect(back.activity.content).toMatchObject({ text: "Mẹ đi ra chợ. Em {{1}} (ve) tranh.", blanks: [{ answers: ["vẽ"] }], explanation: 'Đáp án: "vẽ" (dấu ngã).' });
         spy.mockRestore();
+    });
+
+    it("bài chính tả âm đầu cũng qua lượt kiểm nghĩa (tester 21/12: \"Con trèo đang ngủ\"): bỏ câu vô nghĩa, server viết lời giải", async () => {
+        const b = (...answers: string[]) => answers.map((a) => ({ answers: [a] }));
+        expect(letterExplanation({ text: "Mẹ đi {{1}}ợ. Con {{2}} gặm cỏ.", blanks: b("ch", "trâu") })).toBe('Các chữ đúng: "chợ", "trâu".');
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (o: unknown) => ({ content: JSON.stringify(o), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const draft = reply({ title: "Điền ch hoặc tr", explanation: "Chợ viết ch, trèo viết tr.", text: "Mẹ đi {{1}}ợ. Con {{2}}èo đang ngủ.", blanks: b("ch", "tr") });
+        const input = ofType("FILL_BLANK", { content_language: "vi", subject: "Tiếng Việt", topic: "Chính tả: phân biệt ch/tr", objective: null, instructions: null, source: null });
+        const spy = vi.spyOn(gateway, "streamChat")
+            .mockResolvedValueOnce(draft)
+            .mockResolvedValueOnce(reply({ blanks: [{ n: 1, verdict: "ok" }, { n: 2, verdict: "odd", better: "trâu" }] }))
+            .mockResolvedValueOnce(reply({ blanks: [{ n: 1, verdict: "ok" }] }));
+        const out = await generateActivity(input);
+        // Lượt kiểm nghĩa thấy cả chữ ("chợ", không phải "ch"); sau đó vẫn qua lượt kiểm "suy ra được".
+        const sense = JSON.stringify(spy.mock.calls[1]![0].messages.at(-1));
+        expect(sense).toContain('\\"answer\\":\\"chợ\\"');
+        expect(sense).toContain("Con trèo đang ngủ.");
+        expect(spy).toHaveBeenCalledTimes(3);
+        expect(out.activity.content).toMatchObject({ text: "Mẹ đi {{1}}ợ.", blanks: [{ answers: ["ch"] }], explanation: 'Các chữ đúng: "chợ".' });
+        spy.mockRestore();
+    });
+
+    it("ô điền có nhiều đáp án đúng (\"Số 3 bé hơn số ___\") và bài xếp số không nói chiều là lỗi mềm (tester 21/12)", () => {
+        const vi = ofType("FILL_BLANK", { content_language: "vi", source: null, topic: "So sánh các số" });
+        const fill = (text: string, answer: string) => ({ title: "Điền số", text, blanks: [{ answers: [answer] }], explanation: "Giải thích bằng tiếng Việt." });
+        expect(() => toActivity(vi, fill("Số 3 bé hơn số {{1}}.", "5"))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("blank {{1}} has many correct answers") }));
+        expect(() => toActivity(vi, fill("Số {{1}} lớn hơn 5 và bé hơn 7.", "6"))).not.toThrow();
+        expect(() => toActivity(vi, fill("Số liền sau của 3 là {{1}}.", "4"))).not.toThrow();
+        // Ô điền dấu so sánh: chỉ một đáp án.
+        expect(() => toActivity(vi, fill("Điền dấu: 3 {{1}} 5.", "<"))).not.toThrow();
+        const en = ofType("FILL_BLANK", { content_language: "en", instruction_language: "en", source: null, topic: "Compare numbers" });
+        const fillEn = (text: string, answer: string) => ({ title: "Fill in the number", text, blanks: [{ answers: [answer] }], explanation: "The number fits." });
+        expect(() => toActivity(en, fillEn("8 is greater than {{1}}.", "7"))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("many correct answers") }));
+        // Lệch đúng một số cho trước: chỉ một đáp án.
+        expect(() => toActivity(en, fillEn("5 is 2 more than {{1}}.", "3"))).not.toThrow();
+        // Review 21/12: nói lệch bao nhiêu, số bằng chữ, "less" trong chữ khác, xét theo câu.
+        expect(() => toActivity(en, fillEn("8 is two more than {{1}}.", "6"))).not.toThrow();
+        expect(() => toActivity(en, fillEn("10 is greater than {{1}} by 3.", "7"))).not.toThrow();
+        expect(() => toActivity(vi, fill("Số 15 lớn hơn số {{1}} là 3 đơn vị.", "12"))).not.toThrow();
+        expect(() => toActivity(vi, fill("Số {{1}} bé hơn số 5 một đơn vị.", "4"))).not.toThrow();
+        expect(() => toActivity(en, fillEn("Lesson 2: 8 is greater than {{1}}.", "7"))).toThrow(expect.objectContaining({ soft: true }));
+        expect(() => toActivity(vi, fill("Số 3 bé hơn số {{1}}. Số 8 lớn hơn số 5.", "4"))).toThrow(expect.objectContaining({ soft: true }));
+
+        const order = (lang: "vi" | "en", title: string, items: string[]) => toActivity(ofType("ORDER", { content_language: lang, instruction_language: lang, source: null, instructions: null }), { title, items: items.map((text) => ({ text })), explanation: lang === "vi" ? "Giải thích bằng tiếng Việt." : "The order explained." });
+        expect(() => order("vi", "Xếp các số", ["3", "7", "12", "20"])).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("say the direction in the title") }));
+        expect(() => order("vi", "Xếp các số từ bé đến lớn", ["3", "7", "12", "20"])).not.toThrow();
+        expect(() => order("vi", "Xếp các độ dài từ dài nhất", ["20 cm", "12 cm", "7 cm"])).not.toThrow();
+        expect(() => order("en", "Order the numbers from smallest to largest", ["3", "7", "12", "20"])).not.toThrow();
+        expect(() => order("en", "Put the sentence in order", ["The", "sky", "is", "blue."])).not.toThrow();
+        for (const title of ["Xếp theo thứ tự lớn dần", "Order in increasing order", "Đếm từ 1 đến 5", "Sắp xếp theo thứ tự thời gian", "Order from fewest to most"]) {
+            expect(() => order(/[a-z] [a-z]/.test(title) && !/[ếắớờầ]/.test(title) ? "en" : "vi", title, ["1", "2", "3", "4"]), title).not.toThrow();
+        }
     });
 
     it("hai ô cùng một danh sách (web prod 09/12: \"{{1}}, {{2}}, lá và hoa\") → làm lại; lượt cuối điền sẵn ô trước", async () => {
@@ -1879,13 +1962,17 @@ describe("Ngân hàng câu thi: difficulty, avoid, câu đứng một mình (BE 
     const headers = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };
     const exam = (extra: Partial<ActivityGenerateRequestT> = {}) => ofType("MCQ", { lesson_kind: "EXAM", section: "Phần 1", content_language: "vi", instruction_language: "vi", ...extra });
 
-    it("400 khi difficulty sai, avoid quá 30 câu hoặc câu quá 200 ký tự; meta.difficulty chỉ có khi gửi", async () => {
+    it("400 khi difficulty sai, avoid quá 30 câu hoặc câu quá 200 ký tự Unicode; meta.difficulty chỉ có khi gửi", async () => {
         const app = Fastify();
         registerMoovAppRoutes(app);
-        for (const bad of [{ difficulty: "VERY_HARD" }, { difficulty: "easy" }, { avoid: Array.from({ length: 31 }, (_, i) => `Câu ${i}`) }, { avoid: ["a".repeat(201)] }, { avoid: [""] }]) {
+        for (const bad of [{ difficulty: "VERY_HARD" }, { difficulty: "easy" }, { avoid: Array.from({ length: 31 }, (_, i) => `Câu ${i}`) }, { avoid: ["a".repeat(401)] }, { avoid: [""] }]) {
             const r = await app.inject({ method: "POST", url, headers, payload: { ...exam(), ...bad } });
             expect([r.statusCode, r.json().error.code]).toEqual([400, "INVALID_REQUEST"]);
         }
+        // BE cắt 200 ký tự Unicode: câu có hàng emoji dài hơn 200 đơn vị UTF-16 vẫn nhận (68 bài ôn cuối chương lỗi 400 ngày 19/12).
+        const apples = [...`Có 10 quả táo, em ăn 3 quả.\n\n${"🍎".repeat(10)} − ${"🍎".repeat(3)} = ?\n\n${"Còn lại mấy quả? ".repeat(20)}`].slice(0, 200).join("");
+        expect(apples.length).toBeGreaterThan(200);
+        expect((await app.inject({ method: "POST", url, headers, payload: exam({ avoid: [apples] }) })).statusCode).toBe(200);
         const hard = await app.inject({ method: "POST", url, headers, payload: exam({ difficulty: "HARD", avoid: ["Câu cũ trong ngân hàng?"] }) });
         expect([hard.statusCode, hard.json().meta.difficulty]).toEqual([200, "HARD"]);
         const plain = await app.inject({ method: "POST", url, headers, payload: exam({ difficulty: null, avoid: null }) });
