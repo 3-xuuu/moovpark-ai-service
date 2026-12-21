@@ -221,15 +221,6 @@ export function blockList(ids: readonly string[], lang: string, original?: "vi" 
     const names = [...new Set(ids.map(label))].join(", ");
     return vi ? `Em cần dùng các khối: ${names}.` : `Use these blocks: ${names}.`;
 }
-/**
- * API `blocks/line` (BE 16/12 mục 3.2): moov-app viết lại dòng tên khối khi giáo viên lưu/sửa rubric. Id không thuộc công cụ (giáo viên gõ tay,
- * khối music…) không có tên in trên khối → bỏ khỏi dòng, trả trong `unknown_ids`. Không khối nào thì dòng rỗng.
- */
-export function rubricLine(type: "BLOCK_STAGE" | "BLOCK_JR", ids: readonly string[], lang: string): { line: string; unknown_ids: string[] } {
-    const allowed: readonly string[] = type === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAGE_BLOCKS] : JR_BLOCKS;
-    const known = ids.filter((id) => allowed.includes(id));
-    return { line: known.length ? blockList(known, lang) : "", unknown_ids: [...new Set(ids.filter((id) => !allowed.includes(id)))] };
-}
 /** Tên in trên các khối `ids` ở hai ngôn ngữ, [nguồn, đích], gửi kèm lượt dịch bài khối. */
 export function blockNamePairs(ids: readonly string[], target: string): [string, string][] {
     return [...new Set(ids)].flatMap((id): [string, string][] => {

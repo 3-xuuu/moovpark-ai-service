@@ -1,5 +1,4 @@
 import type { FastifyInstance } from "fastify";
-import { Type, type Static } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { requireServiceKey } from "./auth.js";
 import { invalidBody, runFree } from "./run-free.js";
@@ -23,7 +22,6 @@ import {
 } from "../evaluation/pronunciation.js";
 import { cachedTranslation, translateActivity, TranslateRequest, type TranslateRequestT } from "../evaluation/translate.js";
 import { translateTexts, TranslateTextsRequest, validateTextsInput, type TranslateTextsRequestT } from "../evaluation/translate-texts.js";
-import { rubricLine } from "../evaluation/block-projects.js";
 import { config } from "../config.js";
 import { detectKind, extractPdf, extractText, imageMediaType, truncateText, type ImageMediaType } from "../kb/extract.js";
 import { isEmptyOcrText, isScannedPdf, ocrDocument, ocrResponse, UNREADABLE_PAGE } from "../evaluation/ocr.js";
@@ -35,29 +33,7 @@ import { logger } from "../logger.js";
  * `{ error: "..." }`.
  */
 
-const BlockLineRequest = Type.Object({
-    activity_type: Type.Union([Type.Literal("BLOCK_STAGE"), Type.Literal("BLOCK_JR")]),
-    content_language: Type.Optional(Type.String({ minLength: 2, maxLength: 10 })),
-    instruction_language: Type.Optional(Type.String({ minLength: 2, maxLength: 10 })),
-    // rubric tối đa 10 khối mũ + 20 khối khác
-    block_ids: Type.Array(Type.String({ minLength: 1, maxLength: 64 }), { maxItems: 40 }),
-});
-
 export function registerMoovAppRoutes(app: FastifyInstance) {
-    /**
-     * POST /api/moov-app/blocks/line — dòng tên khối cuối đề bài khối, viết lại khi giáo viên lưu/sửa rubric (BE 16/12 mục 3.2). Không gọi AI.
-     * Dòng nằm trong đề nên theo `content_language` (ngôn ngữ đề, như lúc sinh bài); bản nháp BE gửi `instruction_language` vẫn nhận khi thiếu `content_language`.
-     */
-    app.post<{ Body: unknown }>("/api/moov-app/blocks/line", async (req, reply) => {
-        if (!requireServiceKey(req, reply)) return;
-        if (!Value.Check(BlockLineRequest, req.body)) return invalidBody(reply, BlockLineRequest, req.body);
-        const body = req.body as Static<typeof BlockLineRequest>;
-        const language = body.content_language ?? body.instruction_language;
-        if (!language) return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "content_language: Required property" } });
-        return rubricLine(body.activity_type, body.block_ids, language);
-    });
-
-
     /** POST /api/moov-app/activities/generate — sinh 1 Activity. BE chỉ gửi `activity` sang API lưu bài, bỏ `meta`. */
     app.post<{ Body: unknown }>("/api/moov-app/activities/generate", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
