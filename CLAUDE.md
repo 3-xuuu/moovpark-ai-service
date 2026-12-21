@@ -128,6 +128,13 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   `ocr-vision.system.md`, purpose `ocr` → `VISION_MODEL` mặc định qwen3.8-flash): `pdftoppm` (poppler-utils, có trong Docker +
   CI) đổi trang thành PNG 1.800 px, 3 trang song song, ≤ `OCR_MAX_PAGES` 10, ngân sách `OCR_DEADLINE_MS` 80 s; trả thêm `ocr`.
   Model tự chấm dòng `ĐỘ RÕ` (không có dòng này thì trang mờ nặng bị bịa số). `npx tsx evals/run-eval-ocr-vision.ts` 10/10.
+  **2026-12-21 (T6) — ảnh trong file nguồn**: `sources/extract?images=1` (BE gọi từ job nền, chờ ≥ 310 s) trả thêm `images[]` (base64, cỡ, trang,
+  `offset` của dấu `[ẢNH img-k]` trong `text`, mô tả + `has_text` do model vision viết, prompt `source-image.system.md`) và `image_info`
+  (`src/evaluation/source-images.ts`); trần `SOURCE_MAX_IMAGES` 150, `SOURCE_MAX_IMAGE_TOTAL_BYTES` 15 MB, trang scan `OCR_JOB_MAX_PAGES` 60, hạn
+  `SOURCE_JOB_DEADLINE_MS` 300 s. PDF chữ lẫn trang scan: chỉ OCR trang < 20 ký tự có ảnh (`scanPages`), quá trần → `[TRANG N CHƯA ĐỌC…]`.
+  .doc/.ppt/.xls → 400 kèm cách lưu lại. **Word đọc thẳng XML** (`docxText` trong `src/kb/extract.ts`, không dùng mammoth nữa): mammoth dựng cây
+  cả file, Word 18 MB nhiều bảng vượt trần heap ~256 MB của container 400 MB → sập. Đo RAM thì chạy image Docker với `--memory 400m`
+  (đo trên máy thật heap V8 nở tự do, số không giống prod). Bảng ra mỗi hàng một dòng "ô | ô"; đoạn ngoài trước, hộp chữ sau (như mammoth).
   `POST /api/moov-app/activities/translate` (`src/evaluation/translate.ts`, prompt `translate.system.md`): bấm 1 nút dịch cả
   Activity Việt ↔ Anh. Model chỉ dịch MẢNG chữ server rút ra; server gắn lại vào bản sao → ID/đáp án/điểm/trường BE lưu thêm
   giữ nguyên; chặn sai số ô, mất `{{n}}`, lựa chọn/cặp/mục dịch ra trùng nhau, vượt trần độ dài. Bài dạy từ/câu tiếng Anh

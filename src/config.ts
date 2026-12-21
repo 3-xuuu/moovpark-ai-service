@@ -97,6 +97,18 @@ export const config = {
     ocr: {
         maxPages: num("OCR_MAX_PAGES", 10),
         maxImageBytes: num("OCR_MAX_IMAGE_BYTES", 7 * 1024 * 1024),
+        /** `sources/extract?images=1` (gọi từ job nền của BE, T6): đọc nhiều trang scan hơn, hạn dài hơn. */
+        jobMaxPages: num("OCR_JOB_MAX_PAGES", 60),
+        jobDeadlineMs: num("SOURCE_JOB_DEADLINE_MS", 300_000),
+    },
+    /**
+     * Ảnh tách từ file nguồn (T6): trần số ảnh và tổng dung lượng trả về một lần. Container AI 400 MB; JSON base64 ×1,33 + bản sao lúc
+     * serialize. Đo 21/12 (dev/tsx): giáo trình ScratchJr 28 MB với trần 30 MB → đỉnh 458 MB.
+     * shortcut: trả ảnh base64 trong JSON; giáo trình nhiều ảnh to hơn trần thì phần dư vào `over_limit` — job nền T2 đọc ảnh trong tiến trình sẽ bỏ trần này.
+     */
+    sourceImages: {
+        maxImages: num("SOURCE_MAX_IMAGES", 150),
+        maxTotalBytes: num("SOURCE_MAX_IMAGE_TOTAL_BYTES", 15 * 1024 * 1024),
     },
 
     /**
