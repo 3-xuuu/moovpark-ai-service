@@ -33,6 +33,31 @@ const prep = (r: HintRequestT) => {
     return p;
 };
 
+describe("ngôn ngữ gợi ý theo ngôn ngữ bài", () => {
+    // Prod 21/12: khoá tiếng Anh mà gợi ý "Em đếm xem sau số 8 là số nào nhé?" vì moov-app luôn gửi language "vi".
+    it("bài viết hẳn tiếng Anh → gợi ý tiếng Anh dù language là vi; bài tiếng Việt (kể cả có từ tiếng Anh) giữ vi", () => {
+        const track = { type: "FILL_BLANK", title: "Fill the missing numbers", content: { text: "Look at the number track. Fill in the missing numbers. 1, 2, 3, 4, 5, 6, 7, 8, {{1}}, 10", blanks: [{ answers: ["9"], caseSensitive: false }], explanation: "After 8 comes 9." } };
+        expect(prep(req(track, { blanks: ["7"] })).input.language).toBe("en");
+        expect(prep(req(numeric, { value: 4 })).input.language).toBe("vi");
+        expect(prep(req(mcq, { selected: ["a"] })).input.language).toBe("vi");
+        // Tiếng Việt gõ không dấu: không có từ chức năng tiếng Anh → giữ vi.
+        const noMarks = { ...numeric, title: "Tinh chieu dai", content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "Mot soi day dai 10 cm, cat di 4 cm. Con lai bao nhieu cm?" }], explanation: "10 - 4 = 6 cm." } };
+        expect(prep(req(noMarks, { value: 4 })).input.language).toBe("vi");
+        // Không dấu mà có "an" (ăn), "the" (thể), "to", "in" (review 21/12).
+        for (const text of ["Ban An co 7 qua tao. An an 2 qua. Hoi An con lai may qua?", "Em co the in ra 5 to giay khong?"]) {
+            expect(prep(req({ ...numeric, title: "Bai toan", content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: text }], explanation: "7 - 2 = 5." } }, { value: 4 })).input.language, text).toBe("vi");
+        }
+        // Bài tiếng Anh ngắn chỉ có động từ dặn trẻ (review 21/12).
+        const sky = { type: "MCQ", title: "Colours", content: { prompt: [{ type: "TEXT", markdown: "The sky is blue. Pick the colour of the sky." }], options: [{ id: "a", text: "blue", correct: true }, { id: "b", text: "red", correct: false }], multiple: false, explanation: "The sky is blue." } };
+        expect(prep(req(sky, { selected: ["b"] })).input.language).toBe("en");
+        // language en giữ nguyên.
+        expect(prep(req(numeric, { value: 4 }, { language: "en" })).input.language).toBe("en");
+        // Prompt có nhiều câu mẫu tiếng Việt: câu lệnh cuối nêu thẳng ngôn ngữ (live 21/12: không nêu thì 2/3 gợi ý ra tiếng Việt).
+        expect(String(buildHintMessages(prep(req(track, { blanks: ["7"] }))).at(-1)!.content)).toMatch(/hint in English\./);
+        expect(String(buildHintMessages(prep(req(numeric, { value: 4 }))).at(-1)!.content)).toMatch(/hint in Vietnamese\./);
+    });
+});
+
 describe("chấm bài (luật hợp đồng V1)", () => {
     it("NUMERIC theo tolerance; đúng → ANSWER_IS_CORRECT, không gọi AI", () => {
         expect(prepareHint(req(numeric, { value: 6 }))).toEqual({ error: expect.objectContaining({ code: "ANSWER_IS_CORRECT" }) });

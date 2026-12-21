@@ -299,7 +299,8 @@ describe("gợi ý gần đúng do server viết", () => {
             questions: [{ id: "q", kind: "FILL", prompt: "I have ___ apples.", answers: ["five"], caseSensitive: false }],
         },
     };
-    const passage = (language: string, level: number) => prep(req(passageFill, { answers: { q: { text: "fiv" } } }, { language, hint_level: level, focus_question_id: "q" }));
+    // Bài viết hẳn tiếng Anh thì gợi ý tiếng Anh dù moov-app gửi "vi" (21/12): bản vi có tên bài tiếng Việt như khoá dạy tiếng Anh cho học sinh Việt.
+    const passage = (language: string, level: number) => prep(req(language === "vi" ? { ...passageFill, title: "Bài đọc" } : passageFill, { answers: { q: { text: "fiv" } } }, { language, hint_level: level, focus_question_id: "q" }));
 
     it("writes PASSAGE near misses at every level in Vietnamese and English without calling the model", async () => {
         const viExpected = [

@@ -40,6 +40,9 @@ import {
     displayPlain,
     latexToPlain,
     emojiProblem,
+    countingRowProblem,
+    dropSentenceCounters,
+    letterLesson,
     emojiStats,
     practisedTones,
     fitToneBlanks,
@@ -160,6 +163,50 @@ describe("friendly emoji and display math", () => {
         });
     });
 
+    it("hàng icon đếm: dòng riêng, không viết tắt, không lặp trong câu, đúng số đề ghi (tester 21/12)", () => {
+        const ok = "Có 5 quả táo, bạn ăn 3 quả. Còn lại mấy quả?\n\n🍎🍎🍎🍎🍎 - 🍎🍎🍎 = ?";
+        expect(countingRowProblem(ok)).toBeNull();
+        expect(countingRowProblem("Ví dụ: 🍎🍎 + 🍎 = ? Có 2 quả và 1 quả.")).toMatch(/own line/);
+        expect(countingRowProblem("Có 2 quả táo và 1 quả.\n- Ví dụ: 🍎🍎 + 🍎 = ?")).toBeNull();
+        expect(countingRowProblem("There are 10 🍎×10 apples")).toMatch(/shorthand/);
+        expect(countingRowProblem("Look at the 10 stars ⭐ x 10")).toMatch(/shorthand/);
+        expect(countingRowProblem("What is double 4? 🍎🍎🍎🍎 + 🍎🍎🍎🍎 = ?")).toMatch(/own line/);
+        expect(countingRowProblem("🍎🍎🍎 minus 🍎")).toMatch(/own line/);
+        expect(countingRowProblem("There are **10** stars ⭐. **3** go away.\n\n⭐⭐⭐⭐⭐⭐⭐⭐⭐⭐ - ⭐⭐⭐ = ?")).toMatch(/only in the counting row/);
+        expect(countingRowProblem("Có 2 quả táo, thêm 3 quả cam.\n\n🍎🍎 + 🍊🍊🍊🍊 = ?")).toMatch(/has 4 emoji/);
+        expect(countingRowProblem("Có hai quả táo, thêm ba quả cam.\n\n🍎🍎 + 🍊🍊🍊 = ?")).toBeNull();
+        // Ô nối chỉ có hình, khung mười (không phép tính), icon trang trí một cái: không xét số.
+        expect(countingRowProblem("🍎🍎🍎🍎🍎 - 🍎🍎")).toBeNull();
+        expect(countingRowProblem("How many dots? 7 dots.\n\n🔴🔴🔴🔴🔴\n🔴🔴⚪⚪⚪")).toBeNull();
+        expect(countingRowProblem("Có 2 quả táo, thêm 1 quả.\n\n🍎🍎 + 🍎 = ? 🤔")).toBeNull();
+        expect(emojiProblem("NUMERIC", { prompt: [{ type: "TEXT", markdown: "There are 10 🍎×10 apples" }] })).toMatch(/shorthand/);
+        expect(countingRowProblem("You have **10** 🍎 apples. You eat **3** 🍎 apples.")).toMatch(/between a number and its word/);
+        expect(countingRowProblem("🍎🍎🍎🍎🍎🍎🍎🍎🍎🍎\n\nMẹ mua 9 quả táo. Bố mua thêm 5 quả.")).toMatch(/has 10 emoji/);
+        expect(countingRowProblem("Có 7 quả táo.\n\n🍎🍎🍎🍎🍎🍎🍎")).toBeNull();
+        // Review 21/12: những bài đúng không được báo lỗi.
+        expect(countingRowProblem("Cùng đếm nhé!\n\n**1** 🍎\n\n**2** 🍎🍎\n\n**3** 🍎🍎🍎")).toBeNull();
+        expect(countingRowProblem("Có 3 quả táo, thêm 2 quả.\n\n🍎🍎🍎 + 🍎🍎 = 🍎🍎🍎🍎🍎")).toBeNull();
+        expect(countingRowProblem("Bài 1: Tính\n\n🍎🍎🍎 (3) + 🍎🍎 (2) = ?")).toBeNull();
+        expect(countingRowProblem("Mỗi đĩa có 2 quả, có 3 đĩa.\n\n🍎🍎 × 3 = ?")).toBeNull();
+        expect(countingRowProblem("Có năm quả táo, ăn hai quả.\n\n🍎🍎🍎🍎🍎 - 🍎🍎 = ?".normalize("NFD"))).toBeNull();
+        expect(emojiProblem("FLASHCARD", { cards: [{ front: "cat", back: "I have two cats 🐱🐱." }] })).toBeNull();
+        expect(emojiProblem("CONTENT", { blocks: [{ markdown: "Có 3 quả, thêm 2 quả.\n\n🍎🍎🍎 + 🍎🍎 = 🍎🍎🍎🍎🍎🍎" }] })).toBeNull();
+        // Có dòng hình riêng: server xoá icon đếm lặp trong câu, giữ icon khác và dòng hình.
+        expect(dropSentenceCounters("Mẹ mua **5** quả cam 🍊. Bố mua thêm **3** quả cam nữa 🍊🍊🍊. Hỏi có tất cả bao nhiêu quả? 🤔\n\n🍊🍊🍊🍊🍊 + 🍊🍊🍊 = ?"))
+            .toBe("Mẹ mua **5** quả cam. Bố mua thêm **3** quả cam nữa. Hỏi có tất cả bao nhiêu quả? 🤔\n\n🍊🍊🍊🍊🍊 + 🍊🍊🍊 = ?");
+        expect(dropSentenceCounters("Có 3 quả táo 🍎🍎🍎 và 2 quả chuối.")).toBe("Có 3 quả táo 🍎🍎🍎 và 2 quả chuối.");
+        expect(dropSentenceCounters("Có 5 quả, ăn 2 quả.\n\n🍎🍎🍎🍎🍎 - 🍎🍎 = ?")).toBe("Có 5 quả, ăn 2 quả.\n\n🍎🍎🍎🍎🍎 − 🍎🍎 = ?");
+        expect(dropSentenceCounters("Tính 5 - 2.\n\n⭐️⭐️⭐️⭐️⭐️-⭐️⭐️ = ?")).toBe("Tính 5 - 2.\n\n⭐️⭐️⭐️⭐️⭐️ − ⭐️⭐️ = ?");
+        expect(dropSentenceCounters("Có 3 bạn, 1 bạn đi.\n\n👧🏽👧🏽👧🏽 - 👧🏽 = ?")).toBe("Có 3 bạn, 1 bạn đi.\n\n👧🏽👧🏽👧🏽 − 👧🏽 = ?");
+        // Dòng hình 1 icon, icon thay danh từ, dấu ":" phép chia: giữ nguyên (review 21/12).
+        expect(dropSentenceCounters("Hàng nào ít táo hơn?\n\n🍎🍎🍎\n\n🍎")).toBe("Hàng nào ít táo hơn?\n\n🍎🍎🍎\n\n🍎");
+        expect(dropSentenceCounters("How many 🍎 are there?\n\n🍎🍎🍎")).toBe("How many 🍎 are there?\n\n🍎🍎🍎");
+        expect(dropSentenceCounters("Có bao nhiêu 🍎?\n\n🍎🍎🍎")).toBe("Có bao nhiêu 🍎?\n\n🍎🍎🍎");
+        expect(dropSentenceCounters("Bạn có mấy 🍎🍎?\n\n🍎🍎🍎")).toBe("Bạn có mấy 🍎🍎?\n\n🍎🍎🍎");
+        expect(dropSentenceCounters("Chia đều 6 quả 🍎. Tính 6 : 2 = ?\n\n🍎🍎🍎🍎🍎🍎")).toBe("Chia đều 6 quả. Tính 6 : 2 = ?\n\n🍎🍎🍎🍎🍎🍎");
+        expect(dropSentenceCounters("Có 3 táo, 2 chuối.\n\n🍎🍎🍎 {{1}} 🍌🍌")).toBe("Có 3 táo, 2 chuối.\n\n🍎🍎🍎 {{1}} 🍌🍌");
+    });
+
     it("soft-checks emoji overuse, long runs, and typed answers", () => {
         const excessive = { title: "Colors", question: "🍎🐶⏰🌻🐟🚲⭐", answer_expression: null, options: [], prompt: [] };
         expect(emojiProblem("MCQ", excessive)).toContain("use fewer emoji");
@@ -200,6 +247,8 @@ describe("friendly emoji and display math", () => {
 
     it("review 18/12: leaves prices, code, blanks and sets alone; guards nested duplicates; catches emoji in nested answers", () => {
         expect(displayMath("Tickets cost $5-$10.")).toBe("Tickets cost $5-$10.");
+        expect(displayMath("Ví dụ: $4 + 2 =$ ?")).toBe("Ví dụ: $$4 + 2 =$$ ?");
+        expect(displayMath("Pay $5 + $3 = $8")).toBe("Pay $5 + $3 = $8");
         expect(displayPlain("Tickets cost $5-$10.")).toBe("Tickets cost $5-$10.");
         expect(displayPlain("Phép tính là: $-20 - 10 = -30$. Vậy y = -30.")).toBe("Phép tính là: -20 - 10 = -30. Vậy y = -30.");
         expect(displayPlain("Giá từ $-5 đến $10")).toBe("Giá từ $-5 đến $10");
@@ -1177,6 +1226,29 @@ describe("activity output validation", () => {
         expect(dropEchoes("Mẹ em đi {{1}} chợ mua rau.", b("chợ"))).toBe("Mẹ em đi {{1}} mua rau.");
         expect(dropEchoes("Một câu chuyện rất {{1}} cảm động.", b("cảm"))).toBe("Một câu chuyện rất {{1}} động.");
         expect(dropEchoes("Bao gạo nặng {{1}} kg.", b("12 kg"))).toBe("Bao gạo nặng {{1}}.");
+        // Ô phụ âm đầu: dính vào phần còn lại của chữ (tester 21/12); ô có nguyên âm ("đi" trước "điều") không đụng.
+        expect(dropEchoes("Mẹ đi {{1}} chợ.", b("ch"), true)).toBe("Mẹ đi {{1}}ợ.");
+        expect(dropEchoes("Con {{1}} Trâu.", b("tr"), true)).toBe("Con {{1}}âu.");
+        expect(dropEchoes("Em {{1}} điều hay.", b("đi"), true)).toBe("Em {{1}} điều hay.");
+        expect(dropEchoes("Mẹ đi {{1}}ợ.", b("ch"), true)).toBe("Mẹ đi {{1}}ợ.");
+        // Không phải bài chính tả âm đầu: chữ cái, đơn vị, bảng chữ cái tiếng Anh giữ nguyên (review 21/12).
+        expect(dropEchoes("Chữ {{1}} có trong từ cá.", b("c"))).toBe("Chữ {{1}} có trong từ cá.");
+        expect(dropEchoes("Cái bàn dài 2 {{1}} mỗi bên.", b("m"))).toBe("Cái bàn dài 2 {{1}} mỗi bên.");
+        expect(dropEchoes("{{1}} comes after B.", b("C"))).toBe("{{1}} comes after B.");
+        expect(letterLesson({ content_language: "vi", topic: "Chính tả: phân biệt ch/tr" })).toBe(true);
+        expect(letterLesson({ content_language: "vi", topic: "Phân biệt s hay x" })).toBe(true);
+        expect(letterLesson({ content_language: "vi", topic: "Em và bạn" })).toBe(false);
+        for (const topic of ["Đơn vị đo độ dài m/cm", "Chọn đơn vị: cm hay m", "Đổi kg/g", "Đoạn thẳng BC/CD"]) expect(letterLesson({ content_language: "vi", topic }), topic).toBe(false);
+        expect(letterLesson({ content_language: "vi", topic: "Phân biệt l/n" })).toBe(true);
+        expect(letterLesson({ content_language: "en", topic: "Phonics: sh/ch" })).toBe(false);
+        // Ô phụ âm đứng riêng (không có phần còn lại của chữ) → lỗi mềm.
+        const vi = ofType("FILL_BLANK", { content_language: "vi", source: null, topic: "Chính tả ch/tr" });
+        const fill = (text: string) => ({ title: "Điền ch hoặc tr", text, blanks: [{ answers: ["ch"] }, { answers: ["tr"] }], explanation: "Chữ chợ viết ch, chữ trâu viết tr." });
+        expect(() => toActivity(vi, fill("Mẹ đi {{1}}ợ. Con {{2}} là bạn của em."))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("blank {{2}} holds only the first letters") }));
+        expect(() => toActivity(vi, fill("Mẹ đi {{1}}ợ. Con {{2}}âu gặm cỏ."))).not.toThrow();
+        // Bài không phải chính tả: ô chữ viết tắt đơn vị đứng riêng là đúng.
+        const units = ofType("FILL_BLANK", { content_language: "vi", source: null, topic: "Đơn vị đo" });
+        expect(() => toActivity(units, { title: "Viết tắt đơn vị", text: "Mét viết tắt là {{1}}. Ki-lô-gam viết tắt là {{2}}.", blanks: [{ answers: ["m"] }, { answers: ["kg"] }], explanation: "Mét là m, ki-lô-gam là kg." })).not.toThrow();
         expect(dropEchoes("The sky is blue {{1}}.", b("Blue"))).toBe("The sky is {{1}}.");
         // Không lặp thì giữ nguyên: "đi {{1}} quan" (tham quan), số đứng cạnh ô, chữ chỉ giống một phần.
         expect(dropEchoes("Lớp em đi {{1}} quan.", b("tham"))).toBe("Lớp em đi {{1}} quan.");

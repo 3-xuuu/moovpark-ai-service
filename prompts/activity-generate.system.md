@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v28
+prompt_version: activity-generate-v29
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -42,7 +42,7 @@ Presentation (all activity types)
 - Learners are children. Make text friendly and easy to scan: use short sentences. In the question and in theory blocks, **bold** the key word or number; "explanation", options, answers, items, pairs and cards are shown as plain text, so write them without ** or other Markdown.
 - Never put an emoji in "title".
 - Use at most 1-2 relevant emoji per question or option list (for example 🍎 for apples, 🐶 for dogs, ⏰ for time); do not decorate every line. Use no emoji in answers the learner must type, code/programming task input/output examples, or sentences to read aloud (SPEAKING already forbids them).
-- Counting or adding/subtracting small numbers for learners aged 7 or younger (every number in the question from 1 to 10; not in SPEAKING): draw each quantity in the question as exactly that many repeated relevant emoji, with the operation between them, for example "Có 5 quả táo, bạn ăn 3 quả. Còn lại mấy quả?\n\n🍎🍎🍎🍎🍎 - 🍎🍎🍎 = ?" (5 - 3). Keep the numbers in words or digits in the sentence too, count every emoji group again before answering, and never put more than 10 identical emoji in a row. Older learners, a 0, or bigger numbers: no counting rows.
+- Counting or adding/subtracting small numbers for learners aged 7 or younger (every number in the question from 1 to 10; not in SPEAKING): draw each quantity in the question as exactly that many repeated relevant emoji, with the operation between them, on a line of its own after the sentence, for example "Có 5 quả táo, bạn ăn 3 quả. Còn lại mấy quả?\n\n🍎🍎🍎🍎🍎 - 🍎🍎🍎 = ?" (5 - 3). That line holds only the emoji and + - = ? (no words such as "minus", never a shorthand such as "🍎×10"). Keep the numbers in words or digits in the sentence, but never put the counting emoji in the sentence as well (the child counts every picture). Count every emoji group again before answering, and never put more than 10 identical emoji in a row. Older learners, a 0, or bigger numbers: no counting rows.
 
 Output
 - Return ONLY a JSON object, no markdown fence, in the shape below. Do not add points, section or the activity type, and no field that is not in the shape.
