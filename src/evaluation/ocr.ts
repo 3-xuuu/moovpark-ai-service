@@ -13,8 +13,12 @@ import { OCR_PROMPT } from "../prompt/builder.js";
 const execFileAsync = promisify(execFile);
 
 export function isScannedPdf(text: string, pages: number): boolean {
-    // shortcut: mixed PDFs with enough text are treated as text PDFs; upgrade to per-page detection if teachers send such files.
     return text.length / Math.max(pages, 1) < 20;
+}
+
+/** Trang scan trong PDF có chữ (T6): gần như không có chữ (< 20 ký tự) mà có ảnh. Trang trắng (không chữ, không ảnh) không gọi OCR. */
+export function scanPages(pageTexts: string[], imagePages: Set<number>): number[] {
+    return pageTexts.flatMap((text, i) => (normalize(text).length < 20 && imagePages.has(i + 1) ? [i + 1] : []));
 }
 
 export function joinPages(pageTexts: string[], isPdf: boolean): string {
@@ -146,10 +150,13 @@ export async function ocrDocument(input: {
     isPdf: boolean;
     signal: AbortSignal;
     budgetMs: number;
-}): Promise<OcrDocumentResult> {
+    /** Chỉ đọc các trang này (PDF lẫn trang chữ và trang scan); `pageTexts` trả theo đúng thứ tự danh sách. */
+    only?: number[];
+}): Promise<OcrDocumentResult & { pageTexts: string[] }> {
     const { buf, pages, isPdf, signal, budgetMs } = input;
     const budgetSignal = AbortSignal.timeout(budgetMs);
-    const pageTexts = new Array<string>(pages);
+    const list = input.only ?? Array.from({ length: pages }, (_, i) => i + 1);
+    const pageTexts = new Array<string>(list.length);
     const usage = { promptTokens: 0, completionTokens: 0 };
     let model = config.llm.visionModel;
     let next = 0;
@@ -182,13 +189,14 @@ export async function ocrDocument(input: {
             return "[TRANG LỖI]";
         };
         const worker = async () => {
-            while (next < pages) {
+            while (next < list.length) {
                 const index = next++;
-                const text = await withPageSlot(() => processPage(index + 1));
-                pageTexts[index] = text === "[TRANG LỖI]" ? `[TRANG ${index + 1} LỖI]` : text;
+                const page = list[index]!;
+                const text = await withPageSlot(() => processPage(page));
+                pageTexts[index] = text === "[TRANG LỖI]" ? `[TRANG ${page} LỖI]` : text;
             }
         };
-        const workers = await Promise.allSettled(Array.from({ length: Math.min(3, pages) }, worker));
+        const workers = await Promise.allSettled(Array.from({ length: Math.min(3, list.length) }, worker));
         const rejected = workers.find((result) => result.status === "rejected");
         if (rejected?.status === "rejected") throw rejected.reason;
     };
@@ -200,7 +208,8 @@ export async function ocrDocument(input: {
     const text = joinPages(pageTexts, isPdf);
     return {
         text,
-        pages,
+        pageTexts,
+        pages: list.length,
         failed_pages: pageTexts.filter((page) => /^\[TRANG \d+ LỖI\]$/u.test(page ?? "")).length,
         uncertain_marks: countUncertainMarks(text),
         model,

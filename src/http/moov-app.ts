@@ -1,3 +1,4 @@
+import { AiActionError } from "../billing/charged.js";
 import type { FastifyInstance } from "fastify";
 import { Value } from "@sinclair/typebox/value";
 import { requireServiceKey } from "./auth.js";
@@ -23,8 +24,9 @@ import {
 import { cachedTranslation, translateActivity, TranslateRequest, type TranslateRequestT } from "../evaluation/translate.js";
 import { translateTexts, TranslateTextsRequest, validateTextsInput, type TranslateTextsRequestT } from "../evaluation/translate-texts.js";
 import { config } from "../config.js";
-import { detectKind, extractPdf, extractText, imageMediaType, truncateText, type ImageMediaType } from "../kb/extract.js";
-import { isEmptyOcrText, isScannedPdf, ocrDocument, ocrResponse, UNREADABLE_PAGE } from "../evaluation/ocr.js";
+import { detectKind, docxWithImages, extractPdf, extractText, imageMediaType, legacyOffice, normalize, pptxWithImages, rawImageMark, truncateText, type ImageMediaType, type RawImage } from "../kb/extract.js";
+import { isEmptyOcrText, isScannedPdf, joinPages, ocrDocument, ocrResponse, scanPages, UNREADABLE_PAGE } from "../evaluation/ocr.js";
+import { describeImages, pdfImagePages, pdfImages, pickImages, placeImages } from "../evaluation/source-images.js";
 import { logger } from "../logger.js";
 
 /**
@@ -260,6 +262,13 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
     app.post("/api/moov-app/sources/extract", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         const fail = (status: number, code: string, message: string) => reply.code(status).send({ error: { code, message } });
+        // T6: `?images=1` → trả kèm ảnh trong file (mô tả + cờ có chữ). BE gọi từ job nền: đọc tới OCR_JOB_MAX_PAGES trang scan, hạn SOURCE_JOB_DEADLINE_MS.
+        const withImages = /^(1|true)$/i.test(String((req.query as Record<string, unknown> | undefined)?.images ?? ""));
+        const maxPages = withImages ? config.ocr.jobMaxPages : config.ocr.maxPages;
+        const budgetMs = withImages ? config.ocr.jobDeadlineMs : config.chat.ocrDeadlineMs;
+        const startedAt = Date.now();
+        /** Phần hạn còn lại tính từ lúc nhận request (BE chờ budget + 10 giây kể từ lúc gửi). */
+        const left = () => Math.max(1_000, startedAt + budgetMs - Date.now()); // không âm: AbortSignal.timeout(âm) ném lỗi → 502
         const file = req.isMultipart() ? await req.file() : undefined;
         if (!file) return fail(400, "INVALID_REQUEST", "Cần gửi 1 file qua multipart/form-data.");
         // Đọc hết file trước khi trả lỗi: bỏ dở luồng upload thì request có thể treo.
@@ -272,18 +281,56 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         }
         // toBuffer chỉ ném lỗi khi thấy cờ cắt giữa chừng; busboy đặt cờ sau mảnh cuối thì nhận về 30MB bị cắt (test 11/15 lần ra 422).
         if (file.file.truncated) return fail(413, "FILE_TOO_LARGE", "File lớn hơn 30MB.");
+        const legacy = () => fail(400, "FILE_TYPE_NOT_SUPPORTED", "File Word/PowerPoint/Excel đời cũ (.doc, .ppt, .xls) chưa đọc được. Hãy mở file, chọn Lưu thành .docx/.pptx/.xlsx (hoặc PDF) rồi gửi lại.");
+        // Byte đầu kiểu Office đời cũ (OLE2) → báo cách lưu lại, kể cả file .doc bị đổi tên thành .docx.
+        if (legacyOffice(undefined, bytes)) {
+            // Word/Excel/PowerPoint mới có mật khẩu cũng nằm trong vỏ OLE2 (luồng EncryptedPackage): báo mật khẩu, đừng bảo lưu lại .docx.
+            if (bytes.includes(Buffer.from("EncryptedPackage", "utf16le"))) return fail(422, "FILE_UNREADABLE", "File có mật khẩu nên không đọc được. Hãy gỡ mật khẩu rồi gửi lại.");
+            return legacy();
+        }
         const kind = detectKind(file.filename, file.mimetype, bytes);
-        if (!kind) return fail(400, "FILE_TYPE_NOT_SUPPORTED", "Chỉ nhận PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), trang web (.html), file chữ (.txt, .md, .csv) hoặc ảnh PNG/JPG/WebP.");
+        if (!kind) {
+            if (legacyOffice(file.filename, bytes)) return legacy();
+            return fail(400, "FILE_TYPE_NOT_SUPPORTED", "Chỉ nhận PDF, Word (.docx), PowerPoint (.pptx), Excel (.xlsx), trang web (.html), file chữ (.txt, .md, .csv) hoặc ảnh PNG/JPG/WebP.");
+        }
+        const unreadable = (e: unknown) => {
+            logger.warn({ err: e, kind, bytes: bytes.length }, "source extract failed");
+            return fail(422, "FILE_UNREADABLE", "Không đọc được file: file hỏng, có mật khẩu hoặc không phải tài liệu chữ (ví dụ ảnh đổi đuôi).");
+        };
+        /** Ảnh trong file (chỉ khi `?images=1`): lọc, đánh số theo chữ đã cắt trần, nhờ model mô tả trong phần hạn còn lại. */
+        const withSourceImages = async (text: string, raw: RawImage[], signal: AbortSignal) => {
+            const picked = pickImages(text, raw);
+            // Bỏ ảnh xong mà không còn chữ (Word chỉ có ảnh trang trí, PowerPoint toàn hình nhỏ): như đường không xin ảnh.
+            if (!picked.text.replace(/\[ẢNH img-\d+\]/gu, "").trim()) throw new AiActionError(422, { error: { code: "FILE_NO_TEXT", message: "File không có chữ đọc được." } }, "no text after image pick");
+            const source = truncateText(picked.text, SOURCE_MAX_CHARS);
+            // Cắt trần giữa dấu ảnh → bỏ mẩu "[ẢNH img-1" thừa cuối chữ (ảnh đó đếm vào over_limit).
+            if (source.truncated) source.text = source.text.replace(/\[ẢNH[^\]\n]{0,12}$/u, "");
+            const images = placeImages(source.text, picked.images, picked.skipped);
+            const described = images.length && left() > 1000 ? await describeImages(images, source.text, AbortSignal.any([signal, AbortSignal.timeout(left())])) : null;
+            return {
+                ...source,
+                images: images.map(({ data, ...img }) => ({ ...img, data: data.toString("base64") })),
+                image_info: {
+                    found: raw.length,
+                    returned: images.length,
+                    skipped: picked.skipped,
+                    model: described?.model ?? null,
+                    prompt_tokens: described?.usage.promptTokens ?? 0,
+                    completion_tokens: described?.usage.completionTokens ?? 0,
+                },
+            };
+        };
+        const noImages = withImages ? { images: [], image_info: { found: 0, returned: 0, skipped: { small: 0, decoration: 0, duplicate: 0, format: 0, too_large: 0, over_limit: 0 }, model: null, prompt_tokens: 0, completion_tokens: 0 } } : {};
         // Đường OCR (ảnh, PDF scan): hạn route dài hơn ngân sách trang 10 giây để kịp trả các trang đã đọc.
         const ocr = async (page: { mediaType?: ImageMediaType; pages: number; isPdf: boolean }) => {
-            const result = await runFree(reply, config.chat.ocrDeadlineMs + 10_000, (signal) => ocrDocument({ buf: bytes, ...page, signal, budgetMs: config.chat.ocrDeadlineMs }));
+            const result = await runFree(reply, left() + 10_000, (signal) => ocrDocument({ buf: bytes, ...page, signal, budgetMs: left() }));
             if (!result) return;
             if (isEmptyOcrText(result.text)) {
                 // Không còn chữ đọc được: có trang lỗi phía model thì cho thử lại (502); còn lại là ảnh trắng hoặc quá mờ (422, không retry).
                 if (result.failed_pages > 0) return fail(502, "OCR_FAILED", "Không đọc được chữ trong file lúc này, thử lại sau.");
                 return fail(422, "FILE_NO_TEXT", result.text.includes(UNREADABLE_PAGE) ? "Ảnh quá mờ, không đọc được chữ. Hãy chụp hoặc scan lại rõ hơn." : "Không thấy chữ trong ảnh/PDF.");
             }
-            return { ...ocrResponse(result, SOURCE_MAX_CHARS), file_kind: kind };
+            return { ...ocrResponse(result, SOURCE_MAX_CHARS), file_kind: kind, ...noImages };
         };
         if (kind === "image") {
             if (bytes.length > config.ocr.maxImageBytes) return fail(413, "IMAGE_TOO_LARGE", `Ảnh lớn hơn ${config.ocr.maxImageBytes / 1024 / 1024} MB.`);
@@ -291,29 +338,67 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             if (!mediaType) return fail(422, "FILE_UNREADABLE", "Không đọc được ảnh này.");
             return ocr({ mediaType, pages: 1, isPdf: false });
         }
-        let text: string;
         if (kind === "pdf") {
             let pdf: Awaited<ReturnType<typeof extractPdf>>;
             try {
                 pdf = await extractPdf(bytes);
             } catch (e) {
-                logger.warn({ err: e, kind, bytes: bytes.length }, "source extract failed");
-                return fail(422, "FILE_UNREADABLE", "Không đọc được file: file hỏng, có mật khẩu hoặc không phải tài liệu chữ (ví dụ ảnh đổi đuôi).");
+                return unreadable(e);
             }
             if (isScannedPdf(pdf.text, pdf.pages)) {
-                if (pdf.pages > config.ocr.maxPages) return fail(422, "TOO_MANY_PAGES", `PDF scan có ${pdf.pages} trang, hiện đọc tối đa ${config.ocr.maxPages} trang mỗi lần. Hãy tách file thành các phần tối đa ${config.ocr.maxPages} trang rồi gửi lần lượt.`);
+                if (pdf.pages > maxPages) return fail(422, "TOO_MANY_PAGES", `PDF scan có ${pdf.pages} trang, hiện đọc tối đa ${maxPages} trang mỗi lần. Hãy tách file thành các phần tối đa ${maxPages} trang rồi gửi lần lượt.`);
                 return ocr({ pages: pdf.pages, isPdf: true });
             }
-            text = pdf.text;
-        } else {
-            try {
-                text = await extractText(bytes, kind);
-            } catch (e) {
-                logger.warn({ err: e, kind, bytes: bytes.length }, "source extract failed");
-                return fail(422, "FILE_UNREADABLE", "Không đọc được file: file hỏng, có mật khẩu hoặc không phải tài liệu chữ (ví dụ ảnh đổi đuôi).");
+            // PDF chữ: trang gần như không chữ mà có ảnh là trang scan → OCR riêng trang đó (T6). Quá trần thì đánh dấu, không 422 (trước đây PDF này vẫn đọc được phần chữ).
+            const thin = pdf.pageTexts.some((page) => normalize(page).length < 20);
+            const scans = thin ? scanPages(pdf.pageTexts, await pdfImagePages(bytes)) : [];
+            if (!scans.length && !withImages) {
+                if (!pdf.text) return fail(422, "FILE_NO_TEXT", "File không có chữ đọc được.");
+                return { ...truncateText(pdf.text, SOURCE_MAX_CHARS), file_kind: kind };
             }
+            const read = scans.slice(0, maxPages);
+            return runFree(reply, left() + 10_000, async (signal) => {
+                // Có xin ảnh: chừa 60 giây cho tách ảnh + mô tả, OCR dùng phần còn lại (ít nhất 10 giây).
+                const ocrBudget = Math.max(10_000, left() - (withImages ? 60_000 : 0));
+                const done = read.length ? await ocrDocument({ buf: bytes, pages: pdf.pages, isPdf: true, signal, budgetMs: ocrBudget, only: read }) : null;
+                const ocrText = new Map(read.map((page, i) => [page, done!.pageTexts[i]!]));
+                const scanSet = new Set(scans);
+                const raw = withImages ? await pdfImages(bytes, new Set(pdf.pageTexts.flatMap((_, i) => (scanSet.has(i + 1) ? [] : [i + 1]))), signal) : [];
+                raw.forEach((img, i) => (img.n = i + 1));
+                const pages = pdf.pageTexts.map((text, i) => {
+                    const page = i + 1;
+                    const body = ocrText.get(page) ?? (scanSet.has(page) ? `[TRANG ${page} CHƯA ĐỌC: quá ${maxPages} trang scan mỗi lần]` : text);
+                    const marks = raw.filter((img) => img.page === page).map((img) => rawImageMark(img.n));
+                    return [body, ...marks].join("\n\n");
+                });
+                const text = joinPages(pages, true);
+                const ocrInfo = done ? {
+                    ocr: {
+                        pages: read.length,
+                        skipped_pages: scans.length - read.length,
+                        uncertain_marks: done.uncertain_marks,
+                        failed_pages: done.failed_pages,
+                        model: done.model,
+                        prompt_tokens: done.usage.promptTokens,
+                        completion_tokens: done.usage.completionTokens,
+                    },
+                } : {};
+                if (withImages) return { ...(await withSourceImages(text, raw, signal)), file_kind: kind, ...ocrInfo };
+                return { ...truncateText(text, SOURCE_MAX_CHARS), file_kind: kind, ...ocrInfo };
+            });
+        }
+        let text: string;
+        let raw: RawImage[] = [];
+        try {
+            if (withImages && kind === "docx") ({ text, images: raw } = docxWithImages(bytes));
+            else if (withImages && kind === "pptx") ({ text, images: raw } = pptxWithImages(bytes));
+            else text = await extractText(bytes, kind);
+        } catch (e) {
+            return unreadable(e);
         }
         if (!text) return fail(422, "FILE_NO_TEXT", "File không có chữ đọc được.");
-        return { ...truncateText(text, SOURCE_MAX_CHARS), file_kind: kind };
+        if (!withImages) return { ...truncateText(text, SOURCE_MAX_CHARS), file_kind: kind };
+        if (!raw.length) return { ...truncateText(text, SOURCE_MAX_CHARS), file_kind: kind, ...noImages };
+        return runFree(reply, left() + 10_000, async (signal) => ({ ...(await withSourceImages(text, raw, signal)), file_kind: kind }));
     });
 }

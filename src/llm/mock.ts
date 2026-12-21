@@ -177,7 +177,11 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
 
     let visible: string;
     let meta: Record<string, unknown>;
-    if (p.purpose === "ocr") {
+    if (p.purpose === "ocr" && /Describe this picture/.test(user)) {
+        // Mô tả ảnh nguồn (T6): JSON {description, has_text}; MOCK_IMAGE_BAD=1 → câu trả lời sai dạng.
+        visible = process.env.MOCK_IMAGE_BAD === "1" ? "một bức ảnh" : JSON.stringify({ description: "Ảnh chụp khối lệnh Scratch", has_text: true });
+        meta = {};
+    } else if (p.purpose === "ocr") {
         ocrMockCalls++;
         const page = Number(/Page\s+(\d+)\s+of\s+\d+/i.exec(user)?.[1] ?? 1);
         const failures = (process.env.MOCK_OCR_FAIL_PAGES ?? "").split(",").map((n) => n.trim());
