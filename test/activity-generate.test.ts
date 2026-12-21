@@ -42,6 +42,8 @@ import {
     emojiProblem,
     countingRowProblem,
     dropSentenceCounters,
+    iconLines,
+    iconEquationHolds,
     letterLesson,
     letterExplanation,
     blankInitials,
@@ -208,6 +210,63 @@ describe("friendly emoji and display math", () => {
         expect(dropSentenceCounters("Bạn có mấy 🍎🍎?\n\n🍎🍎🍎")).toBe("Bạn có mấy 🍎🍎?\n\n🍎🍎🍎");
         expect(dropSentenceCounters("Chia đều 6 quả 🍎. Tính 6 : 2 = ?\n\n🍎🍎🍎🍎🍎🍎")).toBe("Chia đều 6 quả. Tính 6 : 2 = ?\n\n🍎🍎🍎🍎🍎🍎");
         expect(dropSentenceCounters("Có 3 táo, 2 chuối.\n\n🍎🍎🍎 {{1}} 🍌🍌")).toBe("Có 3 táo, 2 chuối.\n\n🍎🍎🍎 {{1}} 🍌🍌");
+    });
+
+    it("moves counting emoji out of theory sentences onto their own picture line", () => {
+        // Prod 21/12: icon đếm chen trong câu trang lý thuyết.
+        expect(iconLines("- Ví dụ: Có 2 quả táo 🍎🍎 và thêm 1 quả táo 🍎 nữa. Gộp lại ta được 3 quả táo 🍎🍎🍎."))
+            .toBe("- Ví dụ: Có 2 quả táo và thêm 1 quả táo nữa. Gộp lại ta được 3 quả táo.\n\n  🍎🍎 + 🍎 = 🍎🍎🍎");
+        expect(iconLines("- Ví dụ: Có 2 quả táo 🍎🍎 và thêm 1 quả táo 🍎 nữa. Gộp lại ta có 3 quả táo 🍎🍎🍎."))
+            .toBe("- Ví dụ: Có 2 quả táo và thêm 1 quả táo nữa. Gộp lại ta có 3 quả táo.\n\n  🍎🍎 + 🍎 = 🍎🍎🍎");
+        expect(iconLines("Có **5** con chim 🐦🐦🐦🐦🐦, bay đi 2 con 🐦🐦. Còn lại 3 con 🐦🐦🐦."))
+            .toBe("Có **5** con chim, bay đi 2 con. Còn lại 3 con.\n\n🐦🐦🐦🐦🐦 − 🐦🐦 = 🐦🐦🐦");
+        expect(iconLines("There are 2 apples 🍎🍎 and 1 more apple 🍎. Together they make 3 apples 🍎🍎🍎."))
+            .toBe("There are 2 apples and 1 more apple. Together they make 3 apples.\n\n🍎🍎 + 🍎 = 🍎🍎🍎");
+        expect(iconLines("Có 2 quả: 🍎🍎, bạn Mai-Anh cho thêm 1 quả 🍎.")).toBe("Có 2 quả, bạn Mai-Anh cho thêm 1 quả.\n\n🍎🍎 + 🍎");
+        expect(iconLines("Cộng là gộp lại.\n\nCó 1 quả 🍎 thêm 1 quả 🍎.")).toBe("Cộng là gộp lại.\n\nCó 1 quả thêm 1 quả.\n\n🍎 + 🍎");
+        expect(iconLines("Có 5 quả táo 🍎🍎🍎🍎🍎 trên bàn.")).toBe("Có 5 quả táo trên bàn.\n\n🍎🍎🍎🍎🍎");
+        // Phép tính hình model viết liền trong câu: dời khi đúng.
+        expect(iconLines("Ta viết: 🍎🍎 + 🍎 = 🍎🍎🍎 nghĩa là 2 + 1 = 3.")).toBe("Ta viết: nghĩa là 2 + 1 = 3.\n\n🍎🍎 + 🍎 = 🍎🍎🍎");
+        // Review 21/12: không chắc phép gì / phép tính sai / trang trí / code → giữ nguyên (lỗi mềm nhờ model làm lại).
+        for (const keep of [
+            "There are 3 apples 🍎🍎🍎 and 2 are red 🍎🍎.", "Có 4 con vịt 🦆🦆🦆🦆. 2 con vịt 🦆🦆 bơi đi. Còn 2 con 🦆🦆.", "Có 3 quả 🍎🍎🍎 nhiều hơn 2 quả 🍎🍎.",
+            "Có 5 con chim 🐦🐦🐦🐦🐦, 2 con bay đi và 3 con ở lại 🐦🐦🐦.", "There are 5 birds 🐦🐦🐦🐦🐦. 2 flew away and 3 stayed 🐦🐦🐦.",
+            "Có 5 quả táo 🍎🍎🍎🍎🍎. Bé ăn 2 quả. Mẹ mua thêm 3 quả 🍎🍎🍎.", "Tom has 5 apples 🍎🍎🍎🍎🍎, 2 more than Ann's 3 apples 🍎🍎🍎.",
+            "There are 2 apples 🍎🍎. There is 1 more apple 🍎.", "Bé có 2 quả 🍎🍎, bé còn được cho thêm 1 quả 🍎.", "Có 2 quả 🍎🍎 và 2 quả 🍎🍎 là 5 quả 🍎🍎🍎🍎🍎.",
+            "Ta viết: 🍎🍎 + 🍎 = 🍎🍎🍎🍎 nghĩa là 2 + 1 = 3.", "Có 1 mẹo nhỏ 💡: cộng là gộp lại.", "Hôm nay mình học 1 bài mới 📚.", "Bé nhận 1 lời khen 👏 từ cô.",
+            "**Bài 2: Phép cộng** 🎉🎉", "Bài 1 🎯 Mục tiêu", "🎉🎉 Chúc mừng bạn!", "Tuyệt vời! 👏👏👏", "💡💡 Mẹo nhớ", "Mã `🍎🍎` có 2 quả 🍎🍎.",
+            "## 🍎 Phép cộng là gì?", "💡 Mẹo nhớ: cộng là gộp lại.", "Con mèo 🐱 kêu meo meo.", "🍎🍎 + 🍎 = 🍎🍎🍎", "Ví dụ: 🍎🍎 + 🍎 = ?", "| 2 | 🍎🍎 |",
+            "```\n🍎🍎 code\n```", "Có 3 bạn 👦 chơi.", "Lệnh print() in 6 : 2 = 3.",
+            "Lan có 2 quả 🍎🍎, cần thêm mấy quả để có đủ 5 quả 🍎🍎🍎🍎🍎?", "Ann has 2 apples 🍎🍎. How many more does she need to have 5 apples 🍎🍎🍎🍎🍎?",
+            "There are 5 apples 🍎🍎🍎🍎🍎. Tom eats some, so 3 apples 🍎🍎🍎 remain.", "Có 5 quả táo 🍎🍎🍎🍎🍎. Bé ăn vài quả, giờ chỉ thừa 3 quả 🍎🍎🍎.",
+            "Ví dụ: 🍎🍎 + 🍎 = ? Bé hãy đếm.", "Ta có 🍎🍎 + 🍎 = 3 quả táo.",
+        ]) expect(iconLines(keep)).toBe(keep);
+        // Danh sách lồng, ô đánh dấu giữ nguyên; câu kéo sang dòng sau (kể cả trong trích dẫn): hình sau cả đoạn; trích dẫn lồng; CRLF; chữ NFD; xuống dòng cứng.
+        expect(iconLines("- Phép cộng:\n  - Có 2 quả 🍎🍎 thêm 1 quả 🍎.")).toBe("- Phép cộng:\n  - Có 2 quả thêm 1 quả.\n\n    🍎🍎 + 🍎");
+        expect(iconLines("- [ ] Đếm 2 quả 🍎🍎 thêm 1 quả 🍎.")).toBe("- [ ] Đếm 2 quả thêm 1 quả.\n\n      🍎🍎 + 🍎");
+        expect(iconLines("**Có 2 quả 🍎🍎** thêm 1 quả 🍎.")).toBe("**Có 2 quả** thêm 1 quả.\n\n🍎🍎 + 🍎");
+        expect(iconLines("Có 2 quả 🍎🍎\nthêm 1 quả 🍎.\n\nHết.")).toBe("Có 2 quả\nthêm 1 quả.\n\n🍎🍎 + 🍎\n\nHết.");
+        expect(iconLines("> Có 2 quả 🍎🍎\n> thêm 1 quả 🍎.")).toBe("> Có 2 quả\n> thêm 1 quả.\n>\n> 🍎🍎 + 🍎");
+        expect(iconLines(">> Có 2 quả 🍎🍎 thêm 1 quả 🍎.")).toBe(">> Có 2 quả thêm 1 quả.\n>>\n>> 🍎🍎 + 🍎");
+        expect(iconLines("> Mẹo: 3 quả cam 🍊🍊🍊 thêm 1 quả 🍊 là 4 quả.")).toBe("> Mẹo: 3 quả cam thêm 1 quả là 4 quả.\n>\n> 🍊🍊🍊 + 🍊");
+        expect(iconLines("Có 2 quả 🍎🍎 thêm 1 quả 🍎.\r\nHết.")).toBe("Có 2 quả thêm 1 quả.\nHết.\n\n🍎🍎 + 🍎");
+        expect(iconLines("Có 2 quả táo 🍎🍎 thêm 1 quả táo 🍎.".normalize("NFD"))).toBe("Có 2 quả táo thêm 1 quả táo.\n\n🍎🍎 + 🍎");
+        expect(iconLines("Có 2 quả 🍎🍎 thêm 1 quả 🍎.  \nDòng hai")).toBe("Có 2 quả thêm 1 quả.  \nDòng hai\n\n🍎🍎 + 🍎");
+        // Đoạn ngay sau đã là dòng hình của icon đó: chỉ bỏ icon trong câu; ví dụ khác ở xa vẫn có hình của nó.
+        expect(iconLines("Có 2 quả 🍎🍎 thêm 1 quả 🍎.\n\n🍎🍎 + 🍎 = 🍎🍎🍎")).toBe("Có 2 quả thêm 1 quả.\n\n🍎🍎 + 🍎 = 🍎🍎🍎");
+        expect(iconLines("Ví dụ 1: 🍎🍎 + 🍎 = 🍎🍎🍎\n\nVí dụ 2: Có 4 quả 🍎🍎🍎🍎 bớt 1 quả 🍎 còn 3 quả 🍎🍎🍎."))
+            .toBe("Ví dụ 1: 🍎🍎 + 🍎 = 🍎🍎🍎\n\nVí dụ 2: Có 4 quả bớt 1 quả còn 3 quả.\n\n🍎🍎🍎🍎 − 🍎 = 🍎🍎🍎");
+        // Chạy lại lần hai không đổi.
+        const once = iconLines("- Ví dụ: Có 2 quả táo 🍎🍎 và thêm 1 quả táo 🍎 nữa. Gộp lại ta được 3 quả táo 🍎🍎🍎.");
+        expect(iconLines(once)).toBe(once);
+        expect(iconEquationHolds([2, 1, 3], ["+", "="])).toBe(true);
+        expect(iconEquationHolds([3, 2], ["="])).toBe(false);
+        expect(iconEquationHolds([1, 3], ["−"])).toBe(false);
+        expect(iconEquationHolds([2, 3], ["×"])).toBe(false);
+        // Tiêu đề có icon trang trí cùng loại với dòng hình: không bắt làm lại (prod 21/12).
+        expect(countingRowProblem("## 🍎 Cộng là gì?\n- Có 2 quả táo và thêm 1 quả.\n\n  🍎🍎 + 🍎 = 🍎🍎🍎", false)).toBeNull();
+        // Trang qua toActivity không còn lỗi mềm "own line".
+        expect(emojiProblem("CONTENT", { blocks: [{ markdown: iconLines("Có 2 quả táo 🍎🍎 và thêm 1 quả 🍎.") }] })).toBeNull();
     });
 
     it("soft-checks emoji overuse, long runs, and typed answers", () => {

@@ -691,6 +691,143 @@ export function dropSentenceCounters(text: string): string {
         ? line.replace(new RegExp(String.raw`(?<=${ICON})[ \t]*-[ \t]*(?=\p{Extended_Pictographic})`, "gu"), " − ")
         : line.replace(TRAILING_ICONS, (m, icons: string) => ((icons.match(EMOJI_TOKEN) ?? []).every((e) => counting.has(sameEmoji(e))) ? "" : m))).join("\n");
 }
+// Chữ/dấu phép giữa hai nhóm icon ("và thêm 1 quả" → +, "bay đi 2 con" → −, "gộp lại ta được" → =). "-" chỉ là dấu trừ khi có khoảng trắng hai bên.
+const ICON_OP = new RegExp(
+    String.raw`(?<eq>=|(?<!\p{L})(?:được|là|còn lại|còn|bằng|tất cả|gộp lại|(?:ta|em|bé|bạn|giờ|đều|cả) có|makes?|equals?|gives?|is|are|left|altogether|total)(?!\p{L}))` +
+        String.raw`|(?<sub>−|(?<=\s)-(?=\s)|(?<!\p{L})(?:bớt|ăn|bay đi|cho đi|lấy đi|lấy ra|trừ|mất|rơi|takes? away|eats?|ate|fl(?:y|ew) away|g(?:i|a)ve away|minus|less|fewer)(?!\p{L}))` +
+        String.raw`|(?<add>\+|(?<!\p{L})(?:thêm|cộng|gộp|và|plus|adds?|more|and)(?!\p{L}))`,
+    "giu",
+);
+/**
+ * Phép giữa hai nhóm icon, chỉ khi chắc: khoảng giữa có đúng MỘT loại phép, không có số nào khác số của nhóm sau, không so sánh ("hơn", "than").
+ * "2 con bay đi và 3 con ở lại", "There is 1 more apple" (is + more), "2 more than Ann's 3" → "" (để nguyên câu).
+ */
+function iconOp(between: string, nextCount: number): string {
+    // So sánh, câu hỏi, số mơ hồ ("cần thêm mấy quả để có đủ 5", "ăn vài quả, còn 3"): nhóm sau là đích/phần còn lại, không phải số hạng.
+    if (/\?|(?<!\p{L})(?:hơn|than|nhiều|ít|kém|mấy|bao nhiêu|vài|một số|how many|how much|some|several|few)(?!\p{L})/iu.test(between)) return "";
+    const numbers = between.match(/\d+/g) ?? [];
+    if (numbers.length > 1 || numbers.some((n) => Number(n) !== nextCount)) return "";
+    // Chữ phép phải cùng vế câu với số của nhóm sau ("…, bay đi 2 con", ". Còn lại 3 con").
+    const clause = between.split(/[.,;!:]/u).at(-1)!;
+    const kinds = new Set([...clause.matchAll(ICON_OP)].map((m) => (m.groups!.eq ? "=" : m.groups!.sub ? "−" : "+")));
+    return kinds.size === 1 ? [...kinds][0]! : "";
+}
+/** Phép tính hình phải ĐÚNG mới dựng (bé đếm theo hình): mọi khoảng có dấu, "=" chỉ ở cuối và sau ít nhất một + hay −, không ra số âm. */
+export function iconEquationHolds(counts: number[], ops: string[]): boolean {
+    if (ops.length !== counts.length - 1 || ops.some((op) => !["+", "−", "="].includes(op))) return false;
+    const eq = ops.indexOf("=");
+    if (eq >= 0 && (eq !== ops.length - 1 || eq === 0)) return false;
+    let value = counts[0]!;
+    for (let i = 0; i < (eq >= 0 ? eq : ops.length); i++) {
+        value = ops[i] === "+" ? value + counts[i + 1]! : value - counts[i + 1]!;
+        if (value < 0) return false;
+    }
+    return eq < 0 || value === counts.at(-1);
+}
+/** Bỏ một nhóm icon khỏi câu, chỉ dọn ngay chỗ cắt: "(🍎🍎)" → bỏ cả ngoặc, "quả: 🍎🍎," → "quả,", không để hai dấu cách hay dấu cách trước dấu câu. */
+function cutIcons(s: string, start: number, end: number): string {
+    let a = start;
+    let b = end;
+    if (s[a - 1] === "(" && s[b] === ")") {
+        a--;
+        b++;
+    }
+    let left = s.slice(0, a);
+    let right = s.slice(b);
+    if (/^[.,!?;:)*_]/.test(right) || /^[ \t]*(?:\n|$)/.test(right)) {
+        left = left.replace(/[ \t]+$/, "");
+        if (/:$/.test(left) && /^[.,!?;]/.test(right)) left = left.slice(0, -1);
+        if (/^[ \t]+\n/.test(right) && !/^ {2,}\n/.test(right)) right = right.replace(/^[ \t]+/, "");
+    } else if (/[ \t]$/.test(left) && /^[ \t]/.test(right)) right = right.replace(/^[ \t]+/, "");
+    return left + right;
+}
+const QUOTE = /^[ \t]*(?:>[ \t]?)+/;
+const ICON_BLOCK_START = /^\s*(?:[-*+]\s|\d+\.\s|>|#|\||```|~~~)/;
+type IconRun = { start: number; end: number; count: number; emoji: string; counter: boolean };
+function iconUnit(unit: string, next: string | undefined): string {
+    // Mã code, link: không đụng.
+    if (/`|\]\(/.test(unit)) return unit;
+    const runs: IconRun[] = [...unit.matchAll(new RegExp(String.raw`(${ICON})(?:[ \t]*\1)*`, "gu"))].map((m) => {
+        const count = m[0].match(new RegExp(ICON, "gu"))?.length ?? 0;
+        // Icon đếm = đúng N icon ngay sau "N <1–3 chữ>" ("2 quả táo 🍎🍎"); "Bài 1 🎯", "**Bài 2: …** 🎉🎉" là trang trí.
+        const before = unit.slice(0, m.index).match(/(\d+)\**[ \t]+(?:\p{L}[\p{L}\p{M}*:,']*[ \t]+){1,3}$/u);
+        return { start: m.index!, end: m.index! + m[0].length, count, emoji: sameEmoji(m[1]!), counter: before !== null && Number(before[1]) === count };
+    });
+    // Nhóm nối nhau bằng dấu phép ngay trong câu ("🍎🍎 + 🍎 = 🍎🍎🍎") = phép tính model viết sẵn: chỉ dời khi phép tính đúng.
+    const chains: { runs: IconRun[]; ops: string[] }[] = [];
+    for (const r of runs) {
+        const chain = chains.at(-1);
+        const op = chain && /^[ \t]*([+\-−×÷=])[ \t]*$/u.exec(unit.slice(chain.runs.at(-1)!.end, r.start))?.[1];
+        if (chain && op) {
+            chain.runs.push(r);
+            chain.ops.push(op === "-" ? "−" : op);
+        } else chains.push({ runs: [r], ops: [] });
+    }
+    if (chains.some((c) => c.runs.length > 1 && !iconEquationHolds(c.runs.map((r) => r.count), c.ops))) return unit;
+    // Phép tính dính tiếp dấu phép/số ("🍎🍎 + 🍎 = ?", "= 3 quả"): rút hình ra sẽ để lại "= ?" trơ trọi trong câu.
+    if (chains.some((c) => c.runs.length > 1 && (/^[ \t]*[+\-−×÷=]/u.test(unit.slice(c.runs.at(-1)!.end)) || /[+\-−×÷=][ \t]*$/u.test(unit.slice(0, c.runs[0]!.start))))) return unit;
+    const spans = chains.filter((c) => c.runs.length > 1 || c.runs[0]!.counter);
+    if (!spans.length) return unit;
+    const at = (c: (typeof spans)[number]) => ({ start: c.runs[0]!.start, end: c.runs.at(-1)!.end });
+    const rest = () => spans.reduceRight((text, c) => cutIcons(text, at(c).start, at(c).end), unit);
+    // Đoạn ngay sau đã là dòng hình của icon này: chỉ bỏ icon khỏi câu, không dựng hình thứ hai.
+    if (next !== undefined && pictureLine(next) && spans.some((c) => c.runs.some((r) => emojiStats(next).runs.some((run) => sameEmoji(run.emoji) === r.emoji)))) return rest();
+    const draw = (c: (typeof spans)[number]) => c.runs.map((r, i) => `${i ? `${c.ops[i - 1]} ` : ""}${unit.slice(r.start, r.end).replace(/[ \t]+/g, "")}`).join(" ");
+    let picture: string;
+    if (spans.some((c) => c.runs.length > 1)) {
+        if (spans.length > 1) return unit;
+        picture = draw(spans[0]!);
+    } else if (spans.length === 1) {
+        // Một nhóm đứng riêng: chỉ dời khi ≥ 2 icon ("1 bài mới 📚", "1 mẹo 💡" là trang trí).
+        if (spans[0]!.runs[0]!.count < 2) return unit;
+        picture = draw(spans[0]!);
+    } else {
+        const counts = spans.map((c) => c.runs[0]!.count);
+        const ops = spans.slice(1).map((c, i) => iconOp(unit.slice(at(spans[i]!).end, at(c).start), c.runs[0]!.count));
+        // 2 nhóm: chỉ + hay −; từ 3 nhóm phải có "=" ở cuối. Phép tính sai hay không chắc: để nguyên, lỗi mềm nhờ model làm lại.
+        if ((spans.length === 2 ? ops[0] === "=" : !ops.includes("=")) || !iconEquationHolds(counts, ops)) return unit;
+        picture = spans.map((c, i) => `${i ? `${ops[i - 1]} ` : ""}${draw(c)}`).join(" ");
+    }
+    const text = rest();
+    // Dòng hình là đoạn riêng (một dòng xuống thì Markdown nối vào câu); trong gạch đầu dòng thì thụt lề, trong trích dẫn (cả lồng) thì giữ ">".
+    const quote = QUOTE.exec(text)?.[0].trimEnd();
+    if (quote) return `${text}\n${quote}\n${quote} ${picture}`;
+    const [, indent = "", marker = ""] = text.match(/^([ \t]*)([-*+][ \t]+(?:\[[ xX]\][ \t]+)?|\d+\.[ \t]+)?/u) ?? [];
+    return `${text}\n\n${indent}${" ".repeat(marker.length)}${picture}`;
+}
+/**
+ * Trang lý thuyết: icon đếm chen trong câu (prod 21/12: "Có 2 quả táo 🍎🍎 và thêm 1 quả táo 🍎 nữa. Gộp lại ta được 3 quả táo 🍎🍎🍎.") → rút ra,
+ * dựng dòng hình riêng sau đoạn ("🍎🍎 + 🍎 = 🍎🍎🍎"). Nhắc model làm lại không đủ (lỗi mềm vẫn lọt). Chỉ dựng khi chắc (icon đếm khớp số đứng trước,
+ * một loại phép, phép tính đúng); còn lại giữ nguyên để lỗi mềm nhờ model làm lại. Không đụng khối code, bảng, tiêu đề, dòng hình, dòng thụt ≥ 4.
+ */
+export function iconLines(raw: string): string {
+    const lines = raw.normalize("NFC").replace(/\r\n?/g, "\n").split("\n");
+    const out: string[] = [];
+    let fenced = false;
+    for (let i = 0; i < lines.length; i++) {
+        const line = lines[i]!;
+        const fence = /^\s*(?:```|~~~)/.test(line);
+        if (fence) fenced = !fenced;
+        if (fence || fenced || !line.trim() || /^\s*[#|]/.test(line) || pictureLine(line) || /^(?:\t| {4,})(?![-*+]\s|\d+\.\s)/.test(line)) {
+            out.push(line);
+            continue;
+        }
+        // Câu kéo sang dòng sau cùng một đoạn (trích dẫn: dòng sau cùng dấu ">"): dòng hình đặt sau cả đoạn.
+        const quote = QUOTE.exec(line)?.[0];
+        const continues = (next: string) => {
+            if (!next.trim() || pictureLine(next)) return false;
+            if (!quote) return !ICON_BLOCK_START.test(next);
+            const inner = next.startsWith(quote) ? next.slice(quote.length) : null;
+            return inner !== null && inner.trim() !== "" && !ICON_BLOCK_START.test(inner) && !pictureLine(inner);
+        };
+        let j = i;
+        while (j + 1 < lines.length && continues(lines[j + 1]!)) j++;
+        const after = lines.slice(j + 1).find((l) => l.trim() && !/^[ \t>]*$/.test(l));
+        out.push(iconUnit(lines.slice(i, j + 1).join("\n"), after?.replace(QUOTE, "")));
+        i = j;
+    }
+    return out.join("\n");
+}
 /**
  * Hàng icon đếm đặt sai (tester "con người" 21/12): chen giữa câu ("There are 10 🍎🍎… apples"), viết tắt "🍎×10", icon đếm lặp lại trong câu
  * (bé đếm cả icon đó), nhóm icon trong phép tính lệch số đề ghi. `counts` = so số icon với số trong đề (trang lý thuyết vẽ cả kết quả thì không so).
@@ -709,7 +846,9 @@ export function countingRowProblem(raw: string, counts = true): string | null {
     }
     const counting = new Set(rows.flatMap((line) => rowRuns(line).map((run) => sameEmoji(run.emoji))));
     const words = lines.filter((line) => !pictureLine(line)).join("\n");
-    if (emojiStats(words).runs.some((run) => counting.has(sameEmoji(run.emoji)))) return "use the counting emoji only in the counting row, not also in the sentence: the child counts every picture";
+    // Icon trang trí ở tiêu đề ("## 🍎 Cộng là gì?", prod 21/12) không phải thứ bé đếm.
+    const sentences = lines.filter((line) => !pictureLine(line) && !/^\s*#/.test(line)).join("\n");
+    if (emojiStats(sentences).runs.some((run) => counting.has(sameEmoji(run.emoji)))) return "use the counting emoji only in the counting row, not also in the sentence: the child counts every picture";
     const stated = [...numbersIn(words, true), ...numbersIn(words, false), ...(words.toLowerCase().match(/\p{L}+/gu) ?? []).flatMap((w) => NUMBER_WORDS[w] ?? [])];
     // Ô nối, lựa chọn chỉ có hình: không có số để so.
     if (!counts || !stated.length) return null;
@@ -1807,6 +1946,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     }
     if (type === "FILL_BLANK" && typeof content.text === "string") content.text = dropSentenceCounters(content.text);
     if (type === "MCQ" || type === "NUMERIC") for (const block of content.prompt as { markdown: string }[]) block.markdown = dropSentenceCounters(block.markdown);
+    if (type === "CONTENT") for (const block of content.blocks as { markdown?: unknown }[]) if (typeof block.markdown === "string") block.markdown = iconLines(dropSentenceCounters(block.markdown));
     if (!["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"].includes(type)) {
         if (typeof content.explanation === "string") content.explanation = readable(content.explanation);
         for (const field of ["prompt", "blocks"]) {
