@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { HINT_PROMPT } from "../prompt/builder.js";
-import { CJK, displayPlain, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, type ApiError } from "./activity-generate.js";
+import { CJK, displayPlain, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, viShare, type ApiError } from "./activity-generate.js";
 import { LEGACY_BLOCK_LABELS } from "../blocks/index.js";
 import { APP_NAMES, BLOCK_NAMES, blockGroup, JR_IDS } from "./block-projects.js";
 
@@ -778,8 +778,23 @@ export interface PreparedHint {
     key: string;
 }
 
+/** Chữ học sinh đọc trong bài: bỏ id, loại, mã ảnh (lựa chọn id "a" không phải chữ "a"). */
+const activityStrings = (v: unknown, key = ""): string[] =>
+    typeof v === "string" ? (/^(?:id|type|lang|.*Id)$/.test(key) ? [] : [v])
+    : Array.isArray(v) ? v.flatMap((x) => activityStrings(x, key))
+    : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => activityStrings(x, k)) : [];
+// Không có từ trùng chữ tiếng Việt gõ không dấu (a/an/the/to/in/at/it/do/can/that/than: à, ăn, thể, tô, in, ắt, ít, đỏ, cần, thật, than).
+const EN_WORDS = /(?<![\p{L}])(?:is|are|how|many|what|which|who|of|and|look|there|we|you|your|fill|choose|match|left|right|take|away|number|numbers|count|missing|write|this|with|for|from|has|have|each|first|next|after|before|more|less|same|picture|pick|find|read|draw|circle|colour|color)(?![\p{L}])/giu;
+/** Bài viết hẳn bằng tiếng Anh: không chữ có dấu tiếng Việt và có ≥ 3 từ tiếng Anh không trùng chữ tiếng Việt gõ không dấu. */
+export function englishActivity(activity: HintRequestT["activity"]): boolean {
+    const texts = [activity.title ?? "", ...activityStrings(activity.content)];
+    return viShare(texts) === 0 && (texts.join(" ").match(EN_WORDS)?.length ?? 0) >= 3;
+}
+
 /** Kiểm input + chấm bài trước khi gọi LLM (khỏi tốn tiền cho request sai hoặc bài đã đúng). */
 export function prepareHint(input: HintRequestT): PreparedHint | { error: ApiError } {
+    // moov-app gửi language "vi" cố định (HintService.java): bài viết hẳn tiếng Anh thì gợi ý tiếng Anh (user chốt 18/12: cả bài theo ngôn ngữ khoá).
+    if (primaryLang(input.language) === "vi" && englishActivity(input.activity)) input = { ...input, language: "en" };
     if (!(HINT_TYPES as readonly string[]).includes(input.activity.type)) {
         return { error: { code: "HINT_TYPE_NOT_SUPPORTED", message: `Chưa có gợi ý cho loại ${input.activity.type}. Hiện có: ${HINT_TYPES.join(", ")}.` } };
     }
@@ -936,7 +951,7 @@ export function buildHintMessages(p: PreparedHint): LlmMessage[] {
         { role: "system", content: HINT_PROMPT },
         {
             role: "user",
-            content: `<data type="hint_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite the level ${input.hint_level} hint. Return only the JSON object.`,
+            content: `<data type="hint_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite the level ${input.hint_level} hint in ${languageName(input.language)}. Return only the JSON object.`,
         },
     ];
 }

@@ -651,7 +651,7 @@ function stringFields(value: unknown): string[] {
 }
 
 /** Luật trình bày là lỗi mềm để lượt thử lại có thể sửa emoji thừa hoặc emoji trong đáp án nhập. */
-export function emojiProblem(_type: SupportedType, content: C): string | null {
+export function emojiProblem(type: SupportedType, content: C): string | null {
     const fields = stringFields(content);
     // Mọi đáp án học sinh gõ (FILL_BLANK, câu điền của PASSAGE…) nằm ở "answers"/"answer".
     const typed = (value: unknown, key = ""): string[] => typeof value === "string" ? (key === "answers" || key === "answer" ? [value] : [])
@@ -662,13 +662,73 @@ export function emojiProblem(_type: SupportedType, content: C): string | null {
     if (fields.some((field) => emojiStats(field).count > 6)) return "use fewer emoji: at most 1-2 per question or option list and a few per theory block; do not decorate every line";
     const options = Array.isArray(content.options) ? (content.options as { text?: unknown }[]).map((o) => String(o?.text ?? "")) : [];
     if (options.reduce((sum, text) => sum + emojiStats(text).count, 0) > 4) return "use at most 1-2 emoji in the whole option list";
+    // Thẻ (câu ví dụ "two cats 🐱🐱"), bài code và lời giải (vẽ cả kết quả) không xét hàng icon đếm.
+    if (["FLASHCARD", "CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"].includes(type)) return null;
+    for (const field of stringFields({ ...content, explanation: null })) {
+        const problem = countingRowProblem(field, type !== "CONTENT");
+        if (problem) return problem;
+    }
     return null;
+}
+
+const sameEmoji = (e: string) => e.replace(/\uFE0F/g, "");
+const ICON = String.raw`\p{Extended_Pictographic}[\u{1F3FB}-\u{1F3FF}]?\uFE0F?`;
+/** Hàng icon đếm: ≥ 2 icon giống nhau liền nhau. */
+const rowRuns = (line: string) => emojiStats(line).runs.filter((run) => run.count >= 2);
+/** Dòng hình: có icon, không có chữ, kể cả dòng 1 icon ("🍎", "**1** 🍎"); nhãn ngắn trước dấu hai chấm được ("Ví dụ: 🍎🍎 + 🍎 = ?"). */
+const pictureLine = (line: string) => emojiStats(line).count > 0 && !/\p{L}/u.test(stripEmoji(line).replace(/^[^:.?!\n]{0,24}:/u, ""));
+// Icon đứng cuối vế câu ("… quả cam 🍊🍊🍊."); icon thay danh từ ("How many 🍎 are there?", "Có bao nhiêu 🍎?") không tính.
+const TRAILING_ICONS = new RegExp(String.raw`(?<!(?:how many|bao nhiêu|bao nhieu|mấy|may)[ \t]*|${ICON}[ \t]*)[ \t]*((?:(?:${EMOJI_TOKEN.source})[ \t]*)+)(?=[.,!?;]|$)`, "giu");
+/** Đã có dòng hình thì icon đếm lặp lại cuối câu là thừa (tester 21/12: bé đếm 10 + 1 ngôi sao): xoá khỏi câu, giữ dòng hình. */
+export function dropSentenceCounters(text: string): string {
+    const lines = text.split("\n");
+    const picture = lines.map(pictureLine);
+    const counting = new Set(lines.filter((_, i) => picture[i]).flatMap((line) => rowRuns(line).map((run) => sameEmoji(run.emoji))));
+    if (!counting.size) return text;
+    return lines.map((line, i) => picture[i]
+        // Gạch nối "-" giữa hai hàng hình nhỏ quá, bé dễ đếm gộp (tester 21/12) → dấu trừ "−".
+        ? line.replace(new RegExp(String.raw`(?<=${ICON})[ \t]*-[ \t]*(?=\p{Extended_Pictographic})`, "gu"), " − ")
+        : line.replace(TRAILING_ICONS, (m, icons: string) => ((icons.match(EMOJI_TOKEN) ?? []).every((e) => counting.has(sameEmoji(e))) ? "" : m))).join("\n");
+}
+/**
+ * Hàng icon đếm đặt sai (tester "con người" 21/12): chen giữa câu ("There are 10 🍎🍎… apples"), viết tắt "🍎×10", icon đếm lặp lại trong câu
+ * (bé đếm cả icon đó), nhóm icon trong phép tính lệch số đề ghi. `counts` = so số icon với số trong đề (trang lý thuyết vẽ cả kết quả thì không so).
+ */
+export function countingRowProblem(raw: string, counts = true): string | null {
+    const text = raw.normalize("NFC");
+    // Chỉ icon đứng một mình trước "× số": hình nhân thật ("🍎🍎 × 3") không tính.
+    if (new RegExp(String.raw`(?<!${ICON}[ \t]*)${ICON}[ \t]*[×xX][ \t]*\d`, "u").test(text)) return 'draw each quantity as that many emoji in a row, never as a shorthand like "🍎×10"';
+    // "You have **10** 🍎 apples" (hr5 21/12): bé thấy 1 quả táo cạnh số 10.
+    if (new RegExp(String.raw`\d\**[ \t]*${ICON}[ \t]+\p{L}`, "u").test(text)) return "do not put an emoji between a number and its word (\"10 🍎 apples\"); draw the quantity as a row of that many emoji on its own line, or leave the emoji out";
+    const lines = text.split("\n");
+    const rows = lines.filter((line) => rowRuns(line).length);
+    if (!rows.length) return null;
+    if (rows.some((line) => !pictureLine(line))) {
+        return "put each row of counting emoji on its own line with only the emoji and + - = ? (never inside a sentence, never words like minus or plus); keep the numbers in the sentence above it";
+    }
+    const counting = new Set(rows.flatMap((line) => rowRuns(line).map((run) => sameEmoji(run.emoji))));
+    const words = lines.filter((line) => !pictureLine(line)).join("\n");
+    if (emojiStats(words).runs.some((run) => counting.has(sameEmoji(run.emoji)))) return "use the counting emoji only in the counting row, not also in the sentence: the child counts every picture";
+    const stated = [...numbersIn(words, true), ...numbersIn(words, false), ...(words.toLowerCase().match(/\p{L}+/gu) ?? []).flatMap((w) => NUMBER_WORDS[w] ?? [])];
+    // Ô nối, lựa chọn chỉ có hình: không có số để so.
+    if (!counts || !stated.length) return null;
+    const given = [...stated, ...rows.flatMap((line) => numbersIn(stripEmoji(line), false))];
+    // Nhóm sau dấu "=" cuối là kết quả vẽ sẵn, không phải số đề cho.
+    const groups = rows.filter((line) => /[+\-−×=]/u.test(stripEmoji(line)))
+        .flatMap((line) => emojiStats(line.includes("=") ? line.slice(0, line.lastIndexOf("=")) : line).runs.filter((run) => counting.has(sameEmoji(run.emoji))).map((run) => run.count));
+    // Chỉ một hàng hình, không phép tính, một loại icon (hr5 21/12: đề "9 quả táo", hình 10 quả). Khung mười nhiều hàng thì không so.
+    const single = rows.length === 1 && groups.length === 0 ? emojiStats(rows[0]!).runs : [];
+    if (single.length === 1) groups.push(single[0]!.count);
+    const wrong = groups.find((n) => !given.includes(n));
+    return wrong === undefined ? null : `a group in the picture sum has ${wrong} emoji but the question never says ${wrong}: each group must have exactly as many emoji as the number it shows`;
 }
 
 const SINGLE_DOLLAR_MATH = /(?<!\$)\$(?!\$)([^$\r\n]{1,200})\$(?!\$)/g;
 /** Chỉ nâng cụm ngắn trông như công thức; tiền và câu văn có dấu đô-la giữ nguyên. */
 /** Cụm giữa hai dấu $ là công thức (không phải tiền "$5 and $10", "$5-$10", "$5 + $3"). */
 function looksMath(expression: string): boolean {
+    // Phép tính bỏ ngỏ kết quả ("$4 + 2 =$ ?", tester 21/12: hiện nguyên dấu $) là toán.
+    if (/^\d[\d\s.,+\-×÷*/()]*=$/u.test(expression)) return true;
     // Số âm đầu công thức là toán ("$-20 - 10 = -30$", prod 18/12); dấu khác ở mép thường là tiền ("$5-$10").
     if (/^\s|\s$/u.test(expression) || /^(?:[+×÷=/]|-(?!\d))|[-+×÷=/]$/u.test(expression)) return false;
     if (/\{\{\d+\}\}/u.test(expression)) return false;
@@ -869,7 +929,18 @@ export function typedForms(answer: string, language: string): string[] {
  * Model chừa ô mà vẫn viết luôn đáp án cạnh ô (web prod 09/12: "Mẹ em đi {{1}} chợ" đáp án "chợ" → "đi chợ chợ"; "rất {{2}} cảm động" đáp án
  * "cảm" → "rất cảm cảm động"): bỏ chữ lặp khỏi câu. Chỉ xét chữ có chữ cái, đứng sát ô, trùng chữ đầu/cuối của đáp án hiện cho học sinh.
  */
-export function dropEchoes(text: string, blanks: { answers: string[] }[]): string {
+/** Chữ chỉ có phụ âm ("ch", "tr", "đ"): không thể là cả một chữ tiếng Việt. */
+const consonantsOnly = (w: string) => /^\p{L}{1,3}$/u.test(w) && !/[aeiouy]/i.test(noMarks(w));
+const VI_INITIALS = new Set("b c ch d đ g gh gi h k kh l m n ng ngh nh p ph q r s t th tr v x".split(" "));
+/** Bài chính tả âm đầu tiếng Việt ("Chính tả: phân biệt ch/tr", "s hay x"): ô điền có thể chỉ là phụ âm đầu của chữ. */
+export function letterLesson(input: { content_language: string; topic?: string | null; objective?: string | null; instructions?: string | null }, title = ""): boolean {
+    if (input.content_language !== "vi") return false;
+    const t = [input.topic, input.objective, input.instructions, title].filter(Boolean).join(" ").normalize("NFC").toLowerCase();
+    if (/chính tả|chinh ta|âm đầu|am dau|phụ âm|phu am/u.test(t)) return true;
+    // Chỉ cặp phụ âm đầu tiếng Việt: "cm/m", "kg hay g", "BC/CD" là đơn vị, đoạn thẳng (review 21/12).
+    return [...t.matchAll(/(?<!\p{L})(\p{L}{1,3})\s*(?:\/|hay|hoặc|hoac)\s*(\p{L}{1,3})(?!\p{L})/gu)].some((m) => VI_INITIALS.has(m[1]!) && VI_INITIALS.has(m[2]!));
+}
+export function dropEchoes(text: string, blanks: { answers: string[] }[], letters = false): string {
     const esc = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return blanks.reduce((t, b, i) => {
         const words = (b.answers[0] ?? "").trim().split(/\s+/);
@@ -877,6 +948,11 @@ export function dropEchoes(text: string, blanks: { answers: string[] }[]): strin
         const word = (w: string) => /\p{L}/u.test(w);
         if (word(last)) t = t.replace(new RegExp(`(\\{\\{${i + 1}\\}\\})[ \\t]+${esc(last)}(?![\\p{L}\\p{N}])`, "iu"), "$1");
         if (word(first)) t = t.replace(new RegExp(`(?<![\\p{L}\\p{N}])${esc(first)}[ \\t]+(\\{\\{${i + 1}\\}\\})`, "iu"), "$1");
+        // Ô điền phụ âm đầu ("ch", "tr") mà model viết cả chữ sau ô (tester 21/12: "Mẹ đi {{1}} chợ" đáp án "ch") → dính ô vào phần còn lại như SGK ("đi {{1}}ợ").
+        // Chỉ bài chính tả âm đầu (review 21/12: "Chữ {{1}} có trong từ cá" đáp án "c", "2 {{1}} mỗi bên" đáp án "m" không được dính).
+        if (letters && words.length === 1 && consonantsOnly(first)) {
+            t = t.replace(new RegExp(`(\\{\\{${i + 1}\\}\\})[ \\t]+${esc(first)}(?=\\p{L})`, "iu"), "$1");
+        }
         return t;
     }, text);
 }
@@ -1077,7 +1153,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const reduplication = /từ láy|tu lay|láy/iu.test([input.topic, input.objective, input.instructions].join(" "));
         // Bài luyện dấu thanh: server tự viết lại lời giải (contentProblem), model viết dài quá trần (đo 09/12: 1/4 bài) cũng không sao.
         const explanation = practisedTones(input).length && input.content_language === "vi" && typeof o.explanation === "string" ? o.explanation.slice(0, 1000) : o.explanation;
-        return { text: reduplication ? text : dropEchoes(text, blanks), blanks, explanation: str(explanation, "explanation", 1000) };
+        return { text: reduplication ? text : dropEchoes(text, blanks, letterLesson(input, typeof o.title === "string" ? o.title : "")), blanks, explanation: str(explanation, "explanation", 1000) };
     },
     MATCH(o) {
         const pairs = list(o.pairs, "pairs", 2, 10).map((x, i) => {
@@ -1628,6 +1704,16 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     if (stray !== null) return soft(`answer_expression uses ${stray}, a number the question does not give: make the question and the calculation use the same numbers (write ${stray} into the question if the calculation needs it, otherwise fix the calculation), then make the answer and the explanation agree`);
     const aloud = typeof c.explanation === "string" ? c.explanation.match(THINKING_ALOUD)?.[0] : undefined;
     if (aloud) return soft(`write the explanation as a clean final solution for the learner, without thinking aloud or correcting yourself (found "${aloud.trim()}")`);
+    if (type === "FILL_BLANK" && letterLesson(input, title)) {
+        // Ô chỉ có phụ âm đầu ("tr") mà đứng riêng như một chữ (tester 21/12: "Con {{2}} là bạn của em"): học sinh không biết chữ nào cần điền.
+        const text = String(c.text);
+        const alone = (c.blanks as { answers: string[] }[]).findIndex((b, i) => {
+            const tag = `{{${i + 1}}}`;
+            const at = text.indexOf(tag);
+            return consonantsOnly((b.answers[0] ?? "").trim()) && at >= 0 && !/\p{L}/u.test(text[at - 1] ?? "") && !/\p{L}/u.test(text[at + tag.length] ?? "");
+        });
+        if (alone >= 0) return soft(`blank {{${alone + 1}}} holds only the first letters of a word but stands alone: write the rest of that word right after it, with no space (for example "Con {{${alone + 1}}}âu gặm cỏ." for "trâu"), in a sentence that makes sense`);
+    }
     // Trình bày (emoji) xếp cuối cùng: lỗi nhẹ nhất, không được che các lỗi mềm ở trên.
     const emoji = emojiProblem(type, c);
     if (emoji) return soft(emoji);
@@ -1651,6 +1737,8 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
         }
         if (type === "FILL_BLANK" && typeof content.text === "string") content.text = stripLeadRef(content.text);
     }
+    if (type === "FILL_BLANK" && typeof content.text === "string") content.text = dropSentenceCounters(content.text);
+    if (type === "MCQ" || type === "NUMERIC") for (const block of content.prompt as { markdown: string }[]) block.markdown = dropSentenceCounters(block.markdown);
     if (!["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"].includes(type)) {
         if (typeof content.explanation === "string") content.explanation = readable(content.explanation);
         for (const field of ["prompt", "blocks"]) {
