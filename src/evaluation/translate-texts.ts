@@ -1,7 +1,9 @@
+import { createHash } from "node:crypto";
 import { Type, type Static } from "@sinclair/typebox";
 import { TRANSLATE_TEXTS_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { checkTranslation, translatePending, TranslationCache, type EngineOptions } from "../translation/engine.js";
+import { Glossary, glossaryFor, glossaryMisses } from "../translation/glossary.js";
 import { TRANSLATION_INVALID } from "./translate.js";
 
 /**
@@ -24,6 +26,8 @@ export const TranslateTextsRequest = Type.Object(
             ),
             { minItems: 1, maxItems: 200 },
         ),
+        // T12: chữ khoá phải dùng đúng (tên in trên khối, chữ trong ảnh) ở ngôn ngữ đích.
+        glossary: Glossary,
     },
     { additionalProperties: false },
 );
@@ -54,7 +58,11 @@ export function validateTextsInput(input: TranslateTextsRequestT): { code: strin
 // Cache từng ô chữ theo (ngôn ngữ đích, chữ gốc): "Unit 1", "Lesson 2" lặp ở rất nhiều khóa nên trúng cache thường xuyên.
 // shortcut: cache trong RAM, mất khi restart và không chia sẻ giữa nhiều instance (như translate.ts).
 const cache = new TranslationCache(20_000);
-const cacheKey = (target: string, text: string) => `${target}\u0000${text}`;
+// Có glossary thì khoá cache gồm cả các mục có trong chữ đó: bản dịch không theo glossary không được dùng lại cho request có glossary.
+const cacheKey = (target: string, text: string, glossary?: TranslateTextsRequestT["glossary"]) => {
+    const hits = glossaryFor(glossary, [text]);
+    return `${target}\u0000${text}${hits.length ? `\u0000${createHash("sha1").update(JSON.stringify(hits)).digest("hex")}` : ""}`;
+};
 
 // Một lượt gọi model: tối đa chừng này ô và ký tự, để đầu ra không chạm trần token và một ô hỏng chỉ làm lại lượt của nó.
 const BATCH_ITEMS = 40;
@@ -80,7 +88,7 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
     const target = input.target_language;
     const maxOf = (t: { max?: number }) => t.max ?? DEFAULT_MAX;
     const fresh = (text: string, max: number) => {
-        const hit = cache.get(cacheKey(target, text));
+        const hit = cache.get(cacheKey(target, text, input.glossary));
         // Ô lấy từ cache được dịch cho request khác có thể trần cao hơn: dài quá trần của request này thì coi như chưa có và dịch lại.
         // Dấu "không dịch được" dài 16 ký tự, không phải bản dịch nên không xét trần (review 12/12: max 10 thành 422).
         return hit && (isUntranslatable(hit.text) || hit.text.length <= max) ? hit : undefined;
@@ -99,6 +107,7 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
         // Chữ em gõ trong dự án có thể là bất kỳ ngôn ngữ nào: model tự nhận ra, chỉ gợi ý ngôn ngữ hay gặp.
         sourceName: `${target === "vi" ? "English" : target === "en" ? "Vietnamese" : "Vietnamese, English"} or another language (detect it from each text)`,
         targetName: LANGUAGE[target]!,
+        glossary: input.glossary,
         batchItems: BATCH_ITEMS,
         batchChars: BATCH_CHARS,
         maxTokens: 4000,
@@ -107,7 +116,7 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
             return !isUntranslatable(translated) && translated.length > max ? `exceeds ${max} characters; shorten it` : null;
         },
     };
-    const { model, usage, lastError, calls } = await translatePending(opts, pending, cache, (text) => cacheKey(target, text), signal);
+    const { model, usage, lastError, calls } = await translatePending(opts, pending, cache, (text) => cacheKey(target, text, input.glossary), signal);
     const translations: { key: string; text: string }[] = [];
     const skipped: string[] = [];
     for (const t of input.texts) {
@@ -120,5 +129,8 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
     if (translations.length === 0 && !input.texts.some((t) => isUntranslatable(fresh(t.text, maxOf(t))?.text ?? ""))) {
         throw Object.assign(new AiActionError(422, { error: TRANSLATION_INVALID }, `translation invalid: ${lastError}`), { usage });
     }
-    return { translations, skipped, model, usage, calls };
+    // Ô vẫn thiếu thuật ngữ sau lượt làm lại (kể cả ô lấy từ cache) → BE gắn cờ cần kiểm tra.
+    const sourceOf = new Map(input.texts.map((t) => [t.key, t.text]));
+    const glossaryMissed = translations.filter((t) => glossaryMisses(input.glossary, sourceOf.get(t.key)!, t.text).length).length;
+    return { translations, skipped, model, usage, calls, glossaryMissed };
 }

@@ -67,13 +67,14 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         }
 
         const hit = cachedTranslation(input);
-        if (hit) return { activity: hit.activity, cached: true, meta: { model: hit.model, prompt_tokens: 0, completion_tokens: 0 } };
+        if (hit) return { activity: hit.activity, cached: true, meta: { model: hit.model, prompt_tokens: 0, completion_tokens: 0, ...(input.glossary ? { glossary_missed: hit.glossaryMissed } : {}) } };
         const result = await runFree(reply, config.chat.activityTranslateDeadlineMs, (signal) => translateActivity(input, signal));
         if (!result) return;
         return {
             activity: result.activity,
             cached: false,
-            meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+            // glossary_missed: số ô chữ vẫn thiếu thuật ngữ glossary sau lượt làm lại (chỉ có khi gửi glossary) → BE gắn cờ cần kiểm tra.
+            meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens, ...(input.glossary ? { glossary_missed: result.glossaryMissed } : {}) },
         };
     });
 
@@ -94,7 +95,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             // Ô không dịch được (hỏng 2 lần): vắng trong `translations`, BE để trống cho giáo viên tự nhập.
             skipped: result.skipped,
             cached: result.calls === 0,
-            meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+            meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens, ...(input.glossary ? { glossary_missed: result.glossaryMissed } : {}) },
         };
     });
 

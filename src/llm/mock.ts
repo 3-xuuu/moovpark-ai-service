@@ -273,11 +273,14 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         // Như activity-generate: tìm trong mọi tin user vì lượt thử lại có tin "That output is invalid" ở cuối.
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const raw = /<data type="translate_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
-        const input = JSON.parse(raw) as { texts?: string[]; target_language?: string };
+        const input = JSON.parse(raw) as { texts?: string[]; target_language?: string; glossary?: [string, string][] };
+        // Glossary: thay đúng chữ nguồn bằng chữ đích; "[glossary-miss]" bỏ qua glossary ở lượt đầu (lượt làm lại thì theo), "[glossary-never]" luôn bỏ qua.
+        const retry = all.includes("That output is invalid");
+        const glossed = (t: string) => (t.includes("[glossary-never]") || (t.includes("[glossary-miss]") && !retry) ? t : (input.glossary ?? []).reduce((s, [from, to]) => s.split(from).join(to), t));
         // "[invalid]" trong một ô chữ → output luôn hỏng, để test nhánh 422; "[gibberish]" → model đánh dấu không dịch được ("[gibberish-odd]": dấu viết lệch).
         visible = input.texts?.some((t) => t.includes("[invalid]"))
             ? "not json"
-            : JSON.stringify({ translations: (input.texts ?? []).map((t) => (t.includes("[gibberish]") ? "[untranslatable]" : t.includes("[gibberish-odd]") ? "[Untranslatable]." : `[${input.target_language}] ${t}`)) });
+            : JSON.stringify({ translations: (input.texts ?? []).map((t) => (t.includes("[gibberish]") ? "[untranslatable]" : t.includes("[gibberish-odd]") ? "[Untranslatable]." : `[${input.target_language}] ${glossed(t)}`)) });
         meta = {};
     } else if (p.purpose === "course-outline") {
         // 2 bước cùng purpose, phân biệt bằng thẻ data: khung khóa (course_outline_input) / kế hoạch bài tập (course_plan_input).
