@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
-import { blankNearMiss, buildHintMessages, findLeak, generateHint, gradeAnswer, HINT_INVALID, numericNearMiss, prepareHint, assertsMark, describesToneSound, scriptProblem, slipProblem, unseenMedia, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
+import { blankNearMiss, buildHintMessages, findLeak, gapLeak, generateHint, gradeAnswer, HINT_INVALID, numericNearMiss, prepareHint, assertsMark, describesToneSound, scriptProblem, slipProblem, unseenMedia, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 
 /** POST /api/moov-app/activities/hint — gợi ý từng bậc khi học sinh làm sai, không lộ đáp án. */
@@ -55,6 +55,46 @@ describe("ngôn ngữ gợi ý theo ngôn ngữ bài", () => {
         // Prompt có nhiều câu mẫu tiếng Việt: câu lệnh cuối nêu thẳng ngôn ngữ (live 21/12: không nêu thì 2/3 gợi ý ra tiếng Việt).
         expect(String(buildHintMessages(prep(req(track, { blanks: ["7"] }))).at(-1)!.content)).toMatch(/hint in English\./);
         expect(String(buildHintMessages(prep(req(numeric, { value: 4 }))).at(-1)!.content)).toMatch(/hint in Vietnamese\./);
+    });
+});
+
+describe("gợi ý không nói em lệch đáp án bao nhiêu (prod 21/12)", () => {
+    const takeAway = { type: "MCQ", title: "Take away", content: { prompt: [{ type: "TEXT", markdown: "There are 10 apples. You eat 3. How many are left?" }], options: [{ id: "a", text: "6", correct: false }, { id: "b", text: "7", correct: true }, { id: "c", text: "13", correct: false }], multiple: false, explanation: "10 - 3 = 7." } };
+    it("bắt 'one less than the correct answer', 'hơn đáp án 1', 'thiếu 2'; không bắt cụm có trong đề hay 'one more time'", () => {
+        const p = prep(req(takeAway, { selected: ["a"] }, { language: "en" }));
+        expect(gapLeak("You chose 6, but that is one less than the correct answer.", p)).toMatch(/how far/);
+        expect(gapLeak("You are off by 1. Count again.", p)).toMatch(/how far/);
+        expect(gapLeak("Try one more time and count back from 10.", p)).toBeNull();
+        expect(gapLeak("Count back 3 from 10, one at a time.", p)).toBeNull();
+        const n = prep(req(numeric, { value: 8 }));
+        expect(gapLeak("Kết quả của em hơn đáp án 2 đó.", n)).toMatch(/how far/);
+        expect(gapLeak("Em thừa hai cm rồi, tính lại nhé.", n)).toMatch(/how far/);
+        expect(gapLeak("Kết quả của em hơi lớn hơn một chút, em tính lại nhé.", prep(req(numeric, { value: 7 })))).toBeNull();
+        // Review 21/12: câu thường không phải khoảng lệch; "đáp án đúng 1" vẫn bắt.
+        for (const hint of ["Take one more look at the picture.", "Try one more step.", "Here is one more clue.", "Em còn thiếu một bước, làm tiếp nhé.", "Hộp có nhiều hơn một viên bi."]) expect(gapLeak(hint, p), hint).toBeNull();
+        expect(gapLeak("You need one more.", p)).toMatch(/how far/);
+        expect(gapLeak("Số em chọn kém đáp án đúng 1.", p)).toMatch(/how far/);
+        // Đáp án 6: em ghi 3 (lệch 3, "ba" = bố), em ghi 1 (lệch 5, "năm" = năm học, "năm phút").
+        expect(gapLeak("Con kém ba bao nhiêu tuổi? Em đọc lại đề nhé.", prep(req(numeric, { value: 3 })))).toBeNull();
+        expect(gapLeak("Năm nay lớn hơn năm trước, kim chỉ kém năm phút.", prep(req(numeric, { value: 1 })))).toBeNull();
+        expect(gapLeak("Em thiếu năm quả rồi.", prep(req(numeric, { value: 1 })))).toMatch(/how far/);
+        const more = { ...numeric, content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "Lan có 4 quả, Hùng nhiều hơn Lan 2 quả. Hùng có mấy quả?" }], answer: 6, unit: null } };
+        expect(gapLeak("Hùng nhiều hơn 2 quả, em cộng lại nhé.", prep(req(more, { value: 8 })))).toBeNull();
+    });
+});
+
+describe("gợi ý bài âm đầu không viết cả chữ (live 21/12)", () => {
+    it("ô \"{{1}}ợ\" đáp án \"ch\": viết \"chợ\" là lộ; tả nghĩa thì không", () => {
+        const spell = { type: "FILL_BLANK", title: "Điền ch hoặc tr", content: { text: "Mẹ đi {{1}}ợ. Con {{2}}âu gặm cỏ.", blanks: [{ answers: ["ch"], caseSensitive: false }, { answers: ["tr"], caseSensitive: false }], explanation: "Các chữ đúng: \"chợ\", \"trâu\"." } };
+        const p = prep(req(spell, { blanks: ["tr", "tr"] }));
+        const leak = (hint: string) => findLeak(hint, p.view, p.grade, "vi", p);
+        expect(leak('Em thử đọc to từ "chợ" nhé.')).toMatch(/whole word of blank 1/);
+        expect(leak("Chợ là nơi mẹ mua rau, em đọc to xem.")).toMatch(/whole word of blank 1/);
+        expect(leak("Em nghĩ xem nơi mẹ đi mua rau tên là gì, rồi đọc to chữ đó nhé.")).toBeNull();
+        // Bài vần: chữ cái đứng trước ô ("b{{1}}" đáp án "àn" → "bàn").
+        const rhyme = { type: "FILL_BLANK", title: "Điền vần", content: { text: "Cái b{{1}} học.", blanks: [{ answers: ["àn"], caseSensitive: false }], explanation: "Bàn." } };
+        const r = prep(req(rhyme, { blanks: ["ang"] }));
+        expect(findLeak("Em đọc to chữ bàn nhé.", r.view, r.grade, "vi", r)).toMatch(/whole word of blank 1/);
     });
 });
 

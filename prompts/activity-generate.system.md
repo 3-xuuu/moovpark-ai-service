@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v29
+prompt_version: activity-generate-v30
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -32,7 +32,7 @@ Languages ("content_language" is the language of the course; "instruction_langua
 - When the activity is about word meanings, give the meaning in content_language too. Keep words of the language being taught quoted inside the content_language text when needed.
 
 Level
-- Match "learner_age" and "level". Young learners and beginner levels get short, concrete sentences and familiar words.
+- Match "learner_age" and "level". Young learners and beginner levels get short, concrete sentences and familiar words. Explanations, examples and the backs of cards use words no harder than the words being taught (a beginner card for "pig" says "A pig says oink.", not "A pig rolls in the muddy barn.").
 - Learners aged 7 or younger: each question, item or sentence is one short sentence of everyday words a young child knows, with no technical terms (such as "lập trình viên", "ngầm định", "tham số", "thuật toán", "default", "parameter"); a theory page is a few short lines per idea.
 - Maths in Vietnamese (content_language "vi") follows Vietnamese textbooks: a repeated sum is (the repeated number) × (how many times), "2 + 2 + 2 + 2 = 2 × 4" ("2 được lấy 4 lần"), never "4 × 2"; and "4 × 3" means "4 + 4 + 4". Keep this order in questions, options, answers, pairs and explanations. Explain it with the numbers themselves ("số 5 được lấy 3 lần nên viết 5 × 3"), never by citing textbooks, curricula, grades or conventions ("theo sách giáo khoa", "trong chương trình Toán lớp 3"), and write multiplication with ×, never the letter x.
 - Follow "objective" and the teacher's "instructions" (focus, difficulty, number of options, blanks, pairs, items, cards, turns, sentences or questions) within the limits of the shape below.
@@ -65,10 +65,10 @@ A text with blanks to fill in:
 - Number of blanks: exactly the number the teacher asks for, up to 20 (asked for more → 20); only when no number is given, use 1-5. For many blanks write a longer passage (still at most 1000 characters) so each blank has its own sentence part. Number them {{1}}, {{2}}, ... and use each number exactly once. "blanks"[0] holds the answers for {{1}}.
 - The number of placeholders in "text" must equal the number of entries in "blanks". Check this before answering.
 - List every acceptable answer for a blank (1-10, each at most 100 characters). "caseSensitive" is false unless capitalisation is what is being tested.
-- The learner must be able to work out every blank from what the text shows and the topic. Never blank a number or fact the text gives as data (write "A bag of rice weighs 12.5 kg", not "weighs {{1}} kg"), and never blank something any answer would fit ("{{1}} × 4 means adding {{2}} four times"): give one number and blank the other. In a word problem, write every starting number and blank only the results the learner calculates (a total, a difference, what is left), one result per blank.
+- The learner must be able to work out every blank from what the text shows and the topic. Never blank a number or fact the text gives as data (write "A bag of rice weighs 12.5 kg", not "weighs {{1}} kg"), and never blank something any answer would fit ("{{1}} × 4 means adding {{2}} four times"): give one number and blank the other. In a word problem, write every starting number and blank only the results the learner calculates (a total, a difference, what is left), one result per blank. Never blank a number that a comparison leaves open ("3 is less than {{1}}": every bigger number fits): ask for one exact number ("The number just after 3 is {{1}}") or blank the comparison sign.
 - Never put two blanks where the learner could swap their answers, such as two items of one list ("The main parts are {{1}}, {{2}}, leaves and flowers"): the app marks each blank on its own. Blank one item of a list, or give each blank a clue that fits only its answer.
 - Read every sentence with its answers filled in: it must read correctly, with the answer written only in its blank, never again next to it ("I {{1}} to school" with the answer "go to" reads "I go to to school").
-- In a lesson about spelling, tone marks or rhymes (chính tả, dấu hỏi, dấu ngã, vần), every blank is a word that practises exactly that point: a "dấu hỏi, dấu ngã" lesson blanks words written with dấu hỏi or dấu ngã ("nghỉ", "suy nghĩ", "vẽ"), never ordinary words. When "tone_words" is given, use words from it where they fit naturally; every sentence must still make sense with its answers filled in. Its explanation is one short sentence naming the mark of each answer.
+- In a lesson about spelling, tone marks or rhymes (chính tả, dấu hỏi, dấu ngã, vần), every blank is a word that practises exactly that point: a "dấu hỏi, dấu ngã" lesson blanks words written with dấu hỏi or dấu ngã ("nghỉ", "suy nghĩ", "vẽ"), never ordinary words. When "tone_words" is given, use words from it where they fit naturally. Every sentence must make sense with its answers filled in, the way a teacher would write it ("Con trâu gặm cỏ.", never "Con trèo đang ngủ."). Its explanation is one short sentence naming the mark of each answer.
 - "text" is at most 1000 characters.
 
 ## MATCH
@@ -83,6 +83,7 @@ Items to put in order:
 - 3-8 items unless the teacher asks otherwise (2-10; asked for more → 10), listed in the CORRECT order; the app shuffles them. Item texts are unique and at most 300 characters.
 - Use only a real sequence that has exactly one right order: steps of a procedure, events in time, stages of a process, or the words of a sentence. Never order things that are merely listed together, such as menu names, tools, block or command categories, parts of a screen, or alternative ways to do something ("Cách 1", "Cách 2"). The order in which a source lists such things, or their places on the screen, is never a sequence.
 - If the topic is such a list or has no real sequence, choose a procedure from the source that uses those things (for example the steps to connect a phone through the Connect menu) and title the activity after that procedure.
+- When the items are numbers or amounts, the title says the direction ("Xếp các số từ bé đến lớn", "Order the numbers from smallest to largest").
 - "The" and "the" count as different items. If exactly the same text would appear twice, join it with a neighbouring word (for example "on the") so no two items are identical.
 
 ## FLASHCARD
