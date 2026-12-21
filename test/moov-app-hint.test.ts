@@ -47,6 +47,17 @@ describe("ngôn ngữ gợi ý theo ngôn ngữ bài", () => {
         for (const text of ["Ban An co 7 qua tao. An an 2 qua. Hoi An con lai may qua?", "Em co the in ra 5 to giay khong?"]) {
             expect(prep(req({ ...numeric, title: "Bai toan", content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: text }], explanation: "7 - 2 = 5." } }, { value: 4 })).input.language, text).toBe("vi");
         }
+        // Bài ngắn nối/xếp/điền từ (prod 21/12: 3/5 gợi ý khoá tiếng Anh ra tiếng Việt): nhận theo hình dạng chữ.
+        const pairs = { type: "MATCH", title: "Animal sounds", content: { pairs: [{ id: "p1", left: "Cat", right: "says meow" }, { id: "p2", left: "Dog", right: "says woof" }] } };
+        expect(prep(req(pairs, { pairs: { p1: "p2", p2: "p1" } })).input.language).toBe("en");
+        const words = { type: "ORDER", title: "Make a sentence", content: { items: ["I", "like", "red", "apples."].map((text, i) => ({ id: `w${i + 1}`, text })) } };
+        expect(prep(req(words, { itemIds: ["w2", "w1", "w3", "w4"] })).input.language).toBe("en");
+        const farm = { type: "FILL_BLANK", title: "Animals", content: { text: "A cow gives us {{1}}. A hen lays {{2}}.", blanks: [{ answers: ["milk"], caseSensitive: false }, { answers: ["eggs"], caseSensitive: false }] } };
+        expect(prep(req(farm, { blanks: ["milk", "apples"] })).input.language).toBe("en");
+        // Tiếng Việt không dấu (kể cả đơn vị "kg") không bao giờ có hình dạng đó → giữ vi.
+        for (const text of ["Con meo keu meo meo, con cho keu gau gau.", "Em thich an tao va le.", "Bao gao nang 5 kg, bao dau nang 3 kg. Tong cong bao nhieu kg?"]) {
+            expect(prep(req({ ...numeric, title: "Bai tap", content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: text }], explanation: "Tinh nhe." } }, { value: 4 })).input.language, text).toBe("vi");
+        }
         // Bài tiếng Anh ngắn chỉ có động từ dặn trẻ (review 21/12).
         const sky = { type: "MCQ", title: "Colours", content: { prompt: [{ type: "TEXT", markdown: "The sky is blue. Pick the colour of the sky." }], options: [{ id: "a", text: "blue", correct: true }, { id: "b", text: "red", correct: false }], multiple: false, explanation: "The sky is blue." } };
         expect(prep(req(sky, { selected: ["b"] })).input.language).toBe("en");

@@ -246,7 +246,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   `sourceBlocks` cắt chữ gốc thành khối 300–1.500 ký tự (tiêu đề → dòng trống → dòng → câu → khoảng trắng; không tách surrogate/dấu tổ hợp/SĐT), che PII TỪNG khối,
   model thấy nhãn "[#n]", ghi `blocks:[đầu,cuối]` ở bước khung; sai thì bỏ trường, không làm lại. Bước kế hoạch chỉ lấy chủ đề trong khối của bài.
   Eval `npm run eval:course-outline-range <file> [chương] [bài/chương]`: 2 giáo trình thật tên bài khớp đoạn 25/30 và 20/20 (chia đều cũ 11/30, 8/20).
-  **2026-12-16 — việc nhỏ BE 16/12**: `POST /api/moov-app/blocks/line` (`rubricLine`, không gọi AI) trả dòng tên khối khi giáo viên sửa rubric, theo `content_language`
+  **2026-12-16 — việc nhỏ BE 16/12**: ~~`POST /api/moov-app/blocks/line`~~ (gỡ 21/12: moov-app không gọi, BE câu 12) trả dòng tên khối khi giáo viên sửa rubric, theo `content_language`
   (nhận cả `instruction_language`), id lạ vào `unknown_ids`; `control_start_as_clone` là khối mũ (`STAGE_EVENTS`; model để nhầm trong `requiredOpcodes` thì chuyển sang
   `requiredEvents` khi đề nói tới bản sao); C13: có tài liệu mà chủ đề không có trong đó → 422 `SOURCE_NO_CONTENT` (activity-generate-v22).
 

@@ -53,7 +53,7 @@ import {
     listedBlanks,
     type ActivityGenerateRequestT,
 } from "../src/evaluation/activity-generate.js";
-import { BLOCK_NAMES, blockList, blockNamesPrompt, blocksOf, checkJrRubric, checkStageRubric, JR_BLOCKS, nameBlocks, rubricLine, STAGE_BLOCKS, STAGE_EVENTS, withoutBlockList } from "../src/evaluation/block-projects.js";
+import { BLOCK_NAMES, blockList, blockNamesPrompt, blocksOf, checkJrRubric, checkStageRubric, JR_BLOCKS, nameBlocks, STAGE_BLOCKS, STAGE_EVENTS, withoutBlockList } from "../src/evaluation/block-projects.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 
 // Input đúng ví dụ trang 2 hợp đồng Moov App V1 (miễn phí: không root_id/partner_id).
@@ -1020,8 +1020,7 @@ describe("activity output validation", () => {
         // Khối thu âm đổi thành "Phát âm thanh": bài vẫn đòi một khối âm thanh.
         expect(checkJrRubric({ requiredOpcodes: ["playusersnd"] }, "Bấm cờ xanh.", 8).requiredOpcodes).toEqual(["playsnd"]);
         expect(checkJrRubric({ requiredOpcodes: ["onflag", "playsnd", "playusersnd"] }, "Bấm cờ xanh.", 8).requiredOpcodes).toEqual(["onflag", "playsnd"]);
-        // Bài đã lưu có khối thu âm vẫn đọc được tên (dòng tên khối, dịch bài): đừng đổi các đường chỉ đọc sang JR_TEACHABLE.
-        expect(rubricLine("BLOCK_JR", ["onflag", "playusersnd"], "vi").unknown_ids).toEqual([]);
+        // Bài đã lưu có khối thu âm vẫn đọc được tên (dịch bài): đừng đổi các đường chỉ đọc sang JR_TEACHABLE.
         expect(nameBlocks('"playusersnd"', "en", "BLOCK_JR")).toBe('"Play my recording"');
         expect(blocksOf("BLOCK_JR", { prompt: [{ type: "TEXT", markdown: 'Bấm cờ xanh.\n\nEm cần dùng các khối: "Khi bấm cờ xanh", "Phát tiếng em thu".' }] })).toContain("playusersnd");
         expect(blockNamesPrompt("BLOCK_JR", "vi")).not.toContain("playusersnd");

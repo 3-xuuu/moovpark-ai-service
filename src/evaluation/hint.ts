@@ -820,11 +820,17 @@ const activityStrings = (v: unknown, key = ""): string[] =>
     : Array.isArray(v) ? v.flatMap((x) => activityStrings(x, key))
     : v && typeof v === "object" ? Object.entries(v).flatMap(([k, x]) => activityStrings(x, k)) : [];
 // Không có từ trùng chữ tiếng Việt gõ không dấu (a/an/the/to/in/at/it/do/can/that/than: à, ăn, thể, tô, in, ắt, ít, đỏ, cần, thật, than).
-const EN_WORDS = /(?<![\p{L}])(?:is|are|how|many|what|which|who|of|and|look|there|we|you|your|fill|choose|match|left|right|take|away|number|numbers|count|missing|write|this|with|for|from|has|have|each|first|next|after|before|more|less|same|picture|pick|find|read|draw|circle|colour|color)(?![\p{L}])/giu;
-/** Bài viết hẳn bằng tiếng Anh: không chữ có dấu tiếng Việt và có ≥ 3 từ tiếng Anh không trùng chữ tiếng Việt gõ không dấu. */
+const EN_WORDS = /(?<![\p{L}])(?:is|are|how|many|what|which|who|of|and|look|there|we|you|your|fill|choose|match|left|right|take|away|number|numbers|count|missing|write|this|with|for|from|has|have|each|first|next|after|before|more|less|same|picture|pick|find|read|draw|circle|colour|color|like|make|sentence|words?|put|order|says?|gives?|see)(?![\p{L}])/giu;
+/**
+ * Chữ tiếng Việt (kể cả gõ không dấu) không bao giờ có hình dạng này: f/j/w/z, cụm phụ âm đầu kiểu Anh, tận cùng bằng s/d/l/r/b/v/k/x hay g không sau n.
+ * Từ 2 chữ cái ("kg", đơn vị) không tính. Bài nối/xếp từ ngắn ("Cat says meow", "I like red apples") không đủ 3 từ trong EN_WORDS (prod 21/12: 3/5 gợi ý khoá tiếng Anh ra tiếng Việt).
+ */
+const EN_SHAPE = /^(?:\p{L}*[fjwz]\p{L}*|(?:bl|br|cl|cr|dr|fl|fr|gl|gr|pl|pr|sc|sk|sl|sm|sn|sp|st|sw|tw|wh|wr|sh)\p{L}*|\p{L}*[sdlrbvkx]|\p{L}*[^n]g)$/iu;
+/** Bài viết hẳn bằng tiếng Anh: không chữ có dấu tiếng Việt và có ≥ 3 từ tiếng Anh (trong EN_WORDS hoặc có hình dạng không thể là chữ Việt). */
 export function englishActivity(activity: HintRequestT["activity"]): boolean {
     const texts = [activity.title ?? "", ...activityStrings(activity.content)];
-    return viShare(texts) === 0 && (texts.join(" ").match(EN_WORDS)?.length ?? 0) >= 3;
+    const words = texts.join(" ").match(/\p{L}+/gu) ?? [];
+    return viShare(texts) === 0 && words.filter((w) => new RegExp(EN_WORDS.source, "iu").test(w) || (w.length >= 3 && EN_SHAPE.test(w))).length >= 3;
 }
 
 /** Kiểm input + chấm bài trước khi gọi LLM (khỏi tốn tiền cho request sai hoặc bài đã đúng). */
