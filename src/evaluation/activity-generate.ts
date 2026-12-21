@@ -9,6 +9,7 @@ import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
 import { blockList, blockNamesPrompt, checkJrRubric, checkStageRubric, JR_OFF_FEATURE, nameBlocks, rawBlockName, rubricBlocks } from "./block-projects.js";
 import { codeTextProblem } from "./code-text.js";
+import { attachMedia, imagesForModel, mediaLabels, sourceWithImages } from "./activity-media.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
 
@@ -148,11 +149,16 @@ export const ActivityGenerateRequest = Type.Object(
         avoid: Nullable(Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { maxItems: 30 })),
         points: Nullable(Type.Integer({ minimum: 0, maximum: 1000 })),
         section: Nullable(Type.String({ maxLength: 60 })),
-        // Nhận để BE gửi đúng hợp đồng; đợt 1 (5 loại chỉ có chữ) chưa dùng, mọi mediaId trả về là null.
+        // T7: ảnh của tài liệu (kind IMAGE) để gắn vào bài (`activity-media.ts`). `source_ref` = "img-k" của dấu "[ẢNH img-k]" trong source.text (thêm vào hợp đồng, không bắt buộc).
         available_media: Type.Optional(
             Type.Array(
                 Type.Object(
-                    { mediaId: Type.String({ maxLength: 64 }), kind: Type.String({ maxLength: 20 }), description: Nullable(Type.String({ maxLength: 300 })) },
+                    {
+                        mediaId: Type.String({ maxLength: 64 }),
+                        kind: Type.String({ maxLength: 20 }),
+                        description: Nullable(Type.String({ maxLength: 300 })),
+                        source_ref: Nullable(Type.String({ maxLength: 20 })),
+                    },
                     { additionalProperties: false },
                 ),
                 { maxItems: 100 },
@@ -321,6 +327,8 @@ function toneWords(input: ActivityGenerateRequestT): Record<string, string[]> | 
 }
 
 export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWritten: string[] = []): LlmMessage[] {
+    const labels = mediaLabels(input.available_media);
+    const images = imagesForModel(input.requested_type, labels);
     const data = {
         requested_type: input.requested_type,
         lesson_kind: input.lesson_kind,
@@ -332,7 +340,8 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         topic: input.topic,
         objective: input.objective,
         instructions: scrub(input.instructions),
-        source_text: scrubSource(input.source?.text),
+        source_text: sourceWithImages(scrubSource(input.source?.text), images ? labels : []),
+        available_images: images?.data,
         already_written: alreadyWritten.length ? alreadyWritten : undefined,
         difficulty: input.difficulty ?? undefined,
         avoid: input.avoid?.length ? input.avoid.map((q) => scrub(q)) : undefined,
@@ -343,7 +352,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
             role: "user",
-            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite one ${input.requested_type} activity: ${languages}. Return only the JSON object.`,
+            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\n${images ? `${images.rule}\n` : ""}Write one ${input.requested_type} activity: ${languages}. Return only the JSON object.`,
         },
     ];
 }
@@ -1862,7 +1871,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         if (match) return soft(`do not point the learner to the uploaded document (found "${match}"): the learner never sees it or its lesson numbers, sections, pages, figures, table of contents, preface or appendix; state each fact directly`);
         // Mô tả màu/sắc/vị trí chỉ kiểm với khoá tiếng Việt (nguồn giáo trình Việt hay bị mất hình).
         if (input.source?.text && input.content_language === "vi") {
-            const src = input.source.text.normalize("NFC").toLowerCase().replace(/\s+/g, " ");
+            // Mô tả ảnh tài liệu gửi kèm (T7) cũng là nguồn: bài gắn ảnh được nói màu/vị trí có trong ảnh.
+            const src = [input.source.text, ...mediaLabels(input.available_media).map((l) => l.description ?? "")].join(" ").normalize("NFC").toLowerCase().replace(/\s+/g, " ");
             const seen = texts.flatMap((text) => [...text.normalize("NFC").toLowerCase().matchAll(VISUAL)].map((m) => m[0].replace(/\s+/g, " ")));
             const visual = seen.find((v) => !src.includes(v));
             if (visual) return soft(`the pictures of the source were lost when it was read: do not write a colour, a place on the screen or a direction that its words do not state (found "${visual}"); name the thing instead, or leave that detail out`);
@@ -1965,6 +1975,8 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     if (wordLimit && Number(wordLimit[1]) >= 1) content.maxWords = Math.min(Number(wordLimit[1]), 2000);
     const problem = contentProblem(input, type, title, content as C);
     delete content.answer_expression;
+    // Sau mọi bước xử lý chữ: dấu "[IMAGE mN]" → khối IMAGE / trường ảnh (T7); dấu sót luôn bị xoá.
+    attachMedia(type, o, content, mediaLabels(input.available_media));
     // Sau lượt kiểm: tên khối có chữ "cờ xanh", "sang phải" mà luật màu/hướng không được bắt.
     if (type === "BLOCK_STAGE" || type === "BLOCK_JR") {
         const task = (content.prompt as { markdown: string }[]).at(-1)!;

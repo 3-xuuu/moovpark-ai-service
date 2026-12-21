@@ -204,8 +204,11 @@ export function parseDescription(raw: string): { description: string; has_text: 
  * Mô tả từng ảnh: 2 lượt cùng lúc, mỗi lượt giữ 1 chỗ của bể 3 chỗ dùng chung với OCR (cùng giữ ảnh base64 trong RAM), nên luôn còn
  * chỗ cho ảnh/PDF scan giáo viên đang chờ. Hết hạn/lỗi 2 lần → description/has_text = null, không làm hỏng cả file. Mô tả viết bằng ngôn ngữ chính của tài liệu.
  */
+/** Ngôn ngữ chính của tài liệu. Bỏ dấu "[ẢNH img-k]" trước khi đoán: chữ "Ả" là dấu hiệu tiếng Việt, tài liệu tiếng Anh từng ra mô tả tiếng Việt (T7 21/12). */
+export const docLang = (text: string) => detectLang(text.replace(/\[ẢNH img-\d+\]/gu, "").slice(0, 5000), "vi");
+
 export async function describeImages(images: SourceImage[], text: string, signal: AbortSignal) {
-    const lang = detectLang(text.slice(0, 5000), "vi");
+    const lang = docLang(text);
     const usage = { promptTokens: 0, completionTokens: 0 };
     let model = config.llm.visionModel;
     const describe = (img: SourceImage) => withPageSlot(async () => {
