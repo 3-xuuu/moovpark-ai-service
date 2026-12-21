@@ -1,6 +1,7 @@
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { parseJson } from "../evaluation/activity-generate.js";
 import { maskPii } from "../chat/pii.js";
+import { glossaryFor, glossaryProblem, type GlossaryEntry } from "./glossary.js";
 
 /**
  * Engine dịch batch dùng chung cho mọi tính năng dịch chữ (Moov App translate-texts, moovOS content-translate).
@@ -32,6 +33,8 @@ export type EngineOptions = {
     concurrency?: number;
     /** Kiểm thêm riêng của tính năng trên chữ gốc + bản dịch đã khôi phục SĐT/email. Trả lý do nếu bản dịch không dùng được. */
     validate?: (source: string, translated: string) => string | null;
+    /** Thuật ngữ phải dùng (T12). Luật mềm: thiếu thì dịch lại ô đó một lần, vẫn thiếu thì nhận (caller đếm bằng `glossaryMisses`). */
+    glossary?: GlossaryEntry[];
 };
 
 export type EngineUsage = { promptTokens: number; completionTokens: number };
@@ -90,6 +93,8 @@ async function translateBatch(opts: EngineOptions, batch: EngineItem[], signal?:
     const masked = batch.map((b) => maskItem(b.text));
     const usage: EngineUsage = { promptTokens: 0, completionTokens: 0 };
     const results: (string | null)[] = batch.map(() => null);
+    // Bản lượt đầu chỉ thiếu thuật ngữ glossary: lượt làm lại hỏng (thường vì tên khối dài hơn vượt `max`) thì vẫn dùng bản này.
+    const fallback: (string | null)[] = batch.map(() => null);
     let todo = batch.map((_, i) => i);
     let model = "";
     let lastError = "";
@@ -100,6 +105,7 @@ async function translateBatch(opts: EngineOptions, batch: EngineItem[], signal?:
             source_language: opts.sourceName,
             target_language: opts.targetName,
             ...opts.extra,
+            ...glossaryData(opts.glossary, todo.map((i) => (batch[i] as EngineItem).text)),
             texts: todo.map((i) => (masked[i] as Masked).scrubbed),
         };
         const messages: LlmMessage[] = [
@@ -134,7 +140,9 @@ async function translateBatch(opts: EngineOptions, batch: EngineItem[], signal?:
         todo.forEach((i, n) => {
             const item = batch[i] as EngineItem;
             const r = checkTranslation(masked[i] as Masked, item.max, translations[n]);
-            const problem = "error" in r ? r.error : (opts.validate?.(item.text, r.ok) ?? null);
+            const hard = "error" in r ? r.error : (opts.validate?.(item.text, r.ok) ?? null);
+            const problem = hard ?? (attempt === 1 && "ok" in r ? glossaryProblem(opts.glossary, item.text, r.ok) : null);
+            if (hard === null && "ok" in r) fallback[i] = r.ok;
             if (problem === null && "ok" in r) results[i] = r.ok;
             else {
                 lastError = `translations[${n}] ${problem}`;
@@ -144,8 +152,15 @@ async function translateBatch(opts: EngineOptions, batch: EngineItem[], signal?:
         });
         todo = failed;
     }
-    return { results, model, usage, error: lastError };
+    return { results: results.map((r, i) => r ?? fallback[i] ?? null), model, usage, error: lastError };
 }
+
+/** Trường `glossary` gửi model: chỉ mục có trong chữ của lượt (không có thì không gửi trường này). */
+export const glossaryData = (glossary: GlossaryEntry[] | undefined, texts: string[]) => {
+    const hits = glossaryFor(glossary, texts);
+    // Glossary do BE gửi (tên khối, chữ ảnh) nhưng vẫn che SĐT/email như mọi chữ tới model (bất biến PII).
+    return hits.length ? { glossary: hits.map((g) => [maskItem(g.source).scrubbed, maskItem(g.target).scrubbed]) } : {};
+};
 
 /** Gom ô thành lượt: tối đa `batchItems` ô và `batchChars` ký tự (một ô dài hơn trần vẫn đi một mình). */
 function toBatches(items: EngineItem[], batchItems: number, batchChars: number): EngineItem[][] {

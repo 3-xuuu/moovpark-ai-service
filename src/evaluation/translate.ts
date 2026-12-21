@@ -1,9 +1,12 @@
+import { createHash } from "node:crypto";
 import { Type, type Static } from "@sinclair/typebox";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { TRANSLATE_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { acceptsUnmarked, isTypedFormOf, parseJson, scrub, SUPPORTED_TYPES, withTypedForms } from "./activity-generate.js";
 import { blockList, blockNamePairs, blocksOf, namesSprite, withoutBlockList } from "./block-projects.js";
+import { glossaryData } from "../translation/engine.js";
+import { Glossary, glossaryFor, glossaryMisses, glossaryProblem } from "../translation/glossary.js";
 
 /**
  * translate — bấm 1 nút dịch cả bài tập AI đã sinh (Việt ↔ Anh). Miễn phí như mọi tính năng AI của Moov App.
@@ -23,6 +26,8 @@ export const TranslateRequest = Type.Object(
             { additionalProperties: true },
         ),
         target_language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
+        // T12: chữ khoá phải dùng đúng (tên in trên khối, chữ trong ảnh) ở ngôn ngữ đích.
+        glossary: Glossary,
     },
     { additionalProperties: false },
 );
@@ -186,13 +191,17 @@ export function applyTranslations(activity: ActivityIn, translations: unknown, t
 // Nhiều học sinh bấm dịch cùng một bài → cache theo (ngôn ngữ đích, loại bài, các ô chữ); trúng thì không gọi AI.
 // shortcut: cache trong RAM, mất khi restart và không chia sẻ giữa nhiều instance; chạy nhiều instance thì chuyển sang bảng DB.
 const CACHE_MAX = 5_000;
-const cache = new Map<string, { translations: string[]; model: string }>();
-const keyOf = (input: TranslateRequestT) =>
-    JSON.stringify([input.target_language, input.activity.type, slotsOf(structuredClone(input.activity), sourceOf(input.target_language)).map((s) => s.value)]);
+const cache = new Map<string, { translations: string[]; model: string; glossaryMissed: number }>();
+const keyOf = (input: TranslateRequestT) => {
+    const texts = slotsOf(structuredClone(input.activity), sourceOf(input.target_language)).map((s) => s.value);
+    // Mục glossary có trong bài nằm trong khoá: bản dịch không theo glossary không được dùng lại cho request có glossary.
+    const hits = glossaryFor(input.glossary, texts);
+    return JSON.stringify([input.target_language, input.activity.type, texts, hits.length ? createHash("sha1").update(JSON.stringify(hits)).digest("hex") : ""]);
+};
 
 export function cachedTranslation(input: TranslateRequestT) {
     const hit = cache.get(keyOf(input));
-    return hit && { activity: applyTranslations(input.activity, hit.translations, input.target_language), model: hit.model };
+    return hit && { activity: applyTranslations(input.activity, hit.translations, input.target_language), model: hit.model, glossaryMissed: hit.glossaryMissed };
 }
 
 export async function translateActivity(input: TranslateRequestT, signal?: AbortSignal) {
@@ -203,6 +212,7 @@ export async function translateActivity(input: TranslateRequestT, signal?: Abort
         activity_type: input.activity.type,
         // Lời giải gọi khối bằng tên in trên khối ở ngôn ngữ đích (bat-tr 12/12: "khối glide", "repeat forever" thay vì "forever").
         ...(input.activity.type === "BLOCK_STAGE" || input.activity.type === "BLOCK_JR" ? { block_names: blockNamePairs(blocksOf(input.activity.type, input.activity.content), input.target_language) } : {}),
+        ...glossaryData(input.glossary, texts),
         texts: texts.map((t) => scrub(t)),
     };
     const messages: LlmMessage[] = [
@@ -212,6 +222,14 @@ export async function translateActivity(input: TranslateRequestT, signal?: Abort
     const usage = { promptTokens: 0, completionTokens: 0 };
     let lastError = "";
     let lastOutput = "";
+    // Bài lượt đầu chỉ thiếu thuật ngữ glossary: lượt làm lại hỏng thì trả bài này (không để luật mềm biến bài đúng thành 422).
+    let firstTry: { activity: ActivityIn; list: string[]; model: string } | null = null;
+    const done = (activity: ActivityIn, list: string[], model: string) => {
+        const glossaryMissed = texts.filter((t, i) => glossaryMisses(input.glossary, t, list[i]!).length).length;
+        if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
+        cache.set(keyOf(input), { translations: list, model, glossaryMissed });
+        return { activity, model, usage, glossaryMissed };
+    };
     for (let attempt = 1; attempt <= 2; attempt++) {
         // Thử lại kèm chính output sai + lý do, giống sinh bài: model sửa đúng chỗ hỏng.
         const retry: LlmMessage[] = attempt === 1 ? [] : [
@@ -224,13 +242,22 @@ export async function translateActivity(input: TranslateRequestT, signal?: Abort
         try {
             const translations = (parseJson(result.content) as { translations?: unknown }).translations;
             const activity = applyTranslations(input.activity, translations, input.target_language);
-            if (cache.size >= CACHE_MAX) cache.delete(cache.keys().next().value as string);
-            cache.set(keyOf(input), { translations: (translations as string[]).map((t) => t.trim()), model: result.model });
-            return { activity, model: result.model, usage };
+            const list = (translations as string[]).map((t) => t.trim());
+            // Glossary là luật mềm: lượt đầu thiếu thuật ngữ thì làm lại; lượt cuối vẫn thiếu thì nhận bài, đếm vào glossary_missed.
+            const missing = texts.flatMap((t, i) => {
+                const problem = glossaryProblem(input.glossary, t, list[i]!);
+                return problem ? [`translations[${i}] ${problem}`] : [];
+            });
+            if (attempt === 1 && missing.length) {
+                firstTry = { activity, list, model: result.model };
+                throw new Error(missing.join("; "));
+            }
+            return done(activity, list, result.model);
         } catch (error) {
             lastError = (error as Error).message;
             lastOutput = result.content;
         }
     }
+    if (firstTry) return done(firstTry.activity, firstTry.list, firstTry.model);
     throw Object.assign(new AiActionError(422, { error: TRANSLATION_INVALID }, `translation invalid: ${lastError}`), { usage });
 }
