@@ -150,10 +150,14 @@ export function checkStageRubric(raw: unknown, task: string, age: number | null 
         const [said, what] = EVENT_WORDS[e]!;
         if (!said(t)) throw new Error(`rubric requires ${e} but the task never ${what}; say it in the task or use another event`);
     }
+    // moov-app Stage.Rubric chỉ nhận event_when… trong requiredEvents (khối mũ bản sao → 400); ActivityScorer chấm hai danh sách như nhau nên chuyển sang requiredOpcodes.
+    const isEvent = (e: string) => e.startsWith("event_when");
+    const blocks = [...opcodes, ...events.filter((e) => !isEvent(e))];
+    if (blocks.length > 20) throw new Error("rubric.requiredOpcodes must list at most 20 blocks, control_start_as_clone included");
     return {
         requiredSprites: sprites.map((s) => (s as string).trim()),
-        requiredOpcodes: opcodes,
-        requiredEvents: events,
+        requiredOpcodes: blocks,
+        requiredEvents: events.filter(isEvent),
         minBlocks: minBlocks(opcodes.length + events.length, age),
     };
 }

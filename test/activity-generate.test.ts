@@ -1034,7 +1034,16 @@ describe("activity output validation", () => {
         // Model để khối mũ trong requiredOpcodes: đề nói tới bản sao thì chuyển sang requiredEvents, không thì bỏ.
         const misplaced = (task: string) => checkStageRubric({ requiredSprites: [], requiredOpcodes: ["looks_say", "control_start_as_clone", "event_whenkeypressed"], requiredEvents: ["event_whenflagclicked"] }, task, 8);
         expect(misplaced("Bấm cờ xanh, mèo nói.")).toMatchObject({ requiredOpcodes: ["looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: 2 });
-        expect(misplaced("Bấm cờ xanh, mèo tạo bản sao; bản sao nói xin chào.")).toMatchObject({ requiredOpcodes: ["looks_say"], requiredEvents: ["event_whenflagclicked", "control_start_as_clone"], minBlocks: 3 });
+        // Gửi BE: khối mũ bản sao nằm trong requiredOpcodes (Stage.Rubric chỉ nhận event_when… trong requiredEvents).
+        expect(misplaced("Bấm cờ xanh, mèo tạo bản sao; bản sao nói xin chào.")).toMatchObject({ requiredOpcodes: ["looks_say", "control_start_as_clone"], requiredEvents: ["event_whenflagclicked"], minBlocks: 3 });
+        const out = checkStageRubric({ requiredSprites: [], requiredOpcodes: ["looks_say"], requiredEvents: ["event_whenflagclicked", "control_start_as_clone"] }, "Bấm cờ xanh, mèo tạo bản sao; bản sao nói xin chào.", 8);
+        expect(out.requiredEvents.every((e) => /^event_when[a-z]{1,40}$/.test(e))).toBe(true);
+        // Trần 20 khối của moov-app tính cả khối mũ bản sao.
+        const twenty = STAGE_BLOCKS.filter((id) => id.startsWith("looks_") || id.startsWith("motion_")).slice(0, 20);
+        expect(twenty).toHaveLength(20);
+        expect(() => checkStageRubric({ requiredSprites: [], requiredOpcodes: twenty, requiredEvents: ["event_whenflagclicked", "control_start_as_clone"] }, "Bấm cờ xanh, mèo tạo bản sao; bản sao nói xin chào.", 14)).toThrow(/at most 20 blocks/);
+        // Rubric đã tách gửi lại (dịch, sửa) vẫn giữ nguyên.
+        expect(checkStageRubric(out, "Bấm cờ xanh, mèo tạo bản sao; bản sao nói xin chào.", 8)).toMatchObject({ requiredOpcodes: ["looks_say", "control_start_as_clone"], requiredEvents: ["event_whenflagclicked"], minBlocks: 3 });
     });
 
     it("ScratchJr right/left chặn di chuyển, không chặn xoay tại chỗ", () => {
