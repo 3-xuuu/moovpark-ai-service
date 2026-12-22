@@ -115,11 +115,12 @@ export const config = {
 
     /**
      * Kho bản nháp khoá T1 cho moov-app kéo về (`src/course-build/draft-store.ts`). BE kéo lúc giáo viên bấm nhập → giữ ≥ 7 ngày
-     * (mặc định 8 ngày cho chắc); đĩa VPS backend còn ~2,8 GB (BE đo 21/12) → trần 1 GB. Prod: volume `ai-course-drafts`.
+     * (mặc định 8 ngày cho chắc); đĩa VPS backend còn ~2,8 GB (BE đo 21/12) → BE 22/12 chốt trần khởi đầu 600 MB, nâng 1 GB khi BE dọn đĩa xong.
+     * Prod: volume `ai-course-drafts`.
      */
     courseDrafts: {
         dir: str("COURSE_DRAFT_DIR", path.join(os.tmpdir(), "moovpark-course-drafts")),
-        maxBytes: num("COURSE_DRAFT_MAX_BYTES", 1024 * 1024 * 1024),
+        maxBytes: num("COURSE_DRAFT_MAX_BYTES", 600 * 1024 * 1024),
         keepMs: Math.max(7, num("COURSE_DRAFT_KEEP_DAYS", 8)) * 24 * 3600 * 1000,
     },
 

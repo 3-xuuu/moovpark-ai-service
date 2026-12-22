@@ -82,7 +82,7 @@ services:
       CODE_RUNNER_URL: http://code-runner:8091
       # Bản nháp khoá T1 cho moov-app kéo về: giữ ≥ 7 ngày, trần 1 GB (đĩa VPS ít chỗ).
       COURSE_DRAFT_DIR: /data/course-drafts
-      COURSE_DRAFT_MAX_BYTES: ${COURSE_DRAFT_MAX_BYTES:-1073741824}
+      COURSE_DRAFT_MAX_BYTES: ${COURSE_DRAFT_MAX_BYTES:-629145600}
     volumes:
       - ai-course-drafts:/data/course-drafts
     networks:
