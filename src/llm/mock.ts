@@ -339,8 +339,12 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
     } else if (p.purpose === "source-check") {
         // "[violent]" ở bất kỳ ô nào → lượt kiểm nói tài liệu không phù hợp; còn lại cho qua.
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        const topicCheck = /<data type="topic_check_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
         const raw = /<data type="source_check_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "";
-        visible = JSON.stringify({ reason: "mock", verdict: raw.includes("[violent]") ? "unsuitable" : "ok" });
+        // Lượt kiểm C13: "[absent]" trong chủ đề → chủ đề không có trong tài liệu, "[broken]" → output hỏng; còn lại có.
+        visible = topicCheck !== undefined
+            ? topicCheck.includes("[broken]") ? "not json" : JSON.stringify({ reason: "mock", verdict: topicCheck.includes("[absent]") ? "absent" : "covered" })
+            : JSON.stringify({ reason: "mock", verdict: raw.includes("[violent]") ? "unsuitable" : "ok" });
         meta = {};
     } else if (p.purpose === "code-debug") {
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");

@@ -55,6 +55,8 @@ export const BLANK_CHECK_PROMPT = stripComments(load("fill-blank-check.system.md
 export const SENSE_CHECK_PROMPT = stripComments(load("fill-sense-check.system.md"));
 /** Tài liệu có từ khoá bạo lực: lượt riêng hỏi đúng 1 câu "có phải tin bạo lực không" trước khi sinh bài/dàn bài. */
 export const SOURCE_SAFETY_PROMPT = stripComments(load("source-safety.system.md"));
+/** C13: có tài liệu mà chủ đề không có trong đó → lượt riêng hỏi "chủ đề có trong tài liệu không" (prompt sinh bài không giữ được luật này với tiếng Anh). */
+export const TOPIC_COVERAGE_PROMPT = stripComments(load("topic-coverage.system.md"));
 /** Moov App: học sinh bấm vào 1 câu để xem nghĩa (Việt ↔ Anh). */
 export const TRANSLATE_PROMPT = stripComments(load("translate.system.md"));
 /** Moov App Studio: dịch chữ rời của khóa (tên khóa, mô tả, tên chương, tên bài học) khi thêm ngôn ngữ cho khóa. */

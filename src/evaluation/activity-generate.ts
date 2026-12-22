@@ -3,13 +3,13 @@ import { config } from "../config.js";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { maskPii } from "../chat/pii.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
-import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, TFNG_CHECK_PROMPT } from "../prompt/builder.js";
+import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, TFNG_CHECK_PROMPT, TOPIC_COVERAGE_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
 import { blockList, blockNamesPrompt, checkJrRubric, checkStageRubric, JR_OFF_FEATURE, nameBlocks, rawBlockName, rubricBlocks } from "./block-projects.js";
 import { codeTextProblem } from "./code-text.js";
-import { attachMedia, hasMediaMark, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks } from "./activity-media.js";
+import { attachMedia, hasMediaMark, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks, type MediaItem } from "./activity-media.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
 
@@ -247,6 +247,73 @@ export async function screenSource(
         return;
     }
     if (verdict === "unsuitable") throw Object.assign(new AiActionError(422, { error: SOURCE_UNSUITABLE }, "source unsuitable: violence"), { usage });
+}
+
+// shortcut: tài liệu dài hơn mức này thì không kiểm (model phải thấy trọn tài liệu mới dám nói "không có"); C13 là đoạn Studio cắt lệch, thường ngắn.
+const TOPIC_CHECK_MAX_CHARS = 40_000;
+// Một job Studio gọi nhiều lần cùng chủ đề + tài liệu: nhớ kết quả để khỏi trả tiền lại và khỏi lúc 422 lúc không trong cùng job.
+const topicVerdicts = new Map<string, boolean>();
+const TOPIC_CHECK_GRACE_MS = 3_000;
+
+/**
+ * C13: có tài liệu mà chủ đề không có trong đó → 422 SOURCE_NO_CONTENT. Prompt sinh bài làm được với tiếng Việt nhưng tiếng Anh thì model
+ * tự viết từ kiến thức ngoài (16/12: 2/10, 0/5), thêm luật prompt không ăn → 1 lượt model riêng chỉ trả lời "chủ đề có trong tài liệu không".
+ * Chữ chủ đề nằm nguyên trong tài liệu (kể cả mô tả ảnh) thì khỏi hỏi. Lượt kiểm lỗi hay output hỏng → cho qua (không chặn bài vì lỗi của bước kiểm).
+ */
+export async function checkTopicInSource(
+    input: {
+        subject?: string | null; topic?: string | null; objective?: string | null; instructions?: string | null;
+        source?: { text: string } | null; available_media?: MediaItem[] | null;
+    },
+    usage: { promptTokens: number; completionTokens: number },
+    signal?: AbortSignal,
+): Promise<void> {
+    const source = scrubSource(input.source?.text)?.trim();
+    const topic = scrub(input.topic)?.trim();
+    if (!source || !topic || source.length > TOPIC_CHECK_MAX_CHARS) return;
+    // Bài sách tranh: chữ nằm trong ảnh, model viết bài cũng đọc mô tả ảnh.
+    const images = mediaLabels(input.available_media, input.source?.text).map((l) => scrubSource(l.description)).filter((d): d is string => !!d);
+    const words = (s: string) => plain(s).match(/[\p{L}\p{N}]+/gu) ?? [];
+    const topicWords = words(topic).join(" ");
+    if (!topicWords || ` ${words([source, ...images].join(" ")).join(" ")} `.includes(` ${topicWords} `)) return;
+    const data = { subject: input.subject ?? null, topic, objective: scrub(input.objective) || null, instructions: scrub(input.instructions) || null, source, images };
+    const key = createHash("sha256").update(JSON.stringify([data.subject, topic, source, images])).digest("hex");
+    let covered = topicVerdicts.get(key);
+    if (covered === undefined) {
+        let content: string;
+        try {
+            const result = await streamChat({
+                purpose: "source-check",
+                messages: [
+                    { role: "system", content: TOPIC_COVERAGE_PROMPT },
+                    { role: "user", content: `<data type="topic_check_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>` },
+                ],
+                thinking: false,
+                temperature: 0,
+                maxTokens: 200,
+                jsonMode: true,
+                signal,
+            });
+            usage.promptTokens += result.usage.promptTokens;
+            usage.completionTokens += result.usage.completionTokens;
+            content = result.content;
+        } catch (e) {
+            if (signal?.aborted) throw e;
+            logger.warn({ err: (e as Error).message }, "topic check failed, activity generated anyway");
+            return;
+        }
+        let verdict: unknown;
+        try {
+            verdict = (parseJson(content) as { verdict?: unknown }).verdict;
+        } catch {
+            return;
+        }
+        if (verdict !== "absent" && verdict !== "covered") return;
+        covered = verdict === "covered";
+        if (topicVerdicts.size >= 500) topicVerdicts.clear();
+        topicVerdicts.set(key, covered);
+    }
+    if (!covered) throw Object.assign(new AiActionError(422, { error: SOURCE_NO_CONTENT }, "source unusable: topic absent"), { usage });
 }
 
 const EXAM_TYPES: readonly string[] = ["MCQ", "FILL_BLANK", "NUMERIC", "MATCH", "ORDER", "PASSAGE", "WRITING"];
@@ -2307,11 +2374,35 @@ export function sameIdea(a: string, b: string): boolean {
 }
 
 export async function generateActivity(input: ActivityGenerateRequestT, signal?: AbortSignal) {
+    const usage = { promptTokens: 0, completionTokens: 0 };
+    // Lượt kiểm C13 chạy song song với lượt sinh bài (giáo viên không chờ thêm); "không có" → huỷ lượt sinh bài, trả 422.
+    const stop = new AbortController();
+    const writing = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
+    const absent = checkTopicInSource(input, usage, signal).then(() => null, (e: unknown) => {
+        stop.abort();
+        return e;
+    });
+    try {
+        // Lượt kiểm bạo lực chỉ gọi model khi có từ khoá (hiếm) nên chạy trước, không bị huỷ theo C13: tài liệu bạo lực phải báo đúng lý do.
+        await screenSource(input, usage, signal);
+        const out = await writeActivity(input, usage, writing);
+        // Bài đã xong mà lượt kiểm còn treo: chờ thêm tối đa 3 giây rồi trả bài (không giữ bài tới hạn 55 giây rồi 502).
+        const miss = await Promise.race([absent, new Promise<null>((r) => setTimeout(r, TOPIC_CHECK_GRACE_MS, null).unref())]);
+        // Chỉ 422 của lượt kiểm mới chặn bài; lỗi khác của lượt kiểm (hết hạn, huỷ) không được nuốt bài đã xong.
+        if (miss instanceof AiActionError) throw miss;
+        return out;
+    } catch (e) {
+        const miss = await absent;
+        // Tài liệu không phù hợp học sinh nặng hơn chủ đề lệch tài liệu.
+        const unsuitable = e instanceof AiActionError && (e.body as { error?: unknown } | null)?.error === SOURCE_UNSUITABLE;
+        throw miss instanceof AiActionError && !unsuitable ? miss : e;
+    }
+}
+
+async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTokens: number; completionTokens: number }, signal: AbortSignal) {
     const key = recentKey(input);
     const recent = recentActivities(key);
     const messages = buildActivityMessages(input, recent.slice(-PROMPT_RECENT).map((r) => r.summary));
-    const usage = { promptTokens: 0, completionTokens: 0 };
-    await screenSource(input, usage, signal);
     let lastError = "";
     let lastOutput = "";
     // Bài lượt đầu dùng được (chỉ lặp câu/đáp số, hoặc lỗi mềm đã sửa sẵn như thứ tự phép nhân): lượt làm lại hỏng thì trả bài này thay vì 422.
@@ -2342,6 +2433,7 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         return { activity: fixed };
     };
     for (let attempt = 1; attempt <= last; attempt++) {
+        signal.throwIfAborted();
         // Thử lại kèm chính output sai: model sửa đúng chỗ hỏng thay vì viết lại từ đầu rồi lặp lỗi cũ (eval live 2026-11-23).
         const retry: LlmMessage[] = attempt === 1 ? [] : [
             { role: "assistant", content: lastOutput },
