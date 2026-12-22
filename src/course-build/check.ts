@@ -7,7 +7,7 @@ export type Plan = { title: string; stages: { title: string; lessons: { title: s
 // Giá trị trong ô của ảnh khối: số hoặc chữ ngắn một dòng ("Xin chào", "space"); câu dài là chữ đóng vào ảnh.
 const SHORT_VALUE = /^[^\n<>]{1,30}$/u;
 // Thẻ cần kiểm tra: không phân biệt hoa thường, lý do tuỳ chọn ("[CẦN KIỂM TRA]" như file giao việc viết).
-const REVIEW = /\[\s*(?:cần kiểm tra|needs review)\b[^\]]*\]/giu;
+export const REVIEW = /\[\s*(?:cần kiểm tra|needs review)\b[^\]]*\]/giu;
 const named = (id: string, tool: CourseTool) => (toolIds(tool).includes(id) ? `${id} ("${TOOL_PACKS[tool].label(id, "vi")}" / "${TOOL_PACKS[tool].label(id, "en")}")` : id);
 const mentions = (text: string, tool: CourseTool) => TOOL_PACKS[tool].mentions(text);
 const opcodes = (text: string, tool: CourseTool) => [...new Set(mentions(text, tool).flat())];

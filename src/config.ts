@@ -123,8 +123,9 @@ export const config = {
         maxBytes: num("COURSE_DRAFT_MAX_BYTES", 600 * 1024 * 1024),
         keepMs: Math.max(7, num("COURSE_DRAFT_KEEP_DAYS", 8)) * 24 * 3600 * 1000,
         /** Job dựng khoá (T2): hạn một job (khoá 20 bài + kiểm chéo ~15–30 phút) và số job chờ tối đa khi một job đang chạy. */
-        buildDeadlineMs: num("COURSE_BUILD_DEADLINE_MS", 60 * 60 * 1000),
-        buildMaxQueued: num("COURSE_BUILD_MAX_QUEUED", 3),
+        // Kẹp về khoảng hợp lệ: AbortSignal.timeout ném lỗi với số lẻ/âm/quá lớn, hàng chờ 0 thì mọi POST đều 429.
+        buildDeadlineMs: Math.min(Math.max(Math.round(num("COURSE_BUILD_DEADLINE_MS", 60 * 60 * 1000)), 60_000), 6 * 60 * 60 * 1000),
+        buildMaxQueued: Math.max(1, Math.round(num("COURSE_BUILD_MAX_QUEUED", 3))),
     },
 
     /**

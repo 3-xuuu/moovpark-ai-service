@@ -74,6 +74,49 @@ describe("chuyển khoá sang bản nháp T1", () => {
         expect([cert.examRole, cert.teacherNote]).toEqual(["CERT", "Cần kiểm tra:\n- Đề chứng chỉ thiếu câu khó"]);
         expect([draft.subject, draft.levels, draft.media]).toEqual(["CODING", ["8-12"], []]);
     });
+
+    it("bài moov-app không nhận bị bỏ ra và ghi cho giáo viên; rubric bỏ mục trùng; thẻ cần kiểm không tới học sinh", () => {
+        const bad: Lesson = {
+            ...lesson, number: 2, title: "Bài hỏng", theory: "Mèo đi 10 bước. [CẦN KIỂM TRA: số bước]", needs_review: ["số bước"], images: [],
+            exercises: [
+                q("ORDER", "Xếp khối", "đi 10 bước\nđi 10 bước\nxoay 90 độ"),
+                q("FILL_BLANK", "Lấy ngẫu nhiên từ ___ đến ___.", "1"),
+                q("MCQ", "Khối nào?", "Nói", [" nói ", "đi"]),
+                q("MCQ", "Khối nào lặp?", "lặp lại"),
+                q("FILL_BLANK", "Khối ____ làm mèo nói.", "nói"),
+            ],
+            rubric: { requiredSprites: ["Mèo", "mèo "], requiredOpcodes: ["looks_say", "looks_say", "control_start_as_clone"], requiredEvents: ["event_whenflagclicked", "control_start_as_clone"], minBlocks: 3 },
+        };
+        const empty: Lesson = { ...lesson, number: 3, title: "Bài rỗng", theory: "", steps: [], exercises: [], extensions: [], rubric: null, sample_project: null, images: [], needs_review: [] };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- bản nháp là JSON tự do
+        const draft = courseToDraft({ ...course, stages: [{ title: "Chặng 1", lessons: [bad, empty], stage_test: { questions: [q("ORDER", "Xếp", "một dòng")] } }] }, CENTER) as any;
+        const [l2, l3] = draft.modules[0].lessons;
+        expect(draft.modules[0].lessons).toHaveLength(2);
+        expect(l2.activities.map((a: { type: string }) => a.type)).toEqual(["CONTENT", "FILL_BLANK", "BLOCK_STAGE"]);
+        expect(l2.activities[1].content.text).toBe("Khối {{1}} làm mèo nói.");
+        expect(l2.activities[2].content.rubric).toMatchObject({ requiredSprites: ["Mèo"], requiredOpcodes: ["looks_say", "control_start_as_clone"], requiredEvents: ["event_whenflagclicked"] });
+        expect(JSON.stringify(l2.activities)).not.toMatch(/KIỂM TRA/);
+        expect(l2.teacherNote).toContain("Cần kiểm tra:\n- số bước");
+        expect(l2.teacherNote.split("\n").filter((x: string) => x.startsWith("- Câu"))).toEqual([
+            "- Câu 1: Xếp khối (hai dòng giống nhau)",
+            "- Câu 2: Lấy ngẫu nhiên từ ___ đến ___. (cần đúng một chỗ trống ___)",
+            "- Câu 3: Khối nào? (hai lựa chọn giống nhau)",
+            "- Câu 4: Khối nào lặp? (cần 2–8 lựa chọn)",
+        ]);
+        expect(l3.activities).toEqual([]);
+    });
+
+    it("lựa chọn MCQ xáo theo câu hỏi (đáp án đúng không luôn ở a), dựng lại ra y hệt", () => {
+        const mcqs = Array.from({ length: 6 }, (_, i) => q("MCQ", `Câu hỏi số ${i}?`, `đúng ${i}`, [`sai ${i}a`, `sai ${i}b`, `sai ${i}c`]));
+        const c2: Course = { ...course, stages: [{ title: "C", lessons: [{ ...lesson, exercises: mcqs }], stage_test: { questions: [] } }] };
+        const correct = () => {
+            const acts = (courseToDraft(c2, CENTER) as { modules: { lessons: { activities: { type: string; content: { options?: { id: string; correct: boolean }[] } }[] }[] }[] }).modules[0]!.lessons[0]!.activities;
+            return acts.filter((a) => a.type === "MCQ").map((a) => a.content.options!.find((o) => o.correct)!.id);
+        };
+        const first = correct();
+        expect(new Set(first).size).toBeGreaterThan(1);
+        expect(correct()).toEqual(first);
+    });
 });
 
 describe("job dựng khoá (POST/GET courses/build)", () => {
@@ -118,7 +161,7 @@ describe("job dựng khoá (POST/GET courses/build)", () => {
         const { job_id } = (await post({ targetCenterId: CENTER, spec })).json() as JobStatus;
         await until(job_id, (s) => s.status === "done");
         const fresh = new CourseJobs(store, { maxQueued: 3, deadlineMs: 1000, build: built });
-        expect(await fresh.status(job_id)).toMatchObject({ status: "done", draft_id: `${job_id}:v1`, version: 1 });
+        expect(await fresh.status(job_id)).toMatchObject({ status: "done", draft_id: `${job_id}:v1`, version: 1, created_at: null });
         expect(await fresh.status("cb_khong_co")).toBeNull();
         expect((await get("cb_khong_co")).json().error.code).toBe("JOB_NOT_FOUND");
 
@@ -127,11 +170,27 @@ describe("job dựng khoá (POST/GET courses/build)", () => {
         const job = full.start({ targetCenterId: CENTER.toLowerCase(), description: "", spec });
         for (let i = 0; i < 200 && job.status !== "failed"; i++) await new Promise((r) => setTimeout(r, 5));
         expect(job.error?.code).toBe("STORAGE_FULL");
-        expect(job.error?.message).toMatch(/^Máy chủ đang đầy, dựng lại sau/);
+        expect(job.error?.message).toBe("Máy chủ đang đầy, dựng lại sau.");
 
         expect((await post({ targetCenterId: "not-a-uuid", spec })).statusCode).toBe(400);
         expect((await post({ targetCenterId: CENTER, spec: { ...spec, age_min: 13 } })).json().error.message).toMatch(/age_min/);
         expect((await post({ targetCenterId: CENTER, spec: { ...spec, tool: "PYTHON" } })).statusCode).toBe(400);
         expect((await post({ targetCenterId: CENTER, spec }, { "x-ai-service-key": "sai" })).statusCode).toBe(401);
+    });
+
+    it("brief tới model đã che SĐT/email; thông số không dựng được khoá moov-app nhận thì 400", async () => {
+        let seen = "";
+        const build = (async (s) => {
+            seen = s.brief;
+            return built();
+        }) as typeof buildCourse;
+        const { post, until } = await setup(build);
+        const { job_id } = (await post({ targetCenterId: CENTER, spec: { ...spec, brief: "Giáo trình của cô Lan, hỏi qua 0912 345 678 hoặc lan.nguyen@truong.edu.vn" } })).json() as JobStatus;
+        await until(job_id, (s) => s.status === "done");
+        expect(seen).toContain("Giáo trình của cô Lan");
+        expect(seen).not.toMatch(/0912|345 678|lan\.nguyen|truong\.edu/);
+        for (const bad of [{ stages: 3, lessons_min: 1, lessons_max: 2 }, { lessons_max: 41 }]) {
+            expect((await post({ targetCenterId: CENTER, spec: { ...spec, ...bad } })).statusCode).toBe(400);
+        }
     });
 });
