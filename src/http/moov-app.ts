@@ -9,8 +9,9 @@ import { cachedHint, generateHint, HintRequest, prepareHint, type HintRequestT }
 import { CodeDebugRequest, debugCode, type CodeDebugRequestT } from "../evaluation/code-debug.js";
 import { prepareTts, synthesize, TtsRequest, type TtsRequestT } from "../evaluation/tts.js";
 import { askBuddy, BUDDY_IMAGE_MAX_BYTES, BuddyRequest, buddyImage, type BuddyRequestT } from "../evaluation/buddy.js";
-import { BUDDY_PROMPT_VERSION, PARENT_PULSE_PROMPT_VERSION } from "../prompt/builder.js";
+import { BUDDY_PROMPT_VERSION, LOOKUP_PROMPT_VERSION, PARENT_PULSE_PROMPT_VERSION } from "../prompt/builder.js";
 import { ParentPulseRequest, parentPulseIssue, writeParentPulse, type ParentPulseRequestT } from "../evaluation/parent-pulse.js";
+import { lookup, LookupRequest, lookupIssue, type LookupRequestT } from "../evaluation/lookup.js";
 import {
     cachedFeedback,
     generateFeedback,
@@ -184,6 +185,29 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             strengths: result.strengths,
             next_steps: result.next_steps,
             meta: { model: result.model, prompt_version: PARENT_PULSE_PROMPT_VERSION, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+        };
+    });
+
+    /**
+     * POST /api/moov-app/lookup — học sinh bôi đen chữ ở trang học: 1 từ → tra từ điển (nghĩa theo từ loại, phiên âm, ví dụ), cụm/câu/đoạn → dịch
+     * (hợp đồng 22/12). BE tính lượt miễn phí/Kim cương; ai-service miễn phí như mọi API Moov App. moov-app đọc 15 giây.
+     */
+    app.post<{ Body: unknown }>("/api/moov-app/lookup", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(LookupRequest, req.body)) return invalidBody(reply, LookupRequest, req.body);
+        const input = req.body as LookupRequestT;
+        const issue = lookupIssue(input);
+        if (issue) return reply.code(400).send({ error: issue });
+        const result = await runFree(reply, config.chat.lookupDeadlineMs, (signal) => lookup(input, signal));
+        if (!result) return;
+        return {
+            kind: result.kind,
+            source_language: result.source_language,
+            text: result.text,
+            word: result.word,
+            translation: result.translation,
+            cached: result.cached,
+            meta: { model: result.model, prompt_version: LOOKUP_PROMPT_VERSION, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
         };
     });
 

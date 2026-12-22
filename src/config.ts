@@ -225,6 +225,8 @@ export const config = {
         activityTranslateDeadlineMs: num("ACTIVITY_TRANSLATE_DEADLINE_MS", 55_000),
         /** Gợi ý cho học sinh: em đang chờ trên app nên cắt sớm (bình thường 1–3 giây). */
         hintDeadlineMs: num("HINT_DEADLINE_MS", 15_000),
+        /** Tra từ/dịch khi học sinh bôi đen chữ: em đang chờ popup, moov-app đọc 15 giây (hợp đồng 22/12). */
+        lookupDeadlineMs: num("LOOKUP_DEADLINE_MS", 12_000),
         // moov-app chờ 20 giây (hợp đồng code/debug) → tự dừng sớm hơn.
         codeDebugDeadlineMs: num("CODE_DEBUG_DEADLINE_MS", 15_000),
         /** Chấm phát âm (xin vé + viết nhận xét): người học đang chờ trên app. */

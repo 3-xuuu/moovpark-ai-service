@@ -1,0 +1,176 @@
+import { Type, type Static } from "@sinclair/typebox";
+import { AiActionError } from "../billing/charged.js";
+import { streamChat, type LlmMessage } from "../llm/gateway.js";
+import { logger } from "../logger.js";
+import { LOOKUP_PROMPT } from "../prompt/builder.js";
+import { checkTranslation, maskItem, TranslationCache } from "../translation/engine.js";
+import { languageName, parseJson, scrub, type ApiError } from "./activity-generate.js";
+
+/**
+ * Tra từ / dịch khi học sinh bôi đen chữ ở trang học (hợp đồng `TRA-TU-BOI-DEN-GUI-BE-2026-12-22.md`). moov-app phân loại 1 từ ("word") hay nhiều từ ("text");
+ * từ không có trong từ điển thì trả luôn bản dịch (kind "text") để app khỏi gọi lần hai. Mọi chữ trả về là text thuần; trường không chắc để null, không bịa.
+ */
+export const LOOKUP_TARGETS = ["vi", "en", "zh", "ja", "ko", "th", "id", "ms", "fr", "es"] as const;
+
+export const LookupRequest = Type.Object(
+    {
+        text: Type.String({ minLength: 1, maxLength: 2000 }),
+        mode: Type.Union([Type.Literal("word"), Type.Literal("text")]),
+        target_language: Type.Union(LOOKUP_TARGETS.map((l) => Type.Literal(l))),
+        // Java bỏ trường null khi serialize, có khi lại gửi null: nhận cả hai. Trần độ dài kiểm ở lookupIssue (maxLength trong Union chỉ báo "Expected union value").
+        context: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+    },
+    { additionalProperties: false },
+);
+export type LookupRequestT = Static<typeof LookupRequest>;
+
+export const LOOKUP_INVALID: ApiError = { code: "LOOKUP_INVALID", message: "AI chưa tra được chữ này, em thử lại nhé." };
+
+const POS = new Set(["noun", "verb", "adjective", "adverb", "pronoun", "preposition", "conjunction", "interjection", "determiner", "numeral", "particle", "classifier", "phrase"]);
+const PHONETIC = new Set(["ipa", "pinyin", "kana", "romaji", "romanization"]);
+
+export type LookupWord = {
+    headword: string;
+    phonetic: string | null;
+    phonetic_system: string | null;
+    senses: { part_of_speech: string | null; meanings: string[] }[];
+    examples: { text: string; translation: string }[];
+};
+export type LookupResult = { kind: "word" | "text" | "same_language"; source_language: string; text: string; word: LookupWord | null; translation: string | null };
+
+/** Lỗi 400 nếu có, null nếu hợp lệ. */
+export function lookupIssue(input: LookupRequestT): ApiError | null {
+    const text = input.text.normalize("NFC").trim();
+    // Chỉ số, dấu câu, emoji: app không được gửi (mục 5.2), BE kiểm lại; tới đây là gửi nhầm.
+    if (!/\p{L}/u.test(text)) return { code: "INVALID_REQUEST", message: "text phải có ít nhất một chữ cái." };
+    // Hợp đồng 500; nhận tới 1000 rồi tự cắt quanh từ (contextAround) để app cắt lệch vài ký tự không thành lỗi cho em.
+    if ((input.context?.length ?? 0) > 1000) return { code: "INVALID_REQUEST", message: "context dài quá 1000 ký tự." };
+    return null;
+}
+
+/** Ngữ cảnh ≤ 500 ký tự: dài hơn thì lấy khúc quanh từ được chọn (không thấy từ thì lấy đầu). */
+export function contextAround(context: string | null | undefined, text: string): string {
+    const c = (context ?? "").normalize("NFC").trim();
+    if (c.length <= 500) return c;
+    const at = Math.max(0, c.indexOf(text));
+    const start = Math.max(0, Math.min(at - 230, c.length - 500));
+    return c.slice(start, start + 500);
+}
+
+// Cache theo (chế độ, ngôn ngữ đích, chữ, ngữ cảnh): cùng một từ trong cùng bài nhiều em tra.
+// shortcut: cache trong RAM (mất khi restart, không chia sẻ giữa instance), như translate-texts; đủ vì moov-app còn cache phía trình duyệt.
+const cache = new TranslationCache(5_000);
+const CACHE_MAX_CHARS = 300;
+
+const TAG = /<\/?[a-z][^>]*>/i;
+const str = (v: unknown, max: number) => (typeof v === "string" && v.trim() && v.trim().length <= max ? v.normalize("NFC").trim() : null);
+
+/** Đọc mục "word" của model; sai khuôn thì ném lỗi (làm lại). Phần phụ hỏng (phiên âm, ví dụ) thì bỏ phần đó, không bắt làm lại. */
+function readWord(raw: unknown): LookupWord {
+    const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : null;
+    const headword = str(o?.headword, 100);
+    if (!o || !headword) throw new Error('"word" must be an object with a non-empty "headword"');
+    if (!Array.isArray(o.senses) || o.senses.length === 0) throw new Error('"word.senses" must list 1 to 4 groups');
+    const senses = o.senses.slice(0, 4).map((s) => {
+        const g = s && typeof s === "object" ? s as Record<string, unknown> : {};
+        const meanings = Array.isArray(g.meanings) ? g.meanings.map((m) => str(m, 150)).filter((m): m is string => m !== null).slice(0, 4) : [];
+        const pos = typeof g.part_of_speech === "string" ? g.part_of_speech.trim().toLowerCase() : null;
+        return { part_of_speech: pos && POS.has(pos) ? pos : null, meanings };
+    }).filter((g) => g.meanings.length > 0);
+    // Nhóm hỏng thì bỏ nhóm đó; chỉ làm lại khi không còn nhóm nào.
+    if (senses.length === 0) throw new Error('"word.senses" must have groups with 1 to 4 short meanings each');
+    // Phiên âm thiếu hệ ghi hoặc hệ lạ: bỏ hẳn (hợp đồng: không chắc thì null).
+    const phonetic = str(o.phonetic, 100);
+    const sys = typeof o.phonetic_system === "string" ? o.phonetic_system.trim().toLowerCase() : "";
+    const system = PHONETIC.has(sys) ? sys : null;
+    const examples = (Array.isArray(o.examples) ? o.examples : []).flatMap((e) => {
+        const x = e && typeof e === "object" ? e as Record<string, unknown> : {};
+        const text = str(x.text, 300);
+        const translation = str(x.translation, 300);
+        return text && translation ? [{ text, translation }] : [];
+    }).slice(0, 2);
+    return { headword, phonetic: phonetic && system ? phonetic : null, phonetic_system: phonetic && system ? system : null, senses, examples };
+}
+
+/** Kiểm output của model theo hợp đồng; trả kết quả (đã khôi phục SĐT/email) hoặc ném lỗi để làm lại. */
+export function readLookup(raw: unknown, input: LookupRequestT, text: string, masked: ReturnType<typeof maskItem>): LookupResult {
+    const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
+    // "zh-CN", "pt_BR" → mã chính; so với target 2 chữ.
+    const lang = typeof o.source_language === "string" ? o.source_language.trim().toLowerCase().split(/[-_]/)[0]! : "";
+    if (!/^(?:[a-z]{2,3}|und)$/.test(lang)) throw new Error('"source_language" must be an ISO 639-1 code like "en", or "und"');
+    const target = input.target_language;
+    // Ngôn ngữ nguồn trùng đích: luôn same_language, dù model ghi gì.
+    if (lang === target) return { kind: "same_language", source_language: lang, text, word: null, translation: null };
+    if (o.kind === "same_language") throw new Error(`"kind" is "same_language" but source_language "${lang}" is not the target "${target}"`);
+    // Chữ vô nghĩa: không có gì để dịch, trả nguyên chữ (không tin model viết gì thêm).
+    if (lang === "und") return { kind: "text", source_language: "und", text, word: null, translation: text };
+    if (o.kind === "word") {
+        if (input.mode !== "word") throw new Error('mode is "text": return kind "text" with the whole translation');
+        const word = readWord(o.word);
+        // Chữ chọn có SĐT/email đã che: model chỉ thấy "[email]" → hiện lại đúng chữ em chọn.
+        if (masked.values.length) word.headword = text;
+        const all = [word.headword, word.phonetic ?? "", ...word.senses.flatMap((s) => s.meanings), ...word.examples.flatMap((e) => [e.text, e.translation])];
+        if (all.some((s) => TAG.test(s))) throw new Error("write plain text, no HTML tags");
+        return { kind: "word", source_language: lang, text, word, translation: null };
+    }
+    if (o.kind !== "text") throw new Error('"kind" must be "word", "text" or "same_language"');
+    // Bản dịch có thể dài hơn gốc (Việt dài hơn Trung/Nhật nhiều lần) nhưng không vô tận.
+    const checked = checkTranslation(masked, Math.max(600, text.length * 6), o.translation);
+    if ("error" in checked) throw new Error(`"translation" ${checked.error}`);
+    if (TAG.test(checked.ok) && !TAG.test(text)) throw new Error("write plain text, no HTML tags");
+    // Giữ ngắt đoạn: gốc nhiều đoạn mà bản dịch dồn thành một khối là dịch thiếu/ghép sai.
+    const paragraphs = (s: string) => s.split(/\n\s*\n/).filter((p) => p.trim()).length;
+    const lines = (s: string) => s.split("\n").filter((p) => p.trim()).length;
+    // Đoạn cách bằng 1 dòng xuống (không dòng trống) cũng giữ đúng ngắt đoạn: số dòng khớp là được.
+    if (paragraphs(text) > 1 && paragraphs(checked.ok) !== paragraphs(text) && lines(checked.ok) !== lines(text)) throw new Error(`keep the ${paragraphs(text)} paragraphs separated by blank lines exactly as in the text`);
+    return { kind: "text", source_language: lang, text, word: null, translation: checked.ok };
+}
+
+export function buildLookupMessages(input: LookupRequestT, masked: string): LlmMessage[] {
+    const data = {
+        text: masked,
+        mode: input.mode,
+        target_language: languageName(input.target_language),
+        target_code: input.target_language,
+        // Ngữ cảnh chỉ giúp chọn nghĩa của MỘT từ; với đoạn văn thì bỏ.
+        context: input.mode === "word" ? scrub(contextAround(input.context, input.text.normalize("NFC").trim()) || null) : null,
+    };
+    return [
+        { role: "system", content: LOOKUP_PROMPT },
+        { role: "user", content: `<data type="lookup_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite in ${data.target_language}. Return only the JSON object.` },
+    ];
+}
+
+/** Tra/dịch: tối đa 2 lượt model. Log chỉ giữ cỡ chữ, không giữ chữ em chọn. */
+export async function lookup(input: LookupRequestT, signal?: AbortSignal) {
+    const text = input.text.normalize("NFC").trim();
+    const key = [input.mode, input.target_language, text, input.mode === "word" ? contextAround(input.context, text) : ""].join("\u0000");
+    const hit = cache.get(key);
+    if (hit) return { ...(JSON.parse(hit.text) as LookupResult), model: hit.model, usage: { promptTokens: 0, completionTokens: 0 }, cached: true };
+    const masked = maskItem(text);
+    const messages = buildLookupMessages(input, masked.scrubbed);
+    const usage = { promptTokens: 0, completionTokens: 0 };
+    let lastError = "";
+    let lastOutput = "";
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        const retry: LlmMessage[] = attempt === 1 ? [] : [
+            { role: "assistant", content: lastOutput },
+            { role: "user", content: `That output is invalid: ${lastError}. Fix this problem and return the full corrected JSON object only.` },
+        ];
+        const maxTokens = input.mode === "word" ? 900 : Math.min(6000, 400 + text.length * 3);
+        const result = await streamChat({ purpose: "lookup", messages: [...messages, ...retry], thinking: false, temperature: 0.2, maxTokens, jsonMode: true, signal });
+        usage.promptTokens += result.usage.promptTokens;
+        usage.completionTokens += result.usage.completionTokens;
+        try {
+            const out = readLookup(parseJson(result.content), input, text, masked);
+            // Đoạn dài hiếm khi được tra lại mà mỗi mục tới ~30 KB: chỉ cache chữ ngắn để RAM không phình (review 22/12).
+            if (text.length <= CACHE_MAX_CHARS) cache.set(key, { text: JSON.stringify(out), model: result.model });
+            return { ...out, model: result.model, usage, cached: false };
+        } catch (error) {
+            lastError = (error as Error).message;
+            lastOutput = result.content;
+        }
+    }
+    logger.warn({ mode: input.mode, target: input.target_language, chars: text.length, output_chars: lastOutput.length, err: lastError.slice(0, 200), usage }, "lookup invalid after retry");
+    throw Object.assign(new AiActionError(422, { error: LOOKUP_INVALID }, `lookup invalid: ${lastError}`), { usage });
+}

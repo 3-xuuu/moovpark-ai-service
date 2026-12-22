@@ -94,7 +94,7 @@ function openai(): OpenAI {
 }
 
 /** Purpose Moov App dùng model riêng moovAppModel (rẻ, tách khỏi MoovPark) — thêm purpose mới của app phải vào đây. */
-const MOOV_APP_PURPOSES = new Set(["activity-generate", "translate", "course-outline", "course-build", "hint", "pronunciation", "code-debug", "buddy", "source-check", "parent-pulse"]);
+const MOOV_APP_PURPOSES = new Set(["activity-generate", "translate", "course-outline", "course-build", "hint", "pronunciation", "code-debug", "buddy", "source-check", "parent-pulse", "lookup"]);
 
 /** Xuất để test routing model (test/llm-model-routing.test.ts). */
 export function defaultModel(p: Pick<StreamParams, "purpose" | "model">): string {

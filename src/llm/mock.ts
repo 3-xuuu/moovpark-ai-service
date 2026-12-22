@@ -383,6 +383,18 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             : null;
         visible = JSON.stringify({ answer: bad ?? good });
         meta = {};
+    } else if (p.purpose === "lookup") {
+        // Mock tra từ: chữ có "[lookup-bad]" thì luôn sai khuôn (test 422); "[lookup-same]" → cùng ngôn ngữ đích; còn lại theo mode.
+        const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        const input = JSON.parse(/<data type="lookup_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}") as { text?: string; mode?: string; target_code?: string };
+        const t = input.text ?? "";
+        visible = t.includes("[lookup-bad]") ? JSON.stringify({ kind: "word" })
+            : t.includes("[lookup-same]") ? JSON.stringify({ source_language: input.target_code, kind: "same_language", word: null, translation: null })
+            : input.mode === "word" && !t.includes("[lookup-unknown]")
+                ? JSON.stringify({ source_language: "en", kind: "word", translation: null, word: { headword: t, phonetic: "/ˈbjuː.tɪ.fəl/", phonetic_system: "ipa",
+                    senses: [{ part_of_speech: "adjective", meanings: ["xinh đẹp", "tuyệt đẹp"] }], examples: [{ text: "She has a beautiful voice.", translation: "Cô ấy có một giọng hát tuyệt đẹp." }] } })
+                : JSON.stringify({ source_language: "en", kind: "text", word: null, translation: `(vi) ${t}` });
+        meta = {};
     } else if (p.purpose === "parent-pulse") {
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const raw = /<data type="parent_pulse_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
@@ -589,7 +601,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "content-translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "buddy" || p.purpose === "source-check" || p.purpose === "parent-pulse" || p.purpose === "ocr"
+    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "content-translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "buddy" || p.purpose === "source-check" || p.purpose === "parent-pulse" || p.purpose === "lookup" || p.purpose === "ocr"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -602,7 +614,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "content-translate" && p.purpose !== "course-outline" && p.purpose !== "hint" && p.purpose !== "pronunciation" && p.purpose !== "code-debug" && p.purpose !== "buddy" && p.purpose !== "parent-pulse") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "content-translate" && p.purpose !== "course-outline" && p.purpose !== "hint" && p.purpose !== "pronunciation" && p.purpose !== "code-debug" && p.purpose !== "buddy" && p.purpose !== "parent-pulse" && p.purpose !== "lookup") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);
