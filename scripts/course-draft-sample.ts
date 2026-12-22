@@ -14,6 +14,7 @@
  *
  *   npx tsx scripts/course-draft-sample.ts <gói BE> --center <uuid> --out <thư mục> [--tool scratch3|jr] [--anh <ảnh Jr>]
  *       [--dsl <canon>] [--strings <thư mục strings.vi/en.json>] [--rendered <ảnh block-render>] [--subject CODING|GENERAL]
+ * Scratch 3 cần `--rendered` có `vi/kq/14.1.png`, `vi/kq/TH3.1.png` (ảnh kết quả BE sửa chữ, lần 5 mục 2.6), không thì dừng báo thiếu.
  * Scratch 3 + `--dsl` + `--strings`: mỗi ảnh khối mang DSL và chữ của ngôn ngữ đó trong `source`; thêm `--rendered` thì ảnh khối và ảnh kết quả có chữ
  * có thêm mục `locale: "en"` cùng id (PNG dựng trên máy, T8). Ảnh kết quả không có chữ (SVG không có <text>) để `locale: null`.
  * Ra `<out>/draft.json` (chưa có draftId: server đặt khi lưu) và `<out>/media/<sha256>`. Gửi lên bằng scripts/course-draft-upload.ts.
@@ -136,8 +137,13 @@ function aliasSameBytes(id: string, file: string): boolean {
 function imageSource(id: string, file: string, locale = "vi"): Json {
     const rel = path.relative(JR ? ANH! : ROOT!, file);
     if (JR) {
-        const spec = path.join(ANH!, "specs", path.basename(path.dirname(file)), `${id}${locale === "en" ? "-en" : ""}.json`);
-        return existsSync(spec) ? { type: "jr_spec", tool: "scratchjr", frame: id, spec: JSON.parse(readFileSync(spec, "utf8")), file: rel } : { type: "source_file", frame: id, file: rel };
+        const dir = path.join(ANH!, "specs", path.basename(path.dirname(file)));
+        const name = `${id}${locale === "en" ? "-en" : ""}.json`;
+        const spec = path.join(dir, name);
+        // Bước ghép sau khi chụp (`_compose/`, vd 1.4 bản en đè chữ "MOVE RIGHT"): spec cảnh giống bản vi, chữ en nằm ở bước này (review 22/12).
+        const composeFile = path.join(dir, "_compose", name);
+        const compose = existsSync(composeFile) ? { compose: JSON.parse(readFileSync(composeFile, "utf8")) } : {};
+        return existsSync(spec) ? { type: "jr_spec", tool: "scratchjr", frame: id, spec: JSON.parse(readFileSync(spec, "utf8")), ...compose, file: rel } : { type: "source_file", frame: id, file: rel };
     }
     // Ảnh dựng trên máy không nằm trong gói BE: không ghi đường dẫn.
     const inPack = rel.startsWith("..") ? {} : { file: rel };
