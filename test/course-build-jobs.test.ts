@@ -7,7 +7,7 @@ import { DraftStore } from "../src/course-build/draft-store.js";
 import { CourseJobs, type JobStatus } from "../src/course-build/jobs.js";
 import type { buildCourse } from "../src/course-build/pipeline.js";
 import type { Course, CourseSpec, Lesson } from "../src/course-build/schema.js";
-import { courseToDraft } from "../src/course-build/to-draft.js";
+import { blankAnswers, courseToDraft } from "../src/course-build/to-draft.js";
 import { registerCourseDraftRoutes } from "../src/http/course-drafts.js";
 
 /** Job dựng khoá T2 (POST/GET courses/build) + chuyển khoá sang bản nháp T1 đúng luật `ImportValidator`/`ActivityContent` của moov-app. */
@@ -160,6 +160,55 @@ describe("chuyển khoá sang bản nháp T1", () => {
         const first = correct();
         expect(new Set(first).size).toBeGreaterThan(1);
         expect(correct()).toEqual(first);
+    });
+
+    it("prod 22/12: ô điền tên khối gõ được, mục sắp xếp không đánh số, ô khối kiểu [space v] thành chữ", () => {
+        const c: Course = {
+            ...course, needs_review: [],
+            stages: [{
+                title: "Chặng 1",
+                lessons: [{
+                    ...lesson, needs_review: [], images: [],
+                    theory: "Kéo khối **Khi bấm phím [space v]** rồi **Xoay phải [15] độ**. Xem [hướng dẫn](https://x.vn).",
+                    exercises: [
+                        q("FILL_BLANK", "Để lặp một lệnh nhiều lần, em dùng khối ___.", "Lặp lại … lần"),
+                        q("FILL_BLANK", "Khối ___ cho nhân vật nói.", "Nói …"),
+                        q("ORDER", "Sắp xếp các bước", "1. Kéo khối Khi bấm phím [space]\n2. Kéo khối Xoay phải [15] độ\n3. Nhấn Space"),
+                        q("ORDER", "Sắp xếp", "10 bước\n20 bước"),
+                    ],
+                }],
+                stage_test: { questions: [q("MCQ", "Câu?", "đúng", ["sai"])] },
+            }],
+        };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- bản nháp là JSON tự do
+        const acts = (courseToDraft(c, CENTER) as any).modules[0].lessons[0].activities;
+        expect(acts[0].content.blocks[0].markdown).toBe("Kéo khối **Khi bấm phím space** rồi **Xoay phải 15 độ**. Xem [hướng dẫn](https://x.vn).");
+        expect(acts[1].content.blanks[0].answers).toEqual(["Lặp lại … lần", "Lặp lại ... lần", "Lặp lại lần", "Lặp lại", "Lap lai … lan", "Lap lai ... lan", "Lap lai lan", "Lap lai"]);
+        // Một chữ trước "…" thì không thêm riêng chữ đó ngoài bản bỏ "…" ("Nói" = cả tên khối "Nói …").
+        expect(acts[2].content.blanks[0].answers).toEqual(["Nói …", "Nói ...", "Nói", "Noi …", "Noi ...", "Noi"]);
+        expect(acts[3].content.items.map((i: { text: string }) => i.text)).toEqual(["Kéo khối Khi bấm phím space", "Kéo khối Xoay phải 15 độ", "Nhấn Space"]);
+        expect(acts[4].content.items.map((i: { text: string }) => i.text)).toEqual(["10 bước", "20 bước"]);
+        // Review 22/12: đáp án rỗng/chỉ có thẻ cần kiểm → bỏ bài, không sập job; quá 100 ký tự không có biến thể; tên khối khác không được nhận;
+        // giờ "8:00" không phải số thứ tự; "[x]", "\\[ x \\]", chú thích link "[1]: url" giữ nguyên.
+        const tricky: Course = { ...c, stages: [{ ...c.stages[0]!, lessons: [{ ...c.stages[0]!.lessons[0]!, theory: "- [x] xong\n\n[1]: https://x.vn\n\nCông thức \\[ x \\], $\\sqrt[3]{8}$, danh sách[1]", exercises: [
+            q("FILL_BLANK", "Khối ___ ?", ""), q("FILL_BLANK", "Khối ___ ?", "[CẦN KIỂM TRA: tên khối]"), q("FILL_BLANK", "Khối ___ gửi tin rồi chờ.", "Phát tin … và đợi"),
+            q("ORDER", "Xếp theo giờ", "8:00 Thức dậy\n9:30 Đi học\n11:15 Ăn trưa"), q("ORDER", "Xếp", "Bước 10 giây\nBước 5 giây"),
+        ] }] }] };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- bản nháp là JSON tự do
+        const t = (courseToDraft(tricky, CENTER) as any).modules[0].lessons[0];
+        expect(t.activities[0].content.blocks[0].markdown).toBe("- [x] xong\n\n[1]: https://x.vn\n\nCông thức \\[ x \\], $\\sqrt[3]{8}$, danh sách[1]");
+        expect(t.activities[3].content.items.map((i: { text: string }) => i.text)).toEqual(["Bước 10 giây", "Bước 5 giây"]);
+        expect(t.activities.filter((a: { type: string }) => a.type === "FILL_BLANK")).toHaveLength(1);
+        expect(t.activities[1].content.blanks[0].answers).not.toContain("Phát tin");
+        expect(t.activities[2].content.items.map((i: { text: string }) => i.text)).toEqual(["8:00 Thức dậy", "9:30 Đi học", "11:15 Ăn trưa"]);
+        expect(t.teacherNote).toContain("cần đúng một chỗ trống");
+        expect(blankAnswers("a".repeat(120), "vi")).toHaveLength(1);
+        expect(blankAnswers(`${"a".repeat(98)}…`, "vi").every((x) => x.length <= 100)).toBe(true);
+        // Khoá ScratchJr có khối tên "Lặp lại" riêng: không nhận "Lặp lại" cho khối khác.
+        expect(blankAnswers("Lặp lại … lần", "vi", "SCRATCHJR")).not.toContain("Lặp lại");
+        // Khoá tiếng Anh: không thêm bản bỏ dấu.
+        const en = courseToDraft({ ...c, language: "en" }, CENTER) as { modules: { lessons: { activities: { content: { blanks?: { answers: string[] }[] } }[] }[] }[] };
+        expect(en.modules[0]!.lessons[0]!.activities[1]!.content.blanks![0]!.answers).toEqual(["Lặp lại … lần", "Lặp lại ... lần", "Lặp lại lần", "Lặp lại"]);
     });
 
     it("bỏ bài lỗi rồi mới cắt theo trần; chặng không có bài học thường thì lý do bỏ đề ghi ở bài học thường cuối khoá", () => {

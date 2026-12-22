@@ -134,6 +134,20 @@ describe("course-build schema and checks", () => {
         expect(codes(value)).toContain("ANSWER_MISMATCH");
     });
 
+    it("prod 22/12: đề ghi -5, đáp 'đi lùi 5 bước' không phải lệch số", () => {
+        const value = course();
+        const ex = value.stages[0]!.lessons[1]!.exercises;
+        ex[0] = { type: "MCQ", question: "Nếu đặt khối Di chuyển … bước là -5, nhân vật làm gì?", answer: "Đi lùi lại 5 bước", distractors: ["Xoay phải", "Đứng yên"], uses: ["motion_movesteps"] };
+        expect(codes(value)).not.toContain("ANSWER_MISMATCH");
+        ex[0] = { ...ex[0], answer: "Đi lùi lại 7 bước" };
+        expect(codes(value)).toContain("ANSWER_MISMATCH");
+        // Số tính ra giữ dấu: x = 100 đổi -150 → -50, đáp 50 vẫn sai (review 22/12).
+        ex[0] = { type: "FILL_BLANK", question: "Mèo ở x = 100, đổi x một lượng -150. Sau khi chạy, x bằng bao nhiêu? ___", answer: "50", distractors: [], uses: ["motion_movesteps"] };
+        expect(codes(value)).toContain("ANSWER_MISMATCH");
+        ex[0] = { ...ex[0], answer: "-50" };
+        expect(codes(value)).not.toContain("ANSWER_MISMATCH");
+    });
+
     it("thu thập tag Việt/Anh mà không biến tag thành problem", () => {
         const value = course();
         value.stages[0]!.lessons[0]!.theory = "[CẦN KIỂM TRA: xác minh âm thanh]";

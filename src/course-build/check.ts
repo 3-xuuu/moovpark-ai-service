@@ -60,7 +60,10 @@ function exerciseProblems(exercise: Exercise, where: string, taught: ReadonlySet
     const computes = /tổng|tất cả|bao nhiêu|sau khi|giá trị mới|còn lại|total|altogether|in all|how many|how much|after|new value/iu.test(exercise.question);
     const asked = computes ? numbers(exercise.question).map((x) => Number(x.replace(",", "."))) : [];
     for (const a of asked) for (const b of asked) for (const r of [a + b, a - b, a * b, b !== 0 ? a / b : NaN]) if (Number.isInteger(r)) seenNumbers.add(String(r));
-    for (const n of numbers(exercise.answer)) if (!seenNumbers.has(n)) {
+    // Số viết trong đề/bài so không dấu trừ: đề "đặt Di chuyển … bước là -5" mà đáp "đi lùi 5 bước" là đúng (prod 22/12 bị chặn xuất bản vì câu này).
+    // Số tính ra thì giữ dấu: x = 100 đổi -150 mà đáp 50 (đúng là -50) vẫn bị bắt (review 22/12).
+    const writtenAbs = new Set(numbers(`${exercise.question} ${context}`).map((x) => x.replace(/^-/, "")));
+    for (const n of numbers(exercise.answer)) if (!seenNumbers.has(n) && !writtenAbs.has(n.replace(/^-/, ""))) {
         out.push({ where, code: "ANSWER_MISMATCH", message: `${where} answer contains ${n}, which appears in neither its question nor the lesson theory or steps.` });
     }
 }

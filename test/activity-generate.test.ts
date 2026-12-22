@@ -42,6 +42,7 @@ import {
     emojiProblem,
     countingRowProblem,
     dropSentenceCounters,
+    missingPicture,
     iconLines,
     iconEquationHolds,
     letterLesson,
@@ -210,6 +211,51 @@ describe("friendly emoji and display math", () => {
         expect(dropSentenceCounters("Bạn có mấy 🍎🍎?\n\n🍎🍎🍎")).toBe("Bạn có mấy 🍎🍎?\n\n🍎🍎🍎");
         expect(dropSentenceCounters("Chia đều 6 quả 🍎. Tính 6 : 2 = ?\n\n🍎🍎🍎🍎🍎🍎")).toBe("Chia đều 6 quả. Tính 6 : 2 = ?\n\n🍎🍎🍎🍎🍎🍎");
         expect(dropSentenceCounters("Có 3 táo, 2 chuối.\n\n🍎🍎🍎 {{1}} 🍌🍌")).toBe("Có 3 táo, 2 chuối.\n\n🍎🍎🍎 {{1}} 🍌🍌");
+        // Prod 22/12: hàng icon đứng thay con số giữa câu → số; có số ngay trước thì chỉ bỏ icon; vế đã có số thì để nguyên.
+        expect(dropSentenceCounters("Có 🍎🍎🍎🍎🍎 quả táo, bạn ăn mất 🍎🍎 quả. Hỏi còn lại mấy quả táo?\n\n🍎🍎🍎🍎🍎 − 🍎🍎 = ?"))
+            .toBe("Có 5 quả táo, bạn ăn mất 2 quả. Hỏi còn lại mấy quả táo?\n\n🍎🍎🍎🍎🍎 − 🍎🍎 = ?");
+        expect(dropSentenceCounters("There are 5 🍎🍎🍎🍎🍎 apples.\n\n🍎🍎🍎🍎🍎")).toBe("There are 5 apples.\n\n🍎🍎🍎🍎🍎");
+        expect(dropSentenceCounters("Có 2 quả táo 🍎🍎 và 1 quả cam.\n\n🍎🍎 + 🍊 = ?")).toBe("Có 2 quả táo 🍎🍎 và 1 quả cam.\n\n🍎🍎 + 🍊 = ?");
+        expect(dropSentenceCounters("Có 🍊🍊 quả cam.\n\n🍎🍎🍎")).toBe("Có 🍊🍊 quả cam.\n\n🍎🍎🍎");
+        // Icon đứng làm danh từ (review 22/12): giữ nguyên.
+        for (const keep of [
+            "Có bao nhiêu 🍎🍎 trong giỏ?\n\n🍎🍎🍎🍎",
+            "How many 🍎🍎 are in the basket?\n\n🍎🍎🍎🍎",
+            "Có 🍎🍎🍎 và 🍐🍐 trên bàn.\n\n🍎🍎🍎 + 🍐🍐 = ?",
+            "Hàng 🍎🍎🍎 hay hàng 🍐🍐 nhiều quả hơn?\n\n🍎🍎🍎\n🍐🍐",
+            "Lan có 3 quả, mẹ cho thêm 🍎🍎 nữa.\n\n🍎🍎🍎 + 🍎🍎 = ?",
+            // Một hàng duy nhất là thứ bé phải đếm: ghi số ra là lộ đáp án.
+            "🍎🍎🍎🍎\nTrong giỏ có 🍎🍎🍎🍎 quả táo. Em hãy đếm xem có bao nhiêu quả táo?",
+            "🍎🍎🍎🍎\nThere are 🍎🍎🍎🍎 apples in the basket. How many apples are there?",
+        ]) expect(dropSentenceCounters(keep)).toBe(keep);
+        expect(dropSentenceCounters("🐶🐶\n🐱🐱🐱\nThe 🐶🐶 runs after 🐱🐱🐱 cats.")).toBe("🐶🐶\n🐱🐱🐱\nThe 🐶🐶 runs after 3 cats.");
+    });
+
+    it("câu đếm/nhìn hình mà không vẽ hình là lỗi mềm (prod 22/12)", () => {
+        expect(missingPicture("How many 🍎 apples are there?", "There are 5 apples in the picture.")).toMatch(/no picture is drawn/);
+        expect(missingPicture("Có bao nhiêu quả táo?", "Em đếm trong hình thấy 4 quả.")).toMatch(/no picture is drawn/);
+        expect(missingPicture("Mẹ có 6 🍎, chia đều cho 3 bạn. Mỗi bạn được bao nhiêu 🍎?", "6 : 3 = 2.")).toBeNull();
+        expect(missingPicture("Nhìn bức tranh, có mấy con mèo?", "Có 3 con mèo.")).toMatch(/no picture is drawn/);
+        // Có hàng hình (đề hay lựa chọn), có ảnh, hay đề cho số bằng chữ: không báo.
+        expect(missingPicture("How many apples are there?\n\n🍎🍎🍎🍎🍎", "There are 5 apples in the picture.")).toBeNull();
+        expect(missingPicture("Which picture shows 3?", "The picture with 3 stars.", ["⭐⭐⭐", "⭐⭐"])).toBeNull();
+        expect(missingPicture("How many apples are in the picture?", "", [], true)).toBeNull();
+        expect(missingPicture("Lan có 3 quả táo 🍎, mẹ cho thêm 2 quả. Hỏi có bao nhiêu quả?", "3 + 2 = 5.")).toBeNull();
+        // "hình vuông", "ảnh hưởng" không phải nói tới hình vẽ.
+        expect(missingPicture("Trong hình vuông có mấy cạnh?", "Hình vuông có 4 cạnh.")).toBeNull();
+        expect(missingPicture("Ánh sáng ảnh hưởng thế nào tới cây?", "Cây cần ánh sáng.")).toBeNull();
+        expect(missingPicture("Bé vẽ bức tranh {{1}} đẹp. Có mấy bạn vẽ?", "Bé vẽ bức tranh rất đẹp.")).toBeNull();
+        // Review 22/12: câu kiến thức có icon trang trí, hàng hình khác loại/cách nhau, "xem tranh", tên thứ trong app.
+        expect(missingPicture("How many legs does a spider 🕷️ have?", "A spider has 8 legs.")).toBeNull();
+        expect(missingPicture("Con gà 🐔 có mấy chân?", "Con gà có 2 chân.")).toBeNull();
+        expect(missingPicture("How many animals are there?\n\n🐱🐶🐰🐻", "There are 4 animals in the picture.")).toBeNull();
+        expect(missingPicture("Có bao nhiêu quả táo?\n\n🍎 🍎 🍎", "Trong hình có 3 quả.")).toBeNull();
+        expect(missingPicture("Khi xem tranh, em nên chú ý điều gì?", "Màu sắc và bố cục.")).toBeNull();
+        expect(missingPicture("What does the Picture property do in the Image component?", "It sets the image file.")).toBeNull();
+        expect(missingPicture("Có bao nhiêu 🍎 trên cây?", "Có 4 quả.")).toMatch(/no picture is drawn/);
+        const mcq = { title: "Counting", question: "How many 🍎 apples are there?", options: [{ text: "5", correct: true }, { text: "3", correct: false }, { text: "7", correct: false }], explanation: "There are 5 apples in the picture." };
+        expect(() => toActivity(ofType("MCQ", { content_language: "en", source: null }), mcq)).toThrow(/no picture is drawn/);
+        expect(() => toActivity(ofType("MCQ", { content_language: "en", source: null }), { ...mcq, question: "How many apples are there?\n\n🍎🍎🍎🍎🍎" })).not.toThrow();
     });
 
     it("moves counting emoji out of theory sentences onto their own picture line", () => {
@@ -458,6 +504,28 @@ describe("activity contract shape (trang 3–6)", () => {
             blanks: [{ answers: ["lá", "lá cây"] }, { answers: ["diệp lục"] }],
         });
         expect(a.content.text).toBe("Quang hợp diễn ra chủ yếu ở {{1}}. Trong tế bào, sắc tố {{2}} giúp hấp thụ năng lượng ánh sáng.");
+    });
+
+    it("FILL_BLANK: ô so sánh nhận cả từ cùng nghĩa (prod 22/12: gợi ý nói 'nhỏ hơn' mà chỉ nhận 'bé hơn')", () => {
+        const fill = (lang: "vi" | "en", text: string, answers: string[]) =>
+            (toActivity(ofType("FILL_BLANK", { content_language: lang, instruction_language: lang, instructions: null, source: null }), {
+                title: lang === "vi" ? "So sánh số" : "Compare", explanation: lang === "vi" ? "Vì 3 nhỏ hơn 5 nên số mèo ít hơn số chó." : "3 is less than 5.", text, blanks: [{ answers }],
+            }).content.blanks as { answers: string[] }[])[0]!.answers;
+        const vi = fill("vi", "Có 3 con mèo và 5 con chó.\n\nSố mèo {{1}} số chó.", ["bé hơn", "<"]);
+        expect(vi.slice(0, 2)).toEqual(["bé hơn", "<"]);
+        expect(vi).toEqual(expect.arrayContaining(["nhỏ hơn", "ít hơn", "nho hon", "it hon"]));
+        expect(vi).not.toContain(">");
+        expect(fill("en", "3 is {{1}} 5.", ["less than"])).toEqual(["less than", "smaller than", "<"]);
+        expect(fill("en", "The number of cats is {{1}} the number of dogs.", ["greater than"])).toEqual(expect.arrayContaining(["bigger than", "larger than", ">"]));
+        // Ô điền dấu, chữ "bằng" thường, câu không so sánh hai số/hai lượng, fewer ≠ less (bài ngữ pháp): giữ nguyên (review 22/12).
+        expect(fill("vi", "So sánh: 3 {{1}} 5.", ["<"])).toEqual(["<"]);
+        expect(fill("vi", "Cái bàn được làm {{1}} gỗ.", ["bằng"])).toEqual(["bằng", "bang"]);
+        expect(fill("vi", "Anh {{1}} em ba tuổi.", ["lớn hơn"])).toEqual(["lớn hơn", "lon hon"]);
+        expect(fill("vi", "Lan 8 tuổi, Lan {{1}} em 2 tuổi.", ["lớn hơn"])).toEqual(["lớn hơn", "lon hon"]);
+        expect(fill("en", "I like cats {{1}} dogs.", ["more than"])).toEqual(["more than"]);
+        expect(fill("en", "I have {{1}} ten books.", ["fewer than"])).toEqual(["fewer than"]);
+        // Model quên {{1}}: bước che ô chạy trước, dấu "<" thêm sau không bị che nhầm (đáp án "bé hơn" hai lần → không che, model làm lại).
+        expect(() => fill("vi", "3 bé hơn 5 nên số mèo bé hơn số chó, tức là 3 < 5.", ["bé hơn"])).toThrow(/placeholders/);
     });
 
     it("FILL_BLANK: đáp án có dấu × nhận thêm cách gõ x và * (bàn phím điện thoại không có ×)", () => {

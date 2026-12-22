@@ -109,6 +109,25 @@ describe("gợi ý bài âm đầu không viết cả chữ (live 21/12)", () =>
     });
 });
 
+describe("gợi ý ô so sánh có từ cùng nghĩa (live 22/12)", () => {
+    it("chữ thêm (nhỏ hơn, ít hơn…) không tính lộ; đáp án đầu vẫn là lộ như trước", () => {
+        const cmp = { type: "FILL_BLANK", title: "So sánh", content: { text: "Có 3 quả táo và 5 quả chuối.\nSố 3 {{1}} số 5.\nSố 5 {{2}} số 3.", blanks: [{ answers: ["bé hơn", "nhỏ hơn", "ít hơn", "<", "nho hon", "it hon"], caseSensitive: false }, { answers: ["lớn hơn", "to hơn", "nhiều hơn", ">"], caseSensitive: false }], explanation: "3 ít hơn 5." } };
+        const p = prep(req(cmp, { blanks: ["nha", "nha"] }));
+        const leak = (hint: string) => findLeak(hint, p.view, p.grade, "vi", p);
+        expect(leak("Em đếm xem táo và chuối, số nào nhiều hơn?")).toBeNull();
+        expect(leak("Số nào ít hơn thì điền từ gì vào chỗ trống?")).toBeNull();
+        expect(leak("Vì 3 ít hơn 5, em điền từ gì vào chỗ trống đầu tiên?")).toBeNull();
+        expect(leak("Em điền bé hơn nhé.")).toMatch(/answer of blank 1/);
+    });
+    it("điền \"bé hơn\" vào ô \"lớn hơn/to hơn\" là nhầm chiều, không phải sai chính tả", () => {
+        const more = ["lớn hơn", "to hơn", "nhiều hơn", ">"];
+        expect(blankNearMiss("bé hơn", more, false)).toBeNull();
+        expect(blankNearMiss("be hon", more, false)).toBeNull();
+        expect(blankNearMiss("lơn hơn", more, false)).toBe("diacritics");
+        expect(blankNearMiss("nhiu hơn", more, false)).toBe("spelling");
+    });
+});
+
 describe("chấm bài (luật hợp đồng V1)", () => {
     it("NUMERIC theo tolerance; đúng → ANSWER_IS_CORRECT, không gọi AI", () => {
         expect(prepareHint(req(numeric, { value: 6 }))).toEqual({ error: expect.objectContaining({ code: "ANSWER_IS_CORRECT" }) });
