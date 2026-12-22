@@ -122,6 +122,9 @@ export const config = {
         dir: str("COURSE_DRAFT_DIR", path.join(os.tmpdir(), "moovpark-course-drafts")),
         maxBytes: num("COURSE_DRAFT_MAX_BYTES", 600 * 1024 * 1024),
         keepMs: Math.max(7, num("COURSE_DRAFT_KEEP_DAYS", 8)) * 24 * 3600 * 1000,
+        /** Job dựng khoá (T2): hạn một job (khoá 20 bài + kiểm chéo ~15–30 phút) và số job chờ tối đa khi một job đang chạy. */
+        buildDeadlineMs: num("COURSE_BUILD_DEADLINE_MS", 60 * 60 * 1000),
+        buildMaxQueued: num("COURSE_BUILD_MAX_QUEUED", 3),
     },
 
     /**

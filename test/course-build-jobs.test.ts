@@ -1,0 +1,137 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import Fastify from "fastify";
+import { afterAll, describe, expect, it } from "vitest";
+import { DraftStore } from "../src/course-build/draft-store.js";
+import { CourseJobs, type JobStatus } from "../src/course-build/jobs.js";
+import type { buildCourse } from "../src/course-build/pipeline.js";
+import type { Course, CourseSpec, Lesson } from "../src/course-build/schema.js";
+import { courseToDraft } from "../src/course-build/to-draft.js";
+import { registerCourseDraftRoutes } from "../src/http/course-drafts.js";
+
+/** Job dựng khoá T2 (POST/GET courses/build) + chuyển khoá sang bản nháp T1 đúng luật `ImportValidator`/`ActivityContent` của moov-app. */
+const key = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };
+const CENTER = "6F1C2A9E-4B7D-4E8A-9C3F-1A2B3C4D5E6F";
+const spec: CourseSpec = { subject: "programming", tool: "SCRATCH3", language: "vi", age_min: 8, age_max: 12, stages: 1, lessons_min: 1, lessons_max: 1, brief: "Khoá thử" };
+const q = (type: "MCQ" | "FILL_BLANK" | "ORDER", question: string, answer: string, distractors: string[] = []) => ({ type, question, answer, distractors, uses: [] });
+const lesson: Lesson = {
+    number: 1, title: "Mèo nhân bản", new_concepts: [], theory: "Bản sao giúp có nhiều mèo.", steps: [{ text: "Bấm cờ xanh.", image_id: null }],
+    images: [{ id: "i1", kind: "stage", caption: "Ba con mèo", source: { description: "ba con mèo" } }],
+    exercises: [q("MCQ", "Khối nào tạo bản sao?", "tạo bản sao của", ["nói", "đi"]), q("FILL_BLANK", "Bản sao bắt đầu bằng khối ___.", "khi tôi bắt đầu là một bản sao"), q("ORDER", "Xếp thứ tự", "Bấm cờ\nTạo bản sao\nBản sao nói")],
+    extensions: [], sample_project: { description: "Bấm cờ xanh, mèo tạo 3 bản sao; mỗi bản sao nói xin chào.", required_sprites: [] },
+    rubric: { requiredSprites: [], requiredOpcodes: ["control_create_clone_of", "looks_say"], requiredEvents: ["event_whenflagclicked", "control_start_as_clone"], minBlocks: 4 },
+    needs_review: ["Câu 2 cần xem lại"],
+};
+const course: Course = {
+    subject: "programming", tool: "SCRATCH3", language: "vi", title: "Scratch thử", age_min: 8, age_max: 12,
+    stages: [{ title: "Chặng 1", lessons: [lesson], stage_test: { questions: [q("MCQ", "Câu chặng?", "đúng", ["sai"]), q("FILL_BLANK", "Điền ___", "x")] } }],
+    certificate_exam: { questions: [q("MCQ", "Câu chứng chỉ?", "đúng", ["sai"])] }, needs_review: ["Câu 2 cần xem lại", "Đề chứng chỉ thiếu câu khó"], publishable: false,
+};
+
+const cleanup: (() => Promise<unknown>)[] = [];
+afterAll(async () => {
+    for (const f of cleanup) await f();
+});
+
+async function setup(build: typeof buildCourse, opts: { maxQueued?: number; deadlineMs?: number } = {}) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "jobs-"));
+    const store = new DraftStore(dir, 10 * 1024 * 1024, 60_000);
+    const jobs = new CourseJobs(store, { maxQueued: opts.maxQueued ?? 3, deadlineMs: opts.deadlineMs ?? 60_000, build });
+    const app = Fastify();
+    cleanup.push(() => app.close(), () => rm(dir, { recursive: true, force: true }));
+    registerCourseDraftRoutes(app, store, jobs);
+    const post = (body: object, headers = key) => app.inject({ method: "POST", url: "/api/moov-app/courses/build", headers, payload: body });
+    const get = (url: string) => app.inject({ method: "GET", url: `/api/moov-app/courses/build/${url}`, headers: key });
+    const until = async (jobId: string, done: (s: JobStatus) => boolean) => {
+        for (let i = 0; i < 200; i++) {
+            const s = (await get(jobId)).json() as JobStatus;
+            if (done(s)) return s;
+            await new Promise((r) => setTimeout(r, 5));
+        }
+        throw new Error(`job ${jobId} never finished`);
+    };
+    return { store, post, get, until };
+}
+const built = async () => ({ course, problems: [{ where: "lesson 1", code: "RUBRIC", message: "thiếu", extra: 1 }], usage: { promptTokens: 1, completionTokens: 1, model: "m", calls: 1 }, crossCheck: null });
+
+describe("chuyển khoá sang bản nháp T1", () => {
+    it("rubric Stage: khối mũ bản sao sang requiredOpcodes; đề thi bốc đủ câu; ghi chú cần kiểm ở giáo viên", () => {
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- bản nháp là JSON tự do, test chỉ đọc vài trường
+        const draft = courseToDraft(course, CENTER.toLowerCase()) as any;
+        const [lessonJson, checkpoint] = draft.modules[0].lessons;
+        const project = lessonJson.activities.find(a => a.type === "BLOCK_STAGE");
+        expect(project.content.rubric).toEqual({ requiredSprites: [], requiredOpcodes: ["control_create_clone_of", "looks_say", "control_start_as_clone"], requiredEvents: ["event_whenflagclicked"], minBlocks: 4, minSprites: 0 });
+        const fill = lessonJson.activities.find(a => a.type === "FILL_BLANK");
+        expect(fill.content.text).toContain("{{1}}");
+        const mcq = lessonJson.activities.find(a => a.type === "MCQ");
+        expect(mcq.content.options.map(o => o.id).sort()).toEqual(["a", "b", "c"]);
+        expect(mcq.content.options.filter(o => o.correct)).toHaveLength(1);
+        expect(lessonJson.teacherNote).toMatch(/Câu 2 cần xem lại[\s\S]*Ba con mèo/);
+        expect(checkpoint.exam.draw.rules).toEqual([{ tag: "cp1", count: 2 }]);
+        expect(checkpoint.activities.every(a => a.tag === "cp1" && a.hintEnabled === false)).toBe(true);
+        const cert = draft.modules[1].lessons[0];
+        expect([cert.examRole, cert.teacherNote]).toEqual(["CERT", "Cần kiểm tra:\n- Đề chứng chỉ thiếu câu khó"]);
+        expect([draft.subject, draft.levels, draft.media]).toEqual(["CODING", ["8-12"], []]);
+    });
+});
+
+describe("job dựng khoá (POST/GET courses/build)", () => {
+    it("dựng nền rồi ra bản nháp moov-app kéo được bằng draftId", async () => {
+        const { post, get, until } = await setup(built);
+        const res = await post({ targetCenterId: CENTER, description: "Mô tả", spec });
+        expect(res.statusCode).toBe(202);
+        const { job_id } = res.json() as JobStatus;
+        const done = await until(job_id, (s) => s.status === "done");
+        expect(done).toMatchObject({ draft_id: `${job_id}:v1`, version: 1, publishable: false, needs_review: course.needs_review, error: null });
+        expect(done.problems).toEqual([{ where: "lesson 1", code: "RUBRIC", message: "thiếu" }]);
+        const draft = (await get(`${job_id}/draft?version=1`)).json();
+        expect([draft.draftId, draft.targetCenterId, draft.description]).toEqual([`${job_id}:v1`, CENTER.toLowerCase(), "Mô tả"]);
+    });
+
+    it("một job chạy, hàng chờ đầy thì 429 BUSY; job lỗi / quá hạn báo rõ, job sau vẫn chạy", async () => {
+        let release!: () => void;
+        const gate = new Promise<void>((r) => (release = r));
+        let calls = 0;
+        const build = (async (_spec, options) => {
+            calls++;
+            if (calls === 1) await gate;
+            if (calls === 2) throw new Error("model hỏng");
+            if (calls === 3) await new Promise((_r, reject) => options?.signal?.addEventListener("abort", () => reject(new Error("aborted"))));
+            return built();
+        }) as typeof buildCourse;
+        const { post, get, until } = await setup(build, { maxQueued: 2, deadlineMs: 50 });
+        const ids = [];
+        for (let i = 0; i < 3; i++) ids.push(((await post({ targetCenterId: CENTER, spec })).json() as JobStatus).job_id);
+        expect((await get(ids[0]!)).json().status).toBe("running");
+        expect((await get(ids[1]!)).json().status).toBe("queued");
+        const busy = await post({ targetCenterId: CENTER, spec });
+        expect([busy.statusCode, busy.json().error.code]).toEqual([429, "BUSY"]);
+        release();
+        expect((await until(ids[0]!, (s) => s.status !== "running")).status).toBe("done");
+        expect((await until(ids[1]!, (s) => s.status === "failed")).error).toEqual({ code: "BUILD_FAILED", message: "Không dựng được khoá: model hỏng" });
+        expect((await until(ids[2]!, (s) => s.status === "failed")).error?.code).toBe("DEADLINE");
+    });
+
+    it("kho đầy → lỗi rõ để báo giáo viên; khởi động lại vẫn đọc được job đã xong; chặn body sai và thiếu khoá", async () => {
+        const { store, post, get, until } = await setup(built);
+        const { job_id } = (await post({ targetCenterId: CENTER, spec })).json() as JobStatus;
+        await until(job_id, (s) => s.status === "done");
+        const fresh = new CourseJobs(store, { maxQueued: 3, deadlineMs: 1000, build: built });
+        expect(await fresh.status(job_id)).toMatchObject({ status: "done", draft_id: `${job_id}:v1`, version: 1 });
+        expect(await fresh.status("cb_khong_co")).toBeNull();
+        expect((await get("cb_khong_co")).json().error.code).toBe("JOB_NOT_FOUND");
+
+        const tiny = new DraftStore(store.dir, 10, 60_000);
+        const full = new CourseJobs(tiny, { maxQueued: 3, deadlineMs: 1000, build: built });
+        const job = full.start({ targetCenterId: CENTER.toLowerCase(), description: "", spec });
+        for (let i = 0; i < 200 && job.status !== "failed"; i++) await new Promise((r) => setTimeout(r, 5));
+        expect(job.error?.code).toBe("STORAGE_FULL");
+        expect(job.error?.message).toMatch(/^Máy chủ đang đầy, dựng lại sau/);
+
+        expect((await post({ targetCenterId: "not-a-uuid", spec })).statusCode).toBe(400);
+        expect((await post({ targetCenterId: CENTER, spec: { ...spec, age_min: 13 } })).json().error.message).toMatch(/age_min/);
+        expect((await post({ targetCenterId: CENTER, spec: { ...spec, tool: "PYTHON" } })).statusCode).toBe(400);
+        expect((await post({ targetCenterId: CENTER, spec }, { "x-ai-service-key": "sai" })).statusCode).toBe(401);
+    });
+});

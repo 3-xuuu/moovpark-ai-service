@@ -1,12 +1,19 @@
 import { access, constants, mkdir } from "node:fs/promises";
+import { Type } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { config } from "../config.js";
 import { DRAFT_MAX_BYTES, DraftStore, DraftStoreError } from "../course-build/draft-store.js";
+import { BusyError, CourseJobs } from "../course-build/jobs.js";
+import { CourseSpec } from "../course-build/schema.js";
 import { logger } from "../logger.js";
 import { requireServiceKey } from "./auth.js";
+import { invalidBody } from "./run-free.js";
 
 /**
  * Bản nháp khoá (T1) cho moov-app kéo về — hợp đồng BE `TRA-LOI-BE-LAN-3` (21/12), client BE: `HttpAiMediaSource`.
+ *   POST /api/moov-app/courses/build                            dựng khoá nền (T2): {targetCenterId, description?, spec} → 202 trạng thái job; hàng chờ đầy → 429 BUSY
+ *   GET  /api/moov-app/courses/build/:jobId                     trạng thái job: queued | running | done (draft_id) | failed (error)
  *   GET  /api/moov-app/courses/build/:jobId/draft[?version=n]   bản nháp JSON (mới nhất khi không nêu version); 404 khi không có/hết hạn/còn thiếu media
  *   GET  /api/moov-app/courses/build/:jobId/media/:sha256       file ảnh / dự án mẫu
  *   PUT  /api/moov-app/courses/build/:jobId/draft                lưu phiên bản mới (job dựng khoá, bộ chuyển khoá mẫu); trả draftId + media còn thiếu
@@ -20,13 +27,42 @@ const MEDIA_MAX_BYTES = 32 * 1024 * 1024;
 const SWEEP_EVERY_MS = 3600 * 1000;
 
 type Params = { jobId: string; sha?: string };
+const UUID = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
+/** `targetCenterId` = trung tâm nhận khoá (BE so với trung tâm của giáo viên bấm nhập); `description` ≤ 2000 như `ImportValidator`. */
+const BuildBody = Type.Object({ targetCenterId: Type.String({ pattern: UUID }), description: Type.Optional(Type.String({ maxLength: 2000 })), spec: CourseSpec }, { additionalProperties: false });
 
-export function registerCourseDraftRoutes(app: FastifyInstance, store = new DraftStore(config.courseDrafts.dir, config.courseDrafts.maxBytes, config.courseDrafts.keepMs)) {
+export function registerCourseDraftRoutes(
+    app: FastifyInstance,
+    store = new DraftStore(config.courseDrafts.dir, config.courseDrafts.maxBytes, config.courseDrafts.keepMs),
+    jobs = new CourseJobs(store, { maxQueued: config.courseDrafts.buildMaxQueued, deadlineMs: config.courseDrafts.buildDeadlineMs }),
+) {
     // Plugin riêng: parser octet-stream chỉ áp cho các đường này.
     app.register(async (sub) => {
         sub.addContentTypeParser("application/octet-stream", { parseAs: "buffer", bodyLimit: MEDIA_MAX_BYTES }, (_req, body, done) => done(null, body));
         sub.addHook("onRequest", async (req, reply) => {
             if (!requireServiceKey(req, reply)) return reply;
+        });
+
+        sub.post<{ Body: unknown }>("/api/moov-app/courses/build", async (req, reply) => {
+            if (!Value.Check(BuildBody, req.body)) return invalidBody(reply, BuildBody, req.body);
+            const { targetCenterId, description = "", spec } = req.body;
+            if (spec.age_min > spec.age_max || spec.lessons_min > spec.lessons_max) {
+                return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "spec: age_min ≤ age_max và lessons_min ≤ lessons_max." } });
+            }
+            try {
+                const job = jobs.start({ targetCenterId: targetCenterId.toLowerCase(), description, spec });
+                logger.info({ jobId: job.job_id, tool: spec.tool, language: spec.language }, "course build queued");
+                return reply.code(202).send(job);
+            } catch (e) {
+                if (e instanceof BusyError) return reply.code(429).send({ error: { code: "BUSY", message: "Đang dựng khoá khác và hàng chờ đã đầy: thử lại sau." } });
+                throw e;
+            }
+        });
+
+        sub.get<{ Params: Params }>("/api/moov-app/courses/build/:jobId", async (req, reply) => {
+            const job = await jobs.status(req.params.jobId);
+            if (!job) return reply.code(404).send({ error: { code: "JOB_NOT_FOUND", message: "Không có job này (sai mã, hết hạn, hoặc máy chủ khởi động lại khi job chưa xong: dựng lại)." } });
+            return job;
         });
 
         sub.get<{ Params: Params; Querystring: { version?: string } }>("/api/moov-app/courses/build/:jobId/draft", async (req, reply) => {
