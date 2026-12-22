@@ -62,6 +62,12 @@ const HINTABLE = new Set(["MCQ", "FILL_BLANK", "NUMERIC", "MATCH", "ORDER", "PAS
 const PROJECT_TYPES = new Set(["BLOCK_STAGE", "BLOCK_JR"]);
 /** Ảnh câu thi lộ đáp án (đã xem từng ảnh): khoanh sẵn đáp số (CC.03 số 20, KT3.11 đủ 4 trang) hay đánh số 1–4 đúng thứ tự cần xếp (CC.32, KT3.9). Câu thi bỏ ảnh, chữ của câu vẫn đủ để làm. */
 const EXAM_FRAME_GIVES_ANSWER = new Set(["CC.03", "CC.32", "KT3.9", "KT3.11"]);
+/** Cờ `hasText` BE sửa (lần 5, 22/12, mục 2.3 và 2.7): `frames.json` của Sân khấu Bé đánh dấu sai; ảnh Scratch 3 có chữ không đổi theo ngôn ngữ dùng chung mọi ngôn ngữ. */
+const JR_TEXT = new Set(["1.4", "3.5", "4.3", "13.9", "13.11", "13.13", "13.14", "13.15", "16.2", "16.7", "16.10", "16.15", "17.4", "17.6", "17.8", "17.10", "17.13", "17.14",
+    "18.4", "18.6", "18.7", "18.8", "18.9", "18.11", "18.12", "23.2", "24.15", "KT3.2", "KT3.8", "KT3.12", "KT3.13"]);
+const NO_TEXT = new Set(JR ? ["7.1", "11.6", "13.5", "14.6", "24.2", "12.1"] : ["CP1.1", "3.1", "3.11", "1.15"]);
+/** Câu tiếng Việt trong ảnh kết quả BE sửa cho khớp khối (lần 5, mục 2.6): bản vi dựng lại từ gen_kq.py đã thay câu (ảnh ở `--rendered`/vi/kq). */
+const KQ_VI_FIX: Record<string, string> = { "Chào, Lan!": "Xin chào, Lan!", "Trụ được: 12": "Trụ được 12" };
 const RULE_KEYS = ["passScore", "maxAttempts", "waitHours", "minLessonsDone", "requiresMock", "passMode", "passCount", "shuffleQuestions", "shuffleOptions", "showAnswers", "scoreCounts"];
 const ACTIVITY_KEYS = new Set(["type", "title", "points", "section", "hintEnabled", "content"]);
 
@@ -102,6 +108,7 @@ const RENDERED_VI = new Set(["15.9", "12.13"]);
 const media = new Map<string, Json>();
 const mediaEn = new Map<string, Json>();
 const missing = new Set<string>();
+const missingEn = new Set<string>();
 mkdirSync(path.join(OUT, "media"), { recursive: true });
 
 function addFile(file: string): { sha256: string; bytes: number } {
@@ -109,6 +116,12 @@ function addFile(file: string): { sha256: string; bytes: number } {
     const sha256 = createHash("sha256").update(buf).digest("hex");
     writeFileSync(path.join(OUT!, "media", sha256), buf);
     return { sha256, bytes: buf.length };
+}
+
+/** Bản en trùng byte một mục đã có (11.6 của BE): không khai thêm mục (MEDIA_SHA_CONFLICT). */
+function sameBytesAs(file: string): boolean {
+    const sha = createHash("sha256").update(readFileSync(file)).digest("hex");
+    return [...media.values(), ...mediaEn.values()].some((m) => m.sha256 === sha);
 }
 
 /** BE từ chối hai media cùng sha256 mà khác mô tả (MEDIA_SHA_CONFLICT): file trùng byte dùng chung mục đã có. */
@@ -123,12 +136,14 @@ function aliasSameBytes(id: string, file: string): boolean {
 function imageSource(id: string, file: string, locale = "vi"): Json {
     const rel = path.relative(JR ? ANH! : ROOT!, file);
     if (JR) {
-        const spec = path.join(ANH!, "specs", path.basename(path.dirname(file)), `${id}.json`);
+        const spec = path.join(ANH!, "specs", path.basename(path.dirname(file)), `${id}${locale === "en" ? "-en" : ""}.json`);
         return existsSync(spec) ? { type: "jr_spec", tool: "scratchjr", frame: id, spec: JSON.parse(readFileSync(spec, "utf8")), file: rel } : { type: "source_file", frame: id, file: rel };
     }
     // Ảnh dựng trên máy không nằm trong gói BE: không ghi đường dẫn.
     const inPack = rel.startsWith("..") ? {} : { file: rel };
     const spec = dsl.get(id);
+    const viFix = locale === "vi" && !spec ? Object.entries(KQ_VI_FIX).filter(([old]) => kqSvg(id)?.includes(`>${old}</text>`)) : [];
+    if (viFix.length) return { type: "svg_script", frame: id, file: path.relative(ROOT!, path.join(ANH!, "gen_kq.py")), strings: { vi: Object.fromEntries(viFix) } };
     const svg = locale === "en" && !spec ? kqSvg(id) : null;
     if (svg) {
         const used = Object.entries(kqStrings).filter(([vi]) => svg.includes(`>${vi}</text>`));
@@ -157,12 +172,19 @@ function frameRef(id: string, alt: string | null): string | null {
         const caption = frames[id]?.caption as string | undefined;
         // ScratchJr: frames.json có `hasText`. Scratch 3: frames.json không ghi → coi là có chữ tiếng Việt (an toàn), trừ ảnh kết quả mà SVG không có thẻ <text>.
         const svg = kqSvg(id);
-        const hasText = JR ? !!frames[id]?.hasText : !(svg && !svg.includes("<text"));
-        const vi = (RENDERED_VI.has(id) && rendered("vi", id)) || file;
+        const hasText = !NO_TEXT.has(id) && (JR ? !!frames[id]?.hasText || JR_TEXT.has(id) : !(svg && !svg.includes("<text")));
+        const fixed = !!svg && Object.keys(KQ_VI_FIX).some((old) => svg.includes(`>${old}</text>`));
+        if (fixed && !rendered("vi", id)) throw new Error(`thiếu ảnh vi dựng lại cho ${id} (--rendered <dir>/vi/kq/${id}.png)`);
+        const vi = ((RENDERED_VI.has(id) || fixed) && rendered("vi", id)) || file;
         media.set(id, { id, kind: "IMAGE", locale: hasText ? "vi" : null, alt: (alt || caption || "Hình minh hoạ").slice(0, 200), hasText, ...addFile(vi), contentType: "image/png", source: imageSource(id, vi) });
         // shortcut: alt bản en là chữ chung (chưa dịch chú thích ảnh); bản dịch bài (activity_texts) mang alt riêng của khối IMAGE.
-        const en = !JR && rendered("en", id);
-        if (en) mediaEn.set(id, { id, kind: "IMAGE", locale: "en", alt: dsl.has(id) ? "Scratch blocks" : "Result on the stage", hasText: true, ...addFile(en), contentType: "image/png", source: imageSource(id, en, "en") });
+        // Sân khấu Bé: bản en BE dựng sẵn cạnh bản vi (`<id>-en.png`, lần 5 mục 2.3); Scratch 3: ảnh dựng trên máy.
+        const jrEn = path.join(path.dirname(file), `${id}-en.png`);
+        const en = hasText && (JR ? existsSync(jrEn) && jrEn : rendered("en", id));
+        if (JR && hasText && !en) missingEn.add(id);
+        if (en && !sameBytesAs(en)) {
+            mediaEn.set(id, { id, kind: "IMAGE", locale: "en", alt: JR ? "ScratchJr picture" : dsl.has(id) ? "Scratch blocks" : "Result on the stage", hasText: true, ...addFile(en), contentType: "image/png", source: imageSource(id, en, "en") });
+        }
     }
     return `frame:${media.get(id)!.id}`;
 }
@@ -372,5 +394,5 @@ const size = Buffer.byteLength(JSON.stringify(draft));
 if (size > 16 * 1024 * 1024) problems.push(`bản nháp ${size} byte (> 16 MB)`);
 
 const lessons = modules.reduce((n, m) => n + m.lessons.length, 0);
-console.log(JSON.stringify({ modules: modules.length, lessons, activities: total, media: mediaList.length, media_en: mediaEn.size, draft_bytes: size, missing_frames: [...missing].sort(), problems }, null, 1));
+console.log(JSON.stringify({ modules: modules.length, lessons, activities: total, media: mediaList.length, media_en: mediaEn.size, draft_bytes: size, missing_frames: [...missing].sort(), missing_en: [...missingEn].sort(), problems }, null, 1));
 process.exit(problems.length || missing.size ? 1 : 0);
