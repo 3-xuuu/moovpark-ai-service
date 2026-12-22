@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { config } from "../src/config.js";
 import { scanPages } from "../src/evaluation/ocr.js";
 import { imageSize, parseDescription, parsePdfImageList, pdfImages, pickImages } from "../src/evaluation/source-images.js";
@@ -218,5 +218,48 @@ describe("hàm phụ ảnh nguồn", () => {
         expect(parseDescription('```json\n{"description":"Khối  di chuyển 10 bước","has_text":true}\n```')).toEqual({ description: "Khối di chuyển 10 bước", has_text: true });
         expect(parseDescription('{"description":"","has_text":true}')).toBeNull();
         expect(parseDescription("không phải JSON")).toBeNull();
+    });
+});
+
+describe("images=1 một lượt một lúc (T6, BE 21/12)", () => {
+    it("lượt images=1 thứ hai lúc lượt đầu đang chạy → 429 BUSY; lượt không images vẫn chạy; xong thì nhận lượt mới", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const real = gateway.streamChat;
+        let release!: () => void;
+        const gate = new Promise<void>((r) => (release = r));
+        let entered!: () => void;
+        const started = new Promise<void>((r) => (entered = r));
+        // Giữ lượt đầu ở bước mô tả ảnh tới khi test cho chạy tiếp.
+        let first: ReturnType<typeof upload> | undefined;
+        const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (...args) => {
+            entered();
+            await gate;
+            return real(...args);
+        });
+        try {
+            first = upload("with-images.docx", true);
+            await started;
+            const second = await upload("with-images.docx", true);
+            expect(second).toMatchObject({ status: 429, body: { error: { code: "BUSY" } } });
+            expect((await upload("with-images.docx")).status).toBe(200);
+            release();
+            expect((await first!).status).toBe(200);
+            expect((await upload("with-images.docx", true)).status).toBe(200);
+        } finally {
+            release();
+            await first?.catch(() => undefined);
+            spy.mockRestore();
+        }
+    });
+
+    it("lượt images=1 lỗi giữa chừng vẫn nhả khoá cho lượt sau", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const spy = vi.spyOn(gateway, "streamChat").mockRejectedValue(new Error("model down"));
+        try {
+            await upload("with-images.docx", true);
+        } finally {
+            spy.mockRestore();
+        }
+        expect((await upload("with-images.docx", true)).status).toBe(200);
     });
 });
