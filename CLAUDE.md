@@ -131,7 +131,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   **2026-12-21 (T6) — ảnh trong file nguồn**: `sources/extract?images=1` (BE gọi từ job nền, chờ ≥ 310 s) trả thêm `images[]` (base64, cỡ, trang,
   `offset` của dấu `[ẢNH img-k]` trong `text`, mô tả + `has_text` do model vision viết, prompt `source-image.system.md`) và `image_info`
   (`src/evaluation/source-images.ts`); trần `SOURCE_MAX_IMAGES` 150, `SOURCE_MAX_IMAGE_TOTAL_BYTES` 15 MB, trang scan `OCR_JOB_MAX_PAGES` 60, hạn
-  `SOURCE_JOB_DEADLINE_MS` 300 s. PDF chữ lẫn trang scan: chỉ OCR trang < 20 ký tự có ảnh (`scanPages`), quá trần → `[TRANG N CHƯA ĐỌC…]`.
+  `SOURCE_JOB_DEADLINE_MS` 300 s. Tối đa 1 lượt `images=1` cùng lúc (`imageJobBusy`, BE 21/12): lượt thứ hai đọc bỏ file rồi trả 429 `BUSY`; cờ trong tiến trình, chạy nhiều instance thì cần khoá chung. PDF chữ lẫn trang scan: chỉ OCR trang < 20 ký tự có ảnh (`scanPages`), quá trần → `[TRANG N CHƯA ĐỌC…]`.
   .doc/.ppt/.xls → 400 kèm cách lưu lại. **Word đọc thẳng XML** (`docxText` trong `src/kb/extract.ts`, không dùng mammoth nữa): mammoth dựng cây
   cả file, Word 18 MB nhiều bảng vượt trần heap ~256 MB của container 400 MB → sập. Đo RAM thì chạy image Docker với `--memory 400m`
   (đo trên máy thật heap V8 nở tự do, số không giống prod). Bảng ra mỗi hàng một dòng "ô | ô"; đoạn ngoài trước, hộp chữ sau (như mammoth).
