@@ -315,6 +315,19 @@ describe("fitSentences: câu dài ngắt thành câu ngắn (Chirp 3 HD từ ch�
 });
 
 describe("prepareTts", () => {
+    it("nhận tên giọng đầy đủ của Google (moov-app lưu \"vi-VN-Chirp3-HD-Despina\", BE 22/12); vùng lệch ngôn ngữ → VOICE_NOT_FOUND", async () => {
+        const { prepareTts } = await import("../src/evaluation/tts.js");
+        const p = (language: string, voice: string) => prepareTts({ text: "xin chào", language, voice } as Parameters<typeof prepareTts>[0]);
+        expect(p("vi", "vi-VN-Chirp3-HD-Despina")).toMatchObject({ voice: "Despina", language: "vi" });
+        expect(p("en-US", "en-US-Chirp3-HD-Aoede")).toMatchObject({ voice: "Aoede", language: "en" });
+        expect(p("zh", "cmn-CN-Chirp3-HD-Erinome")).toMatchObject({ voice: "Erinome", language: "zh" }); // Google ghi tiếng Trung là "cmn"
+        expect(p("en", "vi-VN-Chirp3-HD-Despina")).toMatchObject({ error: { code: "VOICE_NOT_FOUND" } });
+        expect(p("vi", "vi-VN-Chirp3-HD-Khonco")).toMatchObject({ error: { code: "VOICE_NOT_FOUND" } });
+        expect(p("vi", "Despina")).toMatchObject({ voice: "Despina" });
+        expect(p("zh", "zh-CN-Chirp3-HD-Erinome")).toMatchObject({ voice: "Erinome" });
+        expect(p("zh", "yue-HK-Chirp3-HD-Erinome")).toMatchObject({ error: { code: "VOICE_NOT_FOUND" } }); // tiếng Quảng Đông ≠ phổ thông
+        expect(p("vi", "vi-VN-Chirp3-HD-male")).toMatchObject({ error: { code: "VOICE_NOT_FOUND" } });
+    });
     it("bỏ emoji trước khi đọc (icon đếm 🍎🍎🍎 không đọc thành lời)", async () => {
         const { prepareTts } = await import("../src/evaluation/tts.js");
         const prepared = prepareTts({ text: "🍎🍎🍎🍎🍎 - 🍎🍎🍎 = ? 👍", language: "vi" } as Parameters<typeof prepareTts>[0]);

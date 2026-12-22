@@ -47,7 +47,13 @@ export function prepareTts(input: TtsRequestT): PreparedTts | { error: { code: s
     if (!text) return { error: { code: "INVALID_REQUEST", message: "text không được để trống." } };
     const language = input.language.toLowerCase().split(/[-_]/u)[0]!;
     if (!(TTS_LANGS as readonly string[]).includes(language)) return { error: { code: "LANGUAGE_NOT_SUPPORTED", message: `Chưa đọc được ngôn ngữ "${input.language}" (có: ${TTS_LANGS.join(", ")}).` } };
-    const asked = (OLD_VOICES.has(input.voice?.trim() ?? "") ? "" : input.voice?.trim() ?? "").toLowerCase();
+    let asked = (OLD_VOICES.has(input.voice?.trim() ?? "") ? "" : input.voice?.trim() ?? "").toLowerCase();
+    // Tên đầy đủ của Google mà moov-app lưu ("vi-VN-Chirp3-HD-Despina", BE 22/12 lần 5 mục 3): vùng phải khớp ngôn ngữ đọc.
+    const full = /^([a-z]{2,3})-[a-z]{2,4}-chirp3-hd-([a-z]+)$/u.exec(asked);
+    // Google ghi tiếng Trung phổ thông là "cmn-CN-…".
+    if (full && (full[1] === "cmn" ? "zh" : full[1]) !== language) return { error: { code: "VOICE_NOT_FOUND", message: `Giọng "${input.voice}" là giọng tiếng "${full[1]}", không đọc ngôn ngữ "${input.language}".` } };
+    // Tên đầy đủ chỉ mang tên giọng thật ("…-Chirp3-HD-male" không phải giọng Google).
+    if (full) asked = TTS_VOICES.some((v) => v.toLowerCase() === full[2]) ? full[2]! : input.voice!;
     // "male"/"female" → giọng nam/nữ của ngôn ngữ; tên giọng không phân biệt hoa thường ("aoede" = "Aoede").
     const voice = !asked ? GENDER_VOICES[language]!.female
         : asked === "male" || asked === "female" ? GENDER_VOICES[language]![asked]

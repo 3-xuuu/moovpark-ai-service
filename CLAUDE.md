@@ -218,7 +218,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   `speed` 0.5–1.5 (mặc định 0.9). Cache RAM 64 MB theo (giọng, tốc độ, ngôn ngữ, chữ), yêu cầu trùng lúc chưa có cache chờ chung một lượt. Hạn `TTS_DEADLINE_MS` 25s (moov-app chờ 30s).
   **2026-12-16:** đổi sang Google Cloud TTS Chirp 3 HD (REST `text:synthesize`, key `GOOGLE_TTS_API_KEY` trong header, project Google riêng Moov App, chung tài khoản thanh toán
   với GuidePass). Giọng theo BE 16/12: vi nam Sadaltager / nữ Sulafat, en Iapetus / Aoede, ja/ko/zh theo GuidePass; mặc định giọng nữ; `voice` = "male"/"female" hoặc 1 trong 30 tên Chirp 3 HD,
-  tên Alibaba cũ → mặc định. Trần `GOOGLE_TTS_MONTHLY_CHARS` (user chốt 1 triệu) đếm trong bảng `tts_google_monthly` (tháng theo giờ Thái Bình Dương, giữ chỗ bằng 1 câu upsert có điều kiện,
+  tên đầy đủ Google "vi-VN-Chirp3-HD-Despina" (moov-app lưu dạng này, BE 22/12; vùng phải khớp `language`, "cmn" = zh), tên Alibaba cũ → mặc định. Trần `GOOGLE_TTS_MONTHLY_CHARS` (user chốt 1 triệu) đếm trong bảng `tts_google_monthly` (tháng theo giờ Thái Bình Dương, giữ chỗ bằng 1 câu upsert có điều kiện,
   chỉ trả lại khi Google trả mã lỗi HTTP: hết hạn hay file hỏng thì Google có thể đã tính tiền). Chạm trần, Google lỗi, chưa có key, DB lỗi hoặc treo quá 1,5 giây → dự phòng Alibaba `qwen-audio-3.1-tts-flash` giọng `longanlingxin_v3.1` (user chọn), không cache bản dự phòng.
   Chirp 3 HD từ chối câu quá dài và cắt tiếng câu đọc > 30s → `fitSentences` ngắt câu quá trần byte (zh 150, ja 270, ko 360, còn lại 400, số đo GuidePass; nhân theo tốc độ < 1) ở dấu phẩy
   thành nhiều câu, vẫn 1 lượt gọi (không nối mp3). Google xuất mp3 32 kbps; Dockerfile không có ffmpeg nên chưa nén lại như GuidePass (96 kbps).
