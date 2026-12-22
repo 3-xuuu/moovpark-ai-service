@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
-import { readLookup, type LookupRequestT } from "../src/evaluation/lookup.js";
+import { readLookup, wholeWord, type LookupRequestT } from "../src/evaluation/lookup.js";
 import { maskItem } from "../src/translation/engine.js";
 
 /** POST /api/moov-app/lookup — học sinh bôi đen chữ: tra từ / dịch (hợp đồng 22/12). LLM mock theo mode, chữ có dấu "[lookup-…]" để ép từng nhánh. */
@@ -26,13 +26,22 @@ describe("POST /api/moov-app/lookup", () => {
         const out = res.json();
         expect(out).toMatchObject({ kind: "word", source_language: "en", text: "beautiful", translation: null, cached: false });
         expect(out.word).toMatchObject({ headword: "beautiful", phonetic_system: "ipa", senses: [{ part_of_speech: "adjective", meanings: ["xinh đẹp", "tuyệt đẹp"] }] });
-        expect(out.meta.prompt_version).toBe("lookup-v1");
+        expect(out.meta.prompt_version).toBe("lookup-v2");
         const user = String(llm.mock.calls[0]?.[0].messages.at(-1)?.content);
         expect(user).toContain('"target_code":"vi"');
         expect(user).toContain('"context":"She has a beautiful voice."');
         const again = await post(body);
         expect(again.json().cached).toBe(true);
         expect(llm.mock.calls.length).toBe(1);
+    });
+
+    it("bôi hụt vài chữ cái → tra chữ trọn trong ngữ cảnh (text trả về là chữ trọn)", async () => {
+        const { llm, post } = await setup();
+        llm.mockClear();
+        const res = await post({ text: "beauti", mode: "word", target_language: "vi", context: "The garden is beautiful in spring." });
+        expect(res.statusCode).toBe(200);
+        expect(res.json().text).toBe("beautiful");
+        expect(String(llm.mock.calls[0]?.[0].messages.at(-1)?.content)).toContain('"text":"beautiful"');
     });
 
     it("đoạn văn → kind text; ngữ cảnh không gửi model; SĐT che trước khi gửi rồi khôi phục", async () => {
@@ -127,5 +136,26 @@ describe("lookup — sửa sau review 22/12", () => {
         expect(run({ source_language: "en", kind: "text", translation: "Một.\nHai." }, { mode: "text", text: two }).translation).toBe("Một.\nHai.");
         const email = run({ source_language: "en", kind: "word", word: { headword: "[email]", senses: [{ part_of_speech: "noun", meanings: ["địa chỉ thư"] }] } }, { text: "an@example.com" });
         expect(email.word?.headword).toBe("an@example.com");
+    });
+});
+
+describe("wholeWord — nới chữ bôi hụt", () => {
+    it.each([
+        ["beauti", "The garden is beautiful in spring.", "beautiful"],
+        ["eauti", "The garden is Beautiful.", "Beautiful"],
+        ["ngoa", "Em bé rất ngoan.", "ngoan"],
+        ["cat", "The category has a cat.", "cat"], // có đúng chữ đó → giữ
+        ["at", "A cat sat on a mat.", "at"], // nhiều chữ chứa → không đoán
+        ["beauti", null, "beauti"],
+        ["xyz", "The garden is beautiful.", "xyz"],
+        ["美", "美しい花", "美"], // chữ không cách dấu cách → không nới
+        ["a", "apple", "a"], // 1 chữ cái → không nới
+        ["nguy", "Liên hệ cô an.nguyen@gmail.com nhé.", "nguy"], // email che trước khi dò: không lộ mảnh email
+        ["exam", "Write to an@example.com today.", "exam"],
+        ["école", "Je vais à l'école.", "école"], // chọn đúng chữ cạnh dấu nháy → giữ
+        ["John", "This is John’s dog.", "John"],
+        ["ngoa", "Em be\u0301 ra\u0302\u0301t ngoan.", "ngoan"], // ngữ cảnh NFD
+    ])("%s trong %s → %s", (text, context, want) => {
+        expect(wholeWord(text, context)).toBe(want);
     });
 });

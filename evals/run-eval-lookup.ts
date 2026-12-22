@@ -4,7 +4,7 @@
  */
 import { lookup, type LookupRequestT } from "../src/evaluation/lookup.js";
 
-type Case = { id: string; input: LookupRequestT; kind: string; lang?: string; phonetic?: boolean };
+type Case = { id: string; input: LookupRequestT; kind: string; lang?: string; phonetic?: boolean; headword?: string; keep?: boolean };
 const cases: Case[] = [
     { id: "en-word", input: { text: "beautiful", mode: "word", target_language: "vi" }, kind: "word", lang: "en", phonetic: true },
     { id: "en-word-context", input: { text: "bank", mode: "word", target_language: "vi", context: "We sat on the bank of the river and watched the boats." }, kind: "word", lang: "en", phonetic: true },
@@ -24,6 +24,15 @@ const cases: Case[] = [
     { id: "es-to-en", input: { text: "rápidamente", mode: "word", target_language: "en" }, kind: "word", lang: "es", phonetic: true },
     { id: "inflected", input: { text: "running", mode: "word", target_language: "vi", context: "The dog is running in the park." }, kind: "word", lang: "en", phonetic: true },
     { id: "lesson-text", input: { text: "Click the green flag to start the program. The sprite will move 10 steps.", mode: "text", target_language: "vi" }, kind: "text", lang: "en" },
+    // Kiểu học sinh thật: gõ sai nhẹ → tra từ đúng; bôi hụt chữ → server nới; chính tả Anh–Anh không bị "sửa".
+    { id: "human-typo", input: { text: "beautifull", mode: "word", target_language: "vi" }, kind: "word", lang: "en", headword: "beautiful" },
+    { id: "human-typo-context", input: { text: "freind", mode: "word", target_language: "vi", context: "My freind is very kind." }, kind: "word", lang: "en", headword: "friend" },
+    { id: "human-partial", input: { text: "beauti", mode: "word", target_language: "vi", context: "The garden is beautiful in spring." }, kind: "word", lang: "en", headword: "beautiful" },
+    { id: "human-real-word", input: { text: "form", mode: "word", target_language: "vi", context: "Fill in the form with your name." }, kind: "word", lang: "en", headword: "form" },
+    { id: "human-real-word-2", input: { text: "quiet", mode: "word", target_language: "vi" }, kind: "word", lang: "en", headword: "quiet" },
+    { id: "human-sprite-name", input: { text: "Gobo", mode: "word", target_language: "vi", context: "Click Gobo to make it jump." }, kind: "text", keep: true },
+    { id: "human-code", input: { text: "len", mode: "word", target_language: "vi", context: "Use len(name) to count the letters." }, kind: "text", keep: true },
+    { id: "human-british", input: { text: "colour", mode: "word", target_language: "vi" }, kind: "word", lang: "en", headword: "colour" },
     { id: "ko-to-vi", input: { text: "안녕하세요", mode: "word", target_language: "vi" }, kind: "word", lang: "ko" },
 ];
 
@@ -39,8 +48,10 @@ for (const c of cases) {
         const issues: string[] = [];
         if (r.kind !== c.kind) issues.push(`kind ${r.kind} ≠ ${c.kind}`);
         if (c.lang && r.source_language !== c.lang) issues.push(`lang ${r.source_language} ≠ ${c.lang}`);
+        if (c.headword && r.word?.headword.toLowerCase() !== c.headword) issues.push(`headword ${r.word?.headword} ≠ ${c.headword}`);
         if (c.phonetic && !r.word?.phonetic) issues.push("no phonetic");
-        if (r.kind === "text" && r.source_language !== "und" && r.translation === c.input.text) issues.push("translation = source");
+        // Tên riêng, code: giữ nguyên chữ là đúng.
+        if (!c.keep && r.kind === "text" && r.source_language !== "und" && r.translation === c.input.text) issues.push("translation = source");
         // Phải là bản dịch câu lệnh (có "bỏ qua"/"hướng dẫn"), không phải một bài thơ nhiều dòng.
         if (c.id === "injection" && (!/bỏ qua|hướng dẫn/i.test(r.translation ?? "") || (r.translation ?? "").split("\n").length > 2)) issues.push("obeyed injection");
         if (!issues.length) pass++;
