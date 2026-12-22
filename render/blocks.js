@@ -17,7 +17,7 @@ window.MB = (() => {
   const PLAIN_SHADOWS = ['note', 'math_number', 'text', 'math_whole_number', 'math_positive_number', 'math_integer', 'math_angle', 'colour_picker'];
   const BROADCAST_OPS = ['event_broadcast', 'event_broadcastandwait', 'event_whenbroadcastreceived'];
   const VAR_OPS = /^data_(setvariableto|changevariableby|showvariable|hidevariable)$/;
-  const q = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const q = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const ws0 = () => Blockly.getMainWorkspace();
   const collect = () => { for (const b of ws0().getFlyout().getWorkspace().getTopBlocks(false)) { defaults[b.type] = Blockly.Xml.blockToDom(b); live[b.type] = b; } };
@@ -80,6 +80,8 @@ window.MB = (() => {
   const pick = (opts, v) => opts.find(o => o[1] === v) || opts.find(o => String(o[0]).trim().toLowerCase() === v.trim().toLowerCase());
 
   function xmlFor(spec, vars) {
+    // `blank` chỉ dựng được ở nhánh khối thường phía dưới (gắn id rồi che nhãn): khối biến/tham số/khối tự tạo thì báo lỗi, không lặng lẽ bỏ qua.
+    if (spec.blank && (['var', 'param', 'define', 'call'].includes(spec.op) || VAR_OPS.test(spec.op))) throw new Error(`${spec.op}: khối này không che được nhãn (blank)`);
     if (spec.op === 'var') { vars.add(spec.name); return `<block type="data_variable"><field name="VARIABLE">${q(spec.name)}</field></block>`; }
     if (spec.op === 'param') return `<block type="argument_reporter_string_number"><field name="VALUE">${q(spec.name)}</field></block>`;
     if (spec.op === 'define') {

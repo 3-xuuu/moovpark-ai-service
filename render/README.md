@@ -13,11 +13,11 @@ Nhãn khối lấy từ bản dịch có sẵn của TurboWarp theo `locale`. Ch
   - menu có sẵn ghi **mã nội bộ** (`_mouse_`, `space`, `all`, `ghost`…), không ghi nhãn tiếng Việt;
   - chữ hiển thị viết `$t(khoá)`, chữ thật ở `strings[khoá]`. Tên nhân vật/trang phục/phông nền/tin nhắn cũng là `$t(…)`; nhân vật, trang phục, phông nền khai trong `sprites`/`costumes`/`backdrops`.
   - Số, màu, ô trống `___` ghi thẳng.
-  - Khối có `"blank": true`: nhãn in trên khối (vd dấu `>` của `operator_gt`) hiện `___`, dùng cho ảnh câu hỏi che đáp án (BE 21/12, ảnh 3/12.13).
+  - Khối có `"blank": true`: nhãn in trên khối (vd dấu `>` của `operator_gt`) hiện `___`, dùng cho ảnh câu hỏi che đáp án (BE 21/12, ảnh 3/12.13). Khối biến, tham số, khối tự tạo không che được (422).
 - Lỗi: 400 sai dạng, 422 `FRAME_INVALID` (opcode lạ, giá trị menu không có, thiếu chữ cho `$t(…)`), 503 `BUSY` (hàng đợi > 40), 504 `RENDER_TIMEOUT` (> 30 s).
 - `GET /healthz` → `{ok, browser, waiting}`.
 
-Chạy tuần tự một ảnh một lúc. Mỗi lúc chỉ mở một trang (một ngôn ngữ). Rảnh `RENDER_IDLE_MS` (mặc định 120 s) thì đóng trình duyệt.
+Nghe ở `HOST` (mặc định 127.0.0.1; image đặt 0.0.0.0 để `-p` của docker tới được). Chạy tuần tự một ảnh một lúc. Mỗi lúc chỉ mở một trang (một ngôn ngữ). Rảnh `RENDER_IDLE_MS` (mặc định 120 s) thì đóng trình duyệt.
 
 ## Đổi DSL cũ của BE
 

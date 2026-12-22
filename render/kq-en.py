@@ -9,7 +9,8 @@ for vi, en in t.items():
     old = f"'{vi}'"
     n = s.count(old)
     assert n >= 1, f"không thấy chuỗi {old} trong gen_kq.py"
-    assert "\\" not in en and '"' not in en, en
+    # gen_kq.py ghi chữ thẳng vào SVG không thoát ký tự: & < > làm hỏng SVG (svg2png sẽ chụp trang lỗi XML).
+    assert not any(c in en for c in '\\"&<>'), en
     s = s.replace(old, f'"{en}"')
 # Còn ký tự ngoài ASCII (ngoài dòng chú thích) = bảng thiếu câu.
 left = [line.strip()[:120] for line in s.splitlines() if not line.lstrip().startswith("#") and any(ord(c) > 0x7F for c in line)]
