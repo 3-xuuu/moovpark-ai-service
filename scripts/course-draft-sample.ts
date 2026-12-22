@@ -97,8 +97,8 @@ const kqSvg = (id: string): string | null => {
 const kqStrings: Record<string, string> = stringsDir && existsSync(path.join(stringsDir, "kq-strings.en.json"))
     ? JSON.parse(readFileSync(path.join(stringsDir, "kq-strings.en.json"), "utf8"))
     : {};
-/** BE 21/12: ảnh 3/15.9 lấy bản dựng mới (PNG cũ của BE bị cắt mất khối cuối). */
-const RENDERED_VI = new Set(["15.9"]);
+/** Bản vi lấy ảnh dựng trên máy thay PNG của BE: 15.9 (BE 21/12, PNG cũ bị cắt mất khối cuối); 12.13 (PNG BE sửa tay che dấu ">", DSL đã bỏ chú thích cho khớp: bản vi/en cùng nội dung, `source` dựng lại ra đúng ảnh). */
+const RENDERED_VI = new Set(["15.9", "12.13"]);
 const media = new Map<string, Json>();
 const mediaEn = new Map<string, Json>();
 const missing = new Set<string>();
@@ -133,7 +133,8 @@ function imageSource(id: string, file: string, locale = "vi"): Json {
     if (svg) {
         const used = Object.entries(kqStrings).filter(([vi]) => svg.includes(`>${vi}</text>`));
         if (!used.length) throw new Error(`kq-strings.en.json không có chữ nào của ảnh kết quả ${id}`);
-        return { type: "source_file", frame: id, file: path.relative(ROOT!, path.join(ANH!, "ket-qua", `${id}.svg`)), strings: { en: Object.fromEntries(used) } };
+        // Dựng lại: chạy gen_kq.py với các câu thay theo `strings.en` (bong bóng giãn theo câu), lấy ket-qua/<frame>.svg.
+        return { type: "svg_script", frame: id, file: path.relative(ROOT!, path.join(ANH!, "gen_kq.py")), strings: { en: Object.fromEntries(used) } };
     }
     if (!spec) return { type: "source_file", frame: id, ...inPack };
     const keys = [...new Set([...JSON.stringify(spec).matchAll(/\$t\(([^()\s]+)\)/g)].map((m) => m[1]!))];
