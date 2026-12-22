@@ -13,7 +13,7 @@ import { APP_NAMES, BLOCK_NAMES, blockGroup, JR_IDS } from "./block-projects.js"
  * bài dự án APP_BUILDER/BLOCK_STAGE/BLOCK_JR, MATCH, ORDER, PASSAGE, DIALOGUE.
  *
  * Server tự chấm bài (luật hợp đồng V1) và nói cho model biết phần nào sai — model không tự chấm. Gợi ý model trả
- * được kiểm bằng code: nhắc tới đáp án đúng → thử lại kèm lý do, vẫn lộ → 422.
+ * được kiểm bằng code: nhắc tới đáp án đúng → thử lại kèm lý do, vẫn lộ → câu mẫu theo loại (không có, hoặc chính câu mẫu lộ → 422).
  */
 
 const Nullable = <T extends TSchema>(schema: T) => Type.Optional(Type.Union([schema, Type.Null()]));
@@ -726,6 +726,8 @@ export function gapLeak(hint: string, p: PreparedHint): string | null {
 const primaryLang = (code: string) => code.toLowerCase().split(/[-_]/)[0] ?? "";
 
 // Câu mẫu theo loại bài (BE 10/12): model hỏng 2 lần thì học sinh vẫn có gợi ý an toàn thay vì lỗi 422.
+// FILL_BLANK (22/12): bài so sánh "lớn hơn/bé hơn" model hay nói thẳng đáp án cả 2 lượt → câu chung, không nhắc hình (bài có thể không có hình).
+// Câu mẫu cũng qua findLeak: đáp án có thể chính là chữ trong câu mẫu ("câu", "đọc", "read").
 const TYPE_TEMPLATES: Record<string, Partial<Record<View["type"] | "unreadable", string>>> = {
     vi: {
         APP_BUILDER: "Em đọc lại đề bài và thử thêm khối còn thiếu nhé.",
@@ -735,6 +737,7 @@ const TYPE_TEMPLATES: Record<string, Partial<Record<View["type"] | "unreadable",
         ORDER: "Em nghĩ xem việc nào phải làm trước tiên, rồi xếp lại từng bước nhé.",
         PASSAGE: "Em đọc lại đoạn trong bài nói về ý của câu hỏi này rồi so thật kỹ nhé.",
         DIALOGUE: "Em đọc lại câu bạn vừa nói và chọn câu trả lời đúng điều bạn ấy hỏi nhé.",
+        FILL_BLANK: "Em đọc lại cả câu, xem các chữ và số quanh chỗ trống rồi thử lại nhé.",
         unreadable: "Em mở lại dự án của mình, bấm Lưu rồi bấm Gợi ý lần nữa nhé.",
     },
     en: {
@@ -745,6 +748,7 @@ const TYPE_TEMPLATES: Record<string, Partial<Record<View["type"] | "unreadable",
         ORDER: "Think about what has to happen first, then put the steps in order one by one.",
         PASSAGE: "Read the part of the passage about this question again and compare carefully.",
         DIALOGUE: "Read what your partner just said again and pick the reply that answers it.",
+        FILL_BLANK: "Read the whole sentence again, look at the words and numbers around the blank, then try again.",
         unreadable: "Open your project again, save it, then tap Hint again.",
     },
 };
@@ -756,12 +760,14 @@ const EARLY_TEMPLATES: Record<string, Partial<Record<View["type"], string>>> = {
         ORDER: "Em nghĩ xem việc nào phải làm trước tiên, rồi xếp từng bước nhé.",
         PASSAGE: "Em tìm đoạn trong bài nói về ý của câu hỏi này rồi đọc thật kỹ nhé.",
         DIALOGUE: "Em đọc lại câu bạn vừa nói rồi chọn câu trả lời đúng điều bạn ấy hỏi nhé.",
+        FILL_BLANK: "Em đọc lại cả câu, xem các chữ và số quanh chỗ trống rồi nghĩ xem cần điền gì nhé.",
     },
     en: {
         MATCH: "Read both columns first, then start with the pair you are most sure about.",
         ORDER: "Think about what has to happen first, then put the steps in order one by one.",
         PASSAGE: "Find the part of the passage about this question and read it carefully.",
         DIALOGUE: "Read what your partner just said and pick the reply that answers it.",
+        FILL_BLANK: "Read the whole sentence, look at the words and numbers around the blank, then think about what goes in it.",
     },
 };
 
@@ -1114,7 +1120,7 @@ function earlyLabel(p: PreparedHint): string {
     return vi ? "Lượt trả lời đầu tiên: " : "Your first reply: ";
 }
 
-/** Gọi model, thử lại 1 lần kèm lý do nếu gợi ý lộ đáp án / sai luật; vẫn sai → 422. Lỗi gọi LLM ném thẳng ra (route trả 502). */
+/** Gọi model, thử lại 1 lần kèm lý do nếu gợi ý lộ đáp án / sai luật; vẫn sai → câu mẫu theo loại (loại chưa có câu mẫu → 422). Lỗi gọi LLM ném thẳng ra (route trả 502). */
 export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
     const usage = { promptTokens: 0, completionTokens: 0 };
     const own = "unanswered" in p.answer ? null : (toneLessonHint(p) ?? unreadableHint(p) ?? nearMissHint(p) ?? oneWrongHint(p));
@@ -1154,7 +1160,7 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
     logger.warn({ type: p.view.type, level: p.input.hint_level, reason: lastError, usage, output: lastOutput.slice(0, 300) }, "hint invalid after retry");
     // Model hỏng 2 lần: câu mẫu theo loại bài (nếu loại đó có) thay vì báo lỗi; bài gần đúng vi/en đã được server viết từ đầu.
     const template = templateHint(p);
-    const fallback = template && earlyLabel(p) + template;
+    const fallback = template && !findLeak(template, p.view, p.grade, p.input.language, p) && earlyLabel(p) + template;
     if (fallback) {
         remember(p.key, { hint: fallback, model: "template" });
         return { hint: fallback, model: "template", usage };
