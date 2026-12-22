@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildHintMessages, findLeak, generateHint, nearMissHint, oneWrongHint, prepareHint, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
+import { buildHintMessages, claimsAttempt, findLeak, generateHint, nearMissHint, oneWrongHint, prepareHint, templateHint, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
 
 /** Gợi ý đợt 2 (BE 10/12): bài dự án, MATCH, ORDER, PASSAGE, DIALOGUE + L3, L5. */
 
@@ -277,6 +277,41 @@ describe("DIALOGUE", () => {
     it("model lộ 2 lần → câu mẫu theo loại bài thay vì 422", async () => {
         const r = await generateHint(prep(req({ ...dialogue, title: "[leak] Chào hỏi" }, { choices: { t2: "o2" } })));
         expect(r).toMatchObject({ model: "template", hint: expect.stringMatching(/câu bạn vừa nói/) });
+    });
+});
+
+describe("xin gợi ý trước khi làm (MATCH, ORDER, PASSAGE, DIALOGUE)", () => {
+    for (const activity of [match, order, passage, dialogue]) {
+        it(`${activity.type}: chuẩn bị được, model biết em chưa làm, câu mẫu không nói tới bài em đã làm`, () => {
+            const p = prep(req(activity, {}));
+            expect(p.grade.wrong.length).toBeGreaterThan(0);
+            expect(data(p)).toMatchObject({ attempted: false, student_answer: null, wrong: null });
+            expect(templateHint(p)).not.toMatch(/đã nối|chưa hợp|xếp lại|so thật kỹ/);
+        });
+    }
+
+    it("nhiều câu mà chưa làm: nói rõ gợi ý cho câu đầu", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue({ content: '{"hint":"Em tìm đoạn nói về ý của câu hỏi nhé."}', model: "m", usage: { promptTokens: 1, completionTokens: 1 } } as never);
+        expect((await generateHint(prep(req(passage, {})))).hint).toBe("Câu 1: Em tìm đoạn nói về ý của câu hỏi nhé.");
+        spy.mockRestore();
+    });
+
+    it("chặn gợi ý bịa là em đã làm", () => {
+        expect(claimsAttempt("Cặp của 'cat' chưa khớp, em xem lại nhé.")).toBe(true);
+        expect(claimsAttempt("Em hãy kiểm tra lại cặp 'cat' xem đã nối đúng chưa nhé.")).toBe(true);
+        expect(claimsAttempt("Your match for 'cat' is not right.")).toBe(true);
+        expect(claimsAttempt("Em nghĩ xem 'cat' là con gì nhé.")).toBe(false);
+        expect(claimsAttempt("Read both columns, then start with the one you know.")).toBe(false);
+        // Chữ của đề, không phải bài em làm (review 22/12).
+        expect(claimsAttempt("What do you put on the brush first?")).toBe(false);
+        expect(claimsAttempt("Look for the statement that is not correct.")).toBe(false);
+        expect(claimsAttempt("Tìm câu chưa đúng trong các câu sau nhé.")).toBe(false);
+        expect(claimsAttempt("Read both columns before you make your choice.")).toBe(false);
+    });
+
+    it("bài dự án vẫn cần dự án đã nộp", () => {
+        expect(code(req(stage, {}))).toBe("INVALID_REQUEST");
     });
 });
 

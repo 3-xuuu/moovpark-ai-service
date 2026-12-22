@@ -306,6 +306,11 @@ export function gradeAnswer(v: View, a: Answer, focusId?: string | null) {
         if (v.type === "MCQ") out.missedOptions = v.options.filter((o) => o.correct).map((o) => o.id);
         else if (v.type === "FILL_BLANK") out.wrongBlanks = v.blanks.map((_, i) => i + 1);
         else if (v.type === "NUMERIC") out.wrongValue = true;
+        // Mọi cặp, mục, câu, lượt đều còn phải làm: chốt chống lộ đáp án (findLeak) chặn đủ cả bài.
+        else if (v.type === "MATCH") out.wrong = v.pairs.map((p) => p.id);
+        else if (v.type === "ORDER") out.wrong = v.items.map((it) => it.id);
+        else if (v.type === "PASSAGE") out.wrong = v.questions.map((q) => q.id);
+        else if (v.type === "DIALOGUE") out.wrong = v.turns.filter((t) => t.student).map((t) => t.id);
     } else if (v.type === "MCQ" && "selected" in a) {
         out.wrongOptions = a.selected.filter((id) => !v.options.find((o) => o.id === id)?.correct);
         out.missedOptions = v.options.filter((o) => o.correct && !a.selected.includes(o.id)).map((o) => o.id);
@@ -744,11 +749,28 @@ const TYPE_TEMPLATES: Record<string, Partial<Record<View["type"] | "unreadable",
     },
 };
 
+// Chưa làm bài: không nói "cặp em đã nối", "so lại".
+const EARLY_TEMPLATES: Record<string, Partial<Record<View["type"], string>>> = {
+    vi: {
+        MATCH: "Em đọc hết hai cột trước, rồi bắt đầu từ cặp em thấy chắc nhất nhé.",
+        ORDER: "Em nghĩ xem việc nào phải làm trước tiên, rồi xếp từng bước nhé.",
+        PASSAGE: "Em tìm đoạn trong bài nói về ý của câu hỏi này rồi đọc thật kỹ nhé.",
+        DIALOGUE: "Em đọc lại câu bạn vừa nói rồi chọn câu trả lời đúng điều bạn ấy hỏi nhé.",
+    },
+    en: {
+        MATCH: "Read both columns first, then start with the pair you are most sure about.",
+        ORDER: "Think about what has to happen first, then put the steps in order one by one.",
+        PASSAGE: "Find the part of the passage about this question and read it carefully.",
+        DIALOGUE: "Read what your partner just said and pick the reply that answers it.",
+    },
+};
+
 /** Câu mẫu an toàn theo loại bài, dùng khi model 2 lần đều hỏng. */
 export function templateHint(p: PreparedHint): string | null {
     const lang = primaryLang(p.input.language);
     // Ngôn ngữ chưa có câu mẫu: câu mẫu tiếng Anh cho loại mới, hơn là lỗi 422 (review 12/12).
-    return (TYPE_TEMPLATES[lang] ?? TYPE_TEMPLATES.en)?.[p.view.type] ?? null;
+    const early = "unanswered" in p.answer ? (EARLY_TEMPLATES[lang] ?? EARLY_TEMPLATES.en)?.[p.view.type] : undefined;
+    return early ?? (TYPE_TEMPLATES[lang] ?? TYPE_TEMPLATES.en)?.[p.view.type] ?? null;
 }
 
 const NEAR_MISS_HINTS: Record<"vi" | "en", Record<NearMiss, { L1: string; L2: string; F3: string; P3: string; N3: string }>> = {
@@ -861,8 +883,9 @@ export function prepareHint(input: HintRequestT): PreparedHint | { error: ApiErr
     let answer: Answer;
     try {
         view = readView(input.activity);
-        // student_answer rỗng = em chưa làm bài, xin gợi ý trước (chỉ loại có đáp án một chỗ: trắc nghiệm, điền chỗ trống, nhập số).
-        answer = Object.keys(input.student_answer).length === 0 && (view.type === "MCQ" || view.type === "FILL_BLANK" || view.type === "NUMERIC") ? { unanswered: true } : readAnswer(view, input.student_answer);
+        // student_answer rỗng = em chưa làm bài, xin gợi ý trước. Bài dự án thì không: gợi ý nói chỗ còn thiếu nên cần dự án em đã nộp.
+        const early = view.type !== "APP_BUILDER" && view.type !== "BLOCK_STAGE" && view.type !== "BLOCK_JR";
+        answer = early && Object.keys(input.student_answer).length === 0 ? { unanswered: true } : readAnswer(view, input.student_answer);
     } catch (e) {
         return { error: { code: "INVALID_REQUEST", message: (e as Error).message } };
     }
@@ -887,7 +910,7 @@ const PROJECT_FOCUS: Record<string, string> = {
     SPRITE: "name_character", SPRITES: "more_characters", PAGES: "more_pages", MIN_BLOCKS: "more_blocks", blocks: "more_blocks",
 };
 
-/** Dữ liệu gửi model cho các loại đợt 2; null với MCQ/FILL_BLANK/NUMERIC. */
+/** Dữ liệu gửi model cho các loại đợt 2; null với MCQ/FILL_BLANK/NUMERIC. Chưa làm bài thì `buildHintMessages` ghi đè `student_answer`, `wrong` thành null. */
 function extraTask(p: PreparedHint): Record<string, unknown> | null {
     const { view: v, answer: a, grade: g } = p;
     const lang = primaryLang(p.input.language) === "vi" ? "vi" : "en";
@@ -907,29 +930,28 @@ function extraTask(p: PreparedHint): Record<string, unknown> | null {
             };
         }
         case "MATCH": {
-            if (!("pairs" in a)) return null;
+            const chosen = "pairs" in a ? a.pairs : {};
             const right = (id: string | undefined) => v.pairs.find((x) => x.id === id)?.right ?? null;
             return {
                 question: scrub(v.title),
                 pairs: v.pairs.map((x) => ({ left: x.left, right: x.right })),
-                student_answer: v.pairs.map((x) => ({ left: x.left, matched_with: right(a.pairs[x.id]) })),
+                student_answer: v.pairs.map((x) => ({ left: x.left, matched_with: right(chosen[x.id]) })),
                 wrong: v.pairs.filter((x) => g.wrong.includes(x.id)).map((x) => x.left),
             };
         }
         case "ORDER": {
-            if (!("itemIds" in a)) return null;
             const label = (id: string) => v.items.find((x) => x.id === id)?.text;
             return {
                 question: scrub(v.title),
                 answer_key: v.items.map((x) => x.text),
-                student_answer: a.itemIds.map(label),
+                student_answer: "itemIds" in a ? a.itemIds.map(label) : [],
                 wrong: { misplaced: v.items.filter((x) => g.wrong.includes(x.id)).map((x) => x.text) },
             };
         }
         case "PASSAGE": {
             const q = v.questions.find((x) => x.id === g.focus);
-            if (!q || !("answers" in a)) return null;
-            const given = a.answers[q.id];
+            if (!q) return null;
+            const given = "answers" in a ? a.answers[q.id] : undefined;
             const student = !given ? null : "optionIds" in given ? given.optionIds.map((id) => q.options.find((o) => o.id === id)?.text) : "value" in given ? given.value : scrub(given.text);
             return {
                 passage: scrub(v.passage),
@@ -942,7 +964,8 @@ function extraTask(p: PreparedHint): Record<string, unknown> | null {
         case "DIALOGUE": {
             const i = v.turns.findIndex((t) => t.id === g.focus);
             const t = v.turns[i];
-            if (!t || !("choices" in a)) return null;
+            if (!t) return null;
+            const picked = "choices" in a ? a.choices[t.id] : undefined;
             const said = (x: Turn) => (x.student ? (x.options.find((o) => o.correct)?.text ?? "") : x.text);
             return {
                 question: scrub(v.title),
@@ -950,7 +973,7 @@ function extraTask(p: PreparedHint): Record<string, unknown> | null {
                 conversation: v.turns.slice(0, i).map((x) => ({ speaker: x.student ? "STUDENT" : "PARTNER", text: scrub(said(x)) })),
                 options: t.options.map((o) => ({ text: o.text, correct: o.correct })),
                 answer_key: t.options.filter((o) => o.correct).map((o) => o.text),
-                student_answer: t.options.find((o) => o.id === a.choices[t.id])?.text ?? null,
+                student_answer: t.options.find((o) => o.id === picked)?.text ?? null,
             };
         }
         default:
@@ -1076,6 +1099,21 @@ const remember = (key: string, value: { hint: string; model: string }) => {
     cache.set(key, value);
 };
 
+// Em chưa làm bài mà gợi ý nói em làm sai hay "em đã nối/chọn/xếp" là bịa (eval 22/12: MATCH bậc 2 "Cặp của 'cat' chưa khớp").
+const CLAIMS_ATTEMPT = /(?<![\p{L}])(?:chưa khớp|sai rồi|em (?:đã|vừa) (?:nối|chọn|xếp|điền|viết|trả lời)|đã (?:nối|chọn|xếp|điền) (?:đúng|chính xác)|kiểm tra lại (?:cặp|câu trả lời))(?![\p{L}])|\b(?:your (?:answer|choice|match|order)\b[^.!?]{0,30}\b(?:is|was|isn't)|you (?:have )?(?:matched|chose|picked|answered))\b/iu;
+export const claimsAttempt = (hint: string) => CLAIMS_ATTEMPT.test(hint.normalize("NFC"));
+
+/** Chưa làm thì server không biết em đang ở câu nào: bài đọc, hội thoại nhiều câu được gợi ý câu đầu, nói rõ để em khỏi áp vào câu khác. */
+function earlyLabel(p: PreparedHint): string {
+    const v = p.view;
+    if (!("unanswered" in p.answer)) return "";
+    const many = v.type === "PASSAGE" ? v.questions.length > 1 : v.type === "DIALOGUE" && v.turns.filter((t) => t.student).length > 1;
+    if (!many) return "";
+    const vi = primaryLang(p.input.language) === "vi";
+    if (v.type === "PASSAGE") return vi ? "Câu 1: " : "Question 1: ";
+    return vi ? "Lượt trả lời đầu tiên: " : "Your first reply: ";
+}
+
 /** Gọi model, thử lại 1 lần kèm lý do nếu gợi ý lộ đáp án / sai luật; vẫn sai → 422. Lỗi gọi LLM ném thẳng ra (route trả 502). */
 export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
     const usage = { promptTokens: 0, completionTokens: 0 };
@@ -1098,13 +1136,14 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             if (/\{\{\d+\}\}/.test(hint)) throw new Error('the hint shows a {{n}} placeholder; call it "the blank" instead');
             const script = scriptProblem(hint, p.input.language) ?? vietnameseProblem(hint, p.input.language); // Qwen hay chen chữ Trung vào gợi ý tiếng Việt.
             if (script) throw new Error(script);
+            if ("unanswered" in p.answer && claimsAttempt(hint)) throw new Error("the student has not answered yet; never say anything is wrong or talk about what the student did");
             if (BLIND.test(hint)) throw new Error("the hint says you cannot see the picture or recording; never mention that, guide the student to look at (or listen to) the right part of it again");
             if (tonedAnswer(p.view) && describesToneSound(hint)) throw new Error("the hint describes how a tone mark sounds (voice, pitch or reading aloud); such tips are often wrong, so never describe the sound of a mark: quote the words around the blank and ask the student to check its mark");
             if (tonedAnswer(p.view) && assertsMark(hint)) throw new Error("the hint says which mark (dấu hỏi or dấu ngã) or which letter a blank needs, which gives the answer away; ask whether each blank needs dấu hỏi or dấu ngã and let the student choose");
             const leak = findLeak(hint, p.view, p.grade, p.input.language, p) ?? slipProblem(hint, p) ?? gapLeak(hint, p);
             if (leak) throw new Error(leak);
             // Kiểm trên chữ gốc (findLeak đọc được phân số LaTeX); moov-app hiện gợi ý là chữ thường: "$8 \times 5$" ra nguyên dấu $ (prod 18/12) → "8 × 5".
-            const shown = displayPlain(hint);
+            const shown = earlyLabel(p) + displayPlain(hint);
             remember(p.key, { hint: shown, model: result.model });
             return { hint: shown, model: result.model, usage };
         } catch (error) {
@@ -1114,7 +1153,8 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
     }
     logger.warn({ type: p.view.type, level: p.input.hint_level, reason: lastError, usage, output: lastOutput.slice(0, 300) }, "hint invalid after retry");
     // Model hỏng 2 lần: câu mẫu theo loại bài (nếu loại đó có) thay vì báo lỗi; bài gần đúng vi/en đã được server viết từ đầu.
-    const fallback = templateHint(p);
+    const template = templateHint(p);
+    const fallback = template && earlyLabel(p) + template;
     if (fallback) {
         remember(p.key, { hint: fallback, model: "template" });
         return { hint: fallback, model: "template", usage };
