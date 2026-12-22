@@ -57,6 +57,30 @@ export function contextAround(context: string | null | undefined, text: string):
     return c.slice(start, start + 500);
 }
 
+const SPACED_WORD = /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{M}'’-]{2,}$/u;
+const segmenter = new Intl.Segmenter("und", { granularity: "word" });
+
+/**
+ * Em kéo chuột hụt vài chữ cái ("beauti" trong "beautiful"): trả chữ trọn trong ngữ cảnh.
+ * Chỉ chữ viết cách nhau bằng dấu cách (Latin, Kirin, Hy Lạp); chỉ nới khi ngữ cảnh không có đúng chữ đó và chỉ một chữ chứa nó.
+ * Em cố ý chọn nửa từ ghép ("bow" trong "rainbow") cũng bị nới: chấp nhận, kéo hụt hay gặp hơn nhiều.
+ */
+export function wholeWord(text: string, context: string | null | undefined): string {
+    if (!context || !SPACED_WORD.test(text)) return text;
+    const t = text.toLocaleLowerCase();
+    const words = new Map<string, string>();
+    // Dò trên ngữ cảnh ĐÃ che PII: segmenter nối chữ qua dấu "." nên email chưa che sẽ ra mảnh "an.nguyen" gửi model (review 22/12).
+    for (const s of segmenter.segment(scrub(context.normalize("NFC")) ?? "")) {
+        if (!s.isWordLike) continue;
+        const w = s.segment.toLocaleLowerCase();
+        // "l'école", "John's" là một mảnh: em chọn đúng "école"/"John" thì giữ nguyên.
+        if (w === t || w.split(/['’]/).includes(t)) return text;
+        // Mảnh có số, "." hay "@" (đường link, tên miền, mã) không phải một từ để tra.
+        if (w.includes(t) && !/[\p{N}.@]/u.test(w)) words.set(w, s.segment);
+    }
+    return words.size === 1 ? [...words.values()][0]! : text;
+}
+
 // Cache theo (chế độ, ngôn ngữ đích, chữ, ngữ cảnh): cùng một từ trong cùng bài nhiều em tra.
 // shortcut: cache trong RAM (mất khi restart, không chia sẻ giữa instance), như translate-texts; đủ vì moov-app còn cache phía trình duyệt.
 const cache = new TranslationCache(5_000);
@@ -142,7 +166,9 @@ export function buildLookupMessages(input: LookupRequestT, masked: string): LlmM
 }
 
 /** Tra/dịch: tối đa 2 lượt model. Log chỉ giữ cỡ chữ, không giữ chữ em chọn. */
-export async function lookup(input: LookupRequestT, signal?: AbortSignal) {
+export async function lookup(request: LookupRequestT, signal?: AbortSignal) {
+    const selected = request.text.normalize("NFC").trim();
+    const input = request.mode === "word" ? { ...request, text: wholeWord(selected, request.context) } : request;
     const text = input.text.normalize("NFC").trim();
     const key = [input.mode, input.target_language, text, input.mode === "word" ? contextAround(input.context, text) : ""].join("\u0000");
     const hit = cache.get(key);
