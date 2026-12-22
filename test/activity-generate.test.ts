@@ -24,6 +24,7 @@ import {
     sameQuestion,
     sameIdea,
     screenSource,
+    checkTopicInSource,
     shiftLastNumber,
     stripLeadRef,
     toActivity,
@@ -64,7 +65,7 @@ const base: ActivityGenerateRequestT = {
     requested_type: "MCQ", lesson_kind: "STANDARD",
     subject: "ENGLISH", level: "A1", learner_age: 8, instruction_language: "vi", content_language: "vi",
     topic: "Colors", objective: "Nhận biết tên màu bằng tiếng Anh.",
-    source: { kind: "TEXT", text: "A banana is yellow. The sky is blue." },
+    source: { kind: "TEXT", text: "Colors. A banana is yellow. The sky is blue." },
     instructions: "Tạo 1 câu trắc nghiệm chọn một đáp án, có lời giải ngắn.",
     points: 10, section: null, available_media: [],
 };
@@ -1229,7 +1230,8 @@ describe("activity output validation", () => {
         const calls = llm.mock.calls.length;
         await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "Quảng cáo casino [unsuitable]" } })).rejects.toMatchObject({ status: 422, body: { error: SOURCE_UNSUITABLE } });
         await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "asdkjh qwe [no_content]" } })).rejects.toMatchObject({ status: 422, body: { error: SOURCE_NO_CONTENT } });
-        expect(llm.mock.calls.length - calls).toBe(2);
+        // Mỗi lượt: lượt kiểm C13 (chủ đề "Colors" không nằm nguyên trong tài liệu, mock nói có) + 1 lượt sinh bài, không làm lại.
+        expect(llm.mock.calls.slice(calls).map(([p]) => p.purpose)).toEqual(["source-check", "activity-generate", "source-check", "activity-generate"]);
     });
 
     it("nhiều lượt cùng đề (1 job Studio): lượt sau thấy bài trước, lặp câu thì làm lại 1 lần", async () => {
@@ -1672,17 +1674,18 @@ describe("activity output validation", () => {
         let from = llm.mock.calls.length;
         await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "Hung thủ dùng dao đâm nạn nhân tử vong tại chỗ. [violent]" } }))
             .rejects.toMatchObject({ status: 422, body: { error: SOURCE_UNSUITABLE } });
-        expect(purposes(from)).toEqual(["source-check"]);
+        // Lượt kiểm bạo lực + lượt kiểm C13 chạy song song, không lượt sinh bài nào.
+        expect(purposes(from)).toEqual(["source-check", "source-check"]);
         // Giáo viên gõ không dấu cũng khớp từ khoá.
         from = llm.mock.calls.length;
         await expect(generateActivity({ ...base, source: null, topic: "vu giet nguoi [violent]" })).rejects.toMatchObject({ status: 422 });
         expect(purposes(from)).toEqual(["source-check"]);
         from = llm.mock.calls.length;
-        await generateActivity({ ...base, source: { kind: "TEXT", text: "World War II ended in 1945. Millions of people were killed. Quả chuối màu vàng. Bầu trời màu xanh." } });
+        await generateActivity({ ...base, source: { kind: "TEXT", text: "Colors. World War II ended in 1945. Millions of people were killed. Quả chuối màu vàng. Bầu trời màu xanh." } });
         expect(purposes(from)).toEqual(["source-check", "activity-generate"]);
         // Không có từ khoá (cả "bạn", "màu", "dao động" bỏ dấu) → không tốn lượt kiểm.
         from = llm.mock.calls.length;
-        await generateActivity({ ...base, source: { kind: "TEXT", text: "Bạn Lan thích màu xanh. Quả chuối màu vàng. Con lắc dao động đều." } });
+        await generateActivity({ ...base, source: { kind: "TEXT", text: "Colors. Bạn Lan thích màu xanh. Quả chuối màu vàng. Con lắc dao động đều." } });
         expect(purposes(from)).toEqual(["activity-generate"]);
     });
 
@@ -1724,6 +1727,70 @@ describe("activity output validation", () => {
         });
         expect(purposes(from)).toEqual(["source-check"]);
         expect(usage.promptTokens).toBeGreaterThan(0);
+    });
+
+    it("C13 checkTopicInSource: chủ đề nằm nguyên trong tài liệu thì khỏi hỏi; không có → 422 SOURCE_NO_CONTENT trước khi sinh bài", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        const purposes = (from: number) => llm.mock.calls.slice(from).map(([p]) => p.purpose);
+        const checks = async (input: Record<string, unknown>) => {
+            const from = llm.mock.calls.length;
+            await checkTopicInSource(input as Parameters<typeof checkTopicInSource>[0], { promptTokens: 0, completionTokens: 0 });
+            return purposes(from).length;
+        };
+        const source = { kind: "TEXT", text: "Trên bề mặt lá có các lỗ khí (Khí khổng), là nơi khí CO₂ đi vào." };
+        // Chủ đề có nguyên chữ trong tài liệu (khác hoa/thường, gõ không dấu) → không tốn lượt kiểm.
+        expect(await checks({ topic: "khí khổng", source })).toBe(0);
+        expect(await checks({ topic: "khi khong", source })).toBe(0);
+        // Thiếu chủ đề, thiếu tài liệu hoặc tài liệu quá dài → không kiểm.
+        expect(await checks({ topic: null, instructions: "Tạo 2 câu", source })).toBe(0);
+        expect(await checks({ topic: "Phép nhân", source: null })).toBe(0);
+        expect(await checks({ topic: "Phép nhân", source: { kind: "TEXT", text: "lá cây ".repeat(7_000) } })).toBe(0);
+        // Chủ đề không nằm nguyên trong tài liệu → 1 lượt kiểm; mock nói có / output hỏng → cho qua.
+        expect(await checks({ topic: "cách cây hô hấp", source })).toBe(1);
+        expect(await checks({ topic: "cách cây hô hấp [broken]", source })).toBe(1);
+        // Lượt kiểm không thấy SĐT trong tài liệu.
+        let from = llm.mock.calls.length;
+        await checkTopicInSource({ topic: "lá cây", source: { kind: "TEXT", text: "Gọi cô Lan 0912345678 để hỏi về khí khổng." } }, { promptTokens: 0, completionTokens: 0 });
+        expect(JSON.stringify(llm.mock.calls[from]![0].messages)).not.toContain("0912345678");
+        // Mock nói không có → 422 SOURCE_NO_CONTENT; lượt sinh bài chạy song song bị huỷ, không làm lại.
+        from = llm.mock.calls.length;
+        await expect(generateActivity({ ...base, topic: "Multiplication [absent]" })).rejects.toMatchObject({ status: 422, body: { error: SOURCE_NO_CONTENT } });
+        expect(purposes(from)[0]).toBe("source-check");
+        // Mock không dừng theo signal; gateway thật thì dừng ngay. Mọi lượt sinh bài phải mang signal đã bị huỷ.
+        for (const [p] of llm.mock.calls.slice(from).filter(([p]) => p.purpose === "activity-generate")) expect(p.signal?.aborted).toBe(true);
+        const usage = { promptTokens: 0, completionTokens: 0 };
+        await expect(checkTopicInSource({ topic: "Division [absent]", source }, usage)).rejects.toMatchObject({ status: 422 });
+        expect(usage.promptTokens).toBeGreaterThan(0);
+        // Cùng chủ đề + tài liệu lần hai (job Studio): nhớ kết quả, không gọi lại.
+        expect(await checks({ topic: "cách cây hô hấp", source })).toBe(0);
+        await expect(checkTopicInSource({ topic: "Division [absent]", source }, { promptTokens: 0, completionTokens: 0 })).rejects.toMatchObject({ status: 422 });
+        // Chữ chủ đề có trong mô tả ảnh của tài liệu (sách tranh) → khỏi hỏi; mô tả ảnh có gửi kèm lượt kiểm.
+        const book = { kind: "TEXT", text: "Look and say. [ẢNH img-1]" };
+        const media = [{ mediaId: "0b6f8f2e-3c1a-4d2b-9a7e-1f2d3c4b5a69", kind: "IMAGE", description: "A red apple and a yellow banana", source_ref: "img-1" }];
+        expect(await checks({ topic: "yellow banana", source: book, available_media: media })).toBe(0);
+        from = llm.mock.calls.length;
+        await checkTopicInSource({ topic: "Fruits", source: book, available_media: media }, { promptTokens: 0, completionTokens: 0 });
+        expect(JSON.stringify(llm.mock.calls[from]![0].messages)).toContain("yellow banana");
+        // Lượt kiểm lỗi (mạng, model) → cho qua, không chặn bài.
+        llm.mockRejectedValueOnce(new Error("upstream 500"));
+        await expect(checkTopicInSource({ topic: "cách cây thoát hơi nước", source }, { promptTokens: 0, completionTokens: 0 })).resolves.toBeUndefined();
+    });
+
+    it("C13: lượt kiểm treo → bài đã xong vẫn trả về sau tối đa 3 giây, không 502", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        // Lượt gọi đầu tiên là lượt kiểm C13 (gọi trước lượt sinh bài): treo mãi.
+        llm.mockImplementationOnce(() => new Promise(() => {}));
+        const started = Date.now();
+        const out = await generateActivity({ ...base, topic: "Màu sắc trong tự nhiên" });
+        expect(out.activity.type).toBe("MCQ");
+        expect(Date.now() - started).toBeLessThan(10_000);
+    }, 15_000);
+
+    it("C13 + tin bạo lực cùng lúc → SOURCE_UNSUITABLE thắng", async () => {
+        await expect(generateActivity({ ...base, topic: "Fractions [absent]", source: { kind: "TEXT", text: "Hung thủ dùng dao đâm nạn nhân tử vong tại chỗ. [violent]" } }))
+            .rejects.toMatchObject({ status: 422, body: { error: SOURCE_UNSUITABLE } });
     });
 });
 
