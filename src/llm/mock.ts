@@ -396,7 +396,10 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const input = JSON.parse(/<data type="lookup_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}") as { text?: string; mode?: string; target_code?: string };
         const t = input.text ?? "";
         visible = t.includes("[lookup-bad]") ? JSON.stringify({ kind: "word" })
-            : t.includes("[lookup-same]") ? JSON.stringify({ source_language: input.target_code, kind: "same_language", word: null, translation: null })
+            // "[lookup-same]" = chữ tiếng Việt: đích vi → same_language, đích khác → bản dịch (test fallback_language).
+            : t.includes("[lookup-same]") ? JSON.stringify(input.target_code === "vi"
+                ? { source_language: "vi", kind: "same_language", word: null, translation: null }
+                : { source_language: "vi", kind: "text", word: null, translation: `(${input.target_code}) ${t}` })
             : input.mode === "word" && !t.includes("[lookup-unknown]")
                 ? JSON.stringify({ source_language: "en", kind: "word", translation: null, word: { headword: t, phonetic: "/ˈbjuː.tɪ.fəl/", phonetic_system: "ipa",
                     senses: [{ part_of_speech: "adjective", meanings: ["xinh đẹp", "tuyệt đẹp"] }], examples: [{ text: "She has a beautiful voice.", translation: "Cô ấy có một giọng hát tuyệt đẹp." }] } })

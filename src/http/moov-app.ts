@@ -207,6 +207,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         return {
             kind: result.kind,
             source_language: result.source_language,
+            target_language: result.target_language,
             text: result.text,
             word: result.word,
             translation: result.translation,

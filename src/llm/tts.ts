@@ -18,8 +18,12 @@ const ENDPOINT = "https://texttospeech.googleapis.com/v1/text:synthesize";
 const MODEL = "chirp3-hd";
 // Giá Chirp 3 HD: 30 USD / 1 triệu ký tự sau 1 triệu ký tự miễn phí mỗi tháng (tính chung cả tài khoản thanh toán với GuidePass).
 const USD_PER_CHAR = 30 / 1e6;
-/** Mã ngôn ngữ Google của từng ngôn ngữ moov-app (`stage_ai.languages`). */
-export const GOOGLE_LANGS: Record<string, string> = { vi: "vi-VN", en: "en-US", ja: "ja-JP", ko: "ko-KR", zh: "cmn-CN" };
+/** Ngôn ngữ Chirp 3 HD chưa có (danh sách Google 22/12): đọc bằng giọng Wavenet của Google. */
+export const WAVENET_LANGS: ReadonlySet<string> = new Set(["ms"]);
+// shortcut: giọng dự phòng Alibaba (giọng Trung) chưa kiểm với ngôn ngữ thêm cho tra từ (th/id/ms/fr/es) → Google lỗi thì báo lỗi, app đọc bằng giọng máy; kiểm rồi thì thêm vào đây.
+const ALIBABA_LANGS: ReadonlySet<string> = new Set(["vi", "en", "ja", "ko", "zh"]);
+/** Mã ngôn ngữ Google của từng ngôn ngữ moov-app (`stage_ai.languages`) và tra từ. */
+export const GOOGLE_LANGS: Record<string, string> = { vi: "vi-VN", en: "en-US", ja: "ja-JP", ko: "ko-KR", zh: "cmn-CN", th: "th-TH", id: "id-ID", ms: "ms-MY", fr: "fr-FR", es: "es-ES" };
 
 // Chirp 3 HD từ chối câu quá dài ("sentences that are too long", câu tiếng Trung > ~65 chữ) và cắt im tiếng mọi câu đọc quá 30 giây
 // (GuidePass đo trên prod 15/12/2026, tốc độ 0.95) → câu dài hơn trần byte được ngắt ở dấu phẩy thành nhiều câu ngắn, vẫn một lượt gọi.
@@ -32,7 +36,7 @@ const CLAUSE = /.+?(?:[,;:]+(?=\s)\s*|[,;:!?]+(?=[^\s\d,;:!?])|[，、；：…]
 const size = (s: string) => Buffer.byteLength(s);
 
 /** Cắt cứng phần dài hơn `limit` byte, ưu tiên chỗ dấu cách. */
-function cut(text: string, limit: number): string[] {
+function cut(text: string, limit: number, language = "en"): string[] {
     const out: string[] = [];
     while (size(text) > limit) {
         let bytes = 0;
@@ -44,6 +48,8 @@ function cut(text: string, limit: number): string[] {
         }
         const space = text.lastIndexOf(" ", end - 1);
         if (space > 0) end = space + 1;
+        // Tiếng Thái không có dấu cách giữa các từ: ngắt ở ranh giới từ (không cắt giữa từ hay tách dấu khỏi chữ).
+        else end = wordBoundary(text, end, language) || end;
         out.push(text.slice(0, end));
         text = text.slice(end);
     }
@@ -76,7 +82,7 @@ export function fitSentences(text: string, language: string, rate = 1): string {
     return (text.match(SENTENCE) ?? [])
         .map((sentence) => {
             if (size(sentence) <= limit) return sentence;
-            const parts = pack((sentence.match(CLAUSE) ?? []).flatMap((clause) => cut(clause, limit)), limit);
+            const parts = pack((sentence.match(CLAUSE) ?? []).flatMap((clause) => cut(clause, limit, language)), limit);
             const last = parts.length - 1;
             return parts.map((part, i) => (i === last ? part : close(part))).join("");
         })
@@ -171,7 +177,18 @@ async function speakLive(input: SpeakInput, signal?: AbortSignal): Promise<Speak
             }
         }
     }
+    if (!ALIBABA_LANGS.has(input.language)) throw unavailable(`tts google failed, no fallback for ${input.language}`);
     return speakAlibaba(input, signal);
+}
+
+/** Ranh giới từ cuối cùng trước vị trí `end` (0 nếu không có). */
+function wordBoundary(text: string, end: number, language: string): number {
+    let best = 0;
+    for (const { index } of new Intl.Segmenter(language, { granularity: "word" }).segment(text)) {
+        if (index > end) break;
+        if (index > 0) best = index;
+    }
+    return best;
 }
 
 /** Lỗi do Google trả mã HTTP lỗi (Google không tính tiền lượt đó). */
@@ -179,7 +196,8 @@ const rejected = new WeakSet<object>();
 
 async function speakGoogle(input: SpeakInput, text: string, signal?: AbortSignal): Promise<SpeakResult> {
     const languageCode = GOOGLE_LANGS[input.language]!;
-    const voice = `${languageCode}-Chirp3-HD-${input.voice}`;
+    // Tiếng Mã Lai: giọng Wavenet ("ms-MY-Wavenet-A"); giá Wavenet rẻ hơn Chirp nhưng vẫn tính theo giá Chirp (trần tháng chung, ước dư).
+    const voice = WAVENET_LANGS.has(input.language) ? `${languageCode}-${input.voice}` : `${languageCode}-Chirp3-HD-${input.voice}`;
     const t0 = Date.now();
     // Key đi trong header, không nằm trong URL (URL hay bị ghi vào log).
     const res = await fetch(ENDPOINT, {

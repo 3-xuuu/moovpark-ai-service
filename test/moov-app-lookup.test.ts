@@ -80,7 +80,52 @@ describe("POST /api/moov-app/lookup", () => {
     it("từ không có trong từ điển → trả luôn bản dịch (kind text); cùng ngôn ngữ đích → same_language", async () => {
         const { post } = await setup();
         expect((await post({ text: "[lookup-unknown] Xyzzy", mode: "word", target_language: "vi" })).json()).toMatchObject({ kind: "text", word: null });
-        expect((await post({ text: "[lookup-same] xin chào", mode: "text", target_language: "vi" })).json()).toMatchObject({ kind: "same_language", source_language: "vi", word: null, translation: null });
+        expect((await post({ text: "[lookup-same] xin chào", mode: "text", target_language: "vi" })).json()).toMatchObject({ kind: "same_language", source_language: "vi", target_language: "vi", word: null, translation: null });
+    });
+
+    it("fallback_language: chữ đã là ngôn ngữ đích → dịch sang ngôn ngữ dự phòng, target_language cho biết ngôn ngữ thật", async () => {
+        const { post } = await setup();
+        const gateway = await import("../src/llm/gateway.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        let from = llm.mock.calls.length;
+        expect((await post({ text: "[lookup-same] con mèo", mode: "text", target_language: "vi", fallback_language: "en" })).json())
+            .toMatchObject({ kind: "text", source_language: "vi", target_language: "en", translation: "(en) [lookup-same] con mèo" });
+        expect(llm.mock.calls.length - from).toBe(2);
+        // Chữ khác ngôn ngữ đích: fallback không dùng, chỉ 1 lượt model.
+        from = llm.mock.calls.length;
+        expect((await post({ text: "pencil case", mode: "text", target_language: "vi", fallback_language: "en" })).json()).toMatchObject({ kind: "text", target_language: "vi" });
+        expect(llm.mock.calls.length - from).toBe(1);
+        // fallback trùng đích hoặc null → same_language như cũ.
+        expect((await post({ text: "[lookup-same] con chó", mode: "text", target_language: "vi", fallback_language: "vi" })).json()).toMatchObject({ kind: "same_language", target_language: "vi" });
+        expect((await post({ text: "[lookup-same] con gà", mode: "text", target_language: "vi", fallback_language: null })).json()).toMatchObject({ kind: "same_language" });
+        // Mã lạ → 400.
+        expect((await post({ text: "con mèo", mode: "text", target_language: "vi", fallback_language: "de" })).statusCode).toBe(400);
+        // Lượt dịch dự phòng hỏng → vẫn trả same_language (không 422).
+        llm.mockResolvedValueOnce({ content: JSON.stringify({ source_language: "vi", kind: "same_language", word: null, translation: null }), usage: { promptTokens: 1, completionTokens: 1 }, model: "test" } as never)
+            .mockResolvedValueOnce({ content: "not json", usage: { promptTokens: 1, completionTokens: 1 }, model: "test" } as never)
+            .mockResolvedValueOnce({ content: "not json", usage: { promptTokens: 1, completionTokens: 1 }, model: "test" } as never);
+        expect((await post({ text: "con vịt", mode: "text", target_language: "vi", fallback_language: "en" })).json()).toMatchObject({ kind: "same_language", target_language: "vi" });
+        llm.mockRestore();
+    });
+
+    it("fallback_language: hết hạn 12 giây giữa lượt dịch dự phòng → vẫn trả same_language của lượt đầu", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const { lookup } = await import("../src/evaluation/lookup.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        try {
+            llm.mockResolvedValueOnce({ content: JSON.stringify({ source_language: "vi", kind: "same_language", word: null, translation: null }), usage: { promptTokens: 3, completionTokens: 1 }, model: "test" } as never)
+                .mockImplementationOnce((p) => new Promise((_, reject) => p.signal?.addEventListener("abort", () => reject(p.signal!.reason))));
+            const out = await lookup({ text: "con ngỗng trắng", mode: "text", target_language: "vi", fallback_language: "en" }, AbortSignal.timeout(100));
+            expect(out).toMatchObject({ kind: "same_language", target_language: "vi" });
+            // BE ngắt kết nối (không phải hết hạn) → không trả gì nữa.
+            const gone = new AbortController();
+            llm.mockResolvedValueOnce({ content: JSON.stringify({ source_language: "vi", kind: "same_language", word: null, translation: null }), usage: { promptTokens: 3, completionTokens: 1 }, model: "test" } as never)
+                .mockImplementationOnce((p) => new Promise((_, reject) => p.signal?.addEventListener("abort", () => reject(p.signal!.reason))));
+            setTimeout(() => gone.abort(), 50);
+            await expect(lookup({ text: "con ngỗng đen", mode: "text", target_language: "vi", fallback_language: "en" }, gone.signal)).rejects.toBeDefined();
+        } finally {
+            llm.mockRestore();
+        }
     });
 
     it("model sai khuôn 2 lần → 422 LOOKUP_INVALID; đầu vào sai → 400; thiếu khoá → 401", async () => {

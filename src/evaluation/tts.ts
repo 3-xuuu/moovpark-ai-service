@@ -1,6 +1,6 @@
 import { stripEmoji } from "./activity-generate.js";
 import { Type, type Static } from "@sinclair/typebox";
-import { speak, type SpeakResult } from "../llm/tts.js";
+import { speak, WAVENET_LANGS, type SpeakResult } from "../llm/tts.js";
 
 /**
  * POST /api/moov-app/tts — đọc to (BE 12/12 mục 8.1): hướng dẫn/câu hỏi khoá Scratch Jr (moov-app dựng một lần lúc xuất bản rồi
@@ -17,9 +17,9 @@ export const TtsRequest = Type.Object(
 );
 export type TtsRequestT = Static<typeof TtsRequest>;
 
-/** Theo setting `stage_ai.languages` của moov-app. */
-export const TTS_LANGS = ["vi", "en", "ja", "ko", "zh"] as const;
-/** 30 giọng Chirp 3 HD của Google, giọng nào cũng đọc được cả 5 ngôn ngữ trên. */
+/** Theo setting `stage_ai.languages` của moov-app + đủ 10 ngôn ngữ đích của tra từ (nút Nghe trong popup, 22/12). */
+export const TTS_LANGS = ["vi", "en", "ja", "ko", "zh", "th", "id", "ms", "fr", "es"] as const;
+/** 30 giọng Chirp 3 HD của Google, giọng nào cũng đọc được mọi ngôn ngữ trên trừ tiếng Mã Lai (Chirp 3 HD chưa có ms-MY, dùng Wavenet). */
 export const TTS_VOICES = [
     "Achernar", "Achird", "Algenib", "Algieba", "Alnilam", "Aoede", "Autonoe", "Callirrhoe", "Charon", "Despina",
     "Enceladus", "Erinome", "Fenrir", "Gacrux", "Iapetus", "Kore", "Laomedeia", "Leda", "Orus", "Pulcherrima",
@@ -32,7 +32,13 @@ export const GENDER_VOICES: Record<string, { male: string; female: string }> = {
     ja: { male: "Alnilam", female: "Kore" },
     ko: { male: "Charon", female: "Sulafat" },
     zh: { male: "Sadaltager", female: "Erinome" },
+    th: { male: "Iapetus", female: "Aoede" },
+    id: { male: "Iapetus", female: "Aoede" },
+    fr: { male: "Iapetus", female: "Aoede" },
+    es: { male: "Iapetus", female: "Aoede" },
+    ms: { male: "Wavenet-B", female: "Wavenet-A" },
 };
+
 // Tên giọng Alibaba trước 16/12/2026: moov-app lỡ lưu theo khoá thì đọc bằng giọng mặc định thay vì 400 (review 16/12).
 const OLD_VOICES = new Set(["qwen-audio-3.1-tts-flash-may_vi", "longanhuan_v3.1", "longanlingxin_v3.1", "longanfengyue_v3.1", "xunanchuan_v3.1"]);
 // Trẻ nhỏ nghe chậm hơn một chút; moov-app gửi 0.9.
@@ -48,6 +54,13 @@ export function prepareTts(input: TtsRequestT): PreparedTts | { error: { code: s
     const language = input.language.toLowerCase().split(/[-_]/u)[0]!;
     if (!(TTS_LANGS as readonly string[]).includes(language)) return { error: { code: "LANGUAGE_NOT_SUPPORTED", message: `Chưa đọc được ngôn ngữ "${input.language}" (có: ${TTS_LANGS.join(", ")}).` } };
     let asked = (OLD_VOICES.has(input.voice?.trim() ?? "") ? "" : input.voice?.trim() ?? "").toLowerCase();
+    // Chirp 3 HD chưa có tiếng Mã Lai: chỉ chọn nam/nữ, tên giọng Chirp gửi tới thì dùng giọng nữ.
+    if (WAVENET_LANGS.has(language)) {
+        // Tên đầy đủ "ms-MY-Wavenet-B" cũng nhận (moov-app lưu tên đầy đủ); A, C nữ, B, D nam.
+        const named = /^ms-my-wavenet-([a-d])$/u.exec(asked)?.[1];
+        const voice = named ? `Wavenet-${named.toUpperCase()}` : GENDER_VOICES[language]![asked === "male" ? "male" : "female"];
+        return { text, language, voice, rate: input.speed ?? DEFAULT_SPEED };
+    }
     // Tên đầy đủ của Google mà moov-app lưu ("vi-VN-Chirp3-HD-Despina", BE 22/12 lần 5 mục 3): vùng phải khớp ngôn ngữ đọc.
     const full = /^([a-z]{2,3})-[a-z]{2,4}-chirp3-hd-([a-z]+)$/u.exec(asked);
     // Google ghi tiếng Trung phổ thông là "cmn-CN-…".
