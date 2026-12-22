@@ -7,7 +7,7 @@
  *   - dự án mẫu: Scratch 3 theo MÃ BÀI (`anh/starters/<B01>.sb3`; trường `starter` trong import là số bài cũ nên khoa.py không tìm thấy file nào),
  *     ScratchJr theo trường `starter` (`anh-jr/starters/<M2>.moov-jr.json`);
  *   - FILL_BLANK/MATCH/ORDER có hình (`frames` hoặc `images`) hay câu dẫn (`instruction`) → một thẻ CONTENT đứng trước (khoa.py bỏ sót `images`, `instruction`);
- *     câu thi không có thẻ đứng trước (đề bốc từng câu): hình vào `prompt` của câu (khoa.py bỏ mất hình);
+ *     câu thi không có thẻ đứng trước (đề bốc từng câu): hình vào `prompt` của câu (khoa.py bỏ mất hình), trừ ảnh lộ đáp án (`EXAM_FRAME_GIVES_ANSWER`);
  *   - trường không có chỗ trong Activity (code, spare, flags, tests, teachesAt, frames…) → `meta` (không phát cho học sinh), ghi chú dự án mẫu → `teacherNote`.
  * Scratch 3: chương 5 chép câu từ ngân hàng 4 đề chặng vào chính bài thi (như khoa.py), dự án tốt nghiệp lấy từ bản sao lưu prod.
  * ScratchJr: mỗi đề (`EX-*`) đã có ngân hàng câu + luật bốc riêng (`drawRules`), dự án tốt nghiệp là `CAP.json`.
@@ -60,6 +60,8 @@ const CHANG: [string, string[], string, string][] = JR
 /** Loại có gợi ý AI ở moov-app (`ActivityType.hintable()`). */
 const HINTABLE = new Set(["MCQ", "FILL_BLANK", "NUMERIC", "MATCH", "ORDER", "PASSAGE", "DIALOGUE", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"]);
 const PROJECT_TYPES = new Set(["BLOCK_STAGE", "BLOCK_JR"]);
+/** Ảnh câu thi lộ đáp án (đã xem từng ảnh): khoanh sẵn đáp số (CC.03 số 20, KT3.11 đủ 4 trang) hay đánh số 1–4 đúng thứ tự cần xếp (CC.32, KT3.9). Câu thi bỏ ảnh, chữ của câu vẫn đủ để làm. */
+const EXAM_FRAME_GIVES_ANSWER = new Set(["CC.03", "CC.32", "KT3.9", "KT3.11"]);
 const RULE_KEYS = ["passScore", "maxAttempts", "waitHours", "minLessonsDone", "requiresMock", "passMode", "passCount", "shuffleQuestions", "shuffleOptions", "showAnswers", "scoreCounts"];
 const ACTIVITY_KEYS = new Set(["type", "title", "points", "section", "hintEnabled", "content"]);
 
@@ -202,7 +204,9 @@ function activity(a: Json, opts: { starter?: string | null; exam?: boolean; sect
     // Đề bốc từng câu nên không có thẻ hình đứng trước: hình của câu FILL_BLANK/MATCH/ORDER vào `prompt` của chính câu (≤ 10 khối).
     // Câu dẫn (`instruction`) của câu thi trùng tiêu đề, màn thi đã hiện tiêu đề.
     if (opts.exam && !c.prompt) {
-        const pics = (leadCard(a)?.content.blocks as Json[] | undefined)?.filter((b) => b.type === "IMAGE") ?? [];
+        const shown = (f: Json | string) => !EXAM_FRAME_GIVES_ANSWER.has(String(typeof f === "string" ? f : f.id ?? f.frame));
+        const q = { ...a, frames: (a.frames ?? []).filter(shown), images: (a.images ?? []).filter(shown) };
+        const pics = (leadCard(q)?.content.blocks as Json[] | undefined)?.filter((b) => b.type === "IMAGE") ?? [];
         if (pics.length) c.prompt = pics.slice(0, 10);
     }
     const out: Json = {
