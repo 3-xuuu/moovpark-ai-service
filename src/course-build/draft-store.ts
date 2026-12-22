@@ -18,6 +18,8 @@ export const JOB_ID = /^[A-Za-z0-9_-]{1,56}$/;
 export const SHA256 = /^[0-9a-f]{64}$/;
 /** Trần bản nháp = trần BE đọc (`CourseImportService.MAX_DRAFT_BYTES`), tính cả `draftId` server chèn vào. */
 export const DRAFT_MAX_BYTES = 16 * 1024 * 1024;
+/** Trần mỗi ảnh của moov-app (`media.max_image_bytes`, BE 22/12): ảnh to hơn thì BE kéo về bị 413 và cả lần nhập hỏng. */
+const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VERSION_FILE = /^v(\d{1,6})\.json$/;
 const RETIRED = "retired";
@@ -59,6 +61,9 @@ export class DraftStore {
         if (!media) throw new DraftStoreError(400, "INVALID_REQUEST", "media[] cần sha256 (64 chữ số hex viết thường) và bytes (số nguyên dương).");
         const conflict = shaConflict(draft);
         if (conflict) throw new DraftStoreError(400, "MEDIA_SHA_CONFLICT", `Hai media cùng sha256 ${conflict} mà khác kind/locale/alt/hasText/source: dùng chung một mục.`);
+        // shortcut: chưa kiểm trần 16 triệu điểm ảnh của moov-app (ảnh khối dựng ra nhỏ hơn nhiều); thêm khi ảnh lấy từ file nguồn vào bản nháp.
+        const big = ((draft.media ?? []) as { id?: unknown; kind?: unknown; bytes: number }[]).find((m) => m.kind === "IMAGE" && m.bytes > IMAGE_MAX_BYTES);
+        if (big) throw new DraftStoreError(400, "MEDIA_TOO_LARGE", `Ảnh ${String(big.id)} lớn hơn 5 MB (trần ảnh của moov-app): nén lại rồi tính sha256/bytes của file đã nén.`);
         // Chuỗi hoá một lần; draftId chèn vào đầu cho từng số phiên bản thử.
         const { draftId: _ignored, ...rest } = draft;
         const json = JSON.stringify(rest);
@@ -181,7 +186,7 @@ export class DraftStore {
             await this.sweep();
             this.usage = { bytes: (await walk(this.dir)).size, at: Date.now() };
             if (this.usage.bytes + bytes > this.maxBytes) {
-                throw new DraftStoreError(507, "STORAGE_FULL", "Kho bản nháp đã đầy (các bản nháp cũ chưa đủ hạn giữ để xoá). Thử lại sau khi bản cũ hết hạn.");
+                throw new DraftStoreError(507, "STORAGE_FULL", "Máy chủ đang đầy, dựng lại sau (các bản nháp cũ chưa hết hạn giữ nên chưa xoá được).");
             }
         }
         this.usage.bytes += bytes;

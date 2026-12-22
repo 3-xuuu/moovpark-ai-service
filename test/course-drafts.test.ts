@@ -79,6 +79,11 @@ describe("bản nháp khoá T1 (courses/build/:jobId)", () => {
         expect((await putDraft("cb_dup", twice)).statusCode).toBe(200);
         twice.media[1]!.alt = "khác" as never;
         expect((await putDraft("cb_dup", twice)).json().error.code).toBe("MEDIA_SHA_CONFLICT");
+
+        // Ảnh > 5 MB thì moov-app từ chối lúc kéo (cả lần nhập hỏng) → chặn ngay khi gửi bản nháp.
+        const huge = draft();
+        huge.media[0]!.bytes = 5 * 1024 * 1024 + 1;
+        expect((await putDraft("cb_big", huge)).json().error.code).toBe("MEDIA_TOO_LARGE");
     });
 
     it("job hết hạn rồi ghi lại: đánh số tiếp, draftId cũ không trỏ nội dung mới", async () => {
@@ -119,6 +124,7 @@ describe("bản nháp khoá T1 (courses/build/:jobId)", () => {
         expect((await putDraft("cb_old", { ...draft([]), pad: "x".repeat(1200) })).statusCode).toBe(200);
         const full = await putDraft("cb_new", { ...draft([]), pad: "y".repeat(1200) });
         expect([full.statusCode, full.json().error.code]).toEqual([507, "STORAGE_FULL"]);
+        expect(full.json().error.message).toMatch(/^Máy chủ đang đầy, dựng lại sau/);
         expect(await readdir(dir)).toContain("cb_old");
 
         const old = (Date.now() - 120_000) / 1000;
