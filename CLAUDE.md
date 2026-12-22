@@ -139,7 +139,9 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   ("img-k" của dấu `[ẢNH img-k]`, thêm vào hợp đồng) được đánh nhãn m1…mN; model chỉ thấy nhãn + mô tả (không thấy mediaId), dấu ảnh trong `source.text` đổi thành
   `[IMAGE mN]`. Model đặt dòng `[IMAGE mN]` trong chữ (CONTENT/PASSAGE `blocks`, MCQ/NUMERIC/WRITING `prompt`) hoặc `image`/`left_image` ở thẻ FLASHCARD/cặp MATCH;
   server đổi thành khối IMAGE / `imageMediaId` / `leftImageMediaId` SAU mọi bước xử lý chữ, nhãn lạ/dùng lần hai bị bỏ, dấu sót luôn xoá, quá trần khối thì bỏ ảnh.
-  Câu dặn nằm ở lượt user (system giữ tĩnh). Mô tả ảnh nguồn: bỏ dấu `[ẢNH …]` trước khi đoán ngôn ngữ (`docLang`; chữ "Ả" làm tài liệu tiếng Anh ra mô tả tiếng Việt).
+  Câu dặn nằm ở lượt user (system giữ tĩnh). Mô tả ảnh nguồn: bỏ dấu `[ẢNH …]`/`[TRANG …]`/`[KHÔNG RÕ …]` trước khi đoán ngôn ngữ (`docLang`; chữ "Ả" làm tài liệu tiếng Anh ra mô tả tiếng Việt).
+  Dấu không thành ảnh được (nhãn lạ, dùng lần hai, ngoài ô ảnh, quá trần khối, chỉ có ảnh) = lỗi mềm `mediaProblem` (chữ có thể đang bảo "nhìn hình"); dấu sót ở MỌI ô chữ bị xoá (`stripMarks`).
+  Nhãn: ảnh có dấu trong `source.text` của bài xếp trước, mediaId phải UUID, `source_ref` chỉ nhận `img-k`, mô tả gửi model qua `scrubSource`. Live 22/12: 24/28 ảnh đúng (86%).
   `POST /api/moov-app/activities/translate` (`src/evaluation/translate.ts`, prompt `translate.system.md`): bấm 1 nút dịch cả
   Activity Việt ↔ Anh. Model chỉ dịch MẢNG chữ server rút ra; server gắn lại vào bản sao → ID/đáp án/điểm/trường BE lưu thêm
   giữ nguyên; chặn sai số ô, mất `{{n}}`, lựa chọn/cặp/mục dịch ra trùng nhau, vượt trần độ dài. Bài dạy từ/câu tiếng Anh

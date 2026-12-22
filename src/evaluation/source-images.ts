@@ -205,7 +205,8 @@ export function parseDescription(raw: string): { description: string; has_text: 
  * chỗ cho ảnh/PDF scan giáo viên đang chờ. Hết hạn/lỗi 2 lần → description/has_text = null, không làm hỏng cả file. Mô tả viết bằng ngôn ngữ chính của tài liệu.
  */
 /** Ngôn ngữ chính của tài liệu. Bỏ dấu "[ẢNH img-k]" trước khi đoán: chữ "Ả" là dấu hiệu tiếng Việt, tài liệu tiếng Anh từng ra mô tả tiếng Việt (T7 21/12). */
-export const docLang = (text: string) => detectLang(text.replace(/\[ẢNH img-\d+\]/gu, "").slice(0, 5000), "vi");
+// Dấu server chèn ([ẢNH img-k], [TRANG N LỖI], [KHÔNG RÕ: …]) là chữ Việt: bỏ trước khi đoán, kẻo tài liệu tiếng Anh ra mô tả tiếng Việt.
+export const docLang = (text: string) => detectLang(text.replace(/\[(?:ẢNH|TRANG|KHÔNG RÕ)[^\]\n]*\]/gu, "").slice(0, 5000), "vi");
 
 export async function describeImages(images: SourceImage[], text: string, signal: AbortSignal) {
     const lang = docLang(text);
