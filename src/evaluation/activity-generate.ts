@@ -9,7 +9,7 @@ import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
 import { blockList, blockNamesPrompt, checkJrRubric, checkStageRubric, JR_OFF_FEATURE, nameBlocks, rawBlockName, rubricBlocks } from "./block-projects.js";
 import { codeTextProblem } from "./code-text.js";
-import { attachMedia, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks } from "./activity-media.js";
+import { attachMedia, hasMediaMark, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks } from "./activity-media.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
 
@@ -701,8 +701,35 @@ export function dropSentenceCounters(text: string): string {
     return lines.map((line, i) => picture[i]
         // Gạch nối "-" giữa hai hàng hình nhỏ quá, bé dễ đếm gộp (tester 21/12) → dấu trừ "−".
         ? line.replace(new RegExp(String.raw`(?<=${ICON})[ \t]*-[ \t]*(?=\p{Extended_Pictographic})`, "gu"), " − ")
-        : line.replace(TRAILING_ICONS, (m, icons: string) => ((icons.match(EMOJI_TOKEN) ?? []).every((e) => counting.has(sameEmoji(e))) ? "" : m))).join("\n");
+        : inlineCounters(line, counting).replace(TRAILING_ICONS, (m, icons: string) => ((icons.match(EMOJI_TOKEN) ?? []).every((e) => counting.has(sameEmoji(e))) ? "" : m))).join("\n");
 }
+/**
+ * Hàng icon đứng thay con số giữa câu khi đề đã có dòng hình riêng (prod 22/12: "Có 🍎🍎🍎🍎🍎 quả táo, bạn ăn mất 🍎🍎 quả." → "Có 5 quả táo, bạn ăn mất 2 quả."):
+ * bé đếm cả hàng trong câu lẫn dòng hình. Có số ngay trước ("Có 5 🍎🍎🍎🍎🍎 quả") thì bỏ icon. Vế câu đã có số ("Có 2 quả táo 🍎🍎 và…") để luật khác lo.
+ */
+function inlineCounters(line: string, counting: Set<string>): string {
+    const run = new RegExp(String.raw`(\d+\**[ \t]+)?((${ICON})(?:[ \t]*\3)+)(?=[ \t]+\p{L})`, "gu");
+    // Đổi thành số chỉ khi câu có ≥ 2 hàng icon đếm (hai lượng của bài toán): một hàng duy nhất thường chính là thứ bé phải đếm,
+    // ghi số ra là lộ đáp án ("Trong giỏ có 🍎🍎🍎🍎 quả táo. Đếm xem có bao nhiêu quả?", review 22/12).
+    const quantities = [...line.matchAll(run)].filter((x) => counting.has(sameEmoji(x[3]!))).length;
+    return line.replace(run, (m, num: string | undefined, icons: string, icon: string, at: number) => {
+        if (!counting.has(sameEmoji(icon))) return m;
+        if (num) return num.trimEnd();
+        if (quantities < 2) return m;
+        const clause = line.slice(0, at).split(/[.,;:!?]/).at(-1)!;
+        // "The 🐶🐶 runs": icon sau mạo từ là danh từ, chữ sau là động từ.
+        if (!/\p{L}[ \t]+$/u.test(clause) || /\d/.test(clause) || ASKS_COUNT.test(clause) || /(?<!\p{L})(?:the|a|an)[ \t]+$/iu.test(clause)) return m;
+        // Chỉ khi icon đứng thay con số: chữ ngay sau là từ chỉ loại ("quả", "con") hay danh từ số nhiều ("apples"). Icon làm danh từ ("Có 🍎🍎🍎 và 🍐🍐 trên bàn",
+        // "hàng 🍐🍐 nhiều quả hơn", "thêm 🍎🍎 nữa") giữ nguyên (review 22/12).
+        const next = /^[ \t]+(\p{L}+)/u.exec(line.slice(at + m.length))?.[1]?.toLowerCase() ?? "";
+        if (!COUNT_WORDS.has(next) && !(/^[a-z]{3,}s$/.test(next) && !NOT_PLURAL.has(next))) return m;
+        return String(icons.match(new RegExp(ICON, "gu"))!.length);
+    });
+}
+const ASKS_COUNT = /(?:how many|bao nhiêu|bao nhieu|(?<!\p{L})mấy|(?<!\p{L})may)[ \t]*$/iu;
+/** Từ chỉ loại tiếng Việt và số nhiều bất quy tắc tiếng Anh đứng sau con số. */
+const COUNT_WORDS = new Set("quả trái con cái chiếc bông cây bạn viên cuốn quyển hộp gói lá ngôi cục tờ đôi chú cô người bức củ hạt giỏ túi miếng cành children people mice sheep fish geese feet teeth".split(" "));
+const NOT_PLURAL = new Set("this is was has does goes always sometimes perhaps yes plus minus less across".split(" "));
 // Chữ/dấu phép giữa hai nhóm icon ("và thêm 1 quả" → +, "bay đi 2 con" → −, "gộp lại ta được" → =). "-" chỉ là dấu trừ khi có khoảng trắng hai bên.
 const ICON_OP = new RegExp(
     String.raw`(?<eq>=|(?<!\p{L})(?:được|là|còn lại|còn|bằng|tất cả|gộp lại|(?:ta|em|bé|bạn|giờ|đều|cả) có|makes?|equals?|gives?|is|are|left|altogether|total)(?!\p{L}))` +
@@ -840,6 +867,24 @@ export function iconLines(raw: string): string {
     }
     return out.join("\n");
 }
+// "in the picture", "trong hình", "nhìn bức tranh": chữ nói có hình. "hình vuông", "ảnh hưởng", "Bé vẽ bức tranh" không tính (sau chữ hình/ảnh phải là dấu câu hay chữ chỉ chỗ).
+// "Xem tranh" là tên phần học Mĩ thuật, "the Picture property"/"picture library" là tên thứ trong app: không tính (review 22/12).
+const PICTURE_REF = /\b(?:in|on|at|from) the (?:picture|pictures|image|drawing)(?=\s*(?:[.,!?:;]|$)|\s+(?:below|above|shows?|is|are|has|have)\b)|\blook at the (?:picture|pictures|image)\b|\bthe picture (?:below|above)\b|(?<!\p{L})(?:trong|ở|nhìn|quan sát|theo|đếm) (?:bức )?(?:hình|tranh|ảnh)(?=\s*(?:[.,!?:;]|$)|\s+(?:vẽ|bên|dưới|trên|này|sau|em|có|ta|thấy)(?!\p{L}))/iu;
+/**
+ * Câu đếm/nhìn hình mà không có hình (prod 22/12: "How many 🍎 apples are there?" chỉ một quả táo, lời giải "There are 5 apples in the picture"): bé không
+ * làm được bài. Có hình = hàng ≥ 2 icon giống nhau, dòng chỉ có ≥ 2 icon (khác loại, cách nhau) ở đề hoặc lựa chọn, hay ảnh tài liệu. Câu "bao nhiêu 🍎"
+ * (icon đứng ngay sau từ hỏi, thay vật phải đếm) cũng là đếm hình; "Con gà 🐔 có mấy chân?" là câu kiến thức, không tính.
+ */
+export function missingPicture(question: string, explanation: string, options: string[] = [], hasImage = false): string | null {
+    const picture = (line: string) => rowRuns(line).length > 0 || (pictureLine(line) && emojiStats(line).count >= 2);
+    if (hasImage || [question, ...options].some((t) => t.split("\n").some(picture))) return null;
+    const q = question.normalize("NFC");
+    // Đề đã có số ("Mẹ có 6 🍎, chia cho 3 bạn. Mỗi bạn được bao nhiêu 🍎?") là bài tính bằng số, icon chỉ thay tên vật.
+    const counting = !/\d/.test(q) && new RegExp(String.raw`(?:how many|bao nhiêu|bao nhieu|(?<!\p{L})mấy)[ \t]*${ICON}`, "iu").test(q);
+    if (!counting && !PICTURE_REF.test(`${q}\n${explanation.normalize("NFC")}`)) return null;
+    return "the question or explanation talks about a picture the child must look at, but no picture is drawn: put the emoji the child must count on their own line under the question (at most 10, for example 🍎🍎🍎🍎🍎), or give the numbers in words and never mention a picture";
+}
+
 /**
  * Hàng icon đếm đặt sai (tester "con người" 21/12): chen giữa câu ("There are 10 🍎🍎… apples"), viết tắt "🍎×10", icon đếm lặp lại trong câu
  * (bé đếm cả icon đó), nhóm icon trong phép tính lệch số đề ghi. `counts` = so số icon với số trong đề (trang lý thuyết vẽ cả kết quả thì không so).
@@ -1285,6 +1330,33 @@ export function withTypedForms(answers: string[], language: string, shownAs: (a:
 /** Đáp án `a` là cách gõ server tự thêm cho đáp án `of` (bản không dấu, "2.5" của "2,5", "2x3" của "2 × 3"), không phải đáp án riêng. */
 export const isTypedFormOf = (a: string, of: string, language: string) => a !== of && ((language === "vi" && noMarks(of) === a) || typedForms(of, language).includes(a));
 
+/**
+ * Nhóm từ so sánh cùng nghĩa theo ngôn ngữ bài, kèm dấu. Không có nhóm "bằng" ("Cái bàn làm {{1}} gỗ" đáp "bằng" mà nhận "=" là chấm sai); tiếng Anh không
+ * gộp fewer/less, more/bigger (bài ngữ pháp dạy chính chỗ khác nhau đó).
+ */
+const COMPARE_WORDS: Record<string, string[][]> = {
+    vi: [["bé hơn", "nhỏ hơn", "ít hơn", "<"], ["lớn hơn", "to hơn", "nhiều hơn", ">"]],
+    en: [["less than", "smaller than", "<"], ["greater than", "bigger than", "larger than", ">"]],
+};
+/**
+ * Từ cùng nghĩa ô `{{n}}` được nhận thêm: chỉ khi đáp án là chữ trong một nhóm và câu chứa ô so sánh hai số ("3 {{1}} 5") hay hai lượng ("Số mèo {{1}} số chó",
+ * "the number of cats is {{1}} the number of dogs"). "Anh {{1}} em ba tuổi", "I like cats {{1}} dogs" không phải phép so sánh số: giữ nguyên.
+ */
+/** Nhóm từ so sánh (mọi ngôn ngữ) chứa một đáp án chữ của ô, hoặc undefined. */
+export const compareGroup = (answers: string[]) =>
+    Object.values(COMPARE_WORDS).flat().find((g) => answers.some((a) => /\p{L}/u.test(a) && g.some((w) => noMarks(w) === noMarks(a.trim().toLowerCase()))));
+
+export function compareSynonyms(text: string, n: number, answers: string[], language: string): string[] {
+    const group = (COMPARE_WORDS[language] ?? []).find((g) => answers.some((a) => /\p{L}/u.test(a) && g.includes(a.trim().toLowerCase())));
+    if (!group) return [];
+    // Vế câu chứa ô ("Lan 8 tuổi, Lan {{1}} em 2 tuổi": vế "Lan {{1}} em 2 tuổi" không so hai số); ", " có khoảng trắng nên "1,5" không bị tách.
+    const sentence = text.split(/[.!?\n]|[,;:]\s/).find((x) => x.includes(`{{${n}}}`)) ?? "";
+    const [left = "", right = ""] = sentence.split(`{{${n}}}`);
+    const quantity = (side: string) => /\d/.test(side) || /(?<!\p{L})số(?!\p{L})|\bnumber of\b/iu.test(side);
+    if (!quantity(left) || !quantity(right)) return [];
+    return group.filter((w) => !answers.some((a) => a.trim().toLowerCase() === w));
+}
+
 type Builder = (o: Record<string, unknown>, rng: () => number, input: ActivityGenerateRequestT) => Record<string, unknown>;
 
 const BUILDERS: Record<SupportedType, Builder> = {
@@ -1337,6 +1409,12 @@ const BUILDERS: Record<SupportedType, Builder> = {
                     `put each of {{1}}..{{${expected.length}}} exactly once in text where its answer goes`,
             );
         }
+        // Ô so sánh hai số/hai lượng chỉ nhận "bé hơn" mà gợi ý/lời giải nói "nhỏ hơn", "ít hơn" (prod 22/12): em gõ theo gợi ý bị chấm sai → nhận cả nhóm.
+        // Làm SAU bước che ô: thêm "<" trước đó thì bước che ô dò thấy "<" một lần và che nó, lộ đáp án ở chữ "bé hơn" còn lại (review 22/12).
+        blanks.forEach((b, i) => {
+            const extra = compareSynonyms(text, i + 1, b.answers, input.content_language);
+            if (extra.length) b.answers = [...new Set([...b.answers, ...withTypedForms(extra, input.content_language, (a) => a, unmarked)])].slice(0, 10);
+        });
         // Bài từ láy lặp chữ có chủ đích ("xanh {{1}}" đáp án "xanh") thì không bỏ.
         const reduplication = /từ láy|tu lay|láy/iu.test([input.topic, input.objective, input.instructions].join(" "));
         // Bài luyện dấu thanh: server tự viết lại lời giải (contentProblem), model viết dài quá trần (đo 09/12: 1/4 bài) cũng không sao.
@@ -1935,6 +2013,14 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         if (amounts * 2 > items.length && !ORDER_DIRECTION.test(title.normalize("NFC"))) {
             return soft('the items are numbers or amounts: say the direction in the title, for example "Xếp các số từ bé đến lớn" or "Order the numbers from smallest to largest"');
         }
+    }
+    // Sau mọi lỗi cứng: bài lỗi mềm thành bài dự phòng và được trả khi lượt làm lại hỏng, nên lỗi cứng phải được kiểm trước (review 22/12).
+    if (type === "MCQ" || type === "NUMERIC" || type === "FILL_BLANK") {
+        const blocks = (Array.isArray(c.prompt) ? c.prompt : []) as { type?: string; markdown?: string }[];
+        const question = [...blocks.map((b) => b.markdown ?? ""), typeof c.text === "string" ? c.text : ""].join("\n");
+        const options = Array.isArray(c.options) ? (c.options as { text?: unknown }[]).map((o) => String(o?.text ?? "")) : [];
+        const missing = missingPicture(question, String(c.explanation ?? ""), options, blocks.some((b) => b.type === "IMAGE") || hasMediaMark(question));
+        if (missing) return soft(missing);
     }
     // Trình bày (emoji) xếp cuối cùng: lỗi nhẹ nhất, không được che các lỗi mềm ở trên.
     const emoji = emojiProblem(type, c);

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { APP_COMPONENT_TYPES, APP_EVENT_IDS } from "../blocks/app.js";
-import { JR_BLOCKS, STAGE_LABEL_IDS } from "../blocks/index.js";
+import { APP_LABELS, BLOCK_LABELS, JR_BLOCKS, STAGE_LABEL_IDS } from "../blocks/index.js";
 import { CERT_QUESTIONS, EXERCISES_PER_LESSON, REVIEW, STAGE_TEST_QUESTIONS } from "./check.js";
 import type { Course, Exercise, Lesson, Test } from "./schema.js";
 
@@ -59,17 +59,56 @@ const unique = (list: string[]) => [...new Set(list)];
 /** Số nguyên trong [0, max] (`@Min(0) @Max(max)` của rubric moov-app). */
 const clamp = (n: number, max: number) => Math.min(Math.max(Math.round(n), 0), max);
 
-function exercise(e: Exercise, title: string, exam: boolean): Json {
+/**
+ * Đáp án ô điền theo cách em gõ thật: moov-app chỉ so chữ (`ActivityScorer.same`: bỏ khoảng trắng thừa, không phân biệt hoa thường), nên tên khối
+ * có ô điền "Lặp lại … lần" (prod 22/12: 5/9 ô điền) không em nào gõ trúng. Thêm bản "...", bản bỏ "…", phần chữ trước "…" khi đủ 2 chữ, và bản
+ * không dấu cho khoá tiếng Việt. Đáp án đầu giữ nguyên: moov-app hiện nó cho em sau khi nộp. Trần `Blank.answers` 10 mục × 100 ký tự.
+ */
+export function blankAnswers(answer: string, language: Course["language"], tool: Course["tool"] = "SCRATCH3"): string[] {
+    const original = answer.trim();
+    const a = cut(original, 100);
+    // Đáp án quá trần bị cắt thêm "…": không dựng biến thể từ dấu đó (bản "..." dài quá 100, moov-app từ chối cả khoá).
+    if (!a || original.length > 100) return [a];
+    const forms = [a];
+    const SLOT = /…|\.{3}/;
+    if (SLOT.test(a)) {
+        const stripped = a.replace(/…|\.{3}/g, " ").replace(/\s+/g, " ").trim();
+        forms.push(a.replace(/…/g, "..."), stripped);
+        // Phần chữ trước "…" chỉ khi đủ 2 chữ, ≥ nửa tên khối, và không trùng tên khối khác ("Phát tin … và đợi" → "Phát tin" là khối khác).
+        const lead = a.split(SLOT)[0]!.trim();
+        const words = (x: string) => x.split(/\s+/).filter(Boolean).length;
+        if (/^\p{L}+(?:\s+\p{L}+)+$/u.test(lead) && words(lead) * 2 >= words(stripped) && !otherBlock(lead, stripped, language, tool)) forms.push(lead);
+    }
+    if (language === "vi") forms.push(...forms.map(noMarks));
+    return unique(forms.filter((f) => f && f.length <= 100)).slice(0, 10);
+}
+/** Bỏ hết dấu tiếng Việt (bản này độc lập với activity-generate, module đó đọc config khi nạp). */
+const noMarks = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D").normalize("NFC");
+const bare = (label: string) => label.replace(/…|\.{3}/g, " ").replace(/\s+/g, " ").trim().toLowerCase();
+const TOOL_LABELS = {
+    SCRATCH3: STAGE_LABEL_IDS.map((id) => BLOCK_LABELS[id]!),
+    SCRATCHJR: JR_BLOCKS.map((id) => BLOCK_LABELS[id]!),
+    APPINVENTOR: Object.values(APP_LABELS),
+};
+/** `text` là tên (bỏ ô điền) của một khối/thành phần khác với khối `own`, trong đúng công cụ của khoá (ScratchJr có khối tên "Lặp lại" riêng). */
+const otherBlock = (text: string, own: string, language: Course["language"], tool: Course["tool"]) =>
+    TOOL_LABELS[tool].some((l) => bare(l[language]) === text.toLowerCase() && bare(l[language]) !== own.toLowerCase());
+
+/** "1. Kéo khối …", "Bước 2: …" ở đầu MỌI mục sắp xếp = lộ đáp án (prod 22/12): bỏ số thứ tự. Giờ "8:00", số thập phân "1.5" không phải số thứ tự. */
+const ENUMERATED = /^\s*(?:\d{1,2}[.)](?!\d)|[a-h][.)]|(?:bước|step)\s*\d{1,2}\s*[.):-])\s*/iu;
+const unnumbered = (items: string[]) => (items.length > 1 && items.every((s) => ENUMERATED.test(s) && s.replace(ENUMERATED, "").trim()) ? items.map((s) => s.replace(ENUMERATED, "")) : items);
+
+function exercise(e: Exercise, title: string, exam: boolean, language: Course["language"], tool: Course["tool"]): Json {
     const base = { title: cut(title, 200), points: 10, section: null, hintEnabled: !exam };
     if (e.type === "MCQ") {
         const options = shuffled([{ text: e.answer, correct: true }, ...e.distractors.map((d) => ({ text: d, correct: false }))], e.question);
         return { ...base, type: "MCQ", content: { prompt: [text(e.question)], options: options.map((o, i) => ({ id: "abcdefgh"[i] ?? `o${i + 1}`, text: cut(o.text, 300), correct: o.correct })), multiple: false, explanation: null } };
     }
     if (e.type === "FILL_BLANK") {
-        return { ...base, type: "FILL_BLANK", content: { text: cut(e.question.replace(/_{3,}/, "{{1}}"), 1000), blanks: [{ answers: [cut(e.answer, 100)], caseSensitive: false }], explanation: null } };
+        return { ...base, type: "FILL_BLANK", content: { text: cut(e.question.replace(/_{3,}/, "{{1}}"), 1000), blanks: [{ answers: blankAnswers(untag(e.answer), language, tool), caseSensitive: false }], explanation: null } };
     }
     // Dòng chỉ có thẻ [CẦN KIỂM TRA…] (luật 5 của prompt) không phải một bước: gỡ thẻ trước khi bỏ dòng rỗng.
-    const items = e.answer.split("\n").map((s) => untag(s).trim()).filter(Boolean).slice(0, 10);
+    const items = unnumbered(e.answer.split("\n").map((s) => untag(s).trim()).filter(Boolean)).slice(0, 10);
     return { ...base, type: "ORDER", content: { items: items.map((s, i) => ({ id: `s${i + 1}`, text: cut(s, 300) })), explanation: null, prompt: [text(e.question)] } };
 }
 
@@ -115,7 +154,7 @@ function rejectReason(a: Json): Why | null {
     }
     if (a.type === "FILL_BLANK") {
         const body = c.text as string;
-        const answer = (c.blanks as { answers: string[] }[])[0]!.answers[0]!;
+        const answer = (c.blanks as { answers: string[] }[])[0]!.answers[0] ?? "";
         return (body.match(/\{\{\d{1,3}\}\}/g) ?? []).join() === "{{1}}" && !/_{3,}/.test(body) && body.trim() && answer.trim() ? null : "blanks";
     }
     if (a.type === "ORDER") {
@@ -132,8 +171,21 @@ function rejectReason(a: Json): Why | null {
 
 /** Thẻ [CẦN KIỂM TRA…] model ghi giữa chữ (luật 5 của prompt) đã chép vào `needs_review` → teacherNote: gỡ khỏi chữ học sinh thấy. */
 const TAG = new RegExp(`\\s*${REVIEW.source}`, REVIEW.flags);
+/**
+ * Ô của khối viết kiểu scratchblocks ("Khi bấm phím [space v]", "Xoay phải [15] độ", prod 22/12) là ký hiệu máy, em không hiểu: bỏ ngoặc, giữ chữ.
+ * Không đụng link Markdown "[chữ](url)" và chú thích "[chữ]:".
+ */
+const SLOT = /\[([^[\]\n]{1,30})\](?![([])/g;
+const unslot = (s: string) => s.replace(SLOT, (m, inner: string, at: number) => {
+    const before = s.slice(0, at);
+    // Giữ: chú thích link "[1]: url" đầu dòng, link tham chiếu "[chữ][1]", ô đánh dấu "- [x]", công thức "\[ … \]", "\sqrt[3]", chỉ số "danh sách[1]"
+    // (ô khối luôn có khoảng trắng hay đầu dòng đứng trước).
+    if (/(?:^|\n)[ \t]*$/.test(before) && s[at + m.length] === ":") return m;
+    if (/[\]\\\p{L}\p{N}_]$/u.test(before) || /^[ xX]$/.test(inner)) return m;
+    return inner.replace(/\s+v$/, "").trim() || m;
+});
 function untag<T>(v: T): T {
-    if (typeof v === "string") return v.replace(TAG, "") as T;
+    if (typeof v === "string") return unslot(v.replace(TAG, "")) as T;
     if (Array.isArray(v)) return v.map(untag) as T;
     if (v && typeof v === "object") return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, untag(x)])) as T;
     return v;
@@ -162,7 +214,7 @@ function standardLesson(lesson: Lesson, course: Course, w: Words): Json {
     const dropped: string[] = [];
     const p = project(lesson, course.tool, `${w.project}: ${lesson.title}`);
     // Bỏ bài moov-app không nhận TRƯỚC rồi mới cắt theo trần, để bài lỗi không chiếm chỗ bài tốt phía sau.
-    const exercises = importable(lesson.exercises.map((e, i) => exercise(e, `${w.question} ${i + 1}`, false)), w, dropped).slice(0, EXERCISES_PER_LESSON.max);
+    const exercises = importable(lesson.exercises.map((e, i) => exercise(e, `${w.question} ${i + 1}`, false, course.language, course.tool)), w, dropped).slice(0, EXERCISES_PER_LESSON.max);
     const activities = [...theory, ...exercises, ...importable(p ? [p] : [], w, dropped)];
     const notes = [
         ...note(w.review, lesson.needs_review.map((x) => `- ${x}`)),
@@ -173,9 +225,9 @@ function standardLesson(lesson: Lesson, course: Course, w: Words): Json {
 }
 
 /** Bài thi; không còn câu nào moov-app nhận thì bỏ hẳn đề và trả ghi chú cho giáo viên (vì sao mất đề, câu nào bị bỏ). */
-function examLesson(test: Test, title: string, role: "CHECKPOINT" | "CERT", tag: string, minutes: number, max: number, w: Words, review: string[] = []): { lesson: Json } | { note: string } {
+function examLesson(test: Test, title: string, role: "CHECKPOINT" | "CERT", tag: string, minutes: number, max: number, w: Words, course: Course, review: string[] = []): { lesson: Json } | { note: string } {
     const dropped: string[] = [];
-    const activities = importable(test.questions.map((q, i) => ({ ...exercise(q, `${w.question} ${i + 1}`, true), tag })), w, dropped).slice(0, max);
+    const activities = importable(test.questions.map((q, i) => ({ ...exercise(q, `${w.question} ${i + 1}`, true, course.language, course.tool), tag })), w, dropped).slice(0, max);
     const notes = [...note(w.review, review.map((x) => `- ${x}`)), ...note(w.dropped, dropped)];
     if (!activities.length) return { note: [`${title}: ${w.emptyExam}`, ...notes].join("\n\n") };
     return {
@@ -200,7 +252,7 @@ export function courseToDraft(course: Course, targetCenterId: string, descriptio
     const orphanNotes: string[] = []; // chặng không có bài học thường: ghi chú về bài học thường cuối khoá
     const modules: Json[] = course.stages.map((stage, si) => {
         const lessons = stage.lessons.map((lesson) => standardLesson(lesson, course, w));
-        const test = examLesson(stage.stage_test, `${w.stageTest} ${si + 1}`, "CHECKPOINT", `cp${si + 1}`, 15, STAGE_TEST_QUESTIONS.max, w);
+        const test = examLesson(stage.stage_test, `${w.stageTest} ${si + 1}`, "CHECKPOINT", `cp${si + 1}`, 15, STAGE_TEST_QUESTIONS.max, w, course);
         if ("lesson" in test) lessons.push(test.lesson);
         else if (!noteOnLastLesson(lessons, test.note)) orphanNotes.push(test.note);
         return { title: cut(stage.title, 200), lessons };
@@ -208,7 +260,7 @@ export function courseToDraft(course: Course, targetCenterId: string, descriptio
     // Ghi chú cần kiểm của đề chặng / đề chứng chỉ nằm ở cấp khoá (kiểm chéo không gắn được vào bài học): để ở bài thi chứng chỉ.
     const lessonNotes = new Set(course.stages.flatMap((s) => s.lessons.flatMap((l) => l.needs_review)));
     const courseNotes = course.needs_review.filter((x) => !lessonNotes.has(x));
-    const cert = examLesson(course.certificate_exam, w.cert, "CERT", "cert", 30, CERT_QUESTIONS.max, w, courseNotes);
+    const cert = examLesson(course.certificate_exam, w.cert, "CERT", "cert", 30, CERT_QUESTIONS.max, w, course, courseNotes);
     if ("lesson" in cert) modules.push({ title: w.certModule, lessons: [cert.lesson] });
     else orphanNotes.push(cert.note);
     for (const n of orphanNotes) noteOnLastLesson(modules.flatMap((m) => m.lessons as Json[]), n);

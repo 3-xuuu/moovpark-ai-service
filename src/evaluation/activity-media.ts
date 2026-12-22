@@ -84,6 +84,8 @@ type Block = { type: string; markdown?: string; mediaId?: string; alt?: string |
 const MARK = /!?\[\s*(?:IMAGE|ẢNH)\s*:?\s*([\p{L}\p{N}-]{1,12})\s*\]/giu;
 // Mọi thứ trông như dấu ảnh (kể cả "[IMAGE m3, m4]"): không bao giờ được tới tay học sinh.
 const ANY_MARK = /!?\[\s*(?:IMAGE|ẢNH)\b[^\]\n]{0,40}\]/iu;
+/** Chữ có dấu ảnh (mọi biến thể model viết); dấu hỏng thì `mediaProblem` báo riêng. */
+export const hasMediaMark = (s: string) => ANY_MARK.test(s);
 const ANY_MARK_ALL = new RegExp(ANY_MARK.source, "giu");
 // Ô không phải chữ hiển thị (mã nguồn, đáp án máy chấm, id): không đụng tới.
 const NOT_TEXT = new Set(["mediaId", "imageMediaId", "leftImageMediaId", "starterMediaId", "id", "type", "code", "solution", "starterCode", "sampleSolution", "tests", "input", "expected", "design", "rubric", "solutionBlocks"]);

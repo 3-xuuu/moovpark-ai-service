@@ -35,7 +35,7 @@ export const TOOL_PACKS: Record<CourseTool, ToolPack> = {
         stepImageKind: null,
         // Cả catalogue như trước (gồm extension): nhắc khối extension chưa dạy vẫn phải bị bắt.
         mentions: (text) => courseBlockMentions(text, toolIds("SCRATCH3"), BLOCK_LABELS),
-        facts: "Sân khấu Khối is built on TurboWarp. It has no sprite library or sound recording; only the Pen and Music extensions are available.",
+        facts: "Sân khấu Khối is built on TurboWarp. It has built-in libraries of 64 sprites (Cat, Dog, Robot…), 32 backdrops and 40 sounds, plus painting and uploading; there is no sound recording; only the Pen and Music extensions are available.",
     },
     SCRATCHJR: {
         displayName: "ScratchJr",
