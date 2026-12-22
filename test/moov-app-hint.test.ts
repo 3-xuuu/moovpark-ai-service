@@ -119,6 +119,18 @@ describe("gợi ý ô so sánh có từ cùng nghĩa (live 22/12)", () => {
         expect(leak("Vì 3 ít hơn 5, em điền từ gì vào chỗ trống đầu tiên?")).toBeNull();
         expect(leak("Em điền bé hơn nhé.")).toMatch(/answer of blank 1/);
     });
+    it("câu hỏi để em tự so sánh không lộ, kể cả khi chữ là đáp án đầu (prod 22/12: \"nhóm nào ít hơn\" → 422)", () => {
+        const fewer = { type: "FILL_BLANK", title: "So sánh", content: { text: "Có 3 con mèo và 5 con chó.\nSố mèo {{1}} số chó.", blanks: [{ answers: ["ít hơn", "bé hơn", "nhỏ hơn", "<"], caseSensitive: false }], explanation: "3 ít hơn 5." } };
+        const p = prep(req(fewer, { blanks: ["nha"] }));
+        const leak = (hint: string) => findLeak(hint, p.view, p.grade, "vi", p);
+        expect(leak("Em đếm lại số mèo và số chó xem nhóm nào ít hơn nhé.")).toBeNull();
+        expect(leak("Số mèo ít hơn hay nhiều hơn số chó?")).toBeNull();
+        expect(leak("Số mèo ít hơn số chó đó em.")).toMatch(/answer of blank 1/);
+        const en = { type: "FILL_BLANK", title: "Compare", content: { text: "3 is {{1}} 5.", blanks: [{ answers: ["less than", "smaller than", "<"], caseSensitive: false }], explanation: "3 < 5." } };
+        const e = prep(req(en, { blanks: ["big"] }, { language: "en" }));
+        expect(findLeak("Which number is less than the other?", e.view, e.grade, "en", e)).toBeNull();
+        expect(findLeak("Remember, 3 is less than 5.", e.view, e.grade, "en", e)).toMatch(/answer of blank 1/);
+    });
     it("điền \"bé hơn\" vào ô \"lớn hơn/to hơn\" là nhầm chiều, không phải sai chính tả", () => {
         const more = ["lớn hơn", "to hơn", "nhiều hơn", ">"];
         expect(blankNearMiss("bé hơn", more, false)).toBeNull();
