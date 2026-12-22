@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
-import { readLookup, wholeWord, type LookupRequestT } from "../src/evaluation/lookup.js";
+import { blockLabelLookup, readLookup, wholeWord, type LookupRequestT } from "../src/evaluation/lookup.js";
 import { maskItem } from "../src/translation/engine.js";
 
 /** POST /api/moov-app/lookup — học sinh bôi đen chữ: tra từ / dịch (hợp đồng 22/12). LLM mock theo mode, chữ có dấu "[lookup-…]" để ép từng nhánh. */
@@ -26,7 +26,7 @@ describe("POST /api/moov-app/lookup", () => {
         const out = res.json();
         expect(out).toMatchObject({ kind: "word", source_language: "en", text: "beautiful", translation: null, cached: false });
         expect(out.word).toMatchObject({ headword: "beautiful", phonetic_system: "ipa", senses: [{ part_of_speech: "adjective", meanings: ["xinh đẹp", "tuyệt đẹp"] }] });
-        expect(out.meta.prompt_version).toBe("lookup-v2");
+        expect(out.meta.prompt_version).toBe("lookup-v3");
         const user = String(llm.mock.calls[0]?.[0].messages.at(-1)?.content);
         expect(user).toContain('"target_code":"vi"');
         expect(user).toContain('"context":"She has a beautiful voice."');
@@ -42,6 +42,28 @@ describe("POST /api/moov-app/lookup", () => {
         expect(res.statusCode).toBe(200);
         expect(res.json().text).toBe("beautiful");
         expect(String(llm.mock.calls[0]?.[0].messages.at(-1)?.content)).toContain('"text":"beautiful"');
+    });
+
+    it("bôi đúng tên khối → trả tên khối moov-app, không gọi model; câu có tên khối → gửi glossary cho model", async () => {
+        const { llm, post } = await setup();
+        llm.mockClear();
+        const res = await post({ text: "when green flag clicked", mode: "text", target_language: "vi" });
+        expect(res.statusCode).toBe(200);
+        expect(res.json()).toMatchObject({ kind: "text", source_language: "en", translation: "Khi bấm vào cờ xanh", meta: { model: "block-labels", prompt_tokens: 0 } });
+        expect(llm).not.toHaveBeenCalled();
+        await post({ text: "Kéo khối \"Di chuyển 10 bước\" vào vùng lập trình.", mode: "text", target_language: "en" });
+        const user = String(llm.mock.calls[0]?.[0].messages.at(-1)?.content);
+        expect(user).toContain('"glossary":[["Di chuyển … bước","Move … steps"]]');
+        // Câu thường trùng tên khối, không ngoặc, không nhắc "khối/block" → không gửi glossary.
+        for (const text of ["The cat is sleeping.", "After school, I go home and play.", "Cô giáo bảo cả lớp về chỗ cũ.", "Em hãy đọc to và lặp lại 3 lần từ này.", "I installed a Minecraft mod yesterday."]) {
+            llm.mockClear();
+            await post({ text, mode: "text", target_language: text.startsWith("C") || text.startsWith("Em") ? "en" : "vi" });
+            expect(String(llm.mock.calls[0]?.[0].messages.at(-1)?.content), text).not.toContain("glossary");
+        }
+        // Có chữ "khối" thì tên khối không ngoặc cũng gửi.
+        llm.mockClear();
+        await post({ text: "Thêm khối lặp lại 3 lần.", mode: "text", target_language: "en" });
+        expect(String(llm.mock.calls[0]?.[0].messages.at(-1)?.content)).toContain('"glossary":[["Lặp lại … lần","Repeat … times"]]');
     });
 
     it("đoạn văn → kind text; ngữ cảnh không gửi model; SĐT che trước khi gửi rồi khôi phục", async () => {
@@ -157,5 +179,31 @@ describe("wholeWord — nới chữ bôi hụt", () => {
         ["ngoa", "Em be\u0301 ra\u0302\u0301t ngoan.", "ngoan"], // ngữ cảnh NFD
     ])("%s trong %s → %s", (text, context, want) => {
         expect(wholeWord(text, context)).toBe(want);
+    });
+});
+
+describe("blockLabelLookup — tên khối Scratch vi ↔ en", () => {
+    it.each([
+        ["when green flag clicked", "vi", "Khi bấm vào cờ xanh"],
+        ["\u201cKhi bấm vào cờ xanh\u201d", "en", "When green flag clicked"], // ngoặc kéo dính theo
+        ["Move 10 steps.", "vi", "Di chuyển 10 bước"], // dấu chấm cuối
+        ["di chuyển 10 bước", "en", "Move 10 steps"],
+        ["Turn right 15 degrees", "vi", "Xoay phải 15 độ"],
+        ["Repeat 10 times", "vi", "Lặp lại 10 lần"],
+        ["Nếu … thì", "en", "If … then"],
+        ["Say Hello! for 2 seconds", "vi", null], // ô có chữ → để model dịch kèm glossary
+        ["When space key pressed", "vi", null],
+        ["show", "vi", null], // tên 1 từ trùng từ thường
+        ["when green flag clicked", "ja", null], // chỉ có tên vi/en
+        ["Click the green flag to start.", "vi", null], // câu thường, không phải đúng một tên khối
+        ["go home", "vi", null], // tên khối ScratchJr là cụm thường ngày → không trả thẳng
+        ["gửi thư", "en", null],
+        ["Turn left", "vi", null],
+        ["\u201cwhen green flag clicked\u201d.", "vi", "Khi bấm vào cờ xanh"], // dấu chấm sau ngoặc
+        ["Touching mouse-pointer?", "vi", null], // ô có chữ
+        ["Đang chạm vào …?", "en", "Touching …?"], // không chèn dấu cách trước "?"
+        ["Move , steps", "vi", null], // ô không có số
+    ])("%s → %s: %s", (text, target, want) => {
+        expect(blockLabelLookup(text, target)?.translation ?? null).toBe(want);
     });
 });

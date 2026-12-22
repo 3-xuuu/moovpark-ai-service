@@ -93,8 +93,16 @@ export function glossaryFor(glossary: GlossaryEntry[] | undefined, texts: string
         .map(({ g }) => g)
         .sort((a, b) => b.source.length - a.source.length)
         .slice(0, MAX_SENT);
+    // Glossary dựng sẵn (tên khối của lookup) sống mãi: không chặn thì mỗi chữ tra một mục, RAM phình tới khi restart (review 22/12).
+    if (byText.size > 1_000) byText.clear();
     byText.set(joined, out);
     return out;
+}
+
+/** Mục glossary nằm trong ngoặc ở chữ ("Kéo khối \"Khi bấm vào cờ xanh\""): chữ đang gọi đúng tên thuật ngữ, không phải câu thường. */
+export function quotedTerms(glossary: GlossaryEntry[] | undefined, text: string): GlossaryEntry[] {
+    const src = text.normalize("NFC");
+    return glossaryFor(glossary, [src]).filter((g) => pattern(g.source, true).test(src));
 }
 
 /**
@@ -103,7 +111,7 @@ export function glossaryFor(glossary: GlossaryEntry[] | undefined, texts: string
  */
 export function glossaryMisses(glossary: GlossaryEntry[] | undefined, source: string, translated: string): GlossaryEntry[] {
     const src = source.normalize("NFC");
-    const hits = glossaryFor(glossary, [src]).filter((g) => pattern(g.source, true).test(src));
+    const hits = quotedTerms(glossary, src);
     const out = translated.normalize("NFC");
     return hits.filter((g) => !pattern(g.target).test(out) && !hits.some((h) => h !== g && h.source.length > g.source.length && pattern(g.source).test(h.source) && pattern(h.target).test(out)));
 }
