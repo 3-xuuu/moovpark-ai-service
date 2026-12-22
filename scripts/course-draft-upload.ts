@@ -1,5 +1,5 @@
 /**
- * Tải bản nháp khoá (do `course-draft-scratch3.ts` hay job dựng khoá ghi ra) lên ai-service để moov-app kéo về.
+ * Tải bản nháp khoá (do `course-draft-sample.ts` hay job dựng khoá ghi ra) lên ai-service để moov-app kéo về.
  *
  *   AI_URL=http://localhost:8090 AI_SERVICE_KEY=… npx tsx scripts/course-draft-upload.ts <thư mục nháp> [--job <jobId>]
  *
