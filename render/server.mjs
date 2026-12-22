@@ -6,6 +6,8 @@ import path from 'node:path';
 import { chromium } from 'playwright-core';
 
 const PORT = Number(process.env.PORT || 8091);
+// Mặc định chỉ nghe máy này (chạy `node` trần thì không lộ ra mạng LAN); Dockerfile đặt HOST=0.0.0.0 cho container.
+const HOST = process.env.HOST || '127.0.0.1';
 const STAGE_DIR = process.env.STAGE_DIR || '/opt/stage';
 const CHROME = process.env.CHROME_PATH || '/usr/bin/chromium';
 const IDLE_MS = Number(process.env.RENDER_IDLE_MS || 120_000);
@@ -21,7 +23,8 @@ const VIEWPORT = { width: 2600, height: 1500 };
 // Phục vụ file Sân khấu Khối cho trình duyệt, chỉ 127.0.0.1.
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm', '.woff2': 'font/woff2', '.ttf': 'font/ttf', '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.sb3': 'application/octet-stream' };
 const stageServer = http.createServer((req, res) => {
-  const rel = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  let rel;
+  try { rel = decodeURIComponent(new URL(req.url, 'http://x').pathname); } catch { res.writeHead(400).end(); return; }
   const file = rel === '/starter.sb3' ? STARTER : path.join(STAGE_DIR, path.normalize(rel));
   if (file !== STARTER && !file.startsWith(STAGE_DIR + path.sep)) { res.writeHead(403).end(); return; }
   fs.readFile(file, (err, buf) => {
@@ -64,19 +67,27 @@ async function resize(p, size) {
 }
 async function render({ frame, strings, locale }) {
   const p = await pageFor(locale);
-  const draw = () => p.evaluate(([f, s]) => MB.render(f, s), [frame, strings]);
-  let r;
-  // Tin nhắn đôi khi hiện tên tin nhắn khác (phần mềm chọn tin đầu tiên): dựng lại tới 6 lần như code BE.
-  for (let i = 0; i < 6; i++) { r = await draw(); if (r.broadcastsOk) break; }
-  if (!r.broadcastsOk) throw new SpecError('tin nhắn hiện sai tên sau 6 lần dựng');
+  // Tin nhắn đôi khi hiện tên tin nhắn khác (phần mềm chọn tin đầu tiên): dựng lại tới 6 lần như code BE, ở cả lượt dựng sau khi nới cửa sổ.
+  const draw = async () => {
+    for (let i = 0; i < 6; i++) {
+      const r = await p.evaluate(([f, s]) => MB.render(f, s), [frame, strings]);
+      if (r.broadcastsOk) return r;
+    }
+    throw new SpecError('tin nhắn hiện sai tên sau 6 lần dựng');
+  };
+  let r = await draw();
   if (!r.overflow.x && !r.overflow.y) return p.screenshot({ clip: r.clip });
   await resize(p, { width: VIEWPORT.width + r.overflow.x + 100, height: VIEWPORT.height + r.overflow.y + 100 });
-  try { r = await draw(); return await p.screenshot({ clip: r.clip }); } finally { await resize(p, VIEWPORT); }
+  try {
+    r = await draw();
+    if (r.overflow.x || r.overflow.y) throw new Error('khung khối vẫn tràn sau khi nới cửa sổ');
+    return await p.screenshot({ clip: r.clip });
+  } finally { await resize(p, VIEWPORT); }
 }
 
 class SpecError extends Error {}
 // Lỗi do frame (opcode lạ, giá trị menu không có, thiếu chữ) → 422; lỗi khác → 500.
-const SPEC_ERR = /không có trong|thiếu chữ|thừa tham số|trùng khoá/;
+const SPEC_ERR = /không có trong|thiếu chữ|thừa tham số|trùng khoá|không có nhãn|không che được/;
 
 let queue = Promise.resolve();
 let waiting = 0;
@@ -118,7 +129,14 @@ http.createServer((req, res) => {
   if (req.method === 'GET' && req.url === '/healthz') return send(res, 200, { ok: true, browser: !!browser, waiting });
   if (req.method !== 'POST' || req.url !== '/render') return send(res, 404, { error: 'NOT_FOUND' });
   let size = 0; const chunks = [];
-  req.on('data', c => { size += c.length; if (size > BODY_MAX) { send(res, 413, { error: 'BODY_TOO_LARGE' }); req.destroy(); } else chunks.push(c); });
+  req.on('data', c => {
+    size += c.length;
+    if (size <= BODY_MAX) return void chunks.push(c);
+    if (res.headersSent) return;
+    // Cắt kết nối sau khi trả xong 413, để bên gọi đọc được mã lỗi thay vì ECONNRESET.
+    res.on('finish', () => req.destroy());
+    res.writeHead(413, { 'content-type': 'application/json', connection: 'close' }).end(JSON.stringify({ error: 'BODY_TOO_LARGE' }));
+  });
   req.on('end', async () => {
     if (size > BODY_MAX) return;
     let body;
@@ -137,6 +155,6 @@ http.createServer((req, res) => {
       send(res, 500, { error: 'RENDER_FAILED' });
     }
   });
-}).listen(PORT, () => console.log(`block-render listening on ${PORT}`));
+}).listen(PORT, HOST, () => console.log(`block-render listening on ${HOST}:${PORT}`));
 
 for (const sig of ['SIGTERM', 'SIGINT']) process.on(sig, async () => { await closeBrowser(); process.exit(0); });

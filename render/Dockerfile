@@ -13,7 +13,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --omit=dev && npm cache clean --force
 COPY server.mjs blocks.js starter.sb3 ./
 # HOME trong /tmp: container chạy read-only, Chromium cần chỗ ghi hồ sơ tạm.
-ENV NODE_ENV=production STAGE_DIR=/opt/stage CHROME_PATH=/usr/bin/chromium HOME=/tmp
+ENV NODE_ENV=production STAGE_DIR=/opt/stage CHROME_PATH=/usr/bin/chromium HOME=/tmp HOST=0.0.0.0
 USER node
 EXPOSE 8091
 CMD ["node", "server.mjs"]
