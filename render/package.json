@@ -1,0 +1,8 @@
+{
+  "name": "moov-block-render",
+  "private": true,
+  "type": "module",
+  "description": "Dựng ảnh khối Scratch 3 bằng Sân khấu Khối thật (T8)",
+  "scripts": { "start": "node server.mjs" },
+  "dependencies": { "playwright-core": "1.66.1" }
+}
