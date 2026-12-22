@@ -28,14 +28,27 @@ const BLOCK_FIELDS: Record<string, { field: string; max: number }> = {
     WRITING: { field: "prompt", max: 10 },
 };
 export const MEDIA_TYPES = new Set([...Object.keys(BLOCK_FIELDS), "FLASHCARD", "MATCH"]);
+// moov-app lưu mediaId kiểu UUID: mã khác làm BE từ chối cả bài.
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REF = /^img-\d+$/;
 
-/** Ảnh dùng được (kind IMAGE, có mô tả hoặc vị trí trong tài liệu), đánh nhãn m1…mN theo thứ tự BE gửi. */
-export function mediaLabels(media: MediaItem[] | undefined | null): MediaLabel[] {
+/**
+ * Ảnh dùng được (kind IMAGE, mediaId UUID, có mô tả hoặc vị trí trong tài liệu), đánh nhãn m1…mN. Ảnh có dấu `[ẢNH img-k]` trong
+ * `sourceText` (đoạn của bài học) xếp trước theo thứ tự trong chữ, rồi tới ảnh còn lại theo thứ tự BE gửi: BE gửi cả file thì bài
+ * vẫn có ảnh của chính đoạn mình trong 40 nhãn. Mọi chỗ gọi phải truyền cùng `sourceText` để nhãn khớp nhau.
+ */
+export function mediaLabels(media: MediaItem[] | undefined | null, sourceText?: string | null): MediaLabel[] {
     const seen = new Set<string>();
-    return (media ?? [])
-        .filter((m) => m.kind.toUpperCase() === "IMAGE" && (m.description?.trim() || m.source_ref?.trim()) && !seen.has(m.mediaId) && seen.add(m.mediaId))
-        .slice(0, MAX_LABELS)
-        .map((m, i) => ({ label: `m${i + 1}`, mediaId: m.mediaId, description: m.description?.trim() || null, sourceRef: m.source_ref?.trim() || null }));
+    const usable = (media ?? []).flatMap((m) => {
+        const ref = m.source_ref?.trim() && REF.test(m.source_ref.trim()) ? m.source_ref.trim() : null;
+        const description = m.description?.trim() || null;
+        if (m.kind.toUpperCase() !== "IMAGE" || !UUID.test(m.mediaId) || !(description || ref) || seen.has(m.mediaId)) return [];
+        seen.add(m.mediaId);
+        return [{ mediaId: m.mediaId, description, sourceRef: ref }];
+    });
+    const at = (ref: string | null) => (ref && sourceText ? sourceText.indexOf(`[ẢNH ${ref}]`) : -1);
+    const inText = usable.filter((m) => at(m.sourceRef) >= 0).sort((a, b) => at(a.sourceRef) - at(b.sourceRef));
+    return [...inText, ...usable.filter((m) => at(m.sourceRef) < 0)].slice(0, MAX_LABELS).map((m, i) => ({ label: `m${i + 1}`, ...m }));
 }
 
 // Dấu ảnh `sources/extract` để trong chữ ("[ẢNH img-3]").
@@ -53,26 +66,46 @@ export function imagesForModel(type: string, labels: MediaLabel[]): { data: { id
     const where =
         type === "FLASHCARD" ? `"image": "m1" on each card whose word a listed picture clearly shows`
         : type === "MATCH" ? `"left_image": "m1" on each pair whose left side a listed picture clearly shows (the picture must not show the right side's words)`
-        : type === "CONTENT" || type === "PASSAGE" ? `lines of their own "[IMAGE m1]" in the blocks, right after the text each picture illustrates`
+        : type === "CONTENT" ? `lines of their own "[IMAGE m1]" in the blocks, right after the text each picture illustrates`
+        : type === "PASSAGE" ? `lines of their own "[IMAGE m1]" in the passage, right after the text each picture illustrates`
         : `one line of its own "[IMAGE m1]" in the question when the question is about something a listed picture shows (for example ask what the picture shows; the picture must not have the answer written on it)`;
     return {
         data: labels.map((l) => ({ id: l.label, shows: l.description })),
         rule:
             `available_images lists pictures from the teacher's material ("[IMAGE mN]" in source_text marks where each one sits). ` +
             `Learners understand better with them: attach every listed picture that clearly shows what the learner reads at that point (the exact thing, step or screen), as ${where}. ` +
-            `Skip decorations, logos, photos of people and pictures that only loosely fit. Use only listed ids, each at most once. ` +
+            `Skip decorations, logos, photos of people and pictures that only loosely fit. Use only listed ids, each at most once, and put picture marks nowhere else. ` +
             `With a picture attached the text may say to look at it; never refer to a picture you did not attach.`,
     };
 }
 
 type Block = { type: string; markdown?: string; mediaId?: string; alt?: string | null };
-const MARK = /\[\s*(?:IMAGE|ẢNH)\s+([\p{L}\p{N}-]{1,12})\s*\]/giu;
+// Dấu ảnh model viết: "[IMAGE m1]", cả biến thể "![IMAGE m1]", "[IMAGE: m1]".
+const MARK = /!?\[\s*(?:IMAGE|ẢNH)\s*:?\s*([\p{L}\p{N}-]{1,12})\s*\]/giu;
+// Mọi thứ trông như dấu ảnh (kể cả "[IMAGE m3, m4]"): không bao giờ được tới tay học sinh.
+const ANY_MARK = /!?\[\s*(?:IMAGE|ẢNH)\b[^\]\n]{0,40}\]/iu;
+const ANY_MARK_ALL = new RegExp(ANY_MARK.source, "giu");
+// Ô không phải chữ hiển thị (mã nguồn, đáp án máy chấm, id): không đụng tới.
+const NOT_TEXT = new Set(["mediaId", "imageMediaId", "leftImageMediaId", "starterMediaId", "id", "type", "code", "solution", "starterCode", "sampleSolution", "tests", "input", "expected", "design", "rubric", "solutionBlocks"]);
+
+/** Xoá dấu ảnh khỏi một chuỗi; chuỗi không có dấu giữ nguyên từng ký tự (không gộp khoảng trắng, giữ thụt lề code). */
+export function stripMarks(s: string): string {
+    return ANY_MARK.test(s) ? s.replace(ANY_MARK_ALL, "").replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim() : s;
+}
+
+/** Các chuỗi chữ hiển thị trong `content`, trừ ô `skip`. */
+function texts(v: unknown, skip: Set<string>, out: string[] = []): string[] {
+    if (typeof v === "string") out.push(v);
+    else if (Array.isArray(v)) for (const x of v) texts(x, skip, out);
+    else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) if (!skip.has(k) && !NOT_TEXT.has(k)) texts(x, skip, out);
+    return out;
+}
 
 /** Tách dấu "[IMAGE mN]" của ảnh có trong danh sách (chưa dùng) thành khối IMAGE đúng chỗ; dấu nhãn lạ/dùng lần hai chỉ bị xoá, không cắt khối. */
 function splitBlocks(blocks: Block[], byLabel: Map<string, MediaLabel>, used: Set<string>): Block[] {
     const out: Block[] = [];
     const flush = (s: string) => {
-        const t = s.replace(/\n{3,}/g, "\n\n").trim();
+        const t = stripMarks(s.replace(/\n{3,}/g, "\n\n").trim());
         if (t) out.push({ type: "TEXT", markdown: t });
     };
     for (const b of blocks) {
@@ -94,8 +127,43 @@ function splitBlocks(blocks: Block[], byLabel: Map<string, MediaLabel>, used: Se
     return out;
 }
 
+/**
+ * Lỗi mềm (model làm lại một lần) khi dấu ảnh sẽ không thành ảnh: chữ quanh nó có thể đang bảo học sinh "nhìn hình" mà không có hình.
+ * Gọi trước khi gắn ảnh, trên `content` đã dựng (dấu còn nguyên trong chữ).
+ */
+export function mediaProblem(type: string, content: Record<string, unknown>, labels: MediaLabel[]): string | null {
+    const spec = BLOCK_FIELDS[type];
+    const field = spec?.field;
+    const place = !spec ? null : field === "prompt" ? "the question" : type === "PASSAGE" ? "the passage" : "the blocks";
+    // Lời giải hiện sau khi làm bài, hình đã ở đề: dấu ở đó chỉ cần xoá.
+    const stray = texts(content, new Set([field ?? "", "explanation"])).map((s) => ANY_MARK.exec(s)?.[0]).find(Boolean);
+    if (stray) {
+        if (place) return `a picture mark appears outside ${place} (found "${stray}"): put "[IMAGE mN]" lines only in ${place}, never in options, answers or other fields`;
+        if (type === "FLASHCARD" || type === "MATCH") return `do not write picture marks in the text (found "${stray}"): give a picture only in the ${type === "FLASHCARD" ? `"image"` : `"left_image"`} field`;
+        return `this activity has no place for pictures: remove "${stray}" and do not refer to a picture`;
+    }
+    if (!spec || !Array.isArray(content[field!])) return null;
+    const byLabel = new Map(labels.map((l) => [l.label, l]));
+    const used = new Set<string>();
+    for (const b of content[field!] as Block[]) {
+        for (const m of typeof b.markdown === "string" ? b.markdown.matchAll(ANY_MARK_ALL) : []) {
+            const label = new RegExp(MARK.source, "iu").exec(m[0])?.[1]?.toLowerCase();
+            if (!label) return `write each picture on a line of its own as "[IMAGE mN]" with one listed id (found "${m[0]}")`;
+            if (!byLabel.has(label)) return labels.length ? `picture "${m[0]}" is not in available_images: use only listed ids` : `there are no pictures for this activity: remove "${m[0]}" and do not refer to a picture`;
+            if (used.has(label)) return `picture ${label} is attached twice: attach each picture at most once`;
+            used.add(label);
+        }
+    }
+    const after = splitBlocks(content[field!] as Block[], byLabel, new Set());
+    if (after.length > spec.max) return `with its pictures ${place} has ${after.length} blocks, more than ${spec.max}: attach fewer pictures or join short paragraphs`;
+    if (!after.some((b) => b.type === "TEXT")) return `${place} has only pictures: write its text too`;
+    return null;
+}
+
 const imageId = (v: unknown, byLabel: Map<string, MediaLabel>, used: Set<string>): string | null => {
-    const hit = typeof v === "string" ? byLabel.get(v.trim().toLowerCase()) : undefined;
+    // Model hay chép nguyên dạng trong source_text: "[IMAGE m1]", "IMAGE m1".
+    const label = typeof v === "string" ? /(?<![\p{L}\p{N}])m\d+(?![\p{L}\p{N}])/iu.exec(v)?.[0].toLowerCase() : undefined;
+    const hit = label ? byLabel.get(label) : undefined;
     if (!hit || used.has(hit.label)) return null;
     used.add(hit.label);
     return hit.mediaId;
@@ -103,7 +171,7 @@ const imageId = (v: unknown, byLabel: Map<string, MediaLabel>, used: Set<string>
 
 /**
  * Gắn ảnh vào `content` đã dựng (gọi sau mọi bước xử lý chữ). `raw` = output model (để đọc "image"/"left_image").
- * Luôn xoá dấu "[IMAGE …]" còn sót (kể cả khi không có ảnh nào) để học sinh không thấy. Trả số ảnh đã gắn.
+ * Luôn xoá dấu "[IMAGE …]" còn sót ở mọi ô chữ (kể cả khi không có ảnh nào) để học sinh không thấy. Trả số ảnh đã gắn.
  */
 export function attachMedia(type: string, raw: Record<string, unknown>, content: Record<string, unknown>, labels: MediaLabel[]): number {
     const byLabel = new Map(labels.map((l) => [l.label, l]));
@@ -112,16 +180,38 @@ export function attachMedia(type: string, raw: Record<string, unknown>, content:
     if (spec && Array.isArray(content[spec.field])) {
         const before = content[spec.field] as Block[];
         let after = splitBlocks(before, byLabel, used);
-        // Quá số khối hợp đồng cho phép, hoặc chỉ còn ảnh không chữ: bỏ ảnh, giữ chữ (không để BE từ chối cả bài).
-        if (after.length > spec.max || !after.some((b) => b.type === "TEXT")) { used.clear(); after = splitBlocks(before, new Map(), used); }
-        if (after.length) content[spec.field] = after;
+        // Quá số khối hợp đồng cho phép: bỏ ảnh từ cuối (nối lại hai đoạn chữ hai bên) tới khi vừa, không để BE từ chối cả bài.
+        while (after.length > spec.max && after.some((b) => b.type === "IMAGE")) {
+            const i = after.map((b) => b.type).lastIndexOf("IMAGE");
+            used.delete(labels.find((l) => l.mediaId === after[i]!.mediaId)!.label);
+            const [prev, next] = [after[i - 1], after[i + 1]];
+            if (prev?.type === "TEXT" && next?.type === "TEXT") after.splice(i - 1, 3, { type: "TEXT", markdown: `${prev.markdown}\n\n${next.markdown}` });
+            else after.splice(i, 1);
+        }
+        // Chỉ còn ảnh không chữ: bỏ ảnh. Không còn gì (đề chỉ là một dấu ảnh) thì bài không dùng được.
+        if (!after.some((b) => b.type === "TEXT")) {
+            used.clear();
+            after = after.filter((b) => b.type !== "IMAGE");
+        }
+        if (!after.length) throw new Error(`${spec.field} holds only a picture mark: write the text of the ${spec.field === "prompt" ? "question" : "content"}`);
+        content[spec.field] = after;
     }
-    if (typeof content.explanation === "string") content.explanation = content.explanation.replace(MARK, "").replace(/[ \t]{2,}/g, " ").trim();
     if (type === "FLASHCARD" && Array.isArray(raw.cards)) {
         (content.cards as { imageMediaId: string | null }[]).forEach((c, i) => { c.imageMediaId = imageId((raw.cards as { image?: unknown }[])[i]?.image, byLabel, used); });
     }
     if (type === "MATCH" && Array.isArray(raw.pairs)) {
         (content.pairs as { leftImageMediaId: string | null }[]).forEach((p, i) => { p.leftImageMediaId = imageId((raw.pairs as { left_image?: unknown }[])[i]?.left_image, byLabel, used); });
     }
+    scrubMarks(content);
     return used.size;
+}
+
+/** Xoá dấu ảnh sót ở mọi ô chữ (lựa chọn, thẻ, cặp, câu con, lời giải…), bỏ qua ô mã/id. */
+function scrubMarks(v: unknown): void {
+    const entries: [string | number, unknown][] = Array.isArray(v) ? v.map((x, i) => [i, x]) : v && typeof v === "object" ? Object.entries(v) : [];
+    for (const [k, x] of entries) {
+        if (typeof k === "string" && NOT_TEXT.has(k)) continue;
+        if (typeof x === "string") (v as Record<string | number, unknown>)[k] = stripMarks(x);
+        else scrubMarks(x);
+    }
 }

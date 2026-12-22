@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildActivityMessages, toActivity, type ActivityGenerateRequestT } from "../src/evaluation/activity-generate.js";
+import type { Activity } from "../src/evaluation/activity-generate.js";
 import { mediaLabels, sourceWithImages } from "../src/evaluation/activity-media.js";
 import { docLang } from "../src/evaluation/source-images.js";
 
@@ -19,6 +20,15 @@ const base: ActivityGenerateRequestT = {
     instructions: null, points: 10, section: null, available_media: media,
 };
 const of = (extra: Partial<ActivityGenerateRequestT>) => ({ ...base, ...extra });
+/** Lỗi toActivity ném (lỗi mềm mang theo bài đã dựng để lượt cuối vẫn trả được). */
+function thrown(fn: () => unknown): Error & { soft?: boolean; activity?: Activity } {
+    try {
+        fn();
+    } catch (e) {
+        return e as Error & { soft?: boolean; activity?: Activity };
+    }
+    throw new Error("expected toActivity to throw");
+}
 
 describe("T7: gắn ảnh tài liệu vào bài", () => {
     it("chỉ ảnh IMAGE có mô tả/vị trí được đánh nhãn; dấu ảnh trong tài liệu đổi sang nhãn, ảnh lạ bị xoá", () => {
@@ -39,12 +49,13 @@ describe("T7: gắn ảnh tài liệu vào bài", () => {
         expect(fill).not.toMatch(/\[(IMAGE|ẢNH)/);
     });
 
-    it("CONTENT: dòng [IMAGE m2] thành khối IMAGE đúng chỗ, nhãn bịa và dùng lần hai bị bỏ", () => {
-        const a = toActivity(base, {
+    it("CONTENT: dòng [IMAGE m2] thành khối IMAGE đúng chỗ; nhãn bịa / dùng lần hai → lỗi mềm (làm lại), bài lượt cuối bỏ dấu đó", () => {
+        const e = thrown(() => toActivity(base, {
             title: "Khối di chuyển",
             blocks: ["## Khối di chuyển\n\nKhối di chuyển 10 bước đưa nhân vật đi tới.\n\n[IMAGE m1]\n\nEm thử bấm vào khối nhé.", "Chú mèo là nhân vật có sẵn.\n[IMAGE m9]\n[IMAGE m2]\n[IMAGE m1]"],
-        });
-        expect(a.content.blocks).toEqual([
+        }));
+        expect([e.soft, e.message]).toEqual([true, expect.stringMatching(/\[IMAGE m9\]" is not in available_images/)]);
+        expect(e.activity!.content.blocks).toEqual([
             { type: "TEXT", markdown: "## Khối di chuyển\n\nKhối di chuyển 10 bước đưa nhân vật đi tới." },
             { type: "IMAGE", mediaId: A, alt: media[0]!.description },
             { type: "TEXT", markdown: "Em thử bấm vào khối nhé." },
@@ -53,15 +64,16 @@ describe("T7: gắn ảnh tài liệu vào bài", () => {
         ]);
     });
 
-    it("MCQ: ảnh vào prompt; không có available_media thì dấu bị xoá, không có khối IMAGE", () => {
+    it("MCQ: ảnh vào prompt; không có available_media mà đề trỏ hình → lỗi mềm, dấu vẫn bị xoá", () => {
         const raw = {
             title: "Khối di chuyển", question: "Nhìn hình.\n\n[IMAGE m1]\n\nKhối này làm nhân vật làm gì?", multiple: false, explanation: "Khối di chuyển 10 bước đưa nhân vật đi tới.",
             options: [{ text: "Đi tới", correct: true }, { text: "Nói", correct: false }, { text: "Ẩn đi", correct: false }],
         };
         const a = toActivity(of({ requested_type: "MCQ" }), raw, () => 0);
         expect((a.content.prompt as { type: string }[]).map((b) => b.type)).toEqual(["TEXT", "IMAGE", "TEXT"]);
-        const none = toActivity(of({ requested_type: "MCQ", available_media: [] }), raw, () => 0);
-        expect(none.content.prompt).toEqual([{ type: "TEXT", markdown: "Nhìn hình.\n\nKhối này làm nhân vật làm gì?" }]);
+        const none = thrown(() => toActivity(of({ requested_type: "MCQ", available_media: [] }), raw, () => 0));
+        expect([none.soft, none.message]).toEqual([true, expect.stringMatching(/no pictures for this activity/)]);
+        expect(none.activity!.content.prompt).toEqual([{ type: "TEXT", markdown: "Nhìn hình.\n\nKhối này làm nhân vật làm gì?" }]);
     });
 
     it("FLASHCARD/MATCH: trường image/left_image → mediaId; nhãn lạ hay trùng → null", () => {
@@ -78,12 +90,65 @@ describe("T7: gắn ảnh tài liệu vào bài", () => {
     it("mô tả ảnh viết theo ngôn ngữ tài liệu: dấu [ẢNH img-k] không làm tài liệu tiếng Anh thành tiếng Việt", () => {
         expect(docLang("[ẢNH img-1]\n\nThe Moon orbits the Earth.\n\n[ẢNH img-2]\n\nWe see different phases of the Moon.")).toBe("en");
         expect(docLang("[ẢNH img-1]\n\nMặt Trăng quay quanh Trái Đất.")).toBe("vi");
+        expect(docLang("[TRANG 2 LỖI]\n[KHÔNG RÕ: ảnh quá mờ]\n[TRANG TRỐNG]\nThe Moon orbits the Earth and we see its phases.")).toBe("en");
     });
 
-    it("tách ảnh làm quá 30 khối: bỏ ảnh, giữ chữ", () => {
+    it("tách ảnh làm quá 30 khối: lỗi mềm; lượt cuối bỏ ảnh thừa từ cuối, nối lại hai đoạn chữ", () => {
         const blocks = Array.from({ length: 30 }, (_, i) => `Đoạn ${i + 1} nói về khối di chuyển.${i === 0 ? "\n\n[IMAGE m1]\n\nTiếp đoạn 1." : ""}`);
-        const a = toActivity(base, { title: "Dài", blocks });
-        expect((a.content.blocks as { type: string }[]).every((b) => b.type === "TEXT")).toBe(true);
-        expect(a.content.blocks).toHaveLength(31 - 1);
+        const e = thrown(() => toActivity(base, { title: "Dài", blocks }));
+        expect([e.soft, e.message]).toEqual([true, expect.stringMatching(/32 blocks, more than 30/)]);
+        const out = e.activity!.content.blocks as { type: string; markdown: string }[];
+        expect(out).toHaveLength(30);
+        expect(out.every((b) => b.type === "TEXT")).toBe(true);
+        expect(out[0]!.markdown).toBe("Đoạn 1 nói về khối di chuyển.\n\nTiếp đoạn 1.");
+    });
+
+    it("dấu ảnh không bao giờ tới học sinh: lựa chọn, thẻ, cặp, biến thể ![IMAGE], [IMAGE: m2], [IMAGE m3, m4]", () => {
+        const mcq = {
+            title: "Khối [IMAGE m2]", question: "Nhìn hình.\n\n![IMAGE m1]\n\nKhối này làm gì?", multiple: false, explanation: "Khối  đi tới.",
+            options: [{ text: "Đi tới [IMAGE m2]", correct: true }, { text: "Nói", correct: false }, { text: "Ẩn đi", correct: false }],
+        };
+        const e = thrown(() => toActivity(of({ requested_type: "MCQ" }), mcq, () => 0));
+        expect([e.soft, e.message]).toEqual([true, expect.stringMatching(/outside the question/)]);
+        const a = e.activity!;
+        expect(a.title).toBe("Khối");
+        expect((a.content.prompt as { type: string }[]).map((b) => b.type)).toEqual(["TEXT", "IMAGE", "TEXT"]);
+        expect(JSON.stringify(a)).not.toMatch(/\[\s*(IMAGE|ẢNH)/);
+
+        const colon = toActivity(of({ requested_type: "MCQ" }), { ...mcq, title: "Khối", question: "Nhìn hình.\n\n[IMAGE: m2]\n\nĐây là ai?", options: mcq.options.map((o) => ({ ...o, text: o.text.replace(" [IMAGE m2]", "") })) }, () => 0);
+        expect((colon.content.prompt as { mediaId?: string }[])[1]!.mediaId).toBe(B);
+
+        const pair = thrown(() => toActivity(base, { title: "Hai hình", blocks: ["Hai hình:\n[IMAGE m1, m2]\nHết."] }));
+        expect(pair.message).toMatch(/on a line of its own/);
+        expect(pair.activity!.content.blocks).toEqual([{ type: "TEXT", markdown: "Hai hình:\n\nHết." }]);
+
+        const card = thrown(() => toActivity(of({ requested_type: "FLASHCARD" }), { title: "Thẻ", cards: [{ front: "di chuyển [IMAGE m1]", back: "đi tới", image: "[IMAGE m1]" }, { front: "mèo", back: "nhân vật", image: "IMAGE m2" }] }));
+        expect(card.message).toMatch(/only in the "image" field/);
+        expect(card.activity!.content.cards).toMatchObject([{ front: "di chuyển", imageMediaId: A }, { front: "mèo", imageMediaId: B }]);
+    });
+
+    it("đề chỉ có dấu ảnh, không chữ → lỗi cứng (bài không dùng được)", () => {
+        const e = thrown(() => toActivity(of({ requested_type: "MCQ", available_media: [] }), { title: "Hình", question: "[IMAGE m1]", multiple: false, explanation: "x", options: [{ text: "A", correct: true }, { text: "B", correct: false }] }, () => 0));
+        expect(e.soft).toBeFalsy();
+        expect(e.message).toMatch(/only a picture mark/);
+    });
+
+    it("nhãn: ảnh của đoạn bài xếp trước theo thứ tự chữ, ≤ 40 nhãn, mediaId phải là UUID, source_ref chỉ nhận img-k", () => {
+        const id = (i: number) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`;
+        const many = Array.from({ length: 60 }, (_, i) => ({ mediaId: id(i), kind: "IMAGE", description: `Ảnh ${i}`, source_ref: `img-${i}` }));
+        const labels = mediaLabels(many, "Đoạn [ẢNH img-55] rồi [ẢNH img-50].");
+        expect(labels).toHaveLength(40);
+        expect(labels.slice(0, 3).map((l) => [l.label, l.sourceRef])).toEqual([["m1", "img-55"], ["m2", "img-50"], ["m3", "img-0"]]);
+        expect(labels[11]!.label).toBe("m12");
+        expect(mediaLabels([{ mediaId: "not-a-uuid", kind: "IMAGE", description: "x" }, { mediaId: A, kind: "IMAGE", description: null, source_ref: "a".repeat(64) }])).toEqual([]);
+        const long = toActivity(of({ requested_type: "MCQ", available_media: [{ mediaId: A, kind: "IMAGE", description: "x".repeat(300) }] }), { title: "Chú mèo trên sân khấu", question: "Nhìn hình.\n[IMAGE m1]\nĐây là nhân vật nào?", multiple: false, explanation: "Đây là chú mèo có sẵn.", options: [{ text: "Chú mèo", correct: true }, { text: "Chú chó", correct: false }] }, () => 0);
+        expect((long.content.prompt as { alt?: string }[])[1]!.alt).toHaveLength(200);
+    });
+
+    it("mô tả ảnh gửi model đã che SĐT/email; luật PASSAGE nói đúng ô passage", () => {
+        const user = buildActivityMessages(of({ available_media: [{ mediaId: A, kind: "IMAGE", description: "Giấy khen, liên hệ 0912345678 hoặc co.lan@truong.vn", source_ref: "img-1" }] }))[1]!.content as string;
+        expect(user).not.toContain("0912345678");
+        expect(user).not.toContain("co.lan@truong.vn");
+        expect(buildActivityMessages(of({ requested_type: "PASSAGE" }))[1]!.content as string).toMatch(/\[IMAGE m1\]" in the passage/);
     });
 });

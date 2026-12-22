@@ -9,7 +9,7 @@ import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
 import { blockList, blockNamesPrompt, checkJrRubric, checkStageRubric, JR_OFF_FEATURE, nameBlocks, rawBlockName, rubricBlocks } from "./block-projects.js";
 import { codeTextProblem } from "./code-text.js";
-import { attachMedia, imagesForModel, mediaLabels, sourceWithImages } from "./activity-media.js";
+import { attachMedia, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks } from "./activity-media.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
 
@@ -157,11 +157,13 @@ export const ActivityGenerateRequest = Type.Object(
                         mediaId: Type.String({ maxLength: 64 }),
                         kind: Type.String({ maxLength: 20 }),
                         description: Nullable(Type.String({ maxLength: 300 })),
-                        source_ref: Nullable(Type.String({ maxLength: 20 })),
+                        // Chỉ dùng khi đúng dạng "img-k"; trần rộng để BE lỡ map cột media_assets.source_ref (sha256) cũng không 400 cả request.
+                        source_ref: Nullable(Type.String({ maxLength: 64 })),
                     },
                     { additionalProperties: false },
                 ),
-                { maxItems: 100 },
+                // sources/extract trả tới 150 ảnh: gửi cả file vẫn qua, server tự chọn 40 ảnh hợp đoạn của bài.
+                { maxItems: 200 },
             ),
         ),
     },
@@ -327,7 +329,7 @@ function toneWords(input: ActivityGenerateRequestT): Record<string, string[]> | 
 }
 
 export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWritten: string[] = []): LlmMessage[] {
-    const labels = mediaLabels(input.available_media);
+    const labels = mediaLabels(input.available_media, input.source?.text);
     const images = imagesForModel(input.requested_type, labels);
     const data = {
         requested_type: input.requested_type,
@@ -341,7 +343,8 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         objective: input.objective,
         instructions: scrub(input.instructions),
         source_text: sourceWithImages(scrubSource(input.source?.text), images ? labels : []),
-        available_images: images?.data,
+        // Mô tả do model vision đọc file giáo viên: có thể dính SĐT/email trên ảnh chụp (bất biến PII).
+        available_images: images?.data.map((d) => ({ ...d, shows: scrubSource(d.shows) })),
         already_written: alreadyWritten.length ? alreadyWritten : undefined,
         difficulty: input.difficulty ?? undefined,
         avoid: input.avoid?.length ? input.avoid.map((q) => scrub(q)) : undefined,
@@ -1867,12 +1870,14 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         // Bài nói về chính thứ đó (khóa Word "Tạo mục lục tự động", "Định dạng văn bản") thì "trong mục lục", "văn bản cho biết" là nội dung.
         const lesson = [input.topic, input.objective].filter(Boolean).join(" ").normalize("NFC").toLowerCase().replace(/\s+/g, " ");
         const aboutIt = (m: string) => [...m.toLowerCase().matchAll(REF_NOUN)].some((n) => lesson.includes(n[0].replace(/\s+/g, " ")));
-        const match = texts.flatMap((text) => [...text.normalize("NFC").matchAll(SOURCE_REF_ALL)].map((m) => m[0])).find((m) => !aboutIt(m));
+        // Bài có dấu ảnh của chính nó (T7): "Based on the picture, …" trỏ vào hình học sinh thấy, không phải tài liệu.
+        const pictured = texts.some((t) => /\[\s*(?:IMAGE|ẢNH)\s*:?\s*m\d+\s*\]/iu.test(t));
+        const match = texts.flatMap((text) => [...text.normalize("NFC").matchAll(SOURCE_REF_ALL)].map((m) => m[0])).find((m) => !aboutIt(m) && !(pictured && /picture|image/i.test(m)));
         if (match) return soft(`do not point the learner to the uploaded document (found "${match}"): the learner never sees it or its lesson numbers, sections, pages, figures, table of contents, preface or appendix; state each fact directly`);
         // Mô tả màu/sắc/vị trí chỉ kiểm với khoá tiếng Việt (nguồn giáo trình Việt hay bị mất hình).
         if (input.source?.text && input.content_language === "vi") {
             // Mô tả ảnh tài liệu gửi kèm (T7) cũng là nguồn: bài gắn ảnh được nói màu/vị trí có trong ảnh.
-            const src = [input.source.text, ...mediaLabels(input.available_media).map((l) => l.description ?? "")].join(" ").normalize("NFC").toLowerCase().replace(/\s+/g, " ");
+            const src = [input.source.text, ...mediaLabels(input.available_media, input.source.text).map((l) => l.description ?? "")].join(" ").normalize("NFC").toLowerCase().replace(/\s+/g, " ");
             const seen = texts.flatMap((text) => [...text.normalize("NFC").toLowerCase().matchAll(VISUAL)].map((m) => m[0].replace(/\s+/g, " ")));
             const visual = seen.find((v) => !src.includes(v));
             if (visual) return soft(`the pictures of the source were lost when it was read: do not write a colour, a place on the screen or a direction that its words do not state (found "${visual}"); name the thing instead, or leave that detail out`);
@@ -1968,15 +1973,17 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     // Seed platform_settings (trang 10). Không chặn cứng theo setting thật — BE vẫn kiểm khi lưu.
     const sizeLimit = type === "CODE_TEXT" ? 110_000 : 32_000;
     if (JSON.stringify(content).length > sizeLimit) throw new Error(`content exceeds ${sizeLimit} characters`);
-    const title = str(o.title, "title", 200);
+    const title = stripMarks(str(o.title, "title", 200));
     if (type === "FILL_BLANK" && input.source?.text) fixBlankSpelling(content as C, input.source.text, acceptsUnmarked(input, String(content.text), (content.blanks as { answers: string[] }[]).map((b) => b.answers)));
     // Giáo viên gõ "80 từ" mà model vẫn đặt giới hạn 100 dù prompt dặn (eval 2026-12-01) → lấy đúng số giáo viên gõ.
     const wordLimit = type === "WRITING" ? /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu.exec((input.instructions ?? "").normalize("NFC")) : null;
     if (wordLimit && Number(wordLimit[1]) >= 1) content.maxWords = Math.min(Number(wordLimit[1]), 2000);
-    const problem = contentProblem(input, type, title, content as C);
+    const labels = mediaLabels(input.available_media, input.source?.text);
+    const media = mediaProblem(type, content, labels);
+    const problem = contentProblem(input, type, title, content as C) ?? (media ? { message: media, soft: true } : null);
     delete content.answer_expression;
     // Sau mọi bước xử lý chữ: dấu "[IMAGE mN]" → khối IMAGE / trường ảnh (T7); dấu sót luôn bị xoá.
-    attachMedia(type, o, content, mediaLabels(input.available_media));
+    attachMedia(type, o, content, labels);
     // Sau lượt kiểm: tên khối có chữ "cờ xanh", "sang phải" mà luật màu/hướng không được bắt.
     if (type === "BLOCK_STAGE" || type === "BLOCK_JR") {
         const task = (content.prompt as { markdown: string }[]).at(-1)!;
