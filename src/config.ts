@@ -1,4 +1,6 @@
 import "dotenv/config";
+import os from "node:os";
+import path from "node:path";
 
 /**
  * config — đọc env 1 lần lúc boot, fail sớm nếu thiếu biến bắt buộc.
@@ -109,6 +111,16 @@ export const config = {
     sourceImages: {
         maxImages: num("SOURCE_MAX_IMAGES", 150),
         maxTotalBytes: num("SOURCE_MAX_IMAGE_TOTAL_BYTES", 15 * 1024 * 1024),
+    },
+
+    /**
+     * Kho bản nháp khoá T1 cho moov-app kéo về (`src/course-build/draft-store.ts`). BE kéo lúc giáo viên bấm nhập → giữ ≥ 7 ngày
+     * (mặc định 8 ngày cho chắc); đĩa VPS backend còn ~2,8 GB (BE đo 21/12) → trần 1 GB. Prod: volume `ai-course-drafts`.
+     */
+    courseDrafts: {
+        dir: str("COURSE_DRAFT_DIR", path.join(os.tmpdir(), "moovpark-course-drafts")),
+        maxBytes: num("COURSE_DRAFT_MAX_BYTES", 1024 * 1024 * 1024),
+        keepMs: Math.max(7, num("COURSE_DRAFT_KEEP_DAYS", 8)) * 24 * 3600 * 1000,
     },
 
     /**
