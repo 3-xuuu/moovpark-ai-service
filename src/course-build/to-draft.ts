@@ -161,8 +161,9 @@ function standardLesson(lesson: Lesson, course: Course, w: Words): Json {
     const theory = blocks.length ? [{ type: "CONTENT", title: cut(`${w.theory}: ${lesson.title}`, 200), points: 0, section: null, hintEnabled: false, content: { blocks } }] : [];
     const dropped: string[] = [];
     const p = project(lesson, course.tool, `${w.project}: ${lesson.title}`);
-    const exercises = lesson.exercises.slice(0, EXERCISES_PER_LESSON.max).map((e, i) => exercise(e, `${w.question} ${i + 1}`, false));
-    const activities = [...theory, ...importable([...exercises, ...(p ? [p] : [])], w, dropped)];
+    // Bỏ bài moov-app không nhận TRƯỚC rồi mới cắt theo trần, để bài lỗi không chiếm chỗ bài tốt phía sau.
+    const exercises = importable(lesson.exercises.map((e, i) => exercise(e, `${w.question} ${i + 1}`, false)), w, dropped).slice(0, EXERCISES_PER_LESSON.max);
+    const activities = [...theory, ...exercises, ...importable(p ? [p] : [], w, dropped)];
     const notes = [
         ...note(w.review, lesson.needs_review.map((x) => `- ${x}`)),
         ...note(w.missingImages, lesson.images.map((im) => `- ${im.caption}`)),
@@ -174,7 +175,7 @@ function standardLesson(lesson: Lesson, course: Course, w: Words): Json {
 /** Bài thi; không còn câu nào moov-app nhận thì bỏ hẳn đề và trả ghi chú cho giáo viên (vì sao mất đề, câu nào bị bỏ). */
 function examLesson(test: Test, title: string, role: "CHECKPOINT" | "CERT", tag: string, minutes: number, max: number, w: Words, review: string[] = []): { lesson: Json } | { note: string } {
     const dropped: string[] = [];
-    const activities = importable(test.questions.slice(0, max).map((q, i) => ({ ...exercise(q, `${w.question} ${i + 1}`, true), tag })), w, dropped);
+    const activities = importable(test.questions.map((q, i) => ({ ...exercise(q, `${w.question} ${i + 1}`, true), tag })), w, dropped).slice(0, max);
     const notes = [...note(w.review, review.map((x) => `- ${x}`)), ...note(w.dropped, dropped)];
     if (!activities.length) return { note: [`${title}: ${w.emptyExam}`, ...notes].join("\n\n") };
     return {
@@ -187,19 +188,21 @@ function examLesson(test: Test, title: string, role: "CHECKPOINT" | "CERT", tag:
     };
 }
 
-/** Ghi thêm vào teacherNote bài học thường cuối cùng (bài thi bị bỏ không còn chỗ ghi). */
-function noteOnLastLesson(lessons: Json[], text: string): void {
+/** Ghi thêm vào teacherNote bài học thường cuối cùng (bài thi bị bỏ không còn chỗ ghi); false nếu `lessons` không có bài học thường. */
+function noteOnLastLesson(lessons: Json[], text: string): boolean {
     const last = lessons.filter((l) => l.kind === "STANDARD").at(-1);
     if (last) last.teacherNote = cut([last.teacherNote, text].filter(Boolean).join("\n\n"), 8000);
+    return !!last;
 }
 
 export function courseToDraft(course: Course, targetCenterId: string, description = ""): Json {
     const w = WORDS[course.language];
+    const orphanNotes: string[] = []; // chặng không có bài học thường: ghi chú về bài học thường cuối khoá
     const modules: Json[] = course.stages.map((stage, si) => {
         const lessons = stage.lessons.map((lesson) => standardLesson(lesson, course, w));
         const test = examLesson(stage.stage_test, `${w.stageTest} ${si + 1}`, "CHECKPOINT", `cp${si + 1}`, 15, STAGE_TEST_QUESTIONS.max, w);
         if ("lesson" in test) lessons.push(test.lesson);
-        else noteOnLastLesson(lessons, test.note);
+        else if (!noteOnLastLesson(lessons, test.note)) orphanNotes.push(test.note);
         return { title: cut(stage.title, 200), lessons };
     });
     // Ghi chú cần kiểm của đề chặng / đề chứng chỉ nằm ở cấp khoá (kiểm chéo không gắn được vào bài học): để ở bài thi chứng chỉ.
@@ -207,7 +210,8 @@ export function courseToDraft(course: Course, targetCenterId: string, descriptio
     const courseNotes = course.needs_review.filter((x) => !lessonNotes.has(x));
     const cert = examLesson(course.certificate_exam, w.cert, "CERT", "cert", 30, CERT_QUESTIONS.max, w, courseNotes);
     if ("lesson" in cert) modules.push({ title: w.certModule, lessons: [cert.lesson] });
-    else noteOnLastLesson((modules.at(-1)?.lessons ?? []) as Json[], cert.note);
+    else orphanNotes.push(cert.note);
+    for (const n of orphanNotes) noteOnLastLesson(modules.flatMap((m) => m.lessons as Json[]), n);
     // Trần `ACTIVITY_LIMIT` của moov-app: cắt theo số câu ở trên thì tối đa 40 bài × 7 + 20 đề × 10 + 16 = 496; vượt nghĩa là luật POST đã đổi.
     const total = modules.reduce((n, m) => n + (m.lessons as Json[]).reduce((k, l) => k + (l.activities as Json[]).length, 0), 0);
     if (total > 500) throw new Error(`Khoá có ${total} bài tập, quá trần 500 bài tập của moov-app.`);
