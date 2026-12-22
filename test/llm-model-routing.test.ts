@@ -31,6 +31,7 @@ describe("routing purpose → model", () => {
         expect(defaultModel({ purpose: "buddy" })).toBe("moov-app-x");
         expect(defaultModel({ purpose: "source-check" })).toBe("moov-app-x");
         expect(defaultModel({ purpose: "parent-pulse" })).toBe("moov-app-x");
+        expect(defaultModel({ purpose: "lookup" })).toBe("moov-app-x");
         expect(defaultModel({ purpose: "ocr" })).toBe(config.llm.visionModel);
     });
 

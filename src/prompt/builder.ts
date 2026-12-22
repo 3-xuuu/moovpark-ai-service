@@ -77,6 +77,10 @@ export const BUDDY_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(buddyRaw)
 const parentPulseRaw = load("parent-pulse.system.md");
 export const PARENT_PULSE_PROMPT = stripComments(parentPulseRaw);
 export const PARENT_PULSE_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(parentPulseRaw)?.[1] ?? "parent-pulse-unknown";
+/** Moov App: học sinh bôi đen chữ ở trang học → tra từ hoặc dịch (22/12). */
+const lookupRaw = load("lookup.system.md");
+export const LOOKUP_PROMPT = stripComments(lookupRaw);
+export const LOOKUP_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(lookupRaw)?.[1] ?? "lookup-unknown";
 /** Moov App: người học đọc to 1 câu, máy chấm nói Alibaba cho điểm → lời nhận xét dễ hiểu. */
 export const PRONUNCIATION_FEEDBACK_PROMPT = stripComments(load("pronunciation-feedback.system.md"));
 /** One-time legacy report-template classification (AI Insights A3). */
