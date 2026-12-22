@@ -3,7 +3,9 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { LOOKUP_PROMPT } from "../prompt/builder.js";
+import { BLOCK_LABELS, STAGE_LABEL_IDS } from "../blocks/index.js";
 import { checkTranslation, maskItem, TranslationCache } from "../translation/engine.js";
+import { glossaryFor, quotedTerms, type GlossaryEntry } from "../translation/glossary.js";
 import { languageName, parseJson, scrub, type ApiError } from "./activity-generate.js";
 
 /**
@@ -81,6 +83,52 @@ export function wholeWord(text: string, context: string | null | undefined): str
     return words.size === 1 ? [...words.values()][0]! : text;
 }
 
+// Tên khối Scratch 3 + ScratchJr in trên trình soạn moov-app (chỉ vi/en). Chỉ lấy tên có ≥ 2 từ cố định: tên 1 từ ("Show", "Kết thúc")
+// trùng từ thường, em tra "show" thì cần nghĩa từ điển chứ không phải tên khối.
+const SLOT_MARK = /(?:\s*(?:…|\.\.\.)\s*)+/u;
+// Cờ g: "… mod …" chỉ có MỘT từ cố định (không có g thì chỉ thay ô đầu, đếm thành 2 từ — review 22/12).
+const multiWord = (label: string) => label.replace(new RegExp(SLOT_MARK.source, "gu"), " ").trim().split(/\s+/).length >= 2;
+const pairsOf = (ids: string[]) => ids.map((id) => BLOCK_LABELS[id]).filter((l): l is { vi: string; en: string } => !!l?.vi && !!l.en && multiWord(l.vi) && multiWord(l.en));
+const byTarget = (pairs: { vi: string; en: string }[]): Record<"vi" | "en", GlossaryEntry[]> => ({
+    en: pairs.map((l) => ({ source: l.vi, target: l.en })),
+    vi: pairs.map((l) => ({ source: l.en, target: l.vi })),
+});
+/** Glossary theo ngôn ngữ ĐÍCH (đích "en" = cặp vi → en). Mọi tên khối (Stage + ScratchJr): chỉ gửi model khi chữ đang nói về khối (blockTerms). */
+const BLOCK_GLOSSARY = byTarget(pairsOf(Object.keys(BLOCK_LABELS)));
+// Trả thẳng không gọi model: chỉ tên khối Stage (Scratch 3). Tên ScratchJr là cụm thường ngày ("Go home" = "Về chỗ cũ", "Send a message" = "Gửi thư"):
+// em bôi "go home" trong bài tiếng Anh thì cần nghĩa thường, không phải tên khối (review 22/12).
+const STAGE_GLOSSARY = byTarget(pairsOf(STAGE_LABEL_IDS));
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/**
+ * Em bôi đúng MỘT tên khối ("when green flag clicked", "Di chuyển 10 bước"): trả tên khối của moov-app ở ngôn ngữ kia, không gọi model.
+ * Ô điền phải là số hoặc "…" (ô có chữ như "Nói xin chào trong 2 giây" cần dịch chữ đó → để model dịch kèm glossary).
+ */
+export function blockLabelLookup(text: string, target: string): { source_language: "vi" | "en"; translation: string } | null {
+    if (target !== "vi" && target !== "en") return null;
+    // Bỏ ngoặc bao quanh và dấu câu cuối mà em kéo dính theo.
+    // Bỏ ngoặc và dấu câu cuối em kéo dính theo, theo mọi thứ tự ("“Move 10 steps”." lẫn "“Move 10 steps.”").
+    let bare = text.normalize("NFC").trim();
+    for (let prev = ""; prev !== bare;) {
+        prev = bare;
+        bare = bare.replace(/^["“”'‘’«»\s]+|["“”'‘’«»\s]+$/gu, "").replace(/[.!:;,]+$/u, "");
+    }
+    for (const g of glossaryFor(STAGE_GLOSSARY[target], [bare])) {
+        const parts = g.source.normalize("NFC").trim().split(SLOT_MARK);
+        const re = new RegExp(`^${parts.map((p) => escapeRe(p).replace(/\s+/g, "\\s+")).join("\\s*(.{1,40}?)\\s*")}$`, "iu");
+        const m = re.exec(bare);
+        const out = g.target.normalize("NFC").trim().split(SLOT_MARK);
+        if (!m || out.length !== parts.length) continue;
+        const values = m.slice(1);
+        // Ô điền phải là số ("10", "-1.5") hoặc "…"; ô có chữ cần dịch → để model.
+        if (values.some((v) => !/^(?:[\p{N}.,\s-]*\p{N}[\p{N}.,\s-]*|…|\.\.\.)$/u.test(v))) continue;
+        // Phần sau ô bắt đầu bằng dấu câu ("Touching …?") thì không chèn dấu cách trước nó.
+        const translation = out.map((p, i) => (i === 0 ? p : ` ${values[i - 1]!.trim()}${/^[\p{L}\p{N}]/u.test(p) ? " " : ""}${p}`)).join("").replace(/\s+/g, " ").trim();
+        return { source_language: target === "en" ? "vi" : "en", translation };
+    }
+    return null;
+}
+
 // Cache theo (chế độ, ngôn ngữ đích, chữ, ngữ cảnh): cùng một từ trong cùng bài nhiều em tra.
 // shortcut: cache trong RAM (mất khi restart, không chia sẻ giữa instance), như translate-texts; đủ vì moov-app còn cache phía trình duyệt.
 const cache = new TranslationCache(5_000);
@@ -150,6 +198,14 @@ export function readLookup(raw: unknown, input: LookupRequestT, text: string, ma
     return { kind: "text", source_language: lang, text, word: null, translation: checked.ok };
 }
 
+/** Cặp [tên khối nguồn, tên khối đích] có trong chữ; không có thì undefined (JSON bỏ trường, prompt như cũ). */
+function blockTerms(target: string, text: string): [string, string][] | undefined {
+    if (target !== "vi" && target !== "en") return undefined;
+    // Chỉ khi chữ đang nói về khối: có chữ "khối"/"block", hoặc tên khối nằm trong ngoặc. Câu thường ("I go home", "lặp lại 3 lần từ này") dịch tự nhiên.
+    const hits = /khối|block/iu.test(text) ? glossaryFor(BLOCK_GLOSSARY[target], [text]) : quotedTerms(BLOCK_GLOSSARY[target], text);
+    return hits.length ? hits.map((g) => [g.source, g.target]) : undefined;
+}
+
 export function buildLookupMessages(input: LookupRequestT, masked: string): LlmMessage[] {
     const data = {
         text: masked,
@@ -158,6 +214,8 @@ export function buildLookupMessages(input: LookupRequestT, masked: string): LlmM
         target_code: input.target_language,
         // Ngữ cảnh chỉ giúp chọn nghĩa của MỘT từ; với đoạn văn thì bỏ.
         context: input.mode === "word" ? scrub(contextAround(input.context, input.text.normalize("NFC").trim()) || null) : null,
+        // Tên khối Scratch có trong chữ (chỉ đích vi/en): model dịch đúng tên in trên khối của moov-app.
+        glossary: blockTerms(input.target_language, masked),
     };
     return [
         { role: "system", content: LOOKUP_PROMPT },
@@ -171,6 +229,8 @@ export async function lookup(request: LookupRequestT, signal?: AbortSignal) {
     const input = request.mode === "word" ? { ...request, text: wholeWord(selected, request.context) } : request;
     const text = input.text.normalize("NFC").trim();
     const key = [input.mode, input.target_language, text, input.mode === "word" ? contextAround(input.context, text) : ""].join("\u0000");
+    const label = blockLabelLookup(text, input.target_language);
+    if (label) return { kind: "text" as const, ...label, text, word: null, translation: label.translation, model: "block-labels", usage: { promptTokens: 0, completionTokens: 0 }, cached: false };
     const hit = cache.get(key);
     if (hit) return { ...(JSON.parse(hit.text) as LookupResult), model: hit.model, usage: { promptTokens: 0, completionTokens: 0 }, cached: true };
     const masked = maskItem(text);

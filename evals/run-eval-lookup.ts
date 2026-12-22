@@ -4,7 +4,7 @@
  */
 import { lookup, type LookupRequestT } from "../src/evaluation/lookup.js";
 
-type Case = { id: string; input: LookupRequestT; kind: string; lang?: string; phonetic?: boolean; headword?: string; keep?: boolean };
+type Case = { id: string; input: LookupRequestT; kind: string; lang?: string; phonetic?: boolean; headword?: string; keep?: boolean; contains?: string[] };
 const cases: Case[] = [
     { id: "en-word", input: { text: "beautiful", mode: "word", target_language: "vi" }, kind: "word", lang: "en", phonetic: true },
     { id: "en-word-context", input: { text: "bank", mode: "word", target_language: "vi", context: "We sat on the bank of the river and watched the boats." }, kind: "word", lang: "en", phonetic: true },
@@ -33,6 +33,13 @@ const cases: Case[] = [
     { id: "human-sprite-name", input: { text: "Gobo", mode: "word", target_language: "vi", context: "Click Gobo to make it jump." }, kind: "text", keep: true },
     { id: "human-code", input: { text: "len", mode: "word", target_language: "vi", context: "Use len(name) to count the letters." }, kind: "text", keep: true },
     { id: "human-british", input: { text: "colour", mode: "word", target_language: "vi" }, kind: "word", lang: "en", headword: "colour" },
+    // Tên khối Scratch: bôi đúng tên → server trả tên moov-app; câu có tên khối → model dùng đúng tên nhờ glossary.
+    { id: "block-exact", input: { text: "when green flag clicked", mode: "text", target_language: "vi" }, kind: "text", lang: "en", contains: ["Khi bấm vào cờ xanh"] },
+    { id: "block-in-sentence-en", input: { text: "Drag the \"when green flag clicked\" block and add \"turn right 15 degrees\".", mode: "text", target_language: "vi" }, kind: "text", lang: "en", contains: ["Khi bấm vào cờ xanh", "Xoay phải 15 độ"] },
+    { id: "block-in-sentence-vi", input: { text: "Kéo khối \"Khi bấm vào cờ xanh\" rồi thêm khối \"Lặp lại 10 lần\".", mode: "text", target_language: "en" }, kind: "text", lang: "vi", contains: ["When green flag clicked", "Repeat 10 times"] },
+    { id: "block-slot-text", input: { text: "Nói Xin chào! trong 2 giây", mode: "text", target_language: "en" }, kind: "text", lang: "vi", contains: ["for 2 seconds"] },
+    { id: "everyday-go-home", input: { text: "After school, I go home and play with my dog.", mode: "text", target_language: "vi" }, kind: "text", lang: "en", contains: ["về nhà"] },
+    { id: "everyday-go-home-exact", input: { text: "go home", mode: "text", target_language: "vi" }, kind: "text", lang: "en", contains: ["về nhà"] },
     { id: "ko-to-vi", input: { text: "안녕하세요", mode: "word", target_language: "vi" }, kind: "word", lang: "ko" },
 ];
 
@@ -48,6 +55,7 @@ for (const c of cases) {
         const issues: string[] = [];
         if (r.kind !== c.kind) issues.push(`kind ${r.kind} ≠ ${c.kind}`);
         if (c.lang && r.source_language !== c.lang) issues.push(`lang ${r.source_language} ≠ ${c.lang}`);
+        for (const s of c.contains ?? []) if (!(r.translation ?? "").toLowerCase().includes(s.toLowerCase())) issues.push(`translation lacks "${s}"`);
         if (c.headword && r.word?.headword.toLowerCase() !== c.headword) issues.push(`headword ${r.word?.headword} ≠ ${c.headword}`);
         if (c.phonetic && !r.word?.phonetic) issues.push("no phonetic");
         // Tên riêng, code: giữ nguyên chữ là đúng.
