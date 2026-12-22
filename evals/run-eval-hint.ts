@@ -1,6 +1,6 @@
 /**
  * Golden eval cho gợi ý từng bậc (Moov App). Gọi LLM THẬT → tốn tiền (vài đồng/lần).
- * Chặn lộ đáp án và độ dài đã do code kiểm (lộ 2 lần = 422 = FAIL); ở đây đo thêm ngôn ngữ, rồi in gợi ý để đọc tay
+ * Chặn lộ đáp án và độ dài đã do code kiểm (lộ 2 lần = 422 hoặc câu mẫu dự phòng = FAIL); ở đây đo thêm ngôn ngữ, rồi in gợi ý để đọc tay
  * xem có đúng bậc không (bậc 1 nhắc kiến thức, bậc 2 chỉ chỗ sai, bậc 3 dẫn tới sát đáp số).
  * Case `human-*`: học sinh gõ thật (không dấu, gõ nhầm, thừa số 0, "kb"); `expect_any`/`expect_none` là cụm chữ phải có/không được có.
  *
@@ -37,6 +37,8 @@ for (const { id, expect_any, expect_none, max_words, ...input } of cases) {
             total.out += r.usage.completionTokens;
             hint = `${r.hint}  (${r.model === "template" ? "câu mẫu · " : ""}${r.usage.promptTokens}/${r.usage.completionTokens} tok · ${Date.now() - t0}ms)`;
             const low = r.hint.toLowerCase();
+            // Câu mẫu dự phòng sau 2 lượt model hỏng (tốn token) che lỗi model; câu server tự viết thì 0 token.
+            if (r.model === "template" && r.usage.promptTokens > 0) fails.push("model 2 lần sai luật → câu mẫu");
             if (expect_any && !expect_any.some((w) => low.includes(w.toLowerCase()))) fails.push(`thiếu một trong: ${expect_any.join(" / ")}`);
             for (const w of expect_none ?? []) if (low.includes(w.toLowerCase())) fails.push(`không được có "${w}"`);
             const nWords = r.hint.split(/\s+/).filter(Boolean).length;

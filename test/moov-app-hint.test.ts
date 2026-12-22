@@ -455,7 +455,7 @@ describe("gợi ý chính tả hỏi/ngã không dạy mẹo giọng đọc (pro
         const spy = vi.spyOn(await gateway(), "streamChat").mockResolvedValue(reply("Em viết là rửa và võng nhé."));
         expect((await generateHint(prep(req(plain, { blanks: ["rưa", "vong"] })))).hint).toBe("Em gần đúng rồi! Chữ em điền ở chỗ trống số 1 và 2 còn thiếu hoặc sai dấu, em kiểm tra lại các dấu nhé.");
         expect(spy).not.toHaveBeenCalled();
-        await expect(generateHint(prep(req(plain, { blanks: ["rưa", "ghế"] })))).rejects.toMatchObject({ status: 422 });
+        expect(await generateHint(prep(req(plain, { blanks: ["rưa", "ghế"] })))).toMatchObject({ model: "template", hint: expect.stringMatching(/quanh chỗ trống/) }); // model lộ 2 lần → câu mẫu bài điền
         expect(spy).toHaveBeenCalledTimes(2);
         spy.mockRestore();
     });
@@ -474,7 +474,7 @@ describe("gợi ý chính tả hỏi/ngã không dạy mẹo giọng đọc (pro
             expect(spy).not.toHaveBeenCalled();
         }
         const heavy = { ...spell, content: { ...spell.content, text: "{{1}} (me) ngồi trên {{2}} (vong).", blanks: [{ answers: ["mẹ"], caseSensitive: false }, { answers: ["võng"], caseSensitive: false }] } };
-        await expect(generateHint(prep(req(heavy, { blanks: ["moi", "võng"] })))).rejects.toMatchObject({ status: 422 });
+        expect(await generateHint(prep(req(heavy, { blanks: ["moi", "võng"] })))).toMatchObject({ model: "template", hint: expect.stringMatching(/quanh chỗ trống/) });
         expect(spy).toHaveBeenCalled();
         spy.mockRestore();
     });
@@ -514,6 +514,18 @@ describe("POST /api/moov-app/activities/hint", () => {
         const saved = await post(req(leakyFill, { blanks: ["lá", "khi khong"] }));
         expect(saved.json()).toMatchObject({ hint: expect.stringMatching(/sai dấu/), meta: { model: "template" } });
         expect((await post(req(leakyFill, { blanks: ["lá", "khi khong"] }, { language: "en" }))).json().hint).toMatch(/accent marks/);
+
+        // Sai hẳn mà model lộ đáp án cả 2 lượt: câu mẫu bài điền thay vì 422 (22/12); chưa làm thì câu mẫu không nói "thử lại".
+        const fellBack = await post(req(leakyFill, { blanks: ["lá", "rễ cây"] }));
+        expect(fellBack.statusCode).toBe(200);
+        expect(fellBack.json()).toMatchObject({ hint: expect.stringMatching(/quanh chỗ trống rồi thử lại/), meta: { model: "template" } });
+        expect((await post(req(leakyFill, { blanks: ["lá", "rễ cây"] }, { language: "en" }))).json().hint).toMatch(/around the blank, then try again/);
+        expect((await post(req(leakyFill, {}))).json()).toMatchObject({ hint: expect.stringMatching(/cần điền gì/), meta: { model: "template" } });
+        // Đáp án là chữ có trong câu mẫu ("câu") thì câu mẫu cũng lộ → vẫn 422 như trước.
+        const wordInTemplate = { ...leakyFill, content: { text: "Mỗi {{1}} thường có chủ ngữ và vị ngữ.", blanks: [{ answers: ["câu"], caseSensitive: false }] } };
+        const leakedTemplate = await post(req(wordInTemplate, { blanks: ["bài"] }));
+        expect(leakedTemplate.statusCode).toBe(422);
+        expect(leakedTemplate.json()).toEqual({ error: HINT_INVALID });
 
         const leaky = { ...numeric, content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "[leak] Dây 10 cm cắt 4 cm?" }] } };
         const failed = await post(req(leaky, { value: 4 }));
