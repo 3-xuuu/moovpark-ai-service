@@ -104,6 +104,50 @@ describe("chuyển khoá sang bản nháp T1", () => {
             "- Câu 4: Khối nào lặp? (cần 2–8 lựa chọn)",
         ]);
         expect(l3.activities).toEqual([]);
+        // Đề chặng chỉ còn câu hỏng: bỏ cả đề, giáo viên đọc lý do ở bài học thường cuối chương.
+        expect(l3.teacherNote).toBe("Thử thách chặng 1: bỏ cả bài thi vì không còn câu nào moov-app nhận\n\nBài bỏ ra vì moov-app không nhận (sửa rồi thêm tay):\n- Câu 1: Xếp (cần ít nhất 2 dòng)");
+    });
+
+    it("dòng/nhân vật chỉ có thẻ cần kiểm bị gỡ; rubric giữ khối có thật, số trong khoảng moov-app nhận; quá 5 bài tập thì cắt; đề bị bỏ có ghi chú", () => {
+        const tagged: Lesson = {
+            ...lesson, number: 4, title: "Bài thẻ", images: [], needs_review: [],
+            exercises: [
+                q("ORDER", "Xếp khối", "Bấm cờ\nĐi 10 bước\n[CẦN KIỂM TRA: có cần khối chờ?]"),
+                ...Array.from({ length: 6 }, (_, i) => q("MCQ", `Câu thêm ${i}?`, `đúng ${i}`, [`sai ${i}`])),
+            ],
+            rubric: { requiredSprites: ["Mèo", "[CẦN KIỂM TRA: tên nhân vật]"], requiredOpcodes: ["looks_say", "say", "looks_sayy"], requiredEvents: ["event_whenFlagClicked", "event_whenflagclicked"], minBlocks: 9999 },
+        };
+        const crowded: Lesson = {
+            ...lesson, number: 5, title: "Bài đông", images: [], needs_review: [], exercises: [],
+            rubric: { requiredSprites: Array.from({ length: 11 }, (_, i) => `Nhân vật ${i}`), requiredOpcodes: ["looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: 1 },
+        };
+        const c: Course = {
+            ...course, needs_review: ["Đề chứng chỉ thiếu câu khó"],
+            stages: [{ title: "Chặng 1", lessons: [tagged, crowded], stage_test: { questions: [q("ORDER", "Xếp", "một dòng")] } }],
+            certificate_exam: { questions: [q("MCQ", "Chỉ một lựa chọn?", "đúng")] },
+        };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- bản nháp là JSON tự do
+        const draft = courseToDraft(c, CENTER) as any;
+        expect(draft.modules).toHaveLength(1);
+        const [l4, l5] = draft.modules[0].lessons;
+        const types = l4.activities.map((x: { type: string }) => x.type);
+        expect(types).toEqual(["CONTENT", "ORDER", "MCQ", "MCQ", "MCQ", "MCQ", "BLOCK_STAGE"]);
+        expect(l4.activities[1].content.items.map((i: { text: string }) => i.text)).toEqual(["Bấm cờ", "Đi 10 bước"]);
+        expect(l4.activities[6].content.rubric).toEqual({ requiredSprites: ["Mèo"], requiredOpcodes: ["looks_say"], requiredEvents: ["event_whenflagclicked"], minBlocks: 5000, minSprites: 0 });
+        expect(l5.activities.map((x: { type: string }) => x.type)).toEqual(["CONTENT"]);
+        expect(l5.teacherNote).toMatch(/- Dự án: Bài đông: .* \(rubric quá nhiều mục\)/);
+        expect(l5.teacherNote).toContain("Thử thách chặng 1: bỏ cả bài thi vì không còn câu nào moov-app nhận");
+        expect(l5.teacherNote).toContain("Thi chứng chỉ: bỏ cả bài thi vì không còn câu nào moov-app nhận\n\nCần kiểm tra:\n- Đề chứng chỉ thiếu câu khó");
+    });
+
+    it("rubric ScratchJr / App Inventor: bỏ khối và thành phần không có, kẹp số trong khoảng moov-app nhận", () => {
+        const one = (tool: Course["tool"], rubric: Lesson["rubric"]) =>
+            // eslint-disable-next-line @typescript-eslint/no-explicit-any -- bản nháp là JSON tự do
+            (courseToDraft({ ...course, tool, stages: [{ ...course.stages[0]!, lessons: [{ ...lesson, rubric }] }] }, CENTER) as any).modules[0].lessons[0].activities.at(-1);
+        expect(one("SCRATCHJR", { requiredOpcodes: ["forward", "fakeop", "forward"], minSprites: 9, minPages: 12, minBlocks: 3 }).content.rubric)
+            .toEqual({ minSprites: 8, minPages: 8, requiredOpcodes: ["forward"], minBlocks: 3 });
+        expect(one("APPINVENTOR", { requiredComponents: ["Button", "Buton"], requiredEvents: ["Button.Click", "Button.Clik"], minBlocks: 600 }).content.rubric)
+            .toEqual({ requiredComponents: ["Button"], requiredEvents: ["Button.Click"], minBlocks: 500 });
     });
 
     it("lựa chọn MCQ xáo theo câu hỏi (đáp án đúng không luôn ở a), dựng lại ra y hệt", () => {

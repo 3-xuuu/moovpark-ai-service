@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { JR_BLOCKS } from "../blocks/index.js";
-import { REVIEW } from "./check.js";
+import { APP_COMPONENT_TYPES, APP_EVENT_IDS } from "../blocks/app.js";
+import { JR_BLOCKS, STAGE_LABEL_IDS } from "../blocks/index.js";
+import { CERT_QUESTIONS, EXERCISES_PER_LESSON, REVIEW, STAGE_TEST_QUESTIONS } from "./check.js";
 import type { Course, Exercise, Lesson, Test } from "./schema.js";
 
 /**
@@ -20,12 +21,12 @@ type Why = "question" | "options" | "same_options" | "blanks" | "items" | "same_
 const WORDS = {
     vi: {
         theory: "Bài học", project: "Dự án", question: "Câu", stageTest: "Thử thách chặng", cert: "Thi chứng chỉ", certModule: "Chứng chỉ", more: "Thử thêm", step: "Bước",
-        missingImages: "Ảnh chưa dựng (cần thêm tay)", review: "Cần kiểm tra", dropped: "Bài bỏ ra vì moov-app không nhận (sửa rồi thêm tay)",
+        missingImages: "Ảnh chưa dựng (cần thêm tay)", review: "Cần kiểm tra", dropped: "Bài bỏ ra vì moov-app không nhận (sửa rồi thêm tay)", emptyExam: "bỏ cả bài thi vì không còn câu nào moov-app nhận",
         why: { question: "đề trống", options: "cần 2–8 lựa chọn", same_options: "hai lựa chọn giống nhau", blanks: "cần đúng một chỗ trống ___", items: "cần ít nhất 2 dòng", same_items: "hai dòng giống nhau", rubric: "rubric quá nhiều mục" },
     },
     en: {
         theory: "Lesson", project: "Project", question: "Question", stageTest: "Stage challenge", cert: "Certificate exam", certModule: "Certificate", more: "Try more", step: "Step",
-        missingImages: "Pictures not drawn yet (add by hand)", review: "Needs review", dropped: "Left out because moov-app would reject them (fix and add by hand)",
+        missingImages: "Pictures not drawn yet (add by hand)", review: "Needs review", dropped: "Left out because moov-app would reject them (fix and add by hand)", emptyExam: "whole exam left out: no question moov-app would accept",
         why: { question: "empty question", options: "needs 2–8 options", same_options: "two options are the same", blanks: "needs exactly one ___ blank", items: "needs at least 2 lines", same_items: "two lines are the same", rubric: "rubric lists too many items" },
     },
 };
@@ -55,6 +56,8 @@ function shuffled<T>(items: T[], seed: string): T[] {
 const sameKey = (s: string) => s.normalize("NFKC").trim().replace(/\s+/g, " ").toLowerCase();
 const distinct = (list: string[]) => new Set(list.map(sameKey)).size === list.length;
 const unique = (list: string[]) => [...new Set(list)];
+/** Số nguyên trong [0, max] (`@Min(0) @Max(max)` của rubric moov-app). */
+const clamp = (n: number, max: number) => Math.min(Math.max(Math.round(n), 0), max);
 
 function exercise(e: Exercise, title: string, exam: boolean): Json {
     const base = { title: cut(title, 200), points: 10, section: null, hintEnabled: !exam };
@@ -65,7 +68,8 @@ function exercise(e: Exercise, title: string, exam: boolean): Json {
     if (e.type === "FILL_BLANK") {
         return { ...base, type: "FILL_BLANK", content: { text: cut(e.question.replace(/_{3,}/, "{{1}}"), 1000), blanks: [{ answers: [cut(e.answer, 100)], caseSensitive: false }], explanation: null } };
     }
-    const items = e.answer.split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 10);
+    // Dòng chỉ có thẻ [CẦN KIỂM TRA…] (luật 5 của prompt) không phải một bước: gỡ thẻ trước khi bỏ dòng rỗng.
+    const items = e.answer.split("\n").map((s) => untag(s).trim()).filter(Boolean).slice(0, 10);
     return { ...base, type: "ORDER", content: { items: items.map((s, i) => ({ id: `s${i + 1}`, text: cut(s, 300) })), explanation: null, prompt: [text(e.question)] } };
 }
 
@@ -78,16 +82,21 @@ function project(lesson: Lesson, tool: Course["tool"], title: string): Json | nu
     // moov-app từ chối rubric có mục trùng (`requireDistinct`); model hay ghi một khối hai lần.
     if (type === "BLOCK_STAGE" && "requiredSprites" in r) {
         // BE Stage.Rubric chỉ nhận event_when… trong requiredEvents; khối mũ bản sao để ở requiredOpcodes (ActivityScorer chấm hai danh sách như nhau).
+        // Id ngoài danh sách khối Scratch 3 (viết hoa, bịa, thiếu tiền tố) thì moov-app từ chối cả khoá hoặc không em nào làm đạt: bỏ khỏi rubric.
         const hat = (id: string) => id.startsWith("event_when");
-        const sprites = r.requiredSprites.map((s) => s.trim()).filter((s, i, all) => s && all.findIndex((x) => x.toLowerCase() === s.toLowerCase()) === i);
-        const rubric = { requiredSprites: sprites, requiredOpcodes: unique([...r.requiredOpcodes, ...r.requiredEvents.filter((id) => !hat(id))]), requiredEvents: unique(r.requiredEvents.filter(hat)), minBlocks: r.minBlocks, minSprites: 0 };
+        const known = (list: string[]) => unique(list).filter((id) => STAGE_LABEL_IDS.includes(id));
+        const sprites = r.requiredSprites.map((s) => untag(s).trim()).filter((s, i, all) => s && all.findIndex((x) => x.toLowerCase() === s.toLowerCase()) === i);
+        const rubric = { requiredSprites: sprites, requiredOpcodes: known([...r.requiredOpcodes, ...r.requiredEvents.filter((id) => !hat(id))]), requiredEvents: known(r.requiredEvents.filter(hat)), minBlocks: clamp(r.minBlocks, 5000), minSprites: 0 };
         content = { prompt, starterMediaId: null, rubric, explanation: null };
     } else if (type === "BLOCK_JR" && "minPages" in r) {
         // Khối ngoài danh sách Sân khấu Bé (`JrInspector.OPCODES`) không bao giờ có trong bài làm: bỏ khỏi rubric thay vì để moov-app từ chối.
         const opcodes = unique(r.requiredOpcodes).filter((id) => JR_BLOCKS.includes(id));
-        content = { prompt, starterMediaId: null, rubric: { minSprites: r.minSprites, minPages: r.minPages, requiredOpcodes: opcodes, minBlocks: r.minBlocks }, explanation: null };
+        // `JrInspector.MAX_SPRITES` / `MAX_PAGES` = 8.
+        content = { prompt, starterMediaId: null, rubric: { minSprites: clamp(r.minSprites, 8), minPages: clamp(r.minPages, 8), requiredOpcodes: opcodes, minBlocks: clamp(r.minBlocks, 5000) }, explanation: null };
     } else if (type === "APP_BUILDER" && "requiredComponents" in r) {
-        content = { prompt, design: { components: [] }, blocks: [], rubric: { requiredComponents: unique(r.requiredComponents), requiredEvents: unique(r.requiredEvents), minBlocks: r.minBlocks }, imageMediaIds: [], audioMediaIds: [], explanation: null };
+        // Danh sách `checkAppRubric` dùng; `AppProjects.MAX_BLOCKS` = 500.
+        const rubric = { requiredComponents: unique(r.requiredComponents).filter((t) => APP_COMPONENT_TYPES.includes(t)), requiredEvents: unique(r.requiredEvents).filter((id) => APP_EVENT_IDS.includes(id)), minBlocks: clamp(r.minBlocks, 500) };
+        content = { prompt, design: { components: [] }, blocks: [], rubric, imageMediaIds: [], audioMediaIds: [], explanation: null };
     } else {
         return null;
     }
@@ -111,12 +120,12 @@ function rejectReason(a: Json): Why | null {
     }
     if (a.type === "ORDER") {
         const items = c.items as { text: string }[];
-        if (items.length < 2) return "items";
+        if (items.length < 2 || items.some((i) => !i.text.trim())) return "items";
         return distinct(items.map((i) => i.text)) ? null : "same_items";
     }
     if (a.type === "BLOCK_STAGE") {
         const r = c.rubric as { requiredSprites: string[]; requiredOpcodes: string[]; requiredEvents: string[] };
-        return r.requiredSprites.length > 10 || r.requiredOpcodes.length > 20 || r.requiredEvents.length > 10 ? "rubric" : null;
+        return r.requiredSprites.length > 10 || r.requiredOpcodes.length > 20 || r.requiredEvents.length > 10 || r.requiredSprites.some((x) => !x.trim()) ? "rubric" : null;
     }
     return null;
 }
@@ -152,7 +161,8 @@ function standardLesson(lesson: Lesson, course: Course, w: Words): Json {
     const theory = blocks.length ? [{ type: "CONTENT", title: cut(`${w.theory}: ${lesson.title}`, 200), points: 0, section: null, hintEnabled: false, content: { blocks } }] : [];
     const dropped: string[] = [];
     const p = project(lesson, course.tool, `${w.project}: ${lesson.title}`);
-    const activities = [...theory, ...importable([...lesson.exercises.map((e, i) => exercise(e, `${w.question} ${i + 1}`, false)), ...(p ? [p] : [])], w, dropped)];
+    const exercises = lesson.exercises.slice(0, EXERCISES_PER_LESSON.max).map((e, i) => exercise(e, `${w.question} ${i + 1}`, false));
+    const activities = [...theory, ...importable([...exercises, ...(p ? [p] : [])], w, dropped)];
     const notes = [
         ...note(w.review, lesson.needs_review.map((x) => `- ${x}`)),
         ...note(w.missingImages, lesson.images.map((im) => `- ${im.caption}`)),
@@ -161,31 +171,46 @@ function standardLesson(lesson: Lesson, course: Course, w: Words): Json {
     return { title: cut(lesson.title, 200), kind: "STANDARD", timeLimitMinutes: null, plan: null, examRole: null, teacherNote: notes.length ? cut(notes.join("\n\n"), 8000) : null, activities };
 }
 
-/** Bài thi; null khi không còn câu nào moov-app nhận (đề rỗng thì bỏ hẳn). */
-function examLesson(test: Test, title: string, role: "CHECKPOINT" | "CERT", tag: string, minutes: number, w: Words, review: string[] = []): Json | null {
+/** Bài thi; không còn câu nào moov-app nhận thì bỏ hẳn đề và trả ghi chú cho giáo viên (vì sao mất đề, câu nào bị bỏ). */
+function examLesson(test: Test, title: string, role: "CHECKPOINT" | "CERT", tag: string, minutes: number, max: number, w: Words, review: string[] = []): { lesson: Json } | { note: string } {
     const dropped: string[] = [];
-    const activities = importable(test.questions.map((q, i) => ({ ...exercise(q, `${w.question} ${i + 1}`, true), tag })), w, dropped);
-    if (!activities.length) return null;
+    const activities = importable(test.questions.slice(0, max).map((q, i) => ({ ...exercise(q, `${w.question} ${i + 1}`, true), tag })), w, dropped);
     const notes = [...note(w.review, review.map((x) => `- ${x}`)), ...note(w.dropped, dropped)];
+    if (!activities.length) return { note: [`${title}: ${w.emptyExam}`, ...notes].join("\n\n") };
     return {
-        title: cut(title, 200), kind: "EXAM", timeLimitMinutes: minutes, examRole: role,
-        teacherNote: notes.length ? cut(notes.join("\n\n"), 8000) : null,
-        exam: { sections: [], rules: role === "CERT" ? CERT_RULES : RULES, draw: { rules: [{ tag, count: activities.length }], all: null } },
-        activities,
+        lesson: {
+            title: cut(title, 200), kind: "EXAM", timeLimitMinutes: minutes, examRole: role,
+            teacherNote: notes.length ? cut(notes.join("\n\n"), 8000) : null,
+            exam: { sections: [], rules: role === "CERT" ? CERT_RULES : RULES, draw: { rules: [{ tag, count: activities.length }], all: null } },
+            activities,
+        },
     };
+}
+
+/** Ghi thêm vào teacherNote bài học thường cuối cùng (bài thi bị bỏ không còn chỗ ghi). */
+function noteOnLastLesson(lessons: Json[], text: string): void {
+    const last = lessons.filter((l) => l.kind === "STANDARD").at(-1);
+    if (last) last.teacherNote = cut([last.teacherNote, text].filter(Boolean).join("\n\n"), 8000);
 }
 
 export function courseToDraft(course: Course, targetCenterId: string, description = ""): Json {
     const w = WORDS[course.language];
     const modules: Json[] = course.stages.map((stage, si) => {
-        const test = examLesson(stage.stage_test, `${w.stageTest} ${si + 1}`, "CHECKPOINT", `cp${si + 1}`, 15, w);
-        return { title: cut(stage.title, 200), lessons: [...stage.lessons.map((lesson) => standardLesson(lesson, course, w)), ...(test ? [test] : [])] };
+        const lessons = stage.lessons.map((lesson) => standardLesson(lesson, course, w));
+        const test = examLesson(stage.stage_test, `${w.stageTest} ${si + 1}`, "CHECKPOINT", `cp${si + 1}`, 15, STAGE_TEST_QUESTIONS.max, w);
+        if ("lesson" in test) lessons.push(test.lesson);
+        else noteOnLastLesson(lessons, test.note);
+        return { title: cut(stage.title, 200), lessons };
     });
     // Ghi chú cần kiểm của đề chặng / đề chứng chỉ nằm ở cấp khoá (kiểm chéo không gắn được vào bài học): để ở bài thi chứng chỉ.
     const lessonNotes = new Set(course.stages.flatMap((s) => s.lessons.flatMap((l) => l.needs_review)));
     const courseNotes = course.needs_review.filter((x) => !lessonNotes.has(x));
-    const cert = examLesson(course.certificate_exam, w.cert, "CERT", "cert", 30, w, courseNotes);
-    if (cert) modules.push({ title: w.certModule, lessons: [cert] });
+    const cert = examLesson(course.certificate_exam, w.cert, "CERT", "cert", 30, CERT_QUESTIONS.max, w, courseNotes);
+    if ("lesson" in cert) modules.push({ title: w.certModule, lessons: [cert.lesson] });
+    else noteOnLastLesson((modules.at(-1)?.lessons ?? []) as Json[], cert.note);
+    // Trần `ACTIVITY_LIMIT` của moov-app: cắt theo số câu ở trên thì tối đa 40 bài × 7 + 20 đề × 10 + 16 = 496; vượt nghĩa là luật POST đã đổi.
+    const total = modules.reduce((n, m) => n + (m.lessons as Json[]).reduce((k, l) => k + (l.activities as Json[]).length, 0), 0);
+    if (total > 500) throw new Error(`Khoá có ${total} bài tập, quá trần 500 bài tập của moov-app.`);
     return {
         schemaVersion: 1, targetCenterId, title: cut(course.title, 200), description, teachingLanguage: course.language, subject: "CODING",
         levels: [`${course.age_min}-${course.age_max}`], world: null, modules, media: [],

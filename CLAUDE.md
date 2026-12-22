@@ -273,12 +273,14 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   không vào DB. `draftId = jobId:vN` do server gán; GET 404 tới khi đủ media. Khoá mẫu: `scripts/course-draft-sample.ts` (chuyển gói BE: Scratch 3, `--tool jr` cho ScratchJr) + `scripts/course-draft-upload.ts`.
   File trùng byte phải dùng chung một mục media (BE `MEDIA_SHA_CONFLICT`). Môn CODING của BE không nhận MATCH/NUMERIC (`CourseSubjects`): khoá mẫu Scratch 3 có 29 câu, ScratchJr 35 → chờ BE chốt.
   Kiểm bằng `ImportValidator` thật: chép `moov-app/api` ra thư mục tạm, thêm 1 test Spring gọi `validator.validate`, chạy `./gradlew test` trong `eclipse-temurin:21-jdk` (user 1000, Postgres nhúng).
+  Nhập trọn (kéo media, `JrInspector`, trần điểm ảnh, `CourseImportBuilder`, ghi DB): test gọi `CourseImportService.importCourse` với `@MockitoBean AiMediaSource` đọc thư mục `media/` của bản nháp.
   **2026-12-22 (T2) — job dựng khoá**: `POST /api/moov-app/courses/build` `{targetCenterId, description?, spec: CourseSpec}` → 202 trạng thái; `GET …/build/:jobId` → queued | running | done (`draft_id`) | failed (`error`).
   `src/course-build/jobs.ts`: chạy lần lượt 1 job, chờ ≤ `COURSE_BUILD_MAX_QUEUED` 3 (đầy → 429 BUSY), hạn `COURSE_BUILD_DEADLINE_MS` 60 phút; `buildCourse` → `courseToDraft` (`to-draft.ts`) → `putDraft`.
   Trạng thái chỉ trong RAM: khởi động lại thì job dở mất, job xong đọc lại `draft_id` từ kho. `to-draft.ts`: khối mũ bản sao vào `requiredOpcodes`, MCQ xáo theo hash câu, đề chặng/chứng chỉ bốc đủ câu,
   ảnh chưa dựng + chỗ cần kiểm vào `teacherNote`. Một bài tập sai luật là moov-app từ chối CẢ khoá: `rejectReason` (chép luật `ActivityCodec`: MCQ 2–8 lựa chọn không trùng sau NFKC,
-  điền đúng một chỗ `___`, sắp xếp ≥ 2 dòng không trùng, trần rubric) bỏ bài đó ra + ghi `teacherNote`; rubric bỏ mục trùng; thẻ [CẦN KIỂM TRA] gỡ khỏi chữ học sinh thấy. `brief` che PII trước khi tới model;
-  POST chặn stages > lessons_max, > 40 bài. 3 khoá AI dựng (Scratch 3/Jr/App) qua `ImportValidator` thật: 0 lỗi.
+  điền đúng một chỗ `___`, sắp xếp ≥ 2 dòng không trùng, trần rubric) bỏ bài đó ra + ghi `teacherNote`; rubric bỏ mục trùng, chỉ giữ id có trong danh sách khối/thành phần, số kẹp theo `@Max` của BE;
+  thẻ [CẦN KIỂM TRA] gỡ khỏi chữ học sinh thấy (dòng chỉ có thẻ thì bỏ dòng); đề không còn câu thì bỏ đề, lý do ghi ở bài học thường cuối chương; cắt theo 5 bài tập/bài, 10 câu/đề chặng, 16 câu/chứng chỉ (≤ 496 < 500 bài tập). `brief` che PII trước khi tới model;
+  POST chặn stages > lessons_max, > 40 bài. 3 khoá AI dựng (Scratch 3/Jr/App) và 2 khoá mẫu nhập trọn bằng code moov-app thật: 0 lỗi.
   **2026-12-09 — dịch nội dung moovOS (thay Azure Translator của BE)**: `POST /api/content/translate` (`src/http/content-translate.ts`, `src/evaluation/content-translate.ts`,
   prompt `content-translate.system.md`): `{source_language, target_language (8 mã en|vi|zh|th|id|ms|fr|es), texts:[{key,text ≤20000,format "text"|"html"}] 1..100, tổng ≤60.000}` →
   `{translations:[{key,text}], skipped:[key], cached, meta}`, 422 `TRANSLATION_INVALID` khi không ô nào dịch được. Purpose riêng `content-translate` → `EVAL_MODEL` (đừng dùng purpose `translate`:
