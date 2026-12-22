@@ -161,6 +161,25 @@ describe("chuyển khoá sang bản nháp T1", () => {
         expect(new Set(first).size).toBeGreaterThan(1);
         expect(correct()).toEqual(first);
     });
+
+    it("bỏ bài lỗi rồi mới cắt theo trần; chặng không có bài học thường thì lý do bỏ đề ghi ở bài học thường cuối khoá", () => {
+        const good = (n: number, label: string) => Array.from({ length: n }, (_, i) => q("MCQ", `${label} ${i}?`, `đúng ${i}`, [`sai ${i}`]));
+        const c: Course = {
+            ...course, needs_review: [],
+            stages: [
+                { title: "Chặng 1", lessons: [{ ...lesson, needs_review: [], images: [], exercises: [q("MCQ", "Một lựa chọn?", "đúng"), ...good(5, "Câu tốt")] }], stage_test: { questions: [q("MCQ", "Một lựa chọn?", "đúng"), ...good(10, "Câu đề")] } },
+                { title: "Chặng 2", lessons: [], stage_test: { questions: [q("ORDER", "Xếp", "một dòng")] } },
+            ],
+        };
+        // eslint-disable-next-line @typescript-eslint/no-explicit-any -- bản nháp là JSON tự do
+        const draft = courseToDraft(c, CENTER) as any;
+        const [l1, test1] = draft.modules[0].lessons;
+        expect(l1.activities.filter((a: { type: string }) => a.type === "MCQ").map((a: { title: string }) => a.title)).toEqual(["Câu 2", "Câu 3", "Câu 4", "Câu 5", "Câu 6"]);
+        expect(test1.activities).toHaveLength(10);
+        expect(test1.teacherNote).toContain("- Câu 1: Một lựa chọn? (cần 2–8 lựa chọn)");
+        expect(draft.modules[1].lessons).toEqual([]);
+        expect(l1.teacherNote).toContain("Thử thách chặng 2: bỏ cả bài thi vì không còn câu nào moov-app nhận");
+    });
 });
 
 describe("job dựng khoá (POST/GET courses/build)", () => {

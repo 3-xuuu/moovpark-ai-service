@@ -279,7 +279,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   Trạng thái chỉ trong RAM: khởi động lại thì job dở mất, job xong đọc lại `draft_id` từ kho. `to-draft.ts`: khối mũ bản sao vào `requiredOpcodes`, MCQ xáo theo hash câu, đề chặng/chứng chỉ bốc đủ câu,
   ảnh chưa dựng + chỗ cần kiểm vào `teacherNote`. Một bài tập sai luật là moov-app từ chối CẢ khoá: `rejectReason` (chép luật `ActivityCodec`: MCQ 2–8 lựa chọn không trùng sau NFKC,
   điền đúng một chỗ `___`, sắp xếp ≥ 2 dòng không trùng, trần rubric) bỏ bài đó ra + ghi `teacherNote`; rubric bỏ mục trùng, chỉ giữ id có trong danh sách khối/thành phần, số kẹp theo `@Max` của BE;
-  thẻ [CẦN KIỂM TRA] gỡ khỏi chữ học sinh thấy (dòng chỉ có thẻ thì bỏ dòng); đề không còn câu thì bỏ đề, lý do ghi ở bài học thường cuối chương; cắt theo 5 bài tập/bài, 10 câu/đề chặng, 16 câu/chứng chỉ (≤ 496 < 500 bài tập). `brief` che PII trước khi tới model;
+  thẻ [CẦN KIỂM TRA] gỡ khỏi chữ học sinh thấy (dòng chỉ có thẻ thì bỏ dòng); đề không còn câu thì bỏ đề, lý do ghi ở bài học thường cuối chương (chương không có thì cuối khoá); bỏ bài lỗi trước rồi mới cắt theo 5 bài tập/bài, 10 câu/đề chặng, 16 câu/chứng chỉ (≤ 496 < 500 bài tập). `brief` che PII trước khi tới model;
   POST chặn stages > lessons_max, > 40 bài. 3 khoá AI dựng (Scratch 3/Jr/App) và 2 khoá mẫu nhập trọn bằng code moov-app thật: 0 lỗi.
   **2026-12-09 — dịch nội dung moovOS (thay Azure Translator của BE)**: `POST /api/content/translate` (`src/http/content-translate.ts`, `src/evaluation/content-translate.ts`,
   prompt `content-translate.system.md`): `{source_language, target_language (8 mã en|vi|zh|th|id|ms|fr|es), texts:[{key,text ≤20000,format "text"|"html"}] 1..100, tổng ≤60.000}` →
