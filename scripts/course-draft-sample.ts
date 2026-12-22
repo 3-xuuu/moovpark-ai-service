@@ -12,7 +12,8 @@
  * ScratchJr: mỗi đề (`EX-*`) đã có ngân hàng câu + luật bốc riêng (`drawRules`), dự án tốt nghiệp là `CAP.json`.
  *
  *   npx tsx scripts/course-draft-sample.ts <gói BE> --center <uuid> --out <thư mục> [--tool scratch3|jr] [--anh <ảnh Jr>]
- *       [--dsl <canon>] [--strings <thư mục strings.vi/en.json>] [--subject CODING|GENERAL]
+ *       [--dsl <canon>] [--strings <thư mục strings.vi/en.json>] [--rendered <ảnh block-render>] [--subject CODING|GENERAL]
+ * Scratch 3 + `--dsl` + `--strings`: mỗi ảnh khối mang DSL và chữ của ngôn ngữ đó trong `source`; thêm `--rendered` thì mỗi ảnh có thêm mục `locale: "en"` cùng id (PNG dựng trên máy, T8).
  * Ra `<out>/draft.json` (chưa có draftId: server đặt khi lưu) và `<out>/media/<sha256>`. Gửi lên bằng scripts/course-draft-upload.ts.
  */
 import { createHash } from "node:crypto";
@@ -34,7 +35,7 @@ const SUBJECT = opt("subject") ?? "CODING";
 const OUT = opt("out");
 const ANH = JR ? opt("anh") : ROOT && path.join(ROOT, "anh");
 if (!ROOT || !CENTER || !OUT || !ANH) {
-    console.error("Dùng: course-draft-sample.ts <gói BE> --center <uuid> --out <thư mục> [--tool scratch3|jr] [--anh <ảnh Jr>] [--dsl <canon>] [--strings <dir>] [--subject CODING|GENERAL]");
+    console.error("Dùng: course-draft-sample.ts <gói BE> --center <uuid> --out <thư mục> [--tool scratch3|jr] [--anh <ảnh Jr>] [--dsl <canon>] [--strings <dir>] [--rendered <dir>] [--subject CODING|GENERAL]");
     process.exit(2);
 }
 const IMP = path.join(ROOT, JR ? "import-jr" : "import");
@@ -65,8 +66,28 @@ const frames: Record<string, Json> = JSON.parse(readFileSync(path.join(JR ? IMP 
 const pngDirs = (JR ? ["png/ch1", "png/ch2", "png/ch3", "png/ch4", "png/ex"] : ["png-1", "png-2", "png-3", "png-4", "png-kq", "ui", "tpng"]).map((d) => path.join(ANH, d));
 const dslDir = opt("dsl");
 const dsl = new Map<string, Json>();
-if (dslDir) for (const f of readdirSync(dslDir)) dsl.set(f.replace(/^\d+-/, "").replace(/\.json$/, ""), JSON.parse(readFileSync(path.join(dslDir, f), "utf8")));
+/** Tên PNG block-render ghi ra cho từng ảnh (`<chương>-<id>.png`, cùng tên file DSL). */
+const dslPng = new Map<string, string>();
+if (dslDir) for (const f of readdirSync(dslDir)) {
+    const id = f.replace(/^\d+-/, "").replace(/\.json$/, "");
+    dsl.set(id, JSON.parse(readFileSync(path.join(dslDir, f), "utf8")));
+    dslPng.set(id, f.replace(/\.json$/, ".png"));
+}
+// Chữ người dùng gõ trong ảnh khối theo ngôn ngữ (T8); BE 22/12: lưu trong `source` của từng ảnh, không để ở cấp bản nháp.
+const stringsDir = opt("strings");
+const strings: Record<string, Record<string, string>> = stringsDir
+    ? Object.fromEntries(["vi", "en"].filter((l) => existsSync(path.join(stringsDir, `strings.${l}.json`))).map((l) => [l, JSON.parse(readFileSync(path.join(stringsDir, `strings.${l}.json`), "utf8"))]))
+    : {};
+// Ảnh block-render dựng trên máy (`render/check.mjs … <thư mục>` ghi `<thư mục>/vi|en/<chương>-<id>.png`): bản en thành mục media thứ hai cùng id.
+const renderedDir = opt("rendered");
+const rendered = (locale: string, id: string) => {
+    const f = renderedDir && dslPng.has(id) ? path.join(renderedDir, locale, dslPng.get(id)!) : null;
+    return f && existsSync(f) ? f : null;
+};
+/** BE 21/12: ảnh 3/15.9 lấy bản dựng mới (PNG cũ của BE bị cắt mất khối cuối). */
+const RENDERED_VI = new Set(["15.9"]);
 const media = new Map<string, Json>();
+const mediaEn = new Map<string, Json>();
 const missing = new Set<string>();
 mkdirSync(path.join(OUT, "media"), { recursive: true });
 
@@ -86,14 +107,22 @@ function aliasSameBytes(id: string, file: string): boolean {
 }
 
 /** Nguồn dựng lại ảnh (BE lưu nguyên vào `media_assets.render_spec`): DSL khối Scratch 3 (T8), spec Sân khấu Bé của BE, còn lại là file BE dựng sẵn. */
-function imageSource(id: string, file: string): Json {
+function imageSource(id: string, file: string, locale = "vi"): Json {
     const rel = path.relative(JR ? ANH! : ROOT!, file);
     if (JR) {
         const spec = path.join(ANH!, "specs", path.basename(path.dirname(file)), `${id}.json`);
         return existsSync(spec) ? { type: "jr_spec", tool: "scratchjr", frame: id, spec: JSON.parse(readFileSync(spec, "utf8")), file: rel } : { type: "source_file", frame: id, file: rel };
     }
     const spec = dsl.get(id);
-    return spec ? { type: "blocks_dsl", tool: "scratch3", frame: id, dsl: spec, file: rel } : { type: "source_file", frame: id, file: rel };
+    if (!spec) return { type: "source_file", frame: id, file: rel };
+    const keys = [...new Set([...JSON.stringify(spec).matchAll(/\$t\(([^()\s]+)\)/g)].map((m) => m[1]!))];
+    const table = strings[locale];
+    if (table && keys.some((k) => table[k] === undefined)) throw new Error(`strings.${locale}.json thiếu chữ cho ảnh ${id}`);
+    return {
+        type: "blocks_dsl", tool: "scratch3", frame: id, dsl: spec, ...(table ? { strings: { [locale]: Object.fromEntries(keys.map((k) => [k, table[k]])) } } : {}),
+        // Ảnh dựng trên máy không nằm trong gói BE: không ghi đường dẫn.
+        ...(rel.startsWith("..") ? {} : { file: rel }),
+    };
 }
 
 /** `frame:<id>` cho ảnh của BE, đăng ký media lần đầu gặp; null nếu không có file PNG. */
@@ -108,7 +137,11 @@ function frameRef(id: string, alt: string | null): string | null {
         const caption = frames[id]?.caption as string | undefined;
         // Scratch 3: frames.json không ghi ảnh nào có chữ → coi mọi ảnh là có chữ tiếng Việt (an toàn). ScratchJr: frames.json có `hasText`.
         const hasText = JR ? !!frames[id]?.hasText : true;
-        media.set(id, { id, kind: "IMAGE", locale: hasText ? "vi" : null, alt: (alt || caption || "Hình minh hoạ").slice(0, 200), hasText, ...addFile(file), contentType: "image/png", source: imageSource(id, file) });
+        const vi = (RENDERED_VI.has(id) && rendered("vi", id)) || file;
+        media.set(id, { id, kind: "IMAGE", locale: hasText ? "vi" : null, alt: (alt || caption || "Hình minh hoạ").slice(0, 200), hasText, ...addFile(vi), contentType: "image/png", source: imageSource(id, vi) });
+        // shortcut: alt bản en là chữ chung (chưa dịch chú thích ảnh); bản dịch bài (activity_texts) mang alt riêng của khối IMAGE.
+        const en = !JR && rendered("en", id);
+        if (en) mediaEn.set(id, { id, kind: "IMAGE", locale: "en", alt: "Scratch blocks", hasText: true, ...addFile(en), contentType: "image/png", source: imageSource(id, en, "en") });
     }
     return `frame:${media.get(id)!.id}`;
 }
@@ -264,16 +297,12 @@ if (JR) {
     course = { title: oldTree.title, description: oldTree.description, levels: oldTree.levels, world: oldTree.world };
 }
 
-const stringsDir = opt("strings");
-const strings = stringsDir
-    ? Object.fromEntries(["vi", "en"].filter((l) => existsSync(path.join(stringsDir, `strings.${l}.json`))).map((l) => [l, JSON.parse(readFileSync(path.join(stringsDir, `strings.${l}.json`), "utf8"))]))
-    : undefined;
 
 // Bí danh (ảnh trùng byte) trỏ cùng một mục: chỉ xuất mỗi mục một lần.
-const mediaList = [...new Set(media.values())];
+const mediaList = [...new Set(media.values()), ...mediaEn.values()];
 const draft: Json = {
     schemaVersion: 1, targetCenterId: CENTER, title: course.title, description: course.description, teachingLanguage: "vi", subject: SUBJECT,
-    levels: course.levels, world: course.world, modules, media: mediaList, ...(strings ? { strings } : {}),
+    levels: course.levels, world: course.world, modules, media: mediaList,
 };
 writeFileSync(path.join(OUT, "draft.json"), JSON.stringify(draft));
 
@@ -284,6 +313,8 @@ const CODING_TYPES = new Set(["CODE_GRID", "CODE_TEXT", "APP_BUILDER", "BLOCK_ST
 const ids = new Set(mediaList.map((m) => m.id as string));
 const shas = new Set(mediaList.map((m) => m.sha256));
 if (shas.size !== mediaList.length) problems.push(`${mediaList.length - shas.size} media trùng sha256 (BE báo MEDIA_SHA_CONFLICT)`);
+const pairs = new Set(mediaList.map((m) => `${m.id}|${m.locale}`));
+if (pairs.size !== mediaList.length) problems.push("hai media trùng cặp (id, locale)");
 let total = 0;
 modules.forEach((m, mi) => (m.lessons as Json[]).forEach((l, li) => {
     const at = `modules[${mi}].lessons[${li}]`;
@@ -311,5 +342,5 @@ const size = Buffer.byteLength(JSON.stringify(draft));
 if (size > 16 * 1024 * 1024) problems.push(`bản nháp ${size} byte (> 16 MB)`);
 
 const lessons = modules.reduce((n, m) => n + m.lessons.length, 0);
-console.log(JSON.stringify({ modules: modules.length, lessons, activities: total, media: mediaList.length, draft_bytes: size, missing_frames: [...missing].sort(), problems }, null, 1));
+console.log(JSON.stringify({ modules: modules.length, lessons, activities: total, media: mediaList.length, media_en: mediaEn.size, draft_bytes: size, missing_frames: [...missing].sort(), problems }, null, 1));
 process.exit(problems.length || missing.size ? 1 : 0);
