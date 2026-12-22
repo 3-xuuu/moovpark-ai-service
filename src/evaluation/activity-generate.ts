@@ -1342,6 +1342,7 @@ const COMPARE_WORDS: Record<string, string[][]> = {
  * Từ cùng nghĩa ô `{{n}}` được nhận thêm: chỉ khi đáp án là chữ trong một nhóm và câu chứa ô so sánh hai số ("3 {{1}} 5") hay hai lượng ("Số mèo {{1}} số chó",
  * "the number of cats is {{1}} the number of dogs"). "Anh {{1}} em ba tuổi", "I like cats {{1}} dogs" không phải phép so sánh số: giữ nguyên.
  */
+export const COMPARE_WORDS_ALL = Object.values(COMPARE_WORDS).flat(2);
 /** Nhóm từ so sánh (mọi ngôn ngữ) chứa một đáp án chữ của ô, hoặc undefined. */
 export const compareGroup = (answers: string[]) =>
     Object.values(COMPARE_WORDS).flat().find((g) => answers.some((a) => /\p{L}/u.test(a) && g.some((w) => noMarks(w) === noMarks(a.trim().toLowerCase()))));
