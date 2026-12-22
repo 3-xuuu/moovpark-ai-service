@@ -157,7 +157,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   `AI_COURSE_GENERATION_STRUCTURE.md` §4.4: dàn bài chương → bài học (chỉ STANDARD, chưa EXAM) → kế hoạch bài tập `{type, topic}`.
   BE cho giáo viên sửa dàn bài rồi gọi `/activities/generate` từng mục (topic = plan.topic, objective = lesson.objective).
   2 bước gọi model (khung rồi kế hoạch theo lượt ≤ 40 mục, 5 lượt song song) vì 1 lượt cho dàn bài lớn bị thiếu chương.
-  Trần: 30/30/30 theo PlatformSettings, mỗi lần soạn ≤ 60 bài học và ≤ 200 bài tập (`COURSE_OUTLINE_TOO_LARGE`); hạn
+  Trần: 30/30/30 theo PlatformSettings, mỗi lần soạn ≤ 60 bài học và ≤ 500 bài tập (200 tới 22/12; `COURSE_OUTLINE_TOO_LARGE`); hạn
   `COURSE_OUTLINE_DEADLINE_MS` 90s (BE phải chờ lâu hơn). Live 4 cỡ: 8–24 giây, 3,7–26đ/dàn bài. Chưa có golden eval riêng.
   **2026-12-03:** quy mô từng chương: request nhận `module_sizes: [{lessons, activities_per_lesson}]` thay ba số đều
   (ba số cũ vẫn nhận; moov-app chỉ gửi `module_sizes` khi các chương khác cỡ). Kiểm đúng số bài học từng chương, số bài tập từng bài học.

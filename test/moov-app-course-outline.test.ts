@@ -295,10 +295,12 @@ describe("quy mô từng chương (module_sizes)", () => {
         expect(validateOutlineInput({ ...sized, modules: 2 })).toBeNull();
         expect(validateOutlineInput({ ...sized, modules: 3 })?.code).toBe("INVALID_REQUEST");
         expect(validateOutlineInput({ ...base, activities_per_lesson: undefined })?.code).toBe("INVALID_REQUEST");
-        // 6 + 54 = 60 bài học được; 61 thì quá. 10×20 = 200 bài tập được; 201 thì quá.
+        // 6 + 54 = 60 bài học được; 61 thì quá. 3×20×5 = 300 và 25×20 = 500 bài tập được; 501 thì quá.
         expect(validateOutlineInput({ ...sized, module_sizes: [{ lessons: 30, activities_per_lesson: 1 }, { lessons: 30, activities_per_lesson: 1 }] })).toBeNull();
         expect(validateOutlineInput({ ...sized, module_sizes: [{ lessons: 30, activities_per_lesson: 1 }, { lessons: 30, activities_per_lesson: 1 }, { lessons: 1, activities_per_lesson: 1 }] })?.code).toBe("COURSE_OUTLINE_TOO_LARGE");
-        expect(validateOutlineInput({ ...sized, module_sizes: [{ lessons: 10, activities_per_lesson: 20 }, { lessons: 1, activities_per_lesson: 1 }] })?.code).toBe("COURSE_OUTLINE_TOO_LARGE");
+        expect(validateOutlineInput({ ...base, modules: 3, lessons_per_module: 20, activities_per_lesson: 5 })).toBeNull();
+        expect(validateOutlineInput({ ...sized, module_sizes: [{ lessons: 25, activities_per_lesson: 20 }] })).toBeNull();
+        expect(validateOutlineInput({ ...sized, module_sizes: [{ lessons: 25, activities_per_lesson: 20 }, { lessons: 1, activities_per_lesson: 1 }] })?.code).toBe("COURSE_OUTLINE_TOO_LARGE");
     });
 });
 
@@ -306,7 +308,7 @@ describe("input", () => {
     it("cần nguồn; quá trần 1 lần soạn → COURSE_OUTLINE_TOO_LARGE", () => {
         expect(validateOutlineInput({ ...base, topic: " ", instructions: null, source: null })?.code).toBe("INVALID_REQUEST");
         expect(validateOutlineInput({ ...base, modules: 5, lessons_per_module: 4, activities_per_lesson: 10 })).toBeNull();
-        expect(validateOutlineInput({ ...base, modules: 3, lessons_per_module: 7, activities_per_lesson: 10 })?.code).toBe("COURSE_OUTLINE_TOO_LARGE");
+        expect(validateOutlineInput({ ...base, modules: 3, lessons_per_module: 17, activities_per_lesson: 10 })?.code).toBe("COURSE_OUTLINE_TOO_LARGE");
         expect(validateOutlineInput({ ...base, modules: 10, lessons_per_module: 7, activities_per_lesson: 1 })?.code).toBe("COURSE_OUTLINE_TOO_LARGE");
     });
 
