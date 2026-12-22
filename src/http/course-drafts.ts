@@ -2,6 +2,7 @@ import { access, constants, mkdir } from "node:fs/promises";
 import { Type } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import type { FastifyInstance, FastifyReply } from "fastify";
+import { maskPii } from "../chat/pii.js";
 import { config } from "../config.js";
 import { DRAFT_MAX_BYTES, DraftStore, DraftStoreError } from "../course-build/draft-store.js";
 import { BusyError, CourseJobs } from "../course-build/jobs.js";
@@ -29,6 +30,8 @@ const SWEEP_EVERY_MS = 3600 * 1000;
 type Params = { jobId: string; sha?: string };
 const UUID = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
 /** `targetCenterId` = trung tâm nhận khoá (BE so với trung tâm của giáo viên bấm nhập); `description` ≤ 2000 như `ImportValidator`. */
+/** ~7 bài tập mỗi bài học: 40 bài ≈ 280 bài tập + đề, dưới trần 500 bài tập/khoá của moov-app và kịp hạn 60 phút. */
+const BUILD_MAX_LESSONS = 40;
 const BuildBody = Type.Object({ targetCenterId: Type.String({ pattern: UUID }), description: Type.Optional(Type.String({ maxLength: 2000 })), spec: CourseSpec }, { additionalProperties: false });
 
 export function registerCourseDraftRoutes(
@@ -46,11 +49,12 @@ export function registerCourseDraftRoutes(
         sub.post<{ Body: unknown }>("/api/moov-app/courses/build", async (req, reply) => {
             if (!Value.Check(BuildBody, req.body)) return invalidBody(reply, BuildBody, req.body);
             const { targetCenterId, description = "", spec } = req.body;
-            if (spec.age_min > spec.age_max || spec.lessons_min > spec.lessons_max) {
-                return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "spec: age_min ≤ age_max và lessons_min ≤ lessons_max." } });
+            if (spec.age_min > spec.age_max || spec.lessons_min > spec.lessons_max || spec.stages > spec.lessons_max || spec.lessons_max > BUILD_MAX_LESSONS) {
+                return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: `spec: age_min ≤ age_max, lessons_min ≤ lessons_max, stages ≤ lessons_max ≤ ${BUILD_MAX_LESSONS}.` } });
             }
             try {
-                const job = jobs.start({ targetCenterId: targetCenterId.toLowerCase(), description, spec });
+                // Giáo viên dán giáo trình vào brief: che SĐT/email trước khi tới model (bất biến PII).
+                const job = jobs.start({ targetCenterId: targetCenterId.toLowerCase(), description, spec: { ...spec, brief: maskPii(spec.brief).masked } });
                 logger.info({ jobId: job.job_id, tool: spec.tool, language: spec.language }, "course build queued");
                 return reply.code(202).send(job);
             } catch (e) {

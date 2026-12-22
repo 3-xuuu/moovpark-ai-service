@@ -24,7 +24,7 @@ export type JobStatus = {
     problems: Problem[];
     needs_review: string[];
     error: { code: string; message: string } | null;
-    created_at: string;
+    created_at: string | null;
     finished_at: string | null;
 };
 
@@ -62,7 +62,7 @@ export class CourseJobs {
         if (!draftId) return null;
         return {
             job_id: jobId, status: "done", draft_id: draftId, version: Number(draftId.split(":v")[1]), publishable: null, problems: [], needs_review: [], error: null,
-            created_at: "", finished_at: null,
+            created_at: null, finished_at: null,
         };
     }
 
@@ -73,8 +73,9 @@ export class CourseJobs {
         this.running = true;
         const job = this.jobs.get(item.id)!;
         job.status = "running";
-        const deadline = AbortSignal.timeout(this.opts.deadlineMs);
+        let deadline: AbortSignal | undefined;
         try {
+            deadline = AbortSignal.timeout(this.opts.deadlineMs);
             const built = await (this.opts.build ?? buildCourse)(item.req.spec, { signal: deadline });
             const saved = await this.store.putDraft(item.id, courseToDraft(built.course, item.req.targetCenterId, item.req.description));
             Object.assign(job, {
@@ -85,7 +86,7 @@ export class CourseJobs {
         } catch (e) {
             job.status = "failed";
             job.error = e instanceof DraftStoreError ? { code: e.code, message: e.message }
-                : deadline.aborted ? { code: "DEADLINE", message: `Dựng khoá quá ${Math.round(this.opts.deadlineMs / 60_000)} phút nên đã dừng: thử khoá ít bài hơn hoặc dựng lại sau.` }
+                : deadline?.aborted ? { code: "DEADLINE", message: `Dựng khoá quá ${Math.round(this.opts.deadlineMs / 60_000)} phút nên đã dừng: thử khoá ít bài hơn hoặc dựng lại sau.` }
                 : { code: "BUILD_FAILED", message: `Không dựng được khoá: ${String((e as Error).message ?? e).slice(0, 300)}` };
             logger.warn({ err: e, jobId: item.id }, "course build failed");
         } finally {

@@ -115,6 +115,7 @@ describe("bản nháp khoá T1 (courses/build/:jobId)", () => {
         const { targetCenterId: _, ...noCenter } = draft();
         expect((await putDraft("cb_x", noCenter)).json().error.message).toMatch(/targetCenterId/);
         expect((await putDraft("cb_x", { ...draft(), media: [{ sha256: "ABC" }] })).statusCode).toBe(400);
+        expect((await putDraft("cb_x", { ...draft(), media: {} })).statusCode).toBe(400);
         expect((await putMedia("cb_none", sha(png), png)).statusCode).toBe(404);
         expect((await get(`cb_x/media/${"0".repeat(64)}`)).statusCode).toBe(404);
     });
@@ -124,7 +125,7 @@ describe("bản nháp khoá T1 (courses/build/:jobId)", () => {
         expect((await putDraft("cb_old", { ...draft([]), pad: "x".repeat(1200) })).statusCode).toBe(200);
         const full = await putDraft("cb_new", { ...draft([]), pad: "y".repeat(1200) });
         expect([full.statusCode, full.json().error.code]).toEqual([507, "STORAGE_FULL"]);
-        expect(full.json().error.message).toMatch(/^Máy chủ đang đầy, dựng lại sau/);
+        expect(full.json().error.message).toBe("Máy chủ đang đầy, dựng lại sau.");
         expect(await readdir(dir)).toContain("cb_old");
 
         const old = (Date.now() - 120_000) / 1000;

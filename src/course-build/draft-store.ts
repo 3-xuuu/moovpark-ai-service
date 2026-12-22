@@ -20,6 +20,8 @@ export const SHA256 = /^[0-9a-f]{64}$/;
 export const DRAFT_MAX_BYTES = 16 * 1024 * 1024;
 /** Trần mỗi ảnh của moov-app (`media.max_image_bytes`, BE 22/12): ảnh to hơn thì BE kéo về bị 413 và cả lần nhập hỏng. */
 const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
+/** Câu BE chốt 22/12 (giáo viên đọc nguyên văn). */
+const STORAGE_FULL = "Máy chủ đang đầy, dựng lại sau.";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const VERSION_FILE = /^v(\d{1,6})\.json$/;
 const RETIRED = "retired";
@@ -186,7 +188,7 @@ export class DraftStore {
             await this.sweep();
             this.usage = { bytes: (await walk(this.dir)).size, at: Date.now() };
             if (this.usage.bytes + bytes > this.maxBytes) {
-                throw new DraftStoreError(507, "STORAGE_FULL", "Máy chủ đang đầy, dựng lại sau (các bản nháp cũ chưa hết hạn giữ nên chưa xoá được).");
+                throw new DraftStoreError(507, "STORAGE_FULL", STORAGE_FULL);
             }
         }
         this.usage.bytes += bytes;
@@ -195,6 +197,7 @@ export class DraftStore {
 
 /** sha256 + bytes của mọi media bản nháp khai; null khi có mục sai dạng. */
 function mediaRefs(draft: Record<string, unknown>): MediaRef[] | null {
+    if (draft.media != null && !Array.isArray(draft.media)) return null;
     const media = Array.isArray(draft.media) ? (draft.media as { sha256?: unknown; bytes?: unknown }[]) : [];
     const refs = media.map((m) => ({ sha256: m?.sha256, bytes: m?.bytes }));
     return refs.every((r): r is MediaRef => typeof r.sha256 === "string" && SHA256.test(r.sha256) && Number.isInteger(r.bytes) && (r.bytes as number) > 0) ? refs : null;
@@ -214,12 +217,18 @@ function shaConflict(draft: Record<string, unknown>): string | null {
 
 /** Ghi file mới rồi fsync: máy sập ngay sau đổi tên cũng không để lại file rỗng / cụt mang tên thật. */
 async function writeSynced(file: string, data: string | Buffer): Promise<void> {
-    const fh = await open(file, "wx");
     try {
-        await fh.writeFile(data);
-        await fh.sync();
-    } finally {
-        await fh.close();
+        const fh = await open(file, "wx");
+        try {
+            await fh.writeFile(data);
+            await fh.sync();
+        } finally {
+            await fh.close();
+        }
+    } catch (e) {
+        // Đĩa VPS dùng chung, `maxBytes` chỉ là trần mềm: đĩa đầy thật cũng báo đúng câu đã chốt với BE.
+        const code = (e as NodeJS.ErrnoException).code;
+        throw code === "ENOSPC" || code === "EDQUOT" ? new DraftStoreError(507, "STORAGE_FULL", STORAGE_FULL) : e;
     }
 }
 
