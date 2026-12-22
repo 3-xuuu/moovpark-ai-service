@@ -7,13 +7,15 @@
  *   - dự án mẫu: Scratch 3 theo MÃ BÀI (`anh/starters/<B01>.sb3`; trường `starter` trong import là số bài cũ nên khoa.py không tìm thấy file nào),
  *     ScratchJr theo trường `starter` (`anh-jr/starters/<M2>.moov-jr.json`);
  *   - FILL_BLANK/MATCH/ORDER có hình (`frames` hoặc `images`) hay câu dẫn (`instruction`) → một thẻ CONTENT đứng trước (khoa.py bỏ sót `images`, `instruction`);
+ *     câu thi không có thẻ đứng trước (đề bốc từng câu): hình vào `prompt` của câu (khoa.py bỏ mất hình);
  *   - trường không có chỗ trong Activity (code, spare, flags, tests, teachesAt, frames…) → `meta` (không phát cho học sinh), ghi chú dự án mẫu → `teacherNote`.
  * Scratch 3: chương 5 chép câu từ ngân hàng 4 đề chặng vào chính bài thi (như khoa.py), dự án tốt nghiệp lấy từ bản sao lưu prod.
  * ScratchJr: mỗi đề (`EX-*`) đã có ngân hàng câu + luật bốc riêng (`drawRules`), dự án tốt nghiệp là `CAP.json`.
  *
  *   npx tsx scripts/course-draft-sample.ts <gói BE> --center <uuid> --out <thư mục> [--tool scratch3|jr] [--anh <ảnh Jr>]
  *       [--dsl <canon>] [--strings <thư mục strings.vi/en.json>] [--rendered <ảnh block-render>] [--subject CODING|GENERAL]
- * Scratch 3 + `--dsl` + `--strings`: mỗi ảnh khối mang DSL và chữ của ngôn ngữ đó trong `source`; thêm `--rendered` thì mỗi ảnh có thêm mục `locale: "en"` cùng id (PNG dựng trên máy, T8).
+ * Scratch 3 + `--dsl` + `--strings`: mỗi ảnh khối mang DSL và chữ của ngôn ngữ đó trong `source`; thêm `--rendered` thì ảnh khối và ảnh kết quả có chữ
+ * có thêm mục `locale: "en"` cùng id (PNG dựng trên máy, T8). Ảnh kết quả không có chữ (SVG không có <text>) để `locale: null`.
  * Ra `<out>/draft.json` (chưa có draftId: server đặt khi lưu) và `<out>/media/<sha256>`. Gửi lên bằng scripts/course-draft-upload.ts.
  */
 import { createHash } from "node:crypto";
@@ -78,12 +80,21 @@ const stringsDir = opt("strings");
 const strings: Record<string, Record<string, string>> = stringsDir
     ? Object.fromEntries(["vi", "en"].filter((l) => existsSync(path.join(stringsDir, `strings.${l}.json`))).map((l) => [l, JSON.parse(readFileSync(path.join(stringsDir, `strings.${l}.json`), "utf8"))]))
     : {};
-// Ảnh block-render dựng trên máy (`render/check.mjs … <thư mục>` ghi `<thư mục>/vi|en/<chương>-<id>.png`): bản en thành mục media thứ hai cùng id.
+// Ảnh dựng trên máy, bản en thành mục media thứ hai cùng id: ảnh khối `<thư mục>/en/<chương>-<id>.png` (block-render, `render/check.mjs`),
+// ảnh kết quả `<thư mục>/en/kq/<id>.png` (gen_kq.py của BE thay chữ theo `kq-strings.en.json`, `render/kq-en.py` + `render/svg2png.mjs`).
 const renderedDir = opt("rendered");
 const rendered = (locale: string, id: string) => {
-    const f = renderedDir && dslPng.has(id) ? path.join(renderedDir, locale, dslPng.get(id)!) : null;
+    const f = renderedDir ? path.join(renderedDir, locale, dslPng.get(id) ?? path.join("kq", `${id}.png`)) : null;
     return f && existsSync(f) ? f : null;
 };
+/** SVG ảnh kết quả Scratch 3 (`anh/ket-qua/<id>.svg`, BE vẽ bằng gen_kq.py, PNG ở `png-kq/`); null nếu không phải ảnh kết quả. */
+const kqSvg = (id: string): string | null => {
+    const f = path.join(ANH, "ket-qua", `${id}.svg`);
+    return !JR && existsSync(f) ? readFileSync(f, "utf8") : null;
+};
+const kqStrings: Record<string, string> = stringsDir && existsSync(path.join(stringsDir, "kq-strings.en.json"))
+    ? JSON.parse(readFileSync(path.join(stringsDir, "kq-strings.en.json"), "utf8"))
+    : {};
 /** BE 21/12: ảnh 3/15.9 lấy bản dựng mới (PNG cũ của BE bị cắt mất khối cuối). */
 const RENDERED_VI = new Set(["15.9"]);
 const media = new Map<string, Json>();
@@ -113,15 +124,21 @@ function imageSource(id: string, file: string, locale = "vi"): Json {
         const spec = path.join(ANH!, "specs", path.basename(path.dirname(file)), `${id}.json`);
         return existsSync(spec) ? { type: "jr_spec", tool: "scratchjr", frame: id, spec: JSON.parse(readFileSync(spec, "utf8")), file: rel } : { type: "source_file", frame: id, file: rel };
     }
+    // Ảnh dựng trên máy không nằm trong gói BE: không ghi đường dẫn.
+    const inPack = rel.startsWith("..") ? {} : { file: rel };
     const spec = dsl.get(id);
-    if (!spec) return { type: "source_file", frame: id, file: rel };
+    const svg = locale === "en" && !spec ? kqSvg(id) : null;
+    if (svg) {
+        const used = Object.entries(kqStrings).filter(([vi]) => svg.includes(`>${vi}</text>`));
+        if (!used.length) throw new Error(`kq-strings.en.json không có chữ nào của ảnh kết quả ${id}`);
+        return { type: "source_file", frame: id, file: path.relative(ROOT!, path.join(ANH!, "ket-qua", `${id}.svg`)), strings: { en: Object.fromEntries(used) } };
+    }
+    if (!spec) return { type: "source_file", frame: id, ...inPack };
     const keys = [...new Set([...JSON.stringify(spec).matchAll(/\$t\(([^()\s]+)\)/g)].map((m) => m[1]!))];
     const table = strings[locale];
     if (table && keys.some((k) => table[k] === undefined)) throw new Error(`strings.${locale}.json thiếu chữ cho ảnh ${id}`);
     return {
-        type: "blocks_dsl", tool: "scratch3", frame: id, dsl: spec, ...(table ? { strings: { [locale]: Object.fromEntries(keys.map((k) => [k, table[k]])) } } : {}),
-        // Ảnh dựng trên máy không nằm trong gói BE: không ghi đường dẫn.
-        ...(rel.startsWith("..") ? {} : { file: rel }),
+        type: "blocks_dsl", tool: "scratch3", frame: id, dsl: spec, ...(table ? { strings: { [locale]: Object.fromEntries(keys.map((k) => [k, table[k]])) } } : {}), ...inPack,
     };
 }
 
@@ -135,13 +152,14 @@ function frameRef(id: string, alt: string | null): string | null {
         }
         if (aliasSameBytes(id, file)) return `frame:${media.get(id)!.id}`;
         const caption = frames[id]?.caption as string | undefined;
-        // Scratch 3: frames.json không ghi ảnh nào có chữ → coi mọi ảnh là có chữ tiếng Việt (an toàn). ScratchJr: frames.json có `hasText`.
-        const hasText = JR ? !!frames[id]?.hasText : true;
+        // ScratchJr: frames.json có `hasText`. Scratch 3: frames.json không ghi → coi là có chữ tiếng Việt (an toàn), trừ ảnh kết quả mà SVG không có thẻ <text>.
+        const svg = kqSvg(id);
+        const hasText = JR ? !!frames[id]?.hasText : !(svg && !svg.includes("<text"));
         const vi = (RENDERED_VI.has(id) && rendered("vi", id)) || file;
         media.set(id, { id, kind: "IMAGE", locale: hasText ? "vi" : null, alt: (alt || caption || "Hình minh hoạ").slice(0, 200), hasText, ...addFile(vi), contentType: "image/png", source: imageSource(id, vi) });
         // shortcut: alt bản en là chữ chung (chưa dịch chú thích ảnh); bản dịch bài (activity_texts) mang alt riêng của khối IMAGE.
         const en = !JR && rendered("en", id);
-        if (en) mediaEn.set(id, { id, kind: "IMAGE", locale: "en", alt: "Scratch blocks", hasText: true, ...addFile(en), contentType: "image/png", source: imageSource(id, en, "en") });
+        if (en) mediaEn.set(id, { id, kind: "IMAGE", locale: "en", alt: dsl.has(id) ? "Scratch blocks" : "Result on the stage", hasText: true, ...addFile(en), contentType: "image/png", source: imageSource(id, en, "en") });
     }
     return `frame:${media.get(id)!.id}`;
 }
@@ -180,13 +198,20 @@ function meta(a: Json): Json | undefined {
 }
 
 function activity(a: Json, opts: { starter?: string | null; exam?: boolean; section?: string; tag?: string } = {}): Json {
+    const c = content(a, opts.starter ?? null);
+    // Đề bốc từng câu nên không có thẻ hình đứng trước: hình của câu FILL_BLANK/MATCH/ORDER vào `prompt` của chính câu (≤ 10 khối).
+    // Câu dẫn (`instruction`) của câu thi trùng tiêu đề, màn thi đã hiện tiêu đề.
+    if (opts.exam && !c.prompt) {
+        const pics = (leadCard(a)?.content.blocks as Json[] | undefined)?.filter((b) => b.type === "IMAGE") ?? [];
+        if (pics.length) c.prompt = pics.slice(0, 10);
+    }
     const out: Json = {
         type: a.type,
         title: String(a.title).slice(0, 200),
         points: a.points ?? null,
         section: opts.section ?? null,
         hintEnabled: !opts.exam && !!a.hintEnabled && HINTABLE.has(a.type),
-        content: content(a, opts.starter ?? null),
+        content: c,
     };
     if (opts.tag) out.tag = opts.tag;
     const m = meta(a);
@@ -264,13 +289,13 @@ if (JR) {
     // Tên + mô tả khoá theo BUOC1-scratchjr mục a (bản chủ dự án đã OK); mô tả bỏ dòng "Cấu trúc" (chỉ dành cho đội soạn).
     const buoc1 = readFileSync(path.join(ROOT, "BUOC1-scratchjr.md"), "utf8");
     const about = buoc1.slice(buoc1.indexOf("**Đối tượng:**"), buoc1.indexOf("**Cấu trúc"));
-    course = { title: buoc1.match(/\*\*Tên khoá:\*\*\s*(.+)/)![1]!.trim().slice(0, 200), description: about.trim().slice(0, 2000), levels: ["5-8 tuổi"], world: null };
+    course = { title: buoc1.match(/\*\*Tên khoá:\*\*\s*(.+)/)![1]!.trim().slice(0, 200), description: about.replace(/\*\*/g, "").trim().slice(0, 2000), levels: ["5-8 tuổi"], world: null };
 } else {
     // Chương 5: thi thử 1 (chặng 1–2), thi thử 2 (bỏ câu dự phòng), chứng chỉ (bỏ dự phòng và C12 cho vừa 50 bài tập), dự án tốt nghiệp.
     const backup = path.join(ROOT, "backup-prod-truoc-khi-ghi-de-2026-12-16");
     const oldTree: Json = JSON.parse(readFileSync(path.join(backup, "scratch3-course-tree.json"), "utf8"));
     const oldActs: Record<string, string> = JSON.parse(readFileSync(path.join(backup, "scratch3-activities.json"), "utf8"));
-    /** Câu của đề chặng `i` (ngân hàng), chép vào bài thi với thẻ `tag`. Trong đề thi bỏ thẻ hình đứng riêng (như khoa.py). */
+    /** Câu của đề chặng `i` (ngân hàng), chép vào bài thi với thẻ `tag`. Câu thi không có thẻ hình đứng riêng (khoa.py bỏ luôn hình): hình vào `prompt` của câu (`activity`). */
     const pool = (i: number, tag: string, keep: (q: Json) => boolean, section?: string) =>
         (load(`EX-chang${i}`).activities as Json[]).filter(keep).map((q) => activity(q, { exam: true, tag, section }));
     const all = () => true;
