@@ -55,7 +55,7 @@ describe("POST /api/moov-app/tts", () => {
             [{ text: "xin chào", language: "vi", speed: 1.6 }, "INVALID_REQUEST"],
             [{ text: "xin chào", language: "vi", speed: 0.4 }, "INVALID_REQUEST"],
             [{ text: "xin chào", language: "vi", ssml: true }, "INVALID_REQUEST"],
-            [{ text: "bonjour", language: "fr" }, "LANGUAGE_NOT_SUPPORTED"],
+            [{ text: "guten Tag", language: "de" }, "LANGUAGE_NOT_SUPPORTED"],
             [{ text: "xin chào", language: "vie" }, "LANGUAGE_NOT_SUPPORTED"],
             [{ text: "xin chào", language: "vi", voice: "giọng lạ" }, "VOICE_NOT_FOUND"],
         ] as const) {
@@ -153,7 +153,14 @@ describe("gọi Google Chirp 3 HD, dự phòng Alibaba (BE 16/12)", () => {
             fetchSpy.mockResolvedValueOnce(google());
             await speak({ text: "你好。", language: "zh", voice: "Erinome", rate: 1 });
             expect(JSON.parse(String(fetchSpy.mock.calls[1]![1]!.body)).voice).toEqual({ languageCode: "cmn-CN", name: "cmn-CN-Chirp3-HD-Erinome" });
-            expect(await used()).toBe(11);
+            // Ngôn ngữ của tra từ (22/12): Thái đọc Chirp 3 HD, Mã Lai đọc Wavenet (Chirp 3 HD chưa có ms-MY).
+            fetchSpy.mockResolvedValueOnce(google());
+            await speak({ text: "สวัสดี", language: "th", voice: "Aoede", rate: 1 });
+            expect(JSON.parse(String(fetchSpy.mock.calls[2]![1]!.body)).voice).toEqual({ languageCode: "th-TH", name: "th-TH-Chirp3-HD-Aoede" });
+            fetchSpy.mockResolvedValueOnce(google());
+            await speak({ text: "Selamat pagi.", language: "ms", voice: "Wavenet-B", rate: 1 });
+            expect(JSON.parse(String(fetchSpy.mock.calls[3]![1]!.body)).voice).toEqual({ languageCode: "ms-MY", name: "ms-MY-Wavenet-B" });
+            expect(await used()).toBe(11 + "สวัสดี".length + "Selamat pagi.".length);
         }));
 
     it("Google lỗi kiểu gì cũng đọc bằng Alibaba longanlingxin_v3.1; chỉ lỗi HTTP mới trả lại ký tự đã giữ", () =>
@@ -176,6 +183,13 @@ describe("gọi Google Chirp 3 HD, dự phòng Alibaba (BE 16/12)", () => {
             fetchSpy.mockClear().mockRejectedValueOnce(new TypeError("fetch failed")).mockResolvedValueOnce(alibaba());
             expect((await speak(input)).fallback).toBe(true);
             expect(await used()).toBe(16);
+        }));
+
+    it("ngôn ngữ thêm cho tra từ (th) mà Google lỗi → báo lỗi, không đọc bằng giọng Alibaba chưa kiểm", () =>
+        live(async (speak, fetchSpy) => {
+            fetchSpy.mockClear().mockResolvedValueOnce(Response.json({ error: { code: 500 } }, { status: 500 }));
+            await expect(speak({ text: "สวัสดี", language: "th", voice: "Aoede", rate: 1 })).rejects.toMatchObject({ body: { error: { code: "TTS_UNAVAILABLE" } } });
+            expect(urls(fetchSpy)).toEqual(["texttospeech.googleapis.com"]);
         }));
 
     it("Google và Alibaba cùng lỗi → mã hợp đồng", () =>
@@ -305,6 +319,19 @@ describe("fitSentences: câu dài ngắt thành câu ngắn (Chirp 3 HD từ ch�
         expect(out).not.toMatch(/!。|。!/u);
         for (const p of out.split(/(?<=[。!])/u).filter(Boolean)) expect(Buffer.byteLength(p)).toBeLessThanOrEqual(153);
     });
+    it("tiếng Thái không có dấu cách: ngắt ở ranh giới từ, không cắt giữa từ hay tách dấu khỏi chữ", async () => {
+        const { fitSentences } = await import("../src/llm/tts.js");
+        const t = "นักเรียนชอบอ่านหนังสือ".repeat(12);
+        const out = fitSentences(t, "th", 0.9);
+        const parts = out.split(". ").map((x) => x.trim()).filter(Boolean);
+        expect(parts.length).toBeGreaterThan(1);
+        expect(parts.join("")).toBe(t);
+        for (const part of parts) {
+            expect(Buffer.byteLength(part)).toBeLessThanOrEqual(360);
+            expect(part).not.toMatch(/^[\u0E31\u0E34-\u0E3A\u0E47-\u0E4E]/u);
+            expect(part).not.toMatch(/เรีย$|^นช|^นอ/u); // "นักเรียน" không bị cắt đôi
+        }
+    });
     it("không có dấu phẩy → ngắt ở dấu cách, không cắt giữa chữ", async () => {
         const { fitSentences } = await import("../src/llm/tts.js");
         const t = Array(120).fill("move").join(" ");
@@ -328,6 +355,18 @@ describe("prepareTts", () => {
         expect(p("zh", "yue-HK-Chirp3-HD-Erinome")).toMatchObject({ error: { code: "VOICE_NOT_FOUND" } }); // tiếng Quảng Đông ≠ phổ thông
         expect(p("vi", "vi-VN-Chirp3-HD-male")).toMatchObject({ error: { code: "VOICE_NOT_FOUND" } });
     });
+    it("đủ 10 ngôn ngữ của tra từ: giọng mặc định nữ; tiếng Mã Lai chỉ chọn nam/nữ (tên giọng Chirp → nữ)", async () => {
+        const { prepareTts } = await import("../src/evaluation/tts.js");
+        const p = (language: string, voice?: string) => prepareTts({ text: "Hello.", language, ...(voice ? { voice } : {}) });
+        for (const l of ["th", "id", "fr", "es"]) expect(p(l)).toMatchObject({ language: l, voice: "Aoede" });
+        expect(p("fr", "male")).toMatchObject({ voice: "Iapetus" });
+        expect(p("th-TH", "th-TH-Chirp3-HD-Kore")).toMatchObject({ voice: "Kore", language: "th" });
+        expect(p("ms")).toMatchObject({ voice: "Wavenet-A" });
+        expect(p("ms-MY", "male")).toMatchObject({ voice: "Wavenet-B" });
+        expect(p("ms", "Aoede")).toMatchObject({ voice: "Wavenet-A" });
+        expect(p("ms", "ms-MY-Wavenet-D")).toMatchObject({ voice: "Wavenet-D" });
+    });
+
     it("bỏ emoji trước khi đọc (icon đếm 🍎🍎🍎 không đọc thành lời)", async () => {
         const { prepareTts } = await import("../src/evaluation/tts.js");
         const prepared = prepareTts({ text: "🍎🍎🍎🍎🍎 - 🍎🍎🍎 = ? 👍", language: "vi" } as Parameters<typeof prepareTts>[0]);

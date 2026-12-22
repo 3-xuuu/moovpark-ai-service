@@ -21,6 +21,8 @@ export const LookupRequest = Type.Object(
         target_language: Type.Union(LOOKUP_TARGETS.map((l) => Type.Literal(l))),
         // Java bỏ trường null khi serialize, có khi lại gửi null: nhận cả hai. Trần độ dài kiểm ở lookupIssue (maxLength trong Union chỉ báo "Expected union value").
         context: Type.Optional(Type.Union([Type.String(), Type.Null()])),
+        // Chữ em chọn đã là ngôn ngữ đích (popup mặc định Tiếng Việt, em bôi chữ Việt) → dịch sang ngôn ngữ này thay vì trả same_language, vẫn 1 lượt.
+        fallback_language: Type.Optional(Type.Union([...LOOKUP_TARGETS.map((l) => Type.Literal(l)), Type.Null()])),
     },
     { additionalProperties: false },
 );
@@ -223,8 +225,28 @@ export function buildLookupMessages(input: LookupRequestT, masked: string): LlmM
     ];
 }
 
-/** Tra/dịch: tối đa 2 lượt model. Log chỉ giữ cỡ chữ, không giữ chữ em chọn. */
+/** Tra/dịch; chữ đã là ngôn ngữ đích mà có `fallback_language` thì tra lại sang ngôn ngữ đó. `target_language` = ngôn ngữ thật của kết quả. */
 export async function lookup(request: LookupRequestT, signal?: AbortSignal) {
+    const first = await lookupOnce(request, signal);
+    const fallback = request.fallback_language;
+    if (first.kind !== "same_language" || !fallback || fallback === request.target_language) return { ...first, target_language: request.target_language };
+    try {
+        const second = await lookupOnce({ ...request, target_language: fallback }, signal);
+        const usage = { promptTokens: first.usage.promptTokens + second.usage.promptTokens, completionTokens: first.usage.completionTokens + second.usage.completionTokens };
+        return { ...second, usage, cached: first.cached && second.cached, target_language: fallback };
+    } catch (error) {
+        // Lượt dịch sang ngôn ngữ dự phòng hỏng hay hết hạn 12 giây: vẫn trả same_language như khi không có fallback (lượt đầu đã đúng).
+        // BE ngắt kết nối thì thôi.
+        if (signal?.aborted && (signal.reason as Error | undefined)?.name !== "TimeoutError") throw error;
+        const lost = (error as { usage?: { promptTokens: number; completionTokens: number } }).usage;
+        const usage = lost ? { promptTokens: first.usage.promptTokens + lost.promptTokens, completionTokens: first.usage.completionTokens + lost.completionTokens } : first.usage;
+        logger.warn({ err: (error as Error).message }, "lookup fallback failed, same_language returned");
+        return { ...first, usage, target_language: request.target_language };
+    }
+}
+
+/** Tra/dịch một ngôn ngữ đích: tối đa 2 lượt model. Log chỉ giữ cỡ chữ, không giữ chữ em chọn. */
+async function lookupOnce(request: LookupRequestT, signal?: AbortSignal) {
     const selected = request.text.normalize("NFC").trim();
     const input = request.mode === "word" ? { ...request, text: wholeWord(selected, request.context) } : request;
     const text = input.text.normalize("NFC").trim();
