@@ -7,6 +7,10 @@ export type Plan = { title: string; stages: { title: string; lessons: { title: s
 // Giá trị trong ô của ảnh khối: số hoặc chữ ngắn một dòng ("Xin chào", "space"); câu dài là chữ đóng vào ảnh.
 const SHORT_VALUE = /^[^\n<>]{1,30}$/u;
 // Thẻ cần kiểm tra: không phân biệt hoa thường, lý do tuỳ chọn ("[CẦN KIỂM TRA]" như file giao việc viết).
+/** Số bài tập mỗi bài học, số câu đề chặng / đề chứng chỉ (to-draft cắt theo đây để khoá không vượt 500 bài tập của moov-app). */
+export const EXERCISES_PER_LESSON = { min: 3, max: 5 };
+export const STAGE_TEST_QUESTIONS = { min: 6, max: 10 };
+export const CERT_QUESTIONS = { min: 12, max: 16 };
 export const REVIEW = /\[\s*(?:cần kiểm tra|needs review)\b[^\]]*\]/giu;
 const named = (id: string, tool: CourseTool) => (toolIds(tool).includes(id) ? `${id} ("${TOOL_PACKS[tool].label(id, "vi")}" / "${TOOL_PACKS[tool].label(id, "en")}")` : id);
 const mentions = (text: string, tool: CourseTool) => TOOL_PACKS[tool].mentions(text);
@@ -106,7 +110,8 @@ export function checkLesson(lesson: Lesson, taughtBefore: readonly (string | { i
     }
     if (!lesson.theory.trim()) out.push({ where, code: "COUNTS", message: `${where} has empty theory.` });
     if (lesson.steps.length < 4 || lesson.steps.length > 8) out.push({ where, code: "COUNTS", message: `${where} has ${lesson.steps.length} steps; expected 4-8.` });
-    if (lesson.exercises.length < 3 || lesson.exercises.length > 5) out.push({ where, code: "COUNTS", message: `${where} has ${lesson.exercises.length} exercises; expected 3-5.` });
+    const { min, max } = EXERCISES_PER_LESSON;
+    if (lesson.exercises.length < min || lesson.exercises.length > max) out.push({ where, code: "COUNTS", message: `${where} has ${lesson.exercises.length} exercises; expected ${min}-${max}.` });
     const imageIds = new Set(lesson.images.map((image) => image.id));
     for (const [i, step] of lesson.steps.entries()) {
         const stepWhere = `${where}, step ${i + 1}`;
@@ -194,9 +199,9 @@ export function checkCourse(course: Course, spec?: CourseSpec): Problem[] {
             out.push(...checkLesson(lesson, taught, spec ?? { age_max: course.age_max, tool }));
             taught = [...taught, ...lesson.new_concepts.map((concept) => concept.id)];
         }
-        out.push(...checkTest(stage.stage_test, taught, `stage ${si + 1} test`, { min: 6, max: 10 }, tool));
+        out.push(...checkTest(stage.stage_test, taught, `stage ${si + 1} test`, STAGE_TEST_QUESTIONS, tool));
     }
-    out.push(...checkTest(course.certificate_exam, taught, "certificate exam", { min: 12, max: 16 }, tool));
+    out.push(...checkTest(course.certificate_exam, taught, "certificate exam", CERT_QUESTIONS, tool));
     return out;
 }
 

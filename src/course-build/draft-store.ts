@@ -73,23 +73,27 @@ export class DraftStore {
         if (Buffer.byteLength(bodyOf(`${jobId}:v999999`)) > DRAFT_MAX_BYTES) {
             throw new DraftStoreError(413, "DRAFT_TOO_LARGE", `Bản nháp vượt ${DRAFT_MAX_BYTES} byte (trần BE đọc).`);
         }
-        await this.reserve(Buffer.byteLength(json) + 64);
-        await mkdir(path.join(dir, "media"), { recursive: true });
-        // Hai lần gửi cùng lúc không được đè nhau: link() báo EEXIST nếu số phiên bản vừa bị lấy → lấy số kế tiếp.
-        for (let attempt = 0; attempt < VERSION_TRIES; attempt++) {
-            const version = (await this.lastVersion(jobId)) + 1;
-            const draftId = `${jobId}:v${version}`;
-            const tmp = path.join(dir, `.v${version}.${randomBytes(4).toString("hex")}.tmp`);
-            try {
-                await writeSynced(tmp, bodyOf(draftId));
-                await link(tmp, path.join(dir, `v${version}.json`));
-            } catch (e) {
-                if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
-                continue;
-            } finally {
-                await rm(tmp, { force: true });
+        try {
+            await this.reserve(Buffer.byteLength(json) + 64);
+            await mkdir(path.join(dir, "media"), { recursive: true });
+            // Hai lần gửi cùng lúc không được đè nhau: link() báo EEXIST nếu số phiên bản vừa bị lấy → lấy số kế tiếp.
+            for (let attempt = 0; attempt < VERSION_TRIES; attempt++) {
+                const version = (await this.lastVersion(jobId)) + 1;
+                const draftId = `${jobId}:v${version}`;
+                const tmp = path.join(dir, `.v${version}.${randomBytes(4).toString("hex")}.tmp`);
+                try {
+                    await writeSynced(tmp, bodyOf(draftId));
+                    await link(tmp, path.join(dir, `v${version}.json`));
+                } catch (e) {
+                    if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+                    continue;
+                } finally {
+                    await rm(tmp, { force: true });
+                }
+                return { draftId, version, missingMedia: await this.missing(jobId, media) };
             }
-            return { draftId, version, missingMedia: await this.missing(jobId, media) };
+        } catch (e) {
+            throw fullDisk(e);
         }
         throw new Error(`course draft ${jobId}: could not claim a version number after ${VERSION_TRIES} tries`);
     }
@@ -102,8 +106,12 @@ export class DraftStore {
         if ((await this.versions(jobId)).length === 0) throw new DraftStoreError(404, "DRAFT_NOT_FOUND", "Chưa có bản nháp nào của jobId này: gửi bản nháp trước.");
         const file = path.join(dir, "media", sha);
         if ((await sizeOf(file)) === bytes.length) return;
-        await this.reserve(bytes.length);
-        await atomicWrite(file, bytes);
+        try {
+            await this.reserve(bytes.length);
+            await atomicWrite(file, bytes);
+        } catch (e) {
+            throw fullDisk(e);
+        }
     }
 
     /** Bản nháp (mới nhất khi không nêu `version`), hoặc null khi không có, đã hết hạn, hỏng, hay còn thiếu / sai cỡ media. */
@@ -217,19 +225,19 @@ function shaConflict(draft: Record<string, unknown>): string | null {
 
 /** Ghi file mới rồi fsync: máy sập ngay sau đổi tên cũng không để lại file rỗng / cụt mang tên thật. */
 async function writeSynced(file: string, data: string | Buffer): Promise<void> {
+    const fh = await open(file, "wx");
     try {
-        const fh = await open(file, "wx");
-        try {
-            await fh.writeFile(data);
-            await fh.sync();
-        } finally {
-            await fh.close();
-        }
-    } catch (e) {
-        // Đĩa VPS dùng chung, `maxBytes` chỉ là trần mềm: đĩa đầy thật cũng báo đúng câu đã chốt với BE.
-        const code = (e as NodeJS.ErrnoException).code;
-        throw code === "ENOSPC" || code === "EDQUOT" ? new DraftStoreError(507, "STORAGE_FULL", STORAGE_FULL) : e;
+        await fh.writeFile(data);
+        await fh.sync();
+    } finally {
+        await fh.close();
     }
+}
+
+/** Đĩa VPS dùng chung, `maxBytes` chỉ là trần mềm: đĩa đầy thật (mkdir, ghi, link, rename) cũng báo đúng câu đã chốt với BE. */
+function fullDisk(e: unknown): unknown {
+    const code = (e as NodeJS.ErrnoException).code;
+    return code === "ENOSPC" || code === "EDQUOT" ? new DraftStoreError(507, "STORAGE_FULL", STORAGE_FULL) : e;
 }
 
 async function atomicWrite(file: string, data: string | Buffer): Promise<void> {

@@ -29,9 +29,9 @@ const SWEEP_EVERY_MS = 3600 * 1000;
 
 type Params = { jobId: string; sha?: string };
 const UUID = "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$";
-/** `targetCenterId` = trung tâm nhận khoá (BE so với trung tâm của giáo viên bấm nhập); `description` ≤ 2000 như `ImportValidator`. */
-/** ~7 bài tập mỗi bài học: 40 bài ≈ 280 bài tập + đề, dưới trần 500 bài tập/khoá của moov-app và kịp hạn 60 phút. */
+/** ≤ 7 bài tập mỗi bài học: 40 bài ≤ 280 bài tập + đề, dưới trần 500 bài tập/khoá của moov-app và kịp hạn 60 phút. */
 const BUILD_MAX_LESSONS = 40;
+/** `targetCenterId` = trung tâm nhận khoá (BE so với trung tâm của giáo viên bấm nhập); `description` ≤ 2000 như `ImportValidator`. */
 const BuildBody = Type.Object({ targetCenterId: Type.String({ pattern: UUID }), description: Type.Optional(Type.String({ maxLength: 2000 })), spec: CourseSpec }, { additionalProperties: false });
 
 export function registerCourseDraftRoutes(
