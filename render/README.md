@@ -41,3 +41,18 @@ node render/check.mjs http://127.0.0.1:8091 [thư mục frame] [strings.vi.json]
 | RAM | đỉnh 596 MiB, lúc bận ~540 MiB, rảnh (trình duyệt đã đóng) ~90 MiB |
 | CPU | 1 nhân, lúc bận ~40–100% |
 | Image | node:22-bookworm-slim + chromium + font Liberation/Noto |
+
+## Ảnh kết quả trên sân khấu (khoá mẫu Scratch 3, 22/12)
+
+Ảnh kết quả của BE (`anh/png-kq/`) không chụp từ sân khấu mà vẽ bằng SVG (`anh/gen_kq.py` → `anh/ket-qua/*.svg` → `anh/svg2png.mjs`).
+Bản tiếng Anh: thay đúng các câu chữ trong `gen_kq.py` theo bảng `kq-strings.en.json` (câu vi → en, lấy theo bảng T8 BE đã soát), hình giữ nguyên, bong bóng tự giãn theo câu.
+
+```sh
+python3 -I render/kq-en.py <anh/gen_kq.py> <kq-strings.en.json> <thư mục tạm>/gen_kq_en.py
+(cd <thư mục ra> && python3 -I <thư mục tạm>/gen_kq_en.py)          # ghi ket-qua/*.svg
+docker run --rm --network none --read-only --tmpfs /tmp -v <thư mục ra>:/kq -v $PWD/render:/tools:ro moov-block-render \
+  node /tools/svg2png.mjs /kq/ket-qua /kq/png
+```
+
+Chạy `gen_kq.py` gốc ra 45/45 SVG giống hệt bản BE; PNG vi dựng lại lệch PNG của BE ≤ 0,46% điểm ảnh (nét chữ). 22/45 ảnh có chữ đổi theo ngôn ngữ (chép vào `<ảnh dựng>/en/kq/`);
+ảnh không có thẻ `<text>` để `locale: null` trong bản nháp.
