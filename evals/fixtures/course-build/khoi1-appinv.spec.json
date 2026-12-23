@@ -1,0 +1,25 @@
+{
+  "subject": "programming",
+  "tool": "APPINVENTOR",
+  "language": "vi",
+  "age_min": 11,
+  "age_max": 15,
+  "stages": 4,
+  "lessons_min": 20,
+  "lessons_max": 20,
+  "brief": "- Khoá: Lập trình ứng dụng di động với MIT App Inventor 2 | Độ tuổi: 11+ | Thiết bị: máy tính + điện thoại Android (app MIT AI2 Companion)\n- Số bài mong muốn: 20, chia 4 chặng | Mỗi bài tối đa 2 khái niệm mới\n- Mỗi dự án phải có 2 loại hình: ảnh màn hình Designer (cây thành phần + bảng Properties) và ảnh Blocks.\n- LỖI PHẢI SỬA:\n  1. Đề thi hỏi Notifier (hộp thông báo), sự kiện TextChanged, cảm biến gia tốc (AccelerometerSensor), khối lặp mà chưa dạy → dạy trong bài chính hoặc bỏ khỏi đề.\n  2. Thiếu hình ở bài 1, 2, 5, 11, 16, 17, 18.\n  3. Nhảy bậc ở bài 2, 5, 16 → tách hoặc thêm bài bắc cầu.\n  4. Bài 19 tên \"định vị kho báu\" nhưng app chỉ hiện toạ độ → hoặc đổi tên cho đúng, hoặc nâng cấp app để thật sự có trò tìm kho báu (so sánh khoảng cách tới điểm đích).\n  5. Dự án mẫu bài 20: tên Label lệch với phần hướng dẫn → thống nhất tên thành phần.",
+  "device": "máy tính (Xưởng App trên trình duyệt) + điện thoại Android để cài app",
+  "source_language": "vi",
+  "lessons_per_stage": 5,
+  "max_new_concepts": 2,
+  "requirements": [
+    "Mỗi dự án phải có 2 loại hình: ảnh màn hình Thiết kế (cây thành phần + bảng Properties) và ảnh Khối."
+  ],
+  "fix_list": [
+    "Đề thi hỏi Notifier (hộp thông báo), sự kiện TextChanged, cảm biến gia tốc (AccelerometerSensor), khối lặp mà chưa dạy → dạy trong bài chính hoặc bỏ khỏi đề.",
+    "Thiếu hình ở bài 1, 2, 5, 11, 16, 17, 18.",
+    "Nhảy bậc ở bài 2, 5, 16 → tách hoặc thêm bài bắc cầu.",
+    "Bài 19 tên \"định vị kho báu\" nhưng app chỉ hiện toạ độ → hoặc đổi tên cho đúng, hoặc nâng cấp app để thật sự có trò tìm kho báu (so sánh khoảng cách tới điểm đích).",
+    "Dự án mẫu bài 20: tên Label lệch với phần hướng dẫn → thống nhất tên thành phần."
+  ]
+}

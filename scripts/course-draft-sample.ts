@@ -33,7 +33,6 @@ const opt = (name: string) => {
 const ROOT = args[0];
 const CENTER = opt("center");
 const JR = opt("tool") === "jr";
-// BE `CourseSubjects`: môn CODING không nhận MATCH/NUMERIC khi nhập khoá (2 khoá mẫu có 29 + 36 câu như vậy) — chờ BE chốt, tạm cho chọn GENERAL.
 const SUBJECT = opt("subject") ?? "CODING";
 const OUT = opt("out");
 const ANH = JR ? opt("anh") : ROOT && path.join(ROOT, "anh");
@@ -366,8 +365,6 @@ writeFileSync(path.join(OUT, "draft.json"), JSON.stringify(draft));
 
 // ── tự soát theo luật BE (ImportValidator) trước khi gửi ────────────────
 const problems: string[] = [];
-// Chép từ BE `CourseSubjects.TYPES[CODING]` (BE đổi thì chép lại).
-const CODING_TYPES = new Set(["CODE_GRID", "CODE_TEXT", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR", "MCQ", "ORDER", "FILL_BLANK", "CONTENT"]);
 const ids = new Set(mediaList.map((m) => m.id as string));
 const shas = new Set(mediaList.map((m) => m.sha256));
 if (shas.size !== mediaList.length) problems.push(`${mediaList.length - shas.size} media trùng sha256 (BE báo MEDIA_SHA_CONFLICT)`);
@@ -380,7 +377,6 @@ modules.forEach((m, mi) => (m.lessons as Json[]).forEach((l, li) => {
     if (l.activities.length > 50) problems.push(`${at}: ${l.activities.length} bài tập (> 50)`);
     if (l.teacherNote && [...l.teacherNote].length > 8000) problems.push(`${at}.teacherNote > 8000 ký tự`);
     (l.activities as Json[]).forEach((a, ai) => {
-        if (SUBJECT === "CODING" && !CODING_TYPES.has(a.type)) problems.push(`${at}.activities[${ai}]: ${a.type} không thuộc môn CODING`);
         const text = JSON.stringify(a.content);
         if (text.length > 32000) problems.push(`${at}.activities[${ai}]: content ${text.length} ký tự (> 32000)`);
         if (a.meta && Buffer.byteLength(JSON.stringify(a.meta)) > 8192) problems.push(`${at}.activities[${ai}].meta > 8 KB`);

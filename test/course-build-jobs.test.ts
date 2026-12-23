@@ -305,4 +305,29 @@ describe("job dựng khoá (POST/GET courses/build)", () => {
             expect((await post({ targetCenterId: CENTER, spec: { ...spec, ...bad } })).statusCode).toBe(400);
         }
     });
+
+    it("Khối 1 (T5): che SĐT trong yêu cầu/lỗi phải sửa; chặn số bài mỗi chặng lệch, đề bốc nhiều hơn số câu, khoá chắc chắn quá 500 bài tập; trả báo cáo", async () => {
+        let seen: CourseSpec | undefined;
+        const build = (async (s) => {
+            seen = s;
+            return { ...(await built()), report: "# Báo cáo" };
+        }) as typeof buildCourse;
+        const { post, until } = await setup(build);
+        const khoi1 = { ...spec, requirements: ["Gọi cô Lan 0912 345 678 khi cần"], fix_list: ["Bài 3 thiếu hình, báo lan.nguyen@truong.edu.vn"], device: "máy tính bảng" };
+        const { job_id } = (await post({ targetCenterId: CENTER, spec: khoi1 })).json() as JobStatus;
+        expect((await until(job_id, (s) => s.status === "done")).report).toBe("# Báo cáo");
+        expect(JSON.stringify(seen)).not.toMatch(/0912|lan\.nguyen/);
+        expect(seen?.fix_list?.[0]).toContain("Bài 3 thiếu hình");
+        const large = { ...spec, stages: 10, lessons_min: 40, lessons_max: 40 };
+        const res = await post({ targetCenterId: CENTER, spec: large });
+        expect([res.statusCode, res.json().error.code]).toEqual([400, "COURSE_TOO_LARGE"]);
+        expect((await post({ targetCenterId: CENTER, spec: { ...spec, stages: 1, lessons_min: 3, lessons_max: 3, lessons_per_stage: 2 } })).statusCode).toBe(400);
+        expect((await post({ targetCenterId: CENTER, spec: { ...spec, exams: { checkpoint_questions: 8, checkpoint_draw: 9 } } })).statusCode).toBe(400);
+        // Ngoài trần schema (đề chặng ≤ 20 câu, thi thử bốc ≤ 50 cho vừa 50 bài tập/bài học của moov-app).
+        expect((await post({ targetCenterId: CENTER, spec: { ...spec, exams: { checkpoint_questions: 30 } } })).statusCode).toBe(400);
+        expect((await post({ targetCenterId: CENTER, spec: { ...spec, exams: { mock2_draw: 60 } } })).statusCode).toBe(400);
+        // 20 chặng → đề chứng chỉ 21 luật bốc (moov-app tối đa 20).
+        const many = await post({ targetCenterId: CENTER, spec: { ...spec, stages: 20, lessons_min: 20, lessons_max: 20 } });
+        expect([many.statusCode, many.json().error.message]).toEqual([400, expect.stringContaining("tối đa 19")]);
+    });
 });

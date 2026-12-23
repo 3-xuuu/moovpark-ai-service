@@ -23,6 +23,8 @@ export type JobStatus = {
     publishable: boolean | null;
     problems: Problem[];
     needs_review: string[];
+    /** Báo cáo tự kiểm tra (Markdown, T3 bước 4) cho người duyệt khoá; chỉ có khi job xong trong lần chạy này của máy chủ. */
+    report: string | null;
     error: { code: string; message: string } | null;
     created_at: string | null;
     finished_at: string | null;
@@ -44,7 +46,7 @@ export class CourseJobs {
         if (this.queue.length >= this.opts.maxQueued) throw new BusyError();
         this.prune();
         const job: JobStatus = {
-            job_id: newJobId(), status: "queued", draft_id: null, version: null, publishable: null, problems: [], needs_review: [], error: null,
+            job_id: newJobId(), status: "queued", draft_id: null, version: null, publishable: null, problems: [], needs_review: [], report: null, error: null,
             created_at: new Date().toISOString(), finished_at: null,
         };
         this.jobs.set(job.job_id, job);
@@ -61,7 +63,7 @@ export class CourseJobs {
         const draftId = body?.subarray(0, 200).toString("utf8").match(/^\{"draftId":"([^"]+)"/)?.[1];
         if (!draftId) return null;
         return {
-            job_id: jobId, status: "done", draft_id: draftId, version: Number(draftId.split(":v")[1]), publishable: null, problems: [], needs_review: [], error: null,
+            job_id: jobId, status: "done", draft_id: draftId, version: Number(draftId.split(":v")[1]), publishable: null, problems: [], needs_review: [], report: null, error: null,
             created_at: null, finished_at: null,
         };
     }
@@ -81,6 +83,7 @@ export class CourseJobs {
             Object.assign(job, {
                 status: "done", draft_id: saved.draftId, version: saved.version, publishable: built.course.publishable,
                 problems: built.problems.slice(0, MAX_PROBLEMS).map(({ where, code, message }) => ({ where, code, message })), needs_review: built.course.needs_review,
+                report: built.report ?? null,
             });
             logger.info({ jobId: item.id, draftId: saved.draftId, problems: built.problems.length, calls: built.usage.calls, promptTokens: built.usage.promptTokens, completionTokens: built.usage.completionTokens }, "course build done");
         } catch (e) {

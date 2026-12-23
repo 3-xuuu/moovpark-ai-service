@@ -1,0 +1,32 @@
+{
+  "subject": "programming",
+  "tool": "SCRATCHJR",
+  "language": "vi",
+  "age_min": 5,
+  "age_max": 7,
+  "stages": 4,
+  "lessons_min": 20,
+  "lessons_max": 20,
+  "brief": "- Khoá: Lập trình Scratch Jr | Độ tuổi: 5–7 | Thiết bị: máy tính bảng | App chưa có tiếng Việt, dạy theo biểu tượng\n- Số bài mong muốn: 20, chia 4 chặng | Mỗi bài tối đa 1 khái niệm mới\n- Bé chưa đọc thạo: lý thuyết và đề bài phải ngắn, dựa vào hình; mỗi bài có \"Lời đọc cho phụ huynh\" (đoạn văn phụ huynh đọc to cho bé). Chỉ hứa \"bé chưa đọc thạo vẫn học được\" nếu mọi bài đều có phần này.\n- Phải có ít nhất 3 bài/hoạt động dạy \"tìm và sửa lỗi\" theo cấp độ, rải trong khoá.\n- LỖI PHẢI SỬA:\n  1. Đề thi đang hỏi GỬI/NHẬN TIN, DỪNG, vòng lặp lồng nhau, cọ vẽ trong khi chỉ có ở Thử thách mở rộng → đưa vào bài chính (có bài giới thiệu riêng) hoặc bỏ khỏi đề.\n  2. Thiếu hình ở khoảng 8 chỗ → mọi đoạn khối đều phải có ảnh ghép khối.\n  3. Nhảy bậc ở bài 5 và bài 11 → tách hoặc thêm bài bắc cầu.\n  4. Bài 19 nói \"tiếng vỗ tay\" nhưng thư viện chỉ có \"cheer\" → dùng đúng tên âm thanh có thật hoặc hướng dẫn bé tự ghi âm.\n  5. Bài 13: đáp án 30 lệch với bước dạy 40 → thống nhất.\n  6. Bài 18: phải dặn đặt hai thùng rác cách xa nhau, nếu chạm nhau chúng sẽ tự ẩn.\n  7. Mô tả khoá hứa \"đọc to / bé chưa đọc thạo vẫn học được / tự tìm và sửa lỗi\" mà chưa có nội dung đáp ứng → bổ sung nội dung hoặc sửa lời hứa.",
+  "device": "máy tính bảng",
+  "source_language": "vi",
+  "lessons_per_stage": 5,
+  "max_new_concepts": 1,
+  "parent_read_aloud": true,
+  "min_debug_lessons": 3,
+  "requirements": [
+    "App chưa có tiếng Việt: dạy theo biểu tượng.",
+    "Bé chưa đọc thạo: lý thuyết và đề bài phải ngắn, dựa vào hình.",
+    "Chỉ hứa \"bé chưa đọc thạo vẫn học được\" vì mọi bài đều có Lời đọc cho phụ huynh.",
+    "Ít nhất 3 bài/hoạt động dạy \"tìm và sửa lỗi\" theo cấp độ, rải trong khoá."
+  ],
+  "fix_list": [
+    "Đề thi đang hỏi GỬI/NHẬN TIN, DỪNG, vòng lặp lồng nhau, cọ vẽ trong khi chỉ có ở Thử thách mở rộng → đưa vào bài chính (có bài giới thiệu riêng) hoặc bỏ khỏi đề.",
+    "Thiếu hình ở khoảng 8 chỗ → mọi đoạn khối đều phải có ảnh ghép khối.",
+    "Nhảy bậc ở bài 5 và bài 11 → tách hoặc thêm bài bắc cầu.",
+    "Bài 19 nói \"tiếng vỗ tay\" nhưng thư viện chỉ có \"cheer\" → dùng đúng tên âm thanh có thật hoặc hướng dẫn bé tự ghi âm.",
+    "Bài 13: đáp án 30 lệch với bước dạy 40 → thống nhất.",
+    "Bài 18: phải dặn đặt hai thùng rác cách xa nhau, nếu chạm nhau chúng sẽ tự ẩn.",
+    "Mô tả khoá hứa \"đọc to / bé chưa đọc thạo vẫn học được / tự tìm và sửa lỗi\" mà chưa có nội dung đáp ứng → bổ sung nội dung hoặc sửa lời hứa."
+  ]
+}

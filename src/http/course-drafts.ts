@@ -6,7 +6,8 @@ import { maskPii } from "../chat/pii.js";
 import { config } from "../config.js";
 import { DRAFT_MAX_BYTES, DraftStore, DraftStoreError } from "../course-build/draft-store.js";
 import { BusyError, CourseJobs } from "../course-build/jobs.js";
-import { CourseSpec } from "../course-build/schema.js";
+import { CourseSpec, examSizes } from "../course-build/schema.js";
+import { maxActivities } from "../course-build/to-draft.js";
 import { logger } from "../logger.js";
 import { requireServiceKey } from "./auth.js";
 import { invalidBody } from "./run-free.js";
@@ -52,9 +53,32 @@ export function registerCourseDraftRoutes(
             if (spec.age_min > spec.age_max || spec.lessons_min > spec.lessons_max || spec.stages > spec.lessons_max || spec.lessons_max > BUILD_MAX_LESSONS) {
                 return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: `spec: age_min ≤ age_max, lessons_min ≤ lessons_max, stages ≤ lessons_max ≤ ${BUILD_MAX_LESSONS}.` } });
             }
+            if (spec.stages > 19) {
+                return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "spec.stages tối đa 19: đề chứng chỉ bốc câu theo từng chặng, moov-app cho tối đa 20 nhóm (19 chặng + phần thực hành)." } });
+            }
+            const perStage = spec.lessons_per_stage;
+            if (perStage && (perStage * spec.stages < spec.lessons_min || perStage * spec.stages > spec.lessons_max)) {
+                return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "spec: lessons_per_stage × stages phải nằm trong lessons_min..lessons_max." } });
+            }
+            const sizes = examSizes(spec);
+            if ((spec.exams?.checkpoint_draw ?? 0) > sizes.checkpoint_questions) {
+                return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "spec.exams: checkpoint_draw ≤ checkpoint_questions." } });
+            }
+            // Khoá chắc chắn vượt trần 500 bài tập của moov-app: báo ngay, khỏi dựng 30–60 phút rồi hỏng.
+            const most = maxActivities(perStage ? { ...spec, lessons_max: Math.min(spec.lessons_max, perStage * spec.stages) } : spec, sizes);
+            if (most > 500) {
+                return reply.code(400).send({ error: { code: "COURSE_TOO_LARGE", message: `Khoá có thể tới ${most} bài tập, quá trần 500 của moov-app: bớt bài, bớt chặng hoặc giảm số câu đề chặng.` } });
+            }
             try {
-                // Giáo viên dán giáo trình vào brief: che SĐT/email trước khi tới model (bất biến PII).
-                const job = jobs.start({ targetCenterId: targetCenterId.toLowerCase(), description, spec: { ...spec, brief: maskPii(spec.brief).masked } });
+                // Chữ giáo viên gõ (Khối 1, giáo trình dán vào brief): che SĐT/email trước khi tới model (bất biến PII). Giáo trình `source` che từng khối lúc dựng.
+                const mask = (s: string) => maskPii(s).masked;
+                const masked = {
+                    ...spec, brief: mask(spec.brief),
+                    ...(spec.device ? { device: mask(spec.device) } : {}),
+                    ...(spec.requirements ? { requirements: spec.requirements.map(mask) } : {}),
+                    ...(spec.fix_list ? { fix_list: spec.fix_list.map(mask) } : {}),
+                };
+                const job = jobs.start({ targetCenterId: targetCenterId.toLowerCase(), description, spec: masked });
                 logger.info({ jobId: job.job_id, tool: spec.tool, language: spec.language }, "course build queued");
                 return reply.code(202).send(job);
             } catch (e) {
