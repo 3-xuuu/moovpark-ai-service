@@ -102,6 +102,15 @@ async function main() {
             if (!raw || typeof raw !== "object" || Array.isArray(raw)) fail("Invalid CourseSpec JSON");
             (raw as Record<string, unknown>).tool = value === "scratchjr" ? "SCRATCHJR" : value === "appinventor" ? "APPINVENTOR" : "SCRATCH3";
         }
+        // T5: giáo trình cũ đi riêng (không nhét vào brief): --source <file> đọc như sources/extract (chữ, không ảnh).
+        const sourceArg = args.indexOf("--source");
+        if (sourceArg >= 0) {
+            const { detectKind, extractText } = await import("../src/kb/extract.js");
+            const sourceFile = path.resolve(args[sourceArg + 1] ?? fail("--source requires a file"));
+            const bytes = readFileSync(sourceFile);
+            const kind = detectKind(sourceFile, undefined, bytes) ?? fail("--source: unsupported file type");
+            (raw as Record<string, unknown>).source = { text: (await extractText(bytes, kind)).slice(0, 100000) };
+        }
         if (!Value.Check(CourseSpec, raw)) fail("Invalid CourseSpec JSON");
         const result = await buildCourse(raw as CourseSpecT, { crossCheck: !args.includes("--no-crosscheck") });
         if (!Value.Check(Course, result.course)) fail("The assembled course does not match the Course schema");
@@ -109,7 +118,9 @@ async function main() {
         const target = outArg >= 0 ? args[outArg + 1] : path.resolve(path.dirname(path.resolve(file)), "course.json");
         if (!target) fail("--out requires a file path");
         writeFileSync(path.resolve(target), `${JSON.stringify(result.course, null, 2)}\n`);
-        console.log(`Wrote ${path.resolve(target)}`);
+        const reportFile = path.resolve(target).replace(/\.json$/u, "") + ".report.md";
+        writeFileSync(reportFile, result.report);
+        console.log(`Wrote ${path.resolve(target)} and ${reportFile}`);
         printProblems(result.problems);
         console.log(`Needs review: ${result.course.needs_review.length ? result.course.needs_review.join("; ") : "none"}`);
         console.log(`Publishable: ${result.course.publishable ? "yes" : "no"}`);
@@ -148,7 +159,7 @@ async function main() {
         if (bad.length) process.exitCode = 1;
         return;
     }
-    fail("Usage: npx tsx evals/course-build.ts build <spec.json> [--tool scratch3|scratchjr|appinventor] [--out course.json] [--no-crosscheck] | crosscheck (<course.json> | --import <dir> | --prod <tree.json> <activities.json>) [--tool] [--facts <file>] [--model <id>] [--only <where,...>] [--out report.md] | check <course.json> | projects <course.json> --out <dir> | audit (--import <dir> | --prod <tree.json> <activities.json>) [--tool scratch3|scratchjr|appinventor] [--khoi1 <file>] [--out report.md]");
+    fail("Usage: npx tsx evals/course-build.ts build <spec.json> [--tool scratch3|scratchjr|appinventor] [--source <old-course file>] [--out course.json] [--no-crosscheck] | crosscheck (<course.json> | --import <dir> | --prod <tree.json> <activities.json>) [--tool] [--facts <file>] [--model <id>] [--only <where,...>] [--out report.md] | check <course.json> | projects <course.json> --out <dir> | audit (--import <dir> | --prod <tree.json> <activities.json>) [--tool scratch3|scratchjr|appinventor] [--khoi1 <file>] [--out report.md]");
 }
 
 main().catch((error: unknown) => {

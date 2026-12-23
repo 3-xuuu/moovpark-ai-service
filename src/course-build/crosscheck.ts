@@ -79,7 +79,7 @@ const exerciseText = (exercise: Exercise) => [
 
 const testUnit = (where: string, title: string, test: Test): ReviewUnit => ({ where, title, items: test.questions.map((question, i) => ({ id: `Q${i + 1}`, text: exerciseText(question) })) });
 
-/** Khoá do course builder sinh: mỗi bài một đơn vị, mỗi đề một đơn vị. */
+/** Khoá do course builder sinh: mỗi bài một đơn vị, mỗi đề một đơn vị, Thực hành chặng, chặng cuối (đề thực hành + dự án tốt nghiệp). */
 export function unitsFromCourse(course: Course): ReviewUnit[] {
     const units: ReviewUnit[] = [];
     for (const [stageIndex, stage] of course.stages.entries()) {
@@ -93,8 +93,18 @@ export function unitsFromCourse(course: Course): ReviewUnit[] {
             units.push({ where: `lesson ${lesson.number}`, title: lesson.title, items: items.filter((item) => item.text.trim()) });
         }
         units.push(testUnit(`stage ${stageIndex + 1} test`, stage.title, stage.stage_test));
+        const p = stage.practice;
+        if (p) units.push({ where: `stage ${stageIndex + 1} practice`, title: p.title, items: [
+            { id: "TASK", text: p.task },
+            { id: "LEVELS", text: `Good: ${p.levels.good}\nPass: ${p.levels.pass}\nRetry: ${p.levels.retry}\nRubric: ${JSON.stringify(p.rubric)}` },
+        ].filter((item) => item.text.trim()) });
     }
-    units.push(testUnit("certificate exam", course.title, course.certificate_exam));
+    if (course.certificate_exam) units.push(testUnit("certificate exam", course.title, course.certificate_exam));
+    const final = course.final;
+    if (final) units.push({ where: "final", title: course.title, items: [
+        ...final.cert_practicals.map((p, i) => ({ id: `PRACTICAL${i + 1}`, text: `${p.title}\n${p.task}\nTeacher criteria: ${p.teacher_criteria}\nRubric: ${JSON.stringify(p.rubric)}` })),
+        { id: "CAPSTONE", text: `${final.capstone.title}\n${final.capstone.task}\n${final.capstone.criteria.map((c) => `- ${c.name}: ${c.description}`).join("\n")}\nRubric: ${JSON.stringify(final.capstone.rubric)}` },
+    ] });
     return units;
 }
 

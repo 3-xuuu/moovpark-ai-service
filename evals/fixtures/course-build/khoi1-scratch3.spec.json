@@ -1,0 +1,21 @@
+{
+  "subject": "programming",
+  "tool": "SCRATCH3",
+  "language": "vi",
+  "age_min": 6,
+  "age_max": 10,
+  "stages": 4,
+  "lessons_min": 18,
+  "lessons_max": 20,
+  "brief": "- Khoá: Lập trình Scratch 3.0 | Độ tuổi: 6–10+ | Thiết bị: máy tính, giao diện tiếng Việt\n- Số bài mong muốn: 18–20, chia 4 chặng | Mỗi bài tối đa 2 khái niệm mới\n- LỖI PHẢI SỬA:\n  1. Đề thi hỏi \"đặt x/y bằng\", \"chia lấy dư\", \"và / không phải\", nhiều hiệu ứng đồ hoạ mà chưa dạy → dạy trong bài chính hoặc bỏ khỏi đề. Hai câu kiểm tra chặng 1 đang hỏi khối của chặng 2 → sửa.\n  2. Thiếu hình khoảng 10 chỗ, ưu tiên bài 10, 13, 15, 17, 18.\n  3. Nhảy bậc ở bài 10–12 → dàn trải lại, thêm bài bắc cầu nếu cần.\n  4. Bài 12 dạy \"tạo bản sao\" nhưng mô tả khoá xếp vào chặng 4 → thống nhất vị trí.\n  5. Đề thực hành chứng chỉ số 2 cần vòng lặp lồng nhau nhưng chưa bài nào dạy → thêm bài dạy vòng lặp lồng (giới thiệu + luyện) trước đó, hoặc đổi đề.",
+  "device": "máy tính, giao diện tiếng Việt",
+  "source_language": "vi",
+  "max_new_concepts": 2,
+  "fix_list": [
+    "Đề thi hỏi \"đặt x/y bằng\", \"chia lấy dư\", \"và / không phải\", nhiều hiệu ứng đồ hoạ mà chưa dạy → dạy trong bài chính hoặc bỏ khỏi đề. Hai câu kiểm tra chặng 1 đang hỏi khối của chặng 2 → sửa.",
+    "Thiếu hình khoảng 10 chỗ, ưu tiên bài 10, 13, 15, 17, 18.",
+    "Nhảy bậc ở bài 10–12 → dàn trải lại, thêm bài bắc cầu nếu cần.",
+    "Bài 12 dạy \"tạo bản sao\" nhưng mô tả khoá xếp vào chặng 4 → thống nhất vị trí.",
+    "Đề thực hành chứng chỉ số 2 cần vòng lặp lồng nhau nhưng chưa bài nào dạy → thêm bài dạy vòng lặp lồng (giới thiệu + luyện) trước đó, hoặc đổi đề."
+  ]
+}

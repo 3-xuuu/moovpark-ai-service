@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { Value } from "@sinclair/typebox/value";
 import { BLOCK_LABELS as COURSE_BLOCK_NAMES } from "../src/blocks/index.js";
 import { courseOpcodesInText } from "../src/course-build/labels.js";
-import { checkCourse, collectNeedsReview, type ProblemCode } from "../src/course-build/check.js";
+import { checkCourse, checkFinal, checkPlan, checkTest, collectNeedsReview, type Plan, type ProblemCode } from "../src/course-build/check.js";
 import { Course, type Course as CourseT, type CourseSpec } from "../src/course-build/schema.js";
 
 const spec: CourseSpec = { subject: "programming", tool: "SCRATCH3", language: "vi", age_min: 8, age_max: 11, stages: 2, lessons_min: 4, lessons_max: 4, brief: "Khóa Scratch 3." };
@@ -25,6 +25,61 @@ const course = (): CourseT => ({
     ], certificate_exam: test(["event_whenflagclicked"], 12), needs_review: [], publishable: true,
 });
 const codes = (value: CourseT, input = spec): ProblemCode[] => checkCourse(value, input).map((problem) => problem.code);
+
+describe("dàn bài T3 (checkPlan)", () => {
+    const plan = (): Plan => ({
+        title: "Scratch", description: "Em làm hoạt cảnh.", promises: [{ text: "Hoạt cảnh có chuyển động", lessons: [2] }], fixes: [{ item: 1, how: "Thêm hình ở bài 2.", lessons: [2] }],
+        stages: [
+            { title: "A", lessons: [{ title: "Cờ", new_concepts: ["event_whenflagclicked"], review: [], project: "Chào", difficulty: 1, kind: "standard" }, { title: "Đi", new_concepts: ["motion_movesteps"], review: ["event_whenflagclicked"], project: "Đi", difficulty: 2, kind: "debug" }] },
+            { title: "B", lessons: [{ title: "Nói", new_concepts: ["looks_say"], review: ["motion_movesteps"], project: "Nói", difficulty: 2, kind: "standard" }, { title: "Lặp", new_concepts: ["control_repeat"], review: ["looks_say"], project: "Lặp", difficulty: 3, kind: "standard" }] },
+        ],
+    });
+    const khoi1: CourseSpec = { ...spec, lessons_per_stage: 2, fix_list: ["Thiếu hình"], min_debug_lessons: 1 };
+    const planCodes = (value: Plan, input: CourseSpec = khoi1) => checkPlan(value, input).map((p) => `${p.where} ${p.code}`);
+
+    it("nhận dàn bài đủ mô tả, lời hứa có bài chứng minh, cách sửa mọi mục LỖI PHẢI SỬA, đủ bài tìm lỗi", () => {
+        expect(checkPlan(plan(), khoi1)).toEqual([]);
+    });
+
+    it("bắt lời hứa không có bài, mục lỗi chưa sửa, thiếu bài tìm lỗi, ôn lại khái niệm chưa dạy, số bài mỗi chặng lệch, độ khó thiếu", () => {
+        const value = plan();
+        value.promises = [{ text: "Làm game", lessons: [9] }];
+        value.fixes = [];
+        value.stages[0]!.lessons[1]!.kind = "standard";
+        value.stages[1]!.lessons[0]!.review = ["control_forever"];
+        value.stages[1]!.lessons[1]!.difficulty = Number.NaN;
+        value.stages[1]!.lessons.push({ title: "Thêm", new_concepts: ["looks_hide"], review: ["looks_say"], project: "Ẩn", difficulty: 3 });
+        expect(planCodes(value, { ...khoi1, lessons_max: 5 })).toEqual(expect.arrayContaining([
+            "plan PROMISE", "plan FIX_LIST", "plan COUNTS", "lesson 3 UNTAUGHT", "lesson 4 COUNTS", "stage 2 COUNTS",
+        ]));
+        expect(planCodes({ ...plan(), description: "", promises: [] })).toEqual(["plan PROMISE", "plan PROMISE"]);
+        // Khoá ≤ 7 tuổi: 1 khái niệm mỗi bài, trừ khi Khối 1 cho số khác.
+        const two = plan();
+        two.stages[0]!.lessons[1]!.new_concepts = ["motion_movesteps", "motion_turnright"];
+        expect(planCodes(two, { ...khoi1, age_max: 7 })).toContain("lesson 2 TOO_MANY_NEW");
+        expect(planCodes(two, { ...khoi1, age_max: 7, max_new_concepts: 2 })).not.toContain("lesson 2 TOO_MANY_NEW");
+    });
+});
+
+describe("đề chặng T3 (checkTest)", () => {
+    it("số trong đáp án có ở bài ghi taught_in thì không phải lệch số; bài khác hay đề không có thì vẫn bắt", () => {
+        const q = { type: "MCQ" as const, question: "Để nhân vật đi sang phải, em dùng khối nào?", answer: "Thay đổi x một lượng 10", distractors: ["Thay đổi y một lượng 10", "Nói Xin chào"], uses: ["motion_changexby"], explanation: "Khối này đổi x.", taught_in: 2, difficulty: "easy" as const };
+        const taughtIn = new Map([[1, ["event_whenflagclicked"]], [2, ["motion_changexby"]]]);
+        const codes = (texts?: Map<number, string>) => checkTest({ questions: [q] }, ["event_whenflagclicked", "motion_changexby"], "stage 1 test", undefined, "SCRATCH3", taughtIn, texts).map((p) => p.code);
+        expect(codes(new Map([[1, "Bấm cờ xanh."], [2, "Đặt Thay đổi x một lượng 10 để đi sang phải."]]))).toEqual([]);
+        expect(codes(new Map([[1, "Thay đổi x một lượng 10."], [2, "Đi sang phải."]]))).toContain("ANSWER_MISMATCH");
+        expect(codes()).toContain("ANSWER_MISMATCH");
+    });
+
+    it("dự án tốt nghiệp: 4 tiêu chí đúng thứ tự màn chấm moov-app (ý tưởng, kỹ thuật, sáng tạo, trình bày)", () => {
+        const rubric = { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps"], requiredSprites: [], minBlocks: 2 };
+        const final = (names: string[]) => ({ cert_practicals: [], capstone: { title: "Game", task: "Bấm cờ xanh, nhân vật di chuyển.", criteria: names.map((name) => ({ name, description: "Tốt." })), rubric }, needs_review: [] });
+        const capstone = (names: string[]) => checkFinal(final(names), new Set(["event_whenflagclicked", "motion_movesteps"]), { age_max: 10 }, 0).map((p) => p.message);
+        expect(capstone(["Ý tưởng", "Kĩ thuật", "Sáng tạo", "Trình bày"])).toEqual([]);
+        expect(capstone(["Idea", "Technique", "Creativity", "Presentation"])).toEqual([]);
+        expect(capstone(["Kỹ thuật", "Ý tưởng", "Sáng tạo", "Trình bày"])).toEqual([expect.stringContaining("criterion 1"), expect.stringContaining("criterion 2")]);
+    });
+});
 
 describe("course-build schema and checks", () => {
     it("chấp nhận khóa 2 chặng, 4 bài và mọi bài dùng lại khái niệm đã học", () => {

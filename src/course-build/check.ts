@@ -1,9 +1,12 @@
-import type { Course, CourseSpec, DslBlock, Exercise, Lesson, Test } from "./schema.js";
+import { conceptLimit, type Course, type CourseSpec, type DslBlock, type Exercise, type Final, type Lesson, type Practice, type Rubric, type Test } from "./schema.js";
 import { TOOL_PACKS, toolIds, type CourseTool } from "./tools.js";
 
-export type ProblemCode = "UNTAUGHT" | "UNTAUGHT_OPTION_WARNING" | "UNTAUGHT_EXAM" | "WRONG_STAGE" | "DESCRIPTION_MISMATCH" | "PRACTICAL_UNTAUGHT" | "INVALID_TEACHES_AT" | "TOO_MANY_NEW" | "NO_REUSE" | "UNKNOWN_CONCEPT" | "REINTRODUCED" | "IMAGE_MISSING" | "IMAGE_REF" | "IMAGE_TEXT" | "ANSWER_MISMATCH" | "RUBRIC" | "COUNTS";
-export type Problem = { where: string; code: ProblemCode; message: string };
-export type Plan = { title: string; stages: { title: string; lessons: { title: string; new_concepts: string[] }[] }[] };
+export type ProblemCode = "UNTAUGHT" | "UNTAUGHT_OPTION_WARNING" | "UNTAUGHT_EXAM" | "WRONG_STAGE" | "DESCRIPTION_MISMATCH" | "PRACTICAL_UNTAUGHT" | "INVALID_TEACHES_AT" | "TOO_MANY_NEW" | "NO_REUSE" | "UNKNOWN_CONCEPT" | "REINTRODUCED" | "IMAGE_MISSING" | "IMAGE_REF" | "IMAGE_TEXT" | "ANSWER_MISMATCH" | "RUBRIC" | "COUNTS" | "PROMISE" | "FIX_LIST";
+/** `weight`: chọn bản tốt nhất giữa các lượt tính lỗi này bằng bấy nhiêu lỗi (mặc định 1). */
+export type Problem = { where: string; code: ProblemCode; message: string; weight?: number };
+export type PlanLesson = { title: string; new_concepts: string[]; review?: string[]; project?: string; difficulty?: number; kind?: "standard" | "debug"; source_blocks?: [number, number] | null };
+/** Dàn bài (bước 1): mô tả khoá + lời hứa ↔ bài chứng minh (luật 5), cách sửa từng mục "LỖI PHẢI SỬA", bảng bài (ôn lại, dự án, độ khó). */
+export type Plan = { title: string; description?: string; promises?: { text: string; lessons: number[] }[]; fixes?: { item: number; how: string; lessons: number[] }[]; stages: { title: string; lessons: PlanLesson[] }[] };
 // Giá trị trong ô của ảnh khối: số hoặc chữ ngắn một dòng ("Xin chào", "space"); câu dài là chữ đóng vào ảnh.
 const SHORT_VALUE = /^[^\n<>]{1,30}$/u;
 // Thẻ cần kiểm tra: không phân biệt hoa thường, lý do tuỳ chọn ("[CẦN KIỂM TRA]" như file giao việc viết).
@@ -15,7 +18,7 @@ export const REVIEW = /\[\s*(?:cần kiểm tra|needs review)\b[^\]]*\]/giu;
 const named = (id: string, tool: CourseTool) => (toolIds(tool).includes(id) ? `${id} ("${TOOL_PACKS[tool].label(id, "vi")}" / "${TOOL_PACKS[tool].label(id, "en")}")` : id);
 const mentions = (text: string, tool: CourseTool) => TOOL_PACKS[tool].mentions(text);
 const opcodes = (text: string, tool: CourseTool) => [...new Set(mentions(text, tool).flat())];
-const rubricIds = (rubric: NonNullable<Lesson["rubric"]>): string[] => {
+const rubricIds = (rubric: Rubric): string[] => {
     const value = rubric as Record<string, unknown>;
     return [...(Array.isArray(value.requiredComponents) ? value.requiredComponents : []), ...(Array.isArray(value.requiredEvents) ? value.requiredEvents : []), ...(Array.isArray(value.requiredOpcodes) ? value.requiredOpcodes : [])].filter((id): id is string => typeof id === "string");
 };
@@ -76,13 +79,19 @@ export function checkPlan(plan: Plan, spec: CourseSpec): Problem[] {
     const count = plan.stages.reduce((sum, stage) => sum + stage.lessons.length, 0);
     if (count < spec.lessons_min || count > spec.lessons_max) out.push({ where: "plan", code: "COUNTS", message: `Plan has ${count} lessons; required range is ${spec.lessons_min}..${spec.lessons_max}.` });
     const taught = new Set<string>();
+    const limit = conceptLimit(spec);
     let number = 0;
     for (const [si, stage] of plan.stages.entries()) {
         if (!stage.lessons.length) out.push({ where: `stage ${si + 1}`, code: "COUNTS", message: `Stage ${si + 1} has no lessons.` });
+        if (spec.lessons_per_stage && stage.lessons.length !== spec.lessons_per_stage) out.push({ where: `stage ${si + 1}`, code: "COUNTS", message: `Stage ${si + 1} has ${stage.lessons.length} lessons; every stage needs exactly ${spec.lessons_per_stage}.` });
         for (const lesson of stage.lessons) {
             number++;
             const where = `lesson ${number}`;
-            const limit = spec.age_max <= 7 ? 1 : 2;
+            // Ôn lại (luật 3: mỗi bài dùng lại ít nhất 1 khái niệm cũ) chỉ được là khái niệm bài trước đã dạy.
+            const review = lesson.review ?? [];
+            for (const id of review) if (!taught.has(id)) out.push({ where, code: "UNTAUGHT", message: `${where} lists ${id} under review, but no earlier lesson introduces it.` });
+            if (number > 1 && !review.length) out.push({ where, code: "NO_REUSE", message: `${where} reviews no earlier concept; list at least one in review.` });
+            if (!Number.isInteger(lesson.difficulty) || lesson.difficulty! < 1 || lesson.difficulty! > 5) out.push({ where, code: "COUNTS", message: `${where} difficulty must be an integer 1-5.` });
             if (lesson.new_concepts.length === 0) out.push({ where, code: "COUNTS", message: `${where} introduces no concept; expected 1-${limit}.` });
             if (lesson.new_concepts.length > limit) out.push({ where, code: "TOO_MANY_NEW", message: `${where} introduces ${lesson.new_concepts.length} concepts; the limit is ${limit} for this age range.` });
             for (const id of lesson.new_concepts) {
@@ -92,11 +101,26 @@ export function checkPlan(plan: Plan, spec: CourseSpec): Problem[] {
             }
         }
     }
+    const valid = (lessons: number[]) => lessons.every((n) => Number.isInteger(n) && n >= 1 && n <= count);
+    if (!plan.description?.trim()) out.push({ where: "plan", code: "PROMISE", message: "The plan needs a course description." });
+    const promises = plan.promises ?? [];
+    if (!promises.length) out.push({ where: "plan", code: "PROMISE", message: "List each promise the description makes in promises, with the lessons that prove it." });
+    promises.forEach((p, i) => {
+        if (!p.text.trim() || !p.lessons.length || !valid(p.lessons)) out.push({ where: "plan", code: "PROMISE", message: `promises[${i}] needs its text and the numbers (1-${count}) of the lessons that prove it.` });
+    });
+    (spec.fix_list ?? []).forEach((item, i) => {
+        const fix = (plan.fixes ?? []).find((f) => f.item === i + 1);
+        if (!fix?.how.trim()) out.push({ where: "plan", code: "FIX_LIST", message: `Fix item ${i + 1} ("${item.slice(0, 80)}") needs an entry in fixes: how it is fixed and in which lessons.` });
+        else if (!valid(fix.lessons)) out.push({ where: "plan", code: "FIX_LIST", message: `fixes for item ${i + 1} lists lessons outside 1-${count}.` });
+    });
+    const debug = plan.stages.flatMap((stage) => stage.lessons).filter((lesson) => lesson.kind === "debug").length;
+    if (spec.min_debug_lessons && debug < spec.min_debug_lessons) out.push({ where: "plan", code: "COUNTS", message: `Plan has ${debug} find-and-fix-the-bug lessons (kind "debug"); at least ${spec.min_debug_lessons} are required.` });
     return out;
 }
 
 /** `concepts: false` khi dây chuyền gọi: khái niệm mới do dàn khoá đặt, sinh lại bài không sửa được (đã báo ở checkPlan). */
-export function checkLesson(lesson: Lesson, taughtBefore: readonly (string | { id: string })[], spec: Pick<CourseSpec, "age_max"> & Partial<Pick<CourseSpec, "tool">>, { concepts = true } = {}): Problem[] {
+type CheckSpec = Pick<CourseSpec, "age_max"> & Partial<Pick<CourseSpec, "tool" | "max_new_concepts" | "parent_read_aloud">>;
+export function checkLesson(lesson: Lesson, taughtBefore: readonly (string | { id: string })[], spec: CheckSpec, { concepts = true } = {}): Problem[] {
     const tool = spec.tool ?? "SCRATCH3";
     const pack = TOOL_PACKS[tool];
     const allowed = new Set(toolIds(tool));
@@ -105,13 +129,22 @@ export function checkLesson(lesson: Lesson, taughtBefore: readonly (string | { i
     const current = lesson.new_concepts.map((concept) => concept.id);
     const taught = new Set([...before, ...current]);
     const where = `lesson ${lesson.number}`;
-    const limit = spec.age_max <= 7 ? 1 : 2;
+    const limit = conceptLimit(spec);
     if (concepts && (current.length === 0 || current.length > limit)) out.push({ where, code: "TOO_MANY_NEW", message: `${where} introduces ${current.length} concepts; expected 1-${limit}.` });
     for (const id of concepts ? current : []) {
         if (!allowed.has(id)) out.push({ where, code: "UNKNOWN_CONCEPT", message: `${where} introduces unknown programming concept ${id}.` });
         if (before.has(id)) out.push({ where, code: "REINTRODUCED", message: `${where} introduces ${id} again; it was already introduced earlier.` });
     }
     if (!lesson.theory.trim()) out.push({ where, code: "COUNTS", message: `${where} has empty theory.` });
+    // Khung 10 mục (T3); khoá dựng trước T3 không có `goals` thì không đòi.
+    if (lesson.goals !== undefined) {
+        if (!lesson.story?.trim()) out.push({ where, code: "COUNTS", message: `${where} has no story (what the learner will make).` });
+        const goals = lesson.goals.filter((g) => g.trim()).length;
+        if (goals < 2 || goals > 3) out.push({ where, code: "COUNTS", message: `${where} has ${goals} goals; expected 2-3 measurable goals.` });
+        if (!lesson.parent_note?.trim()) out.push({ where, code: "COUNTS", message: `${where} has no parent_note for parents and teachers.` });
+        if (spec.parent_read_aloud && !lesson.read_aloud?.trim()) out.push({ where, code: "COUNTS", message: `${where} needs read_aloud: a short paragraph a parent reads aloud to the child.` });
+        lesson.exercises.forEach((e, i) => { if (!e.explanation?.trim()) out.push({ where: `${where}, exercise ${i + 1}`, code: "COUNTS", message: `${where}, exercise ${i + 1} has no explanation.` }); });
+    }
     if (lesson.steps.length < 4 || lesson.steps.length > 8) out.push({ where, code: "COUNTS", message: `${where} has ${lesson.steps.length} steps; expected 4-8.` });
     const { min, max } = EXERCISES_PER_LESSON;
     if (lesson.exercises.length < min || lesson.exercises.length > max) out.push({ where, code: "COUNTS", message: `${where} has ${lesson.exercises.length} exercises; expected ${min}-${max}.` });
@@ -151,38 +184,91 @@ export function checkLesson(lesson: Lesson, taughtBefore: readonly (string | { i
         ...(lesson.rubric ? rubricIds(lesson.rubric) : []),
     ];
     if (lesson.number > 1 && !referenced.some((id) => prior.has(id))) out.push({ where, code: "NO_REUSE", message: `${where} does not reuse any concept from an earlier lesson in its steps, exercises, or rubric.` });
-    const context = `${lesson.theory} ${lesson.steps.map((step) => step.text).join(" ")}`;
+    const context = lessonText(lesson);
     lesson.exercises.forEach((exercise, i) => exerciseProblems(exercise, `${where}, exercise ${i + 1}`, taught, out, context, tool));
     if (lesson.sample_project !== null && lesson.rubric === null) out.push({ where: `${where}, rubric`, code: "RUBRIC", message: `${where} has a sample project but no rubric.` });
     if (lesson.rubric) {
-        const rubric = lesson.rubric;
-        const value = rubric as Record<string, unknown>;
-        const ids = rubricIds(rubric);
-        const requiredOpcodes = Array.isArray(value.requiredOpcodes) ? value.requiredOpcodes.filter((id): id is string => typeof id === "string") : [];
-        const requiredEvents = Array.isArray(value.requiredEvents) ? value.requiredEvents.filter((id): id is string => typeof id === "string") : [];
-        const wrongEvents = requiredEvents.some((id) => !pack.eventIds.includes(id));
-        const wrongBlocks = requiredOpcodes.some((id) => !pack.blockIds.includes(id) && !(pack.rubricKind === "jr" && pack.eventIds.includes(id)));
         const task = [lesson.theory, ...lesson.steps.map((step) => step.text), lesson.sample_project?.description ?? ""].join("\n");
-        // Lý do cụ thể gửi lại model để nó sửa được (câu chung chung thì 18/18 bài Scratch 3 sửa mãi không qua, 18/12).
-        const reasons: string[] = [];
-        if (pack.rubricKind !== "app" && (wrongEvents || wrongBlocks || ids.some((id) => !allowed.has(id)))) reasons.push(`requiredEvents takes ${pack.displayName} hat blocks only and requiredOpcodes takes non-hat blocks only`);
-        // checkJrRubric bỏ qua requiredEvents → khối bắt đầu để ở đó sẽ không được chấm (review 18/12).
-        if (pack.rubricKind === "jr" && requiredEvents.length) reasons.push("a ScratchJr rubric lists every required block, start blocks included, in requiredOpcodes; requiredEvents must be []");
-        const untaught = ids.filter((id) => allowed.has(id) && !taught.has(id));
-        if (untaught.length) reasons.push(`${untaught.join(", ")} not taught by this lesson or earlier`);
-        // requiredSprites chỉ khi đề dặn đặt tên nhân vật (file giao việc BE 18/12); checker báo khi đề không dặn.
-        try { pack.rubricChecker(rubric, task, spec.age_max); } catch (error) { reasons.push((error as Error).message); }
-        if (reasons.length) out.push({ where: `${where}, rubric`, code: "RUBRIC", message: `${where} rubric: ${reasons.join("; ")}.` });
+        out.push(...rubricProblems(lesson.rubric, task, taught, spec, where));
     }
     return out;
 }
 
-export function checkTest(test: Test, taught: readonly (string | { id: string })[], at = "test", limits?: { min: number; max: number }, tool: CourseTool = "SCRATCH3"): Problem[] {
+/** Rubric máy chấm (bài học, Thực hành chặng, đề thực hành chứng chỉ, dự án tốt nghiệp): đúng loại khối, đã dạy, đúng luật chấm của công cụ. */
+function rubricProblems(rubric: Rubric, task: string, taught: ReadonlySet<string>, spec: CheckSpec, label: string): Problem[] {
+    const tool = spec.tool ?? "SCRATCH3";
+    const pack = TOOL_PACKS[tool];
+    const allowed = new Set(toolIds(tool));
+    const value = rubric as Record<string, unknown>;
+    const ids = rubricIds(rubric);
+    const requiredOpcodes = Array.isArray(value.requiredOpcodes) ? value.requiredOpcodes.filter((id): id is string => typeof id === "string") : [];
+    const requiredEvents = Array.isArray(value.requiredEvents) ? value.requiredEvents.filter((id): id is string => typeof id === "string") : [];
+    const wrongEvents = requiredEvents.some((id) => !pack.eventIds.includes(id));
+    const wrongBlocks = requiredOpcodes.some((id) => !pack.blockIds.includes(id) && !(pack.rubricKind === "jr" && pack.eventIds.includes(id)));
+    // Lý do cụ thể gửi lại model để nó sửa được (câu chung chung thì 18/18 bài Scratch 3 sửa mãi không qua, 18/12).
+    const reasons: string[] = [];
+    if (pack.rubricKind !== "app" && (wrongEvents || wrongBlocks || ids.some((id) => !allowed.has(id)))) reasons.push(`requiredEvents takes ${pack.displayName} hat blocks only and requiredOpcodes takes non-hat blocks only`);
+    // checkJrRubric bỏ qua requiredEvents → khối bắt đầu để ở đó sẽ không được chấm (review 18/12).
+    if (pack.rubricKind === "jr" && requiredEvents.length) reasons.push("a ScratchJr rubric lists every required block, start blocks included, in requiredOpcodes; requiredEvents must be []");
+    const untaught = ids.filter((id) => allowed.has(id) && !taught.has(id));
+    if (untaught.length) reasons.push(`${untaught.join(", ")} not taught by this lesson or earlier`);
+    // requiredSprites chỉ khi đề dặn đặt tên nhân vật (file giao việc BE 18/12); checker báo khi đề không dặn.
+    try { pack.rubricChecker(rubric, task, spec.age_max); } catch (error) { reasons.push((error as Error).message); }
+    return reasons.length ? [{ where: `${label}, rubric`, code: "RUBRIC", message: `${label} rubric: ${reasons.join("; ")}.` }] : [];
+}
+
+/** `taughtIn` (bài → khái niệm mới, các bài tới hết chặng): đề chặng T3, mỗi câu ghi "Dạy ở bài", độ khó và lời giải. */
+/** Chữ bài dạy (lý thuyết + các bước): số trong đáp án phải có ở đề hoặc ở đây. */
+export const lessonText = (lesson: Pick<Lesson, "theory" | "steps">) => `${lesson.theory} ${lesson.steps.map((step) => step.text).join(" ")}`;
+
+/** `texts`: chữ bài dạy theo số bài; câu đề chặng so số trong đáp án với bài ghi ở `taught_in` ("Thay đổi x một lượng 10" mà bài dạy dùng 10 là đúng). */
+export function checkTest(test: Test, taught: readonly (string | { id: string })[], at = "test", limits?: { min: number; max: number }, tool: CourseTool = "SCRATCH3", taughtIn?: ReadonlyMap<number, string[]>, texts?: ReadonlyMap<number, string>): Problem[] {
     const out: Problem[] = [];
     if (!test.questions.length) out.push({ where: at, code: "COUNTS", message: `${at} has no questions.` });
-    if (limits && (test.questions.length < limits.min || test.questions.length > limits.max)) out.push({ where: at, code: "COUNTS", message: `${at} has ${test.questions.length} questions; expected ${limits.min}-${limits.max}.` });
+    if (limits && (test.questions.length < limits.min || test.questions.length > limits.max)) out.push({ where: at, code: "COUNTS", message: limits.min === limits.max ? `${at} has ${test.questions.length} questions; exactly ${limits.min} are required.` : `${at} has ${test.questions.length} questions; expected ${limits.min}-${limits.max}.` });
     const known = new Set(taught.map(idOf));
-    test.questions.forEach((question, i) => exerciseProblems(question, `${at}, question ${i + 1}`, known, out, "", tool));
+    test.questions.forEach((question, i) => exerciseProblems(question, `${at}, question ${i + 1}`, known, out, question.taught_in === undefined ? "" : texts?.get(question.taught_in) ?? "", tool));
+    if (taughtIn) test.questions.forEach((q, i) => {
+        const where = `${at}, question ${i + 1}`;
+        const lesson = q.taught_in === undefined ? undefined : taughtIn.get(q.taught_in);
+        const range = `${Math.min(...taughtIn.keys())}-${Math.max(...taughtIn.keys())}`;
+        if (!lesson) out.push({ where, code: "INVALID_TEACHES_AT", message: `${where} needs taught_in: the number (${range}) of the lesson that teaches what it asks.` });
+        // Câu chỉ dùng khái niệm cũ hơn bài ghi ở taught_in là ghi sai bài (khoá làm tay: "Dạy ở bài" lệch, BUOC4).
+        else if (q.uses.length && !q.uses.some((id) => lesson.includes(id))) out.push({ where, code: "INVALID_TEACHES_AT", message: `${where} says taught_in ${q.taught_in}, but lesson ${q.taught_in} introduces ${lesson.join(", ") || "nothing"}; use the lesson that introduces a concept the question uses.` });
+        if (!q.difficulty) out.push({ where, code: "COUNTS", message: `${where} needs difficulty easy, medium or hard.` });
+        if (!q.explanation?.trim()) out.push({ where, code: "COUNTS", message: `${where} has no explanation.` });
+    });
+    return out;
+}
+
+export function checkPractice(practice: Practice, taught: ReadonlySet<string>, spec: CheckSpec, at: string): Problem[] {
+    const out: Problem[] = [];
+    if (!practice.title.trim() || !practice.task.trim()) out.push({ where: at, code: "COUNTS", message: `${at} needs a title and a task.` });
+    const { good, pass, retry } = practice.levels;
+    if (![good, pass, retry].every((x) => x.trim())) out.push({ where: at, code: "RUBRIC", message: `${at} needs all three levels: good, pass and retry.` });
+    out.push(...rubricProblems(practice.rubric, `${practice.task}\n${good}\n${pass}\n${retry}`, taught, spec, at));
+    return out;
+}
+
+const CRITERIA = [/ý tưởng|idea/iu, /k[ỹĩ] thuật|techni/iu, /sáng tạo|creativ/iu, /trình bày|present/iu];
+
+/** Chặng cuối: `practicals` đề thực hành chứng chỉ (bốc 1) + dự án tốt nghiệp 4 tiêu chí (màn chấm moov-app: ý tưởng, kỹ thuật, sáng tạo, trình bày). */
+export function checkFinal(final: Final, taught: ReadonlySet<string>, spec: CheckSpec, practicals: number): Problem[] {
+    const out: Problem[] = [];
+    if (final.cert_practicals.length !== practicals) out.push({ where: "certificate practicals", code: "COUNTS", message: `There are ${final.cert_practicals.length} certificate practicals; exactly ${practicals} are required.` });
+    final.cert_practicals.forEach((p, i) => {
+        const at = `certificate practical ${i + 1}`;
+        if (!p.title.trim() || !p.task.trim() || !p.teacher_criteria.trim()) out.push({ where: at, code: "COUNTS", message: `${at} needs a title, a task and teacher_criteria.` });
+        out.push(...rubricProblems(p.rubric, p.task, taught, spec, at));
+    });
+    const c = final.capstone;
+    if (!c.title.trim() || !c.task.trim()) out.push({ where: "capstone", code: "COUNTS", message: "The capstone needs a title and a task." });
+    if (c.criteria.length !== 4 || c.criteria.some((x) => !x.name.trim() || !x.description.trim())) out.push({ where: "capstone", code: "RUBRIC", message: `The capstone needs exactly 4 criteria (idea, technique, creativity, presentation, in that order), each with a name and a description; it has ${c.criteria.length}.` });
+    // to-draft gắn nhãn màn chấm moov-app theo vị trí: tiêu chí sai thứ tự thì mô tả nằm dưới nhãn khác.
+    else c.criteria.forEach((x, i) => {
+        if (!CRITERIA[i]!.test(x.name)) out.push({ where: "capstone", code: "RUBRIC", message: `Capstone criterion ${i + 1} is "${x.name}"; the order must be idea, technique, creativity, presentation.` });
+    });
+    out.push(...rubricProblems(c.rubric, c.task, taught, spec, "capstone"));
     return out;
 }
 
@@ -192,6 +278,11 @@ export function checkCourse(course: Course, spec?: CourseSpec): Problem[] {
     if (spec && course.stages.length !== spec.stages) out.push({ where: "course", code: "COUNTS", message: `Course has ${course.stages.length} stages; exactly ${spec.stages} are required.` });
     const lessonCount = course.stages.reduce((sum, stage) => sum + stage.lessons.length, 0);
     if (spec && (lessonCount < spec.lessons_min || lessonCount > spec.lessons_max)) out.push({ where: "course", code: "COUNTS", message: `Course has ${lessonCount} lessons; required range is ${spec.lessons_min}..${spec.lessons_max}.` });
+    const checkSpec: CheckSpec = spec ?? { age_max: course.age_max, tool };
+    // Khoá T3 có `exams` (cỡ đề đã chốt): đề chặng đúng cỡ, câu ghi bài dạy, có Thực hành chặng, chặng cuối.
+    const sizes = course.exams;
+    const taughtIn = new Map<number, string[]>();
+    const texts = new Map<number, string>();
     let taught: string[] = [];
     let number = 0;
     for (const [si, stage] of course.stages.entries()) {
@@ -199,12 +290,19 @@ export function checkCourse(course: Course, spec?: CourseSpec): Problem[] {
         for (const lesson of stage.lessons) {
             number++;
             if (lesson.number !== number) out.push({ where: `lesson ${number}`, code: "COUNTS", message: `Lesson number is ${lesson.number}; expected ${number}.` });
-            out.push(...checkLesson(lesson, taught, spec ?? { age_max: course.age_max, tool }));
+            out.push(...checkLesson(lesson, taught, checkSpec));
             taught = [...taught, ...lesson.new_concepts.map((concept) => concept.id)];
+            taughtIn.set(lesson.number, lesson.new_concepts.map((concept) => concept.id));
+            texts.set(lesson.number, lessonText(lesson));
         }
-        out.push(...checkTest(stage.stage_test, taught, `stage ${si + 1} test`, STAGE_TEST_QUESTIONS, tool));
+        const limits = sizes ? { min: sizes.checkpoint_questions, max: sizes.checkpoint_questions } : STAGE_TEST_QUESTIONS;
+        out.push(...checkTest(stage.stage_test, taught, `stage ${si + 1} test`, limits, tool, sizes ? taughtIn : undefined, texts));
+        if (stage.practice) out.push(...checkPractice(stage.practice, new Set(taught), checkSpec, `stage ${si + 1} practice`));
+        else if (sizes) out.push({ where: `stage ${si + 1} practice`, code: "COUNTS", message: `Stage ${si + 1} has no practice project.` });
     }
-    out.push(...checkTest(course.certificate_exam, taught, "certificate exam", CERT_QUESTIONS, tool));
+    if (course.final) out.push(...checkFinal(course.final, new Set(taught), checkSpec, sizes?.cert_practicals ?? 3));
+    else if (sizes) out.push({ where: "capstone", code: "COUNTS", message: "The course has no certificate practicals and no capstone." });
+    if (course.certificate_exam) out.push(...checkTest(course.certificate_exam, taught, "certificate exam", CERT_QUESTIONS, tool));
     return out;
 }
 
