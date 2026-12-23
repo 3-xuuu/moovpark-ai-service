@@ -35,6 +35,11 @@ export const OUTLINE_MAX_ACTIVITIES = 500;
 /** Số mục plan tối đa mỗi lượt bước 2, và số lượt chạy cùng lúc. */
 const PLAN_ENTRIES_PER_CALL = 40;
 const PLAN_CONCURRENCY = 5;
+// Có nguồn: mỗi bài học một lượt (lượt nhỏ, nhanh) nên chạy song song nhiều hơn. Live 23/12, 60 bài học, nguồn 53k ký tự: bước 2 mất 17 giây.
+const LESSON_PLAN_CONCURRENCY = 8;
+// Lượt khung đầu xong sau mốc này (tính từ lúc nhận yêu cầu) thì lỗi mềm khỏi làm lại: lượt hai chậm ngang lượt đầu (live 60 bài học: ~20 giây mỗi lượt),
+// cộng bước 2 dễ quá hạn 90 giây và mất cả dàn bài. Bản trả về vẫn là bản code đã sửa khối.
+const SKELETON_SOFT_RETRY_MS = 30_000;
 
 export const CourseOutlineRequest = Type.Object(
     {
@@ -214,47 +219,82 @@ function cutAt(text: string, pos: number, hardLimit = text.length): number {
     return c;
 }
 
+/** Một tài liệu của nguồn nhiều file: tên file và khối đầu/cuối của nó (đánh số từ 1). */
+export type SourceDoc = { name: string; first: number; last: number };
+
+// Dòng tên file moov-app ghi trước mỗi file khi giáo viên chọn từ 2 file (`StudioJobService.joinSources`, BE 23/12): chỉ nhận đúng đuôi file Studio cho chọn, để
+// gạch ngang trong giáo trình ("--- ghi chú ---") không thành ranh giới. moov-app nối các file bằng dòng trống nên dòng tên đứng đầu chữ hoặc sau dòng trống
+// ("--- Phụ lục.pdf ---" sát dòng chữ trong một file không thành file giả). Tên > 100 ký tự moov-app rút ngắn và giữ đuôi ≤ 10 ký tự; `.{99,100}` (99 khi cắt
+// giữa cặp surrogate) cho tên không đuôi. Không cờ `u`: "." đếm theo đơn vị UTF-16 như String.length() của Java.
+const DOC_HEADER = /(?:^|(?<=\n[ \t]*\n))--- (.+\.(?:pdf|docx|pptx|xlsx|txt|md|csv|html?)|.{99,100}) ---[ \t]*(?=\n|$)/gi;
+
 /** Cắt `source.text` gốc (không chuẩn hoá, không che) thành khối liền nhau; khoảng trắng giữa hai khối không thuộc khối nào. */
 // Một request gọi sourceBlocks nhiều lần (khung, kiểm khung, mỗi lượt kế hoạch, response) trên cùng chữ: nhớ lần cắt gần nhất.
-let lastCut: { text: string; blocks: SourceBlock[] } | null = null;
-export function sourceBlocks(text: string): SourceBlock[] {
-    if (lastCut?.text === text) return lastCut.blocks;
-    const blocks = cutBlocks(text);
-    lastCut = { text, blocks };
-    return blocks;
+let lastCut: { text: string; blocks: SourceBlock[]; docs: SourceDoc[] } | null = null;
+function cached(text: string) {
+    if (lastCut?.text !== text) lastCut = { text, ...cutBlocks(text) };
+    return lastCut;
 }
-function cutBlocks(text: string): SourceBlock[] {
+export function sourceBlocks(text: string): SourceBlock[] {
+    return cached(text).blocks;
+}
+/** Các tài liệu khi nguồn gồm từ 2 file có chữ; nguồn 1 file thì rỗng. */
+export function sourceDocs(text: string): SourceDoc[] {
+    return cached(text).docs;
+}
+function cutBlocks(text: string): { blocks: SourceBlock[]; docs: SourceDoc[] } {
+    const found = [...text.matchAll(DOC_HEADER)];
+    // 1 file thì moov-app không ghi dòng tên: chỉ là nguồn nhiều file khi chữ mở đầu bằng dòng tên (dòng giống vậy giữa giáo trình 1 file không phải ranh giới).
+    const heads = found[0] && !text.slice(0, found[0].index).trim() ? found : [];
+    // Mỗi file cắt riêng: dòng tên là ranh giới cứng, không khối nào chứa nó hay vắt qua nó. Link và chữ dán (nối sau file cuối, không dòng tên) thuộc file cuối.
+    const parts = heads.length ? heads.map((h, i) => ({ name: h[1]!, from: h.index + h[0].length, to: heads[i + 1]?.index ?? text.length })) : [{ name: "", from: 0, to: text.length }];
     const blocks: SourceBlock[] = [];
+    const docs: SourceDoc[] = [];
+    for (const part of parts) {
+        const first = blocks.length + 1;
+        cutPart(text, part.from, part.to, blocks);
+        if (blocks.length >= first) docs.push({ name: part.name, first, last: blocks.length });
+    }
+    return { blocks, docs: heads.length && docs.length > 1 ? docs : [] };
+}
+function cutPart(text: string, from: number, to: number, blocks: SourceBlock[]) {
     const skipSpace = (i: number) => {
-        while (i < text.length && /\s/.test(text[i]!)) i++;
+        while (i < to && /\s/.test(text[i]!)) i++;
         return i;
     };
     const marker = /^<!-- trang \d+ -->[ \t]*(?:\n|$)/gmu;
-    for (let pos = skipSpace(0); pos < text.length; ) {
+    for (let pos = skipSpace(from); pos < to; ) {
         marker.lastIndex = pos;
         const pageMarker = marker.exec(text);
         if (pageMarker?.index === pos) {
             pos = skipSpace(pos + pageMarker[0].length);
             continue;
         }
-        const boundary = pageMarker?.index ?? text.length;
-        const cut = cutAt(text, pos, boundary);
+        const cut = cutAt(text, pos, Math.min(pageMarker?.index ?? to, to));
         let end = cut;
         while (/\s/.test(text[end - 1]!)) end--;
         blocks.push({ start: pos, end });
         pos = skipSpace(cut);
     }
-    return blocks;
 }
 
-/** Nguồn cho model: từng khối mở đầu bằng nhãn "[#n]", che SĐT/email/dòng giấy tờ theo từng khối. Không có chữ → null như không có nguồn. */
+/**
+ * Nguồn cho model: từng khối mở đầu bằng nhãn "[#n]", che SĐT/email/dòng giấy tờ theo từng khối. Nguồn nhiều file: trước khối đầu của mỗi file có dòng
+ * không đánh số "=== Document k/N: tên file (blocks a-b) ===" để model thấy ranh giới và độ dài từng file (live 23/12: không biết độ dài thì model chia 3/6
+ * chương cho file ngắn nhất rồi bịa bài từ mục lục). Không có chữ → null như không có nguồn.
+ */
 function labelledSource(input: CourseOutlineRequestT): string | null {
     const text = input.source?.text ?? "";
     const blocks = sourceBlocks(text);
-    return blocks.length ? blocks.map((b, i) => `[#${i + 1}] ${scrubSource(text.slice(b.start, b.end))}`).join("\n\n") : null;
+    const docs = sourceDocs(text);
+    const head = (n: number) => {
+        const k = docs.findIndex((d) => d.first === n);
+        return k < 0 ? "" : `=== Document ${k + 1}/${docs.length}: ${scrubSource(docs[k]!.name) ?? ""} (blocks ${docs[k]!.first}-${docs[k]!.last}) ===\n\n`;
+    };
+    return blocks.length ? blocks.map((b, i) => `${head(i + 1)}[#${i + 1}] ${scrubSource(text.slice(b.start, b.end))}`).join("\n\n") : null;
 }
 
-/** `blocks` model ghi cho một bài học ([đầu, cuối] hoặc [một khối]) → cặp số khối hợp lệ; sai thì null: bài đó không có source_range, BE tự chia như cũ. */
+/** `blocks` model ghi cho một bài học ([đầu, cuối] hoặc [một khối]) → cặp số khối hợp lệ; sai thì null (`fillBlocks` điền sau). */
 export function readSpan(v: unknown, count: number): [number, number] | null {
     if (!Array.isArray(v) || !v.length) return null;
     // Model có lúc chép cả nhãn ("#3", "[#3]").
@@ -290,7 +330,7 @@ export function buildOutlineMessages(input: CourseOutlineRequestT): LlmMessage[]
 interface Skeleton {
     title: string;
     description: string;
-    /** `blocks`: khối nguồn đầu/cuối của bài học, chỉ có khi model ghi hợp lệ. */
+    /** `blocks`: khối nguồn đầu/cuối của bài học; có nguồn thì bài nào cũng có (`cleanBlocks`: kẹp trong một tài liệu, điền chỗ thiếu). */
     modules: { title: string; lessons: { title: string; objective: string; blocks?: [number, number] }[] }[];
 }
 
@@ -308,16 +348,137 @@ function exactly(v: unknown, n: number, field: string): unknown[] {
     return v.slice(0, n);
 }
 
+type SkeletonModule = Skeleton["modules"][number];
+/** Tối đa 3 mục đầu cho lời nhắn gửi model, phần còn lại chỉ đếm. */
+const few = (items: string[], sep = "; ") => items.slice(0, 3).join(sep) + (items.length > 3 ? ` (and ${items.length - 3} more)` : "");
+
+/**
+ * Khối của các bài học (BE 23/12, giáo viên tải nhiều file và muốn mỗi chương dạy một file). Sửa `modules` tại chỗ, trả lý do để model làm lại:
+ * - bài vắt hai tài liệu → kẹp về tài liệu chiếm nhiều khối hơn của chính nó (bằng nhau: tài liệu trước);
+ * - khối bài sau nhỏ hơn bài trước (mọi nguồn) → chỉ báo, lượt cuối vẫn giữ: đoạn model chọn khớp tên bài (giáo viên có thể muốn dạy file 2 trước), còn
+ *   điền lại từ bài kề thì tên bài lệch nội dung (review 23/12). BE và C13 không cần thứ tự, chỉ cần mỗi bài nằm trọn một tài liệu;
+ * - bài không có khối hợp lệ → điền (`fillBlocks`), không bắt làm lại;
+ * - luật chương ↔ tài liệu (≥ số tài liệu: mỗi chương một tài liệu; ít hơn: không cắt một tài liệu cho hai chương; đủ bài học thì tài liệu nào cũng được dạy)
+ *   xét trên khối đã sửa, chỉ báo.
+ */
+function cleanBlocks(modules: SkeletonModule[], docs: SourceDoc[], blockCount: number): string[] {
+    const problems: string[] = [];
+    if (!blockCount) return problems;
+    const lessons = modules.flatMap((m) => m.lessons);
+    const span = (b: [number, number]) => `[${b[0]}, ${b[1]}]`;
+    // Nguồn 1 file = một tài liệu gồm mọi khối. Các tài liệu nối liền nhau, phủ hết các khối.
+    const all = docs.length ? docs : [{ name: "", first: 1, last: blockCount }];
+    const docOf = (block: number) => all.findIndex((d) => block <= d.last);
+    const crossing: string[] = [];
+    for (const l of lessons) {
+        if (!l.blocks) continue;
+        const [first, last] = l.blocks;
+        const [a, b] = [docOf(first), docOf(last)];
+        if (a === b) continue;
+        crossing.push(`lesson "${l.title}" has blocks ${span(l.blocks)}, from document ${a + 1} into document ${b + 1}`);
+        const inDoc = (d: SourceDoc) => Math.min(last, d.last) - Math.max(first, d.first) + 1;
+        const best = all.slice(a, b + 1).reduce((x, y) => (inDoc(y) > inDoc(x) ? y : x));
+        l.blocks = [Math.max(first, best.first), Math.min(last, best.last)];
+    }
+    if (crossing.length) problems.push(`${few(crossing)}; a lesson takes all its blocks from one document`);
+
+    // Thứ tự: khối đầu và khối cuối của bài sau không nhỏ hơn của bài trước, qua mọi chương; hai bài kề nhau dùng chung khối ranh giới được.
+    const spans = lessons.filter((l) => l.blocks);
+    const inOrder = (p: SkeletonModule["lessons"][number], q: SkeletonModule["lessons"][number]) => q.blocks![0] >= p.blocks![0] && q.blocks![1] >= p.blocks![1];
+    const bad = spans.findIndex((l, i) => i > 0 && !inOrder(spans[i - 1]!, l));
+    if (bad > 0) {
+        const [p, q] = [spans[bad - 1]!, spans[bad]!];
+        problems.push(`lesson "${q.title}" has blocks ${span(q.blocks!)} but comes after lesson "${p.title}" with blocks ${span(p.blocks!)}; lessons follow the source's order, so a later lesson never starts or ends at an earlier block than the lesson before it`);
+    }
+    fillBlocks(modules, all);
+
+    if (docs.length > 1) {
+        const docsOf = modules.map((m) => [...new Set(m.lessons.map((l) => docOf(l.blocks![0])))]);
+        const unlessTeacher = " (unless the teacher's instructions divide the modules another way)";
+        if (modules.length >= docs.length) {
+            const mixed = modules.flatMap((m, i) => (docsOf[i]!.length > 1 ? [`module "${m.title}" takes lessons from documents ${docsOf[i]!.map((k) => k + 1).join(" and ")}`] : []));
+            if (mixed.length) problems.push(`${few(mixed)}; with at least as many modules as documents, each module is taught from one document only${unlessTeacher}`);
+        } else {
+            const split = docs.flatMap((_, k) => {
+                const holders = modules.filter((_, i) => docsOf[i]!.includes(k));
+                return holders.length > 1 ? [`document ${k + 1} is split over modules ${holders.map((m) => `"${m.title}"`).join(" and ")}`] : [];
+            });
+            if (split.length) problems.push(`${few(split)}; with fewer modules than documents, keep each document in one module and join only documents that come one after another${unlessTeacher}`);
+        }
+        // Ít bài học hơn tài liệu thì không đòi được. File chỉ 1 khối (≤ 1.500 ký tự: mục lục, đáp án, bìa) không đòi: đòi thì model bịa bài từ mục lục.
+        const used = new Set(docsOf.flat());
+        const unused = docs.flatMap((d, k) => (used.has(k) || d.first === d.last ? [] : [k + 1]));
+        if (lessons.length >= docs.length && unused.length) {
+            problems.push(`no lesson is taught from document ${unused.join(", ")}; every document needs at least one ${modules.length >= docs.length ? "module" : "lesson"}${unlessTeacher}`);
+        }
+    }
+    return problems;
+}
+
+/**
+ * Điền khối cho bài học chưa có khối hợp lệ (model bỏ trống, ghi số sai). Thiếu `source_range` thì moov-app chia đều CẢ nguồn theo vị trí bài
+ * (không biết ranh giới file, bài lệch bài học) mà bước kế hoạch lại không biết đoạn đó, nên chủ đề lệch đoạn BE gửi → C13 trả 422.
+ * Tài liệu của bài: tài liệu chiếm nhiều khối nhất trong các bài có khối của chương (bằng nhau: tài liệu trước; chương không bài nào có khối: chương nhận các
+ * tài liệu liền nhau theo vị trí của nó, chia đều cho các bài),
+ * kẹp vào khoảng giữa bài có khối liền trước và liền sau. Khối: các khối nằm GIỮA bài liền trước và bài liền sau (không lấy khối của hai bài đó, kẻo bước kế
+ * hoạch lặp chủ đề của bài kề), trong tài liệu đó (không có bài thì từ đầu/tới cuối tài liệu); hai bài kề sát hoặc chồng nhau thì lấy khoảng giữa hai khối
+ * ranh giới. Nhiều bài liền nhau cùng khoảng thì chia đều khoảng đó.
+ * shortcut: không ưu tiên tài liệu chưa bài nào dạy (luật phủ tài liệu báo lại ở lượt đầu); cần thì chọn tài liệu trống trong khoảng trước tài liệu của chương.
+ */
+function fillBlocks(modules: SkeletonModule[], docs: SourceDoc[]) {
+    const docOf = (block: number) => docs.findIndex((d) => block <= d.last);
+    // Tài liệu muốn cho từng bài (theo thứ tự trong khoá).
+    const want = modules.flatMap((m, i) => {
+        const weight = docs.map(() => 0);
+        for (const l of m.lessons) if (l.blocks) weight[docOf(l.blocks[0])]! += l.blocks[1] - l.blocks[0] + 1;
+        const best = weight.indexOf(Math.max(...weight));
+        if (weight[best]! > 0) return m.lessons.map(() => best);
+        // Ít chương hơn tài liệu thì một chương gộp vài tài liệu liền nhau; đủ chương thì mỗi chương đúng một tài liệu.
+        const from = Math.floor((i * docs.length) / modules.length);
+        const count = Math.max(1, Math.floor(((i + 1) * docs.length) / modules.length) - from);
+        return m.lessons.map((_, j) => from + Math.floor((j * count) / m.lessons.length));
+    });
+    const lessons = modules.flatMap((m) => m.lessons);
+    const gaps: { at: number; lo: number; hi: number; shared: boolean }[] = [];
+    const total = docs.at(-1)!.last;
+    let prev = 0;
+    for (const [i, lesson] of lessons.entries()) {
+        if (lesson.blocks) {
+            prev = lesson.blocks[1];
+            continue;
+        }
+        const next = lessons.slice(i + 1).find((x) => x.blocks)?.blocks![0] ?? total + 1;
+        // Hai bài kề được chồng khối (bài sau bắt đầu trước khi bài trước hết, hoặc giữ thứ tự khác nguồn): bài ở giữa nhận đúng phần chồng, không chia.
+        const inner = prev + 1 <= next - 1;
+        const [lo, hi] = inner ? [prev + 1, next - 1] : [Math.max(1, Math.min(prev, next)), Math.min(total, Math.max(prev, next))];
+        const d = docs[Math.min(Math.max(want[i]!, docOf(lo)), docOf(hi))]!;
+        gaps.push({ at: i, lo: Math.max(d.first, lo), hi: Math.min(d.last, hi), shared: !inner && prev > next });
+    }
+    for (let a = 0; a < gaps.length; ) {
+        const g = gaps[a]!;
+        let b = a + 1;
+        while (b < gaps.length && gaps[b]!.at === gaps[b - 1]!.at + 1 && gaps[b]!.lo === g.lo && gaps[b]!.hi === g.hi) b++;
+        const [k, n] = [g.shared ? 1 : b - a, g.hi - g.lo + 1];
+        for (let j = a; j < b; j++) {
+            const part = g.shared ? 0 : j - a;
+            const first = g.lo + Math.floor((part * n) / k);
+            lessons[gaps[j]!.at]!.blocks = [first, Math.max(first, g.lo + Math.floor(((part + 1) * n) / k) - 1)];
+        }
+        a = b;
+    }
+}
+
 /** Bước 1: output model → khung khóa đúng số chương/bài học. Sai luật → throw kèm lý do (gửi lại model ở lượt thử lại). */
 export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton {
     const o = obj(raw, "output");
     const sizes = moduleSizes(input);
-    const blockCount = sourceBlocks(input.source?.text ?? "").length;
+    const text = input.source?.text ?? "";
+    const blockCount = sourceBlocks(text).length;
     const modules = exactly(o.modules, sizes.length, "modules").map((m, i) => {
         const mod = obj(m, `modules[${i}]`);
         const lessons = exactly(mod.lessons, sizes[i]!.lessons, `modules[${i}].lessons`).map((l, j) => {
             const lesson = obj(l, `modules[${i}].lessons[${j}]`);
-            // Khối sai/thiếu không bắt làm lại: bài đó chỉ thiếu source_range.
+            // Khối sai/thiếu không bắt làm lại: `cleanBlocks` điền.
             const blocks = readSpan(lesson.blocks, blockCount);
             return {
                 title: str(plain(lesson.title), `modules[${i}].lessons[${j}].title`, 200),
@@ -331,16 +492,18 @@ export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton
     unique(modules.map((m) => m.title), "modules title");
     const title = str(plain(o.title), "title", 200);
     const description = str(plain(o.description), "description", 1000);
-    const seenLessons = new Map<string, { title: string; module: number }>();
-    for (const [moduleIndex, mod] of modules.entries()) {
+    // Làm sạch khối TRƯỚC các kiểm mềm khác: callJson chỉ có 2 lượt, lượt cuối trả `value` của lỗi mềm, nên `value` nào cũng phải là dàn bài đã sạch khối.
+    const problems = cleanBlocks(modules, sourceDocs(text), blockCount);
+    const seenLessons = new Map<string, number>();
+    duplicate: for (const [moduleIndex, mod] of modules.entries()) {
         for (const lesson of mod.lessons) {
             const key = lesson.title.toLowerCase().normalize("NFKC").replace(/\s+/g, " ");
             const previous = seenLessons.get(key);
-            if (previous && previous.module !== moduleIndex) {
-                const message = `lesson titles must be unique across the whole course: "${lesson.title}" is used in modules ${previous.module + 1} and ${moduleIndex + 1}; rename lessons so each title says what that lesson teaches`;
-                throw Object.assign(new Error(message), { soft: true, value: { title, description, modules } });
+            if (previous !== undefined && previous !== moduleIndex) {
+                problems.push(`lesson titles must be unique across the whole course: "${lesson.title}" is used in modules ${previous + 1} and ${moduleIndex + 1}; rename lessons so each title says what that lesson teaches`);
+                break duplicate;
             }
-            seenLessons.set(key, { title: lesson.title, module: moduleIndex });
+            seenLessons.set(key, moduleIndex);
         }
     }
     // Cả khoá viết theo ngôn ngữ của khoá (content_language), không theo ngôn ngữ giao diện giáo viên (instruction_language).
@@ -348,25 +511,35 @@ export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton
     const texts = [title, description, ...modules.flatMap((m) => [m.title, ...m.lessons.flatMap((l) => [l.title, l.objective])])];
     if (input.content_language === "vi") {
         if (texts.filter((t) => !VI_MARKS.test(t)).length > texts.length * 0.2) {
-            // "Mềm" như sinh bài: lượt cuối vẫn trả khung khóa (giáo viên sửa được), không làm hỏng cả dàn bài.
-            throw Object.assign(
-                new Error('write the course title, description, module and lesson titles and objectives in Vietnamese with full tone marks (content_language "vi"), even when the source is in English; quote English words only when the lesson teaches them'),
-                { soft: true, value: { title, description, modules } },
-            );
+            problems.push('write the course title, description, module and lesson titles and objectives in Vietnamese with full tone marks (content_language "vi"), even when the source is in English; quote English words only when the lesson teaches them');
         }
     } else if (viShare(texts) > 0.3) {
-        throw Object.assign(
-            new Error(`write the course title, description, module and lesson titles and objectives in ${languageName(input.content_language)} (content_language "${input.content_language}"), translating the Vietnamese source; never write them in Vietnamese`),
-            { soft: true, value: { title, description, modules } },
-        );
+        problems.push(`write the course title, description, module and lesson titles and objectives in ${languageName(input.content_language)} (content_language "${input.content_language}"), translating the Vietnamese source; never write them in Vietnamese`);
     }
+    // "Mềm" như sinh bài: lượt cuối vẫn trả khung khóa (giáo viên sửa được), không làm hỏng cả dàn bài. Gửi mọi lý do một lần để lượt làm lại sửa hết.
+    if (problems.length) throw Object.assign(new Error(problems.join("; ")), { soft: true, value: { title, description, modules } });
     return { title, description, modules };
 }
 
 /** Bước 2: kế hoạch cho các bài học số `ns` (đánh số 1.. trên toàn khóa). Model thấy cả khung khóa để khỏi lặp chủ đề bài khác. */
+/**
+ * Đoạn nguồn của một bài học cho bước kế hoạch: đúng các khối BE sẽ cắt cho bài đó, che PII theo từng khối, tối đa `max` ký tự (chủ đề lấy ở phần đầu vẫn nằm
+ * trong đoạn BE gửi). Live 23/12 (giáo trình Cambridge "BÀI 1…20"): đưa CẢ nguồn kèm số khối thì model lấy chủ đề của "BÀI n" cho bài học thứ n của khoá,
+ * lệch đoạn BE gửi → C13 chặn 30/45 bài (mỗi bài một lượt, chỉ thấy đoạn của mình: `generateOutline`).
+ */
+function lessonSource(text: string, [first, last]: [number, number], max: number): string {
+    const joined = sourceBlocks(text).slice(first - 1, last).map((b) => scrubSource(text.slice(b.start, b.end)) ?? "").join("\n\n");
+    if (joined.length <= max) return joined;
+    // Không cắt giữa cặp surrogate (emoji).
+    return joined.slice(0, (joined.charCodeAt(max - 1) & 0xfc00) === 0xd800 ? max - 1 : max);
+}
+
 export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skeleton, ns: number[]): LlmMessage[] {
     const even = uniform(input);
     const counts = lessonActivities(input);
+    const text = input.source?.text ?? "";
+    // Mỗi lượt gửi tối đa chừng một nguồn đầy đủ dù các bài chồng khối nhau.
+    const max = Math.max(4000, Math.floor(SOURCE_MAX_CHARS / ns.length));
     let n = 0;
     // Quy mô từng chương: mỗi bài học mang số bài tập của nó (`activities`); quy mô đều giữ `activities_per_lesson` chung như cũ.
     const course = {
@@ -375,12 +548,13 @@ export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skelet
             title: m.title,
             lessons: m.lessons.map((l) => {
                 n++;
-                // `blocks`: chủ đề lấy trong đúng các khối BE sẽ cắt cho bài học này, không thì bài tập hỏi thứ không có trong đoạn BE gửi.
-                return { n, title: l.title, objective: l.objective, ...(l.blocks ? { blocks: l.blocks } : {}), ...(even ? {} : { activities: counts[n - 1] }) };
+                // `source`: chỉ bài đang lên kế hoạch, đúng đoạn BE sẽ gửi khi sinh bài tập của bài đó.
+                const source = l.blocks && ns.includes(n) ? { source: lessonSource(text, l.blocks, max) } : {};
+                return { n, title: l.title, objective: l.objective, ...source, ...(even ? {} : { activities: counts[n - 1] }) };
             }),
         })),
     };
-    const data = { ...common(input), ...(even ? { activities_per_lesson: even.activities } : {}), course, write_for: ns, source_text: labelledSource(input) };
+    const data = { ...common(input), ...(even ? { activities_per_lesson: even.activities } : {}), course, write_for: ns };
     const entries = even ? `exactly ${even.activities} entries each` : `exactly this many entries each: ${ns.map((x) => `lesson ${x}: ${counts[x - 1]}`).join(", ")}`;
     return [
         { role: "system", content: COURSE_PLAN_PROMPT },
@@ -447,9 +621,11 @@ interface Meter {
 }
 
 /** 1 lượt gọi model, thử lại 1 lần kèm lý do nếu output sai luật; vẫn sai → 422. Lỗi gọi LLM ném thẳng ra (route trả 502). */
-async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (raw: unknown) => T, meter: Meter, signal?: AbortSignal): Promise<T> {
+async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (raw: unknown) => T, meter: Meter, signal?: AbortSignal, softRetryUntil = Infinity): Promise<T> {
     let lastError = "";
     let lastOutput = "";
+    // Bản lượt đầu chỉ có lỗi mềm: lượt làm lại hỏng nặng (sai số bài, JSON hỏng) thì vẫn trả bản này thay vì 422.
+    let first: { value: T } | null = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
         const retry: LlmMessage[] = attempt === 1 ? [] : [
             { role: "assistant", content: lastOutput },
@@ -466,13 +642,20 @@ async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (ra
         } catch (error) {
             if (error instanceof AiActionError) throw error;
             const softError = error as { soft?: boolean; value?: T };
-            if (attempt === 2 && softError.soft && softError.value) {
-                logger.warn({ reason: (error as Error).message }, "course outline language still off after retry, returned anyway");
+            const late = attempt === 1 && Date.now() > softRetryUntil;
+            if ((attempt === 2 || late) && softError.soft && softError.value) {
+                logger.warn({ reason: (error as Error).message, late }, "course outline soft problems remain after retry, returned anyway");
                 return softError.value;
             }
+            if (softError.soft && softError.value) first = { value: softError.value };
             lastError = (error as Error).message;
             lastOutput = result.content;
+            if (attempt === 1) logger.info({ reason: lastError }, "course outline retry");
         }
+    }
+    if (first) {
+        logger.warn({ reason: lastError }, "course outline retry invalid, returned first attempt");
+        return first.value;
     }
     logger.warn({ reason: lastError, usage: meter, output: lastOutput.slice(0, 500) }, "course outline invalid after retry");
     throw Object.assign(new AiActionError(422, { error: OUTLINE_INVALID }, `course outline invalid: ${lastError}`), { usage: meter });
@@ -511,19 +694,23 @@ export function planChunks(counts: number[]): number[][] {
 }
 
 export async function generateOutline(input: CourseOutlineRequestT, signal?: AbortSignal) {
+    const started = Date.now();
     const meter: Meter = { promptTokens: 0, completionTokens: 0, model: "" };
     await screenSource(input, meter, signal);
     const counts = lessonActivities(input);
     // maxTokens chỉ là trần (model dừng khi xong), đặt rộng theo cỡ output (+15 mỗi bài học cho "blocks").
-    const skeleton = await callJson(buildOutlineMessages(input), 600 + counts.length * 135, (raw) => toSkeleton(input, raw), meter, signal);
+    const skeleton = await callJson(buildOutlineMessages(input), 600 + counts.length * 135, (raw) => toSkeleton(input, raw), meter, signal, started + SKELETON_SOFT_RETRY_MS);
 
-    const chunks = planChunks(counts);
+    // Có nguồn: mỗi bài học một lượt, chỉ thấy đoạn nguồn của nó. Live 23/12: chung lượt thì bài k vẫn lấy 5 bài tập "BÀI k" của giáo trình nằm trong
+    // đoạn của bài khác (mỗi BÀI 5 bài tập ↔ mỗi bài học 5 mục). Tốn hơn lượt gộp cũ không nhiều (lượt cũ gửi lại cả nguồn mỗi lượt): 60 bài học ≈ 1.400đ.
+    const perLesson = sourceBlocks(input.source?.text ?? "").length > 0;
+    const chunks = perLesson ? counts.map((_, i) => [i + 1]) : planChunks(counts);
     // Một lượt hỏng hẳn thì cả dàn bài hỏng → huỷ các lượt còn lại cho khỏi tốn token.
     const stop = new AbortController();
     const both = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
     let plans: PlanEntry[][][];
     try {
-        plans = await mapLimit(chunks, PLAN_CONCURRENCY, (ns) =>
+        plans = await mapLimit(chunks, perLesson ? LESSON_PLAN_CONCURRENCY : PLAN_CONCURRENCY, (ns) =>
             callJson(buildPlanMessages(input, skeleton, ns), 300 + ns.reduce((sum, x) => sum + counts[x - 1]!, 0) * 60, (raw) => toPlans(input, raw, ns), meter, both),
         );
     } catch (error) {
@@ -547,7 +734,5 @@ export async function generateOutline(input: CourseOutlineRequestT, signal?: Abo
             })),
         })),
     };
-    const without = blocks.length ? counts.length - skeleton.modules.reduce((sum, m) => sum + m.lessons.filter((l) => l.blocks).length, 0) : 0;
-    if (without) logger.warn({ lessons: counts.length, without, blocks: blocks.length }, "course outline lessons without a valid source block span");
     return { outline, model: meter.model, usage: { promptTokens: meter.promptTokens, completionTokens: meter.completionTokens } };
 }
