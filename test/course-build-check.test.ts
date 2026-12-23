@@ -2,8 +2,9 @@ import { describe, expect, it } from "vitest";
 import { Value } from "@sinclair/typebox/value";
 import { BLOCK_LABELS as COURSE_BLOCK_NAMES } from "../src/blocks/index.js";
 import { courseOpcodesInText } from "../src/course-build/labels.js";
-import { checkCourse, checkFinal, checkPlan, checkTest, collectNeedsReview, type Plan, type ProblemCode } from "../src/course-build/check.js";
+import { checkCourse, checkFinal, checkLesson, checkPlan, checkTest, collectNeedsReview, type Plan, type ProblemCode } from "../src/course-build/check.js";
 import { Course, type Course as CourseT, type CourseSpec } from "../src/course-build/schema.js";
+import { TOOL_PACKS } from "../src/course-build/tools.js";
 
 const spec: CourseSpec = { subject: "programming", tool: "SCRATCH3", language: "vi", age_min: 8, age_max: 11, stages: 2, lessons_min: 4, lessons_max: 4, brief: "Khóa Scratch 3." };
 const exercise = (uses: string[] = []) => ({ type: "MCQ" as const, question: "Chọn câu đúng.", answer: "Đúng", distractors: ["Sai", "Khác"], uses });
@@ -63,7 +64,8 @@ describe("dàn bài T3 (checkPlan)", () => {
 
 describe("đề chặng T3 (checkTest)", () => {
     it("số trong đáp án có ở bài ghi taught_in thì không phải lệch số; bài khác hay đề không có thì vẫn bắt", () => {
-        const q = { type: "MCQ" as const, question: "Để nhân vật đi sang phải, em dùng khối nào?", answer: "Thay đổi x một lượng 10", distractors: ["Thay đổi y một lượng 10", "Nói Xin chào"], uses: ["motion_changexby"], explanation: "Khối này đổi x.", taught_in: 2, difficulty: "easy" as const };
+        // Bài điền số (câu "chọn khối nào" có đáp án là khối kèm giá trị thì không so số, xem test dựng thử 23/12).
+        const q = { type: "FILL_BLANK" as const, question: "Để nhân vật đi sang phải, em dùng khối Thay đổi x một lượng ___.", answer: "10", distractors: [], uses: ["motion_changexby"], explanation: "Khối này đổi x.", taught_in: 2, difficulty: "easy" as const };
         const taughtIn = new Map([[1, ["event_whenflagclicked"]], [2, ["motion_changexby"]]]);
         const codes = (texts?: Map<number, string>) => checkTest({ questions: [q] }, ["event_whenflagclicked", "motion_changexby"], "stage 1 test", undefined, "SCRATCH3", taughtIn, texts).map((p) => p.code);
         expect(codes(new Map([[1, "Bấm cờ xanh."], [2, "Đặt Thay đổi x một lượng 10 để đi sang phải."]]))).toEqual([]);
@@ -232,6 +234,79 @@ describe("course-build schema and checks", () => {
         const value = course();
         value.stages[0]!.lessons[0]!.exercises[0] = { ...exercise(["event_whenflagclicked"]), question: "Khối nào làm nhân vật biến mất?", answer: "ẩn", distractors: ["hiện", "Không khối nào"] };
         expect(checkCourse(value, spec).filter((p) => p.code === "UNTAUGHT").map((p) => p.message).join(" ")).toMatch(/looks_hide.*looks_show|looks_show.*looks_hide/s);
+    });
+
+    it("dựng thử 23/12: gọi tắt 'Thay đổi', 'x/y' không phải phép chia, lựa chọn chữ thường cạnh đáp án không phải tên khối, ô trống và ô biến trong ảnh, tên bài gọi khối chưa dạy", () => {
+        // Nới gọi tắt chỉ khi người gọi coi nhóm là "một trong" (anyOf, bộ soát); audit.ts coi là "tất cả" nên giữ cách cũ.
+        expect(TOOL_PACKS.SCRATCH3.mentions("Thay đổi", { anyOf: true })[0]).toEqual(expect.arrayContaining(["data_changevariableby", "motion_changexby", "pen_changePenColorParamBy"]));
+        expect(TOOL_PACKS.SCRATCH3.mentions("Thay đổi")).toEqual([["pen_changePenColorParamBy"]]);
+        // Ô nhiều chữ cách dấu một khoảng trắng vẫn là phép so sánh; lời thoại "Đợi…" không phải tên khối.
+        expect(courseOpcodesInText('Gắn "đồng hồ bấm giờ > 5" vào khối Nếu.')).toEqual(["operator_gt"]);
+        expect(TOOL_PACKS.SCRATCH3.mentions('Mèo nói "Đợi…" rồi chạy.', { anyOf: true })).toEqual([]);
+        // "A và B" nối hai tên khối là hai khối; biểu thức "Điểm > 5 và chạm màu đỏ" vẫn là khối "… và …".
+        expect(TOOL_PACKS.SCRATCH3.mentions("Khi bấm vào cờ xanh và Di chuyển … bước", { anyOf: true })).toEqual([["event_whenflagclicked"], ["motion_movesteps"]]);
+        expect(TOOL_PACKS.SCRATCH3.mentions("'Điểm > 5 và chạm màu đỏ'", { anyOf: true })).toEqual([["operator_and"]]);
+        expect(TOOL_PACKS.SCRATCH3.mentions('"Chuột được nhấn? và phím space được bấm?"', { anyOf: true })).toEqual([["operator_and"]]);
+        expect(TOOL_PACKS.SCRATCH3.mentions('Tạo một biến tên là "Màu".', { anyOf: true })).toEqual([]);
+        // Câu chọn khối: số trong đáp án là giá trị của khối; câu hỏi tính kết quả thì vẫn so số.
+        const pick = (question: string, answer: string) => {
+            const value = course();
+            value.stages[0]!.lessons[1]!.exercises[0] = { type: "MCQ", question, answer, distractors: ["Di chuyển 200 bước", "Không khối nào"], uses: ["motion_movesteps"] };
+            return checkCourse(value, spec).filter((p) => p.where === "lesson 2, exercise 1" && p.code === "ANSWER_MISMATCH").length;
+        };
+        expect(pick("Muốn mèo đi xa hơn, em chọn khối nào?", "Di chuyển 50 bước")).toBe(0);
+        expect(pick("Muốn mèo lên trên cùng, em chọn khối nào?", "Thay đổi y một lượng 100")).toBe(0);
+        expect(pick("Mèo đi 10 bước rồi 20 bước. Tổng cộng mèo đi bao nhiêu bước?", "Di chuyển 50 bước")).toBe(1);
+        expect(courseOpcodesInText("Gắn khối 'Thay đổi x/y' vào dưới khối sự kiện")).toEqual([]);
+        expect(courseOpcodesInText('Khối "10 / 2" cho kết quả bao nhiêu?')).toEqual(["operator_divide"]);
+        const options = (answer: string) => {
+            const value = course();
+            value.stages[0]!.lessons[0]!.exercises[0] = { ...exercise(["event_whenflagclicked"]), question: "Hiệu ứng làm nhân vật trông thế nào?", answer, distractors: ["Tối hơn", "Nhỏ hơn"] };
+            return checkCourse(value, spec).filter((p) => p.code === "UNTAUGHT").map((p) => p.message).join(" ");
+        };
+        expect(options("Sáng hơn")).toBe("");
+        expect(options("ẩn")).toMatch(/operator_lt/);
+        const base = course().stages[0]!.lessons[1]!;
+        const picture = (inputs: Record<string, unknown>) => ({ ...base, steps: Array.from({ length: 4 }, () => ({ text: "Thực hành.", image_id: "b1" })),
+            images: [{ id: "b1", kind: "blocks" as const, caption: "Khối", source: { dsl: { scripts: [[{ opcode: "control_if", inputs }]] } } }] }) as typeof base;
+        const imageProblems = (inputs: Record<string, unknown>, before: string[]) => checkLesson(picture(inputs), before, spec, { concepts: false }).filter((p) => p.where.includes("image")).map((p) => p.code);
+        expect(imageProblems({ CONDITION: "" }, ["event_whenflagclicked", "control_if"])).toEqual([]);
+        const variable = { CONDITION: { opcode: "operator_gt", inputs: { OPERAND1: { opcode: "data_variable", inputs: { VARIABLE: "Điểm" } }, OPERAND2: 50 } } };
+        expect(imageProblems(variable, ["event_whenflagclicked", "control_if", "operator_gt", "data_setvariableto"])).toEqual([]);
+        expect(imageProblems(variable, ["event_whenflagclicked", "control_if", "operator_gt"])).toEqual(["UNTAUGHT"]);
+        const jrSpec: CourseSpec = { ...spec, tool: "SCRATCHJR", age_max: 7 };
+        const jrPlan: Plan = { title: "Jr", description: "Bé làm nhân vật.", promises: [{ text: "Nhân vật ẩn hiện", lessons: [2] }], stages: [
+            { title: "A", lessons: [{ title: "Cờ xanh", new_concepts: ["onflag"], review: [], project: "Chào", difficulty: 1 }, { title: "Ẩn và Hiện", new_concepts: ["hide"], review: ["onflag"], project: "Trốn tìm", difficulty: 1 }] },
+            { title: "B", lessons: [{ title: "Đi sang phải", new_concepts: ["forward"], review: ["hide"], project: "Đi", difficulty: 2 }, { title: "Lớn lên", new_concepts: ["grow"], review: ["forward"], project: "Lớn", difficulty: 2 }] },
+        ] };
+        expect(checkPlan(jrPlan, jrSpec).map((p) => `${p.where} ${p.code} ${p.message.slice(0, 40)}`)).toEqual(['lesson 2 UNTAUGHT lesson 2 title "Ẩn và Hiện" names show (']);
+        // Tên một vế là chủ đề chung ("Phát âm thanh" trùng đầu nhãn "Phát âm thanh … đến hết"); bài "Dự án tốt nghiệp" trong dàn bài bị bắt.
+        jrPlan.stages[0]!.lessons[1]!.title = "Phát âm thanh";
+        jrPlan.stages[1]!.lessons[1]!.title = "Dự án tốt nghiệp";
+        expect(checkPlan(jrPlan, { ...jrSpec, tool: "SCRATCH3" }).filter((p) => p.code === "UNTAUGHT" && p.message.includes("title"))).toEqual([]);
+        expect(checkPlan(jrPlan, jrSpec).map((p) => `${p.where} ${p.code}`)).toEqual(["lesson 4 COUNTS"]);
+        // Đáp án bài điền xét tại chỗ: "Màu" là ô của khối hiệu ứng; đáp án là trọn tên khối chưa dạy thì vẫn bắt. Tên viết tắt "…" là mọi khối bắt đầu như vậy.
+        const fill = (answer: string) => {
+            const value = course();
+            value.stages[0]!.lessons[0]!.exercises[0] = { type: "FILL_BLANK", question: "Em dùng khối Thay đổi hiệu ứng ___ một lượng 5.", answer, distractors: [], uses: ["event_whenflagclicked"] };
+            return checkCourse(value, spec).filter((p) => p.code === "UNTAUGHT").map((p) => p.message).join(" ");
+        };
+        expect(fill("Màu")).toBe("");
+        expect(fill("Ẩn")).toMatch(/looks_hide/);
+        expect(TOOL_PACKS.SCRATCH3.mentions("Khác nhau giữa 'Đi tới điểm x…' và 'Lướt trong … giây tới điểm x…'?", { anyOf: true })).toEqual([["motion_goto", "motion_gotoxy"], ["motion_glideto", "motion_glidesecstoxy"]]);
+        // Câu đã điền nhắc khối thì không xét đáp án riêng: "Nói" của 'Khối "___ Xin chào! trong 2 giây"' là khối đã dạy "Nói … trong … giây".
+        const said = course();
+        said.stages[0]!.lessons[0]!.new_concepts = [{ id: "looks_sayforsecs", labels: COURSE_BLOCK_NAMES["looks_sayforsecs"]! }];
+        for (const question of ['Khối "___ Xin chào! trong 2 giây" làm mèo nói.', "Em kéo khối ___ Xin chào trong 2 giây vào dưới khối cờ xanh nhé."]) {
+            said.stages[0]!.lessons[0]!.exercises[0] = { type: "FILL_BLANK", question, answer: "Nói", distractors: [], uses: ["looks_sayforsecs"] };
+            expect(checkCourse(said, spec).filter((p) => p.where === "lesson 1, exercise 1" && p.code === "UNTAUGHT"), question).toEqual([]);
+        }
+        // Tên khối có chữ "và" trong tên bài không bị tách đôi.
+        const ask: Plan = { ...jrPlan, stages: [{ title: "A", lessons: [{ title: "Cờ xanh", new_concepts: ["event_whenflagclicked"], review: [], project: "Chào", difficulty: 1 }, { title: "Hỏi và đợi", new_concepts: ["sensing_askandwait"], review: ["event_whenflagclicked"], project: "Hỏi tên", difficulty: 1 }] },
+            { title: "B", lessons: [{ title: "Nói", new_concepts: ["looks_say"], review: ["sensing_askandwait"], project: "Nói", difficulty: 2 }, { title: "Lặp", new_concepts: ["control_repeat"], review: ["looks_say"], project: "Lặp", difficulty: 2 }] }] };
+        expect(checkPlan(ask, spec).filter((p) => p.message.includes("title"))).toEqual([]);
+        ask.stages[0]!.lessons[1]!.title = "Trò chuyện: Hỏi và đợi";
+        expect(checkPlan(ask, spec).filter((p) => p.message.includes("title"))).toEqual([]);
     });
 
     it("ảnh khối: khối lồng và chuỗi trong khối chữ C được đọc; khối chưa dạy trong ảnh bị bắt; chữ ngắn tiếng Việt trong ô được phép; ảnh dùng lại khối cũ tính là dùng lại", () => {

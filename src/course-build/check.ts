@@ -8,15 +8,19 @@ export type PlanLesson = { title: string; new_concepts: string[]; review?: strin
 /** Dàn bài (bước 1): mô tả khoá + lời hứa ↔ bài chứng minh (luật 5), cách sửa từng mục "LỖI PHẢI SỬA", bảng bài (ôn lại, dự án, độ khó). */
 export type Plan = { title: string; description?: string; promises?: { text: string; lessons: number[] }[]; fixes?: { item: number; how: string; lessons: number[] }[]; stages: { title: string; lessons: PlanLesson[] }[] };
 // Giá trị trong ô của ảnh khối: số hoặc chữ ngắn một dòng ("Xin chào", "space"); câu dài là chữ đóng vào ảnh.
-const SHORT_VALUE = /^[^\n<>]{1,30}$/u;
+const SHORT_VALUE = /^[^\n<>]{0,30}$/u; // "" = ô để trống (khung điều kiện chưa gắn khối)
 // Thẻ cần kiểm tra: không phân biệt hoa thường, lý do tuỳ chọn ("[CẦN KIỂM TRA]" như file giao việc viết).
 /** Số bài tập mỗi bài học, số câu đề chặng / đề chứng chỉ (to-draft cắt theo đây để khoá không vượt 500 bài tập của moov-app). */
 export const EXERCISES_PER_LESSON = { min: 3, max: 5 };
 export const STAGE_TEST_QUESTIONS = { min: 6, max: 10 };
 export const CERT_QUESTIONS = { min: 12, max: 16 };
 export const REVIEW = /\[\s*(?:cần kiểm tra|needs review)\b[^\]]*\]/giu;
+// Thi thử, thi chứng chỉ, dự án tốt nghiệp do lượt cuối viết; dàn bài ScratchJr dựng thử 23/12 vẫn đặt bài 20 "Dự án tốt nghiệp".
+const EXAM_TITLE = /tốt nghiệp|thi thử|chứng chỉ|graduation|capstone|mock exam|certificate/iu;
+const VARIABLE_BLOCKS = ["data_setvariableto", "data_changevariableby", "data_showvariable", "data_hidevariable"];
 const named = (id: string, tool: CourseTool) => (toolIds(tool).includes(id) ? `${id} ("${TOOL_PACKS[tool].label(id, "vi")}" / "${TOOL_PACKS[tool].label(id, "en")}")` : id);
-const mentions = (text: string, tool: CourseTool) => TOOL_PACKS[tool].mentions(text);
+// Bộ soát coi mỗi nhóm là "một trong các khối" (một khả năng đã dạy là đủ) nên bật anyOf.
+const mentions = (text: string, tool: CourseTool, shortNames = true) => TOOL_PACKS[tool].mentions(text, { shortNames, anyOf: true });
 const opcodes = (text: string, tool: CourseTool) => [...new Set(mentions(text, tool).flat())];
 const rubricIds = (rubric: Rubric): string[] => {
     const value = rubric as Record<string, unknown>;
@@ -36,7 +40,14 @@ function exerciseProblems(exercise: Exercise, where: string, taught: ReadonlySet
         else if (!taught.has(id)) out.push({ where, code: "UNTAUGHT", message: `${where} uses ${named(id, tool)}, which is not taught yet; use only taught blocks, also in the options.` });
     }
     // Từng lựa chọn riêng: lựa chọn chỉ ghi tên khối ("nói", "ẩn") cũng là hỏi tới khối đó. Lần nhắc có nhiều khả năng thì một khả năng đã dạy là đủ.
-    for (const ids of [exercise.question, exercise.answer, ...exercise.distractors].flatMap((text) => mentions(text, tool))) {
+    // Đáp án không phải tên khối thì các lựa chọn là chữ thường: "Nhỏ hơn" cạnh đáp án "Sáng hơn" không phải khối "… < …" (dựng thử 23/12); tên trong ngoặc vẫn tính.
+    const blockOptions = mentions(exercise.answer, tool).length > 0;
+    const options = exercise.distractors.filter((text) => blockOptions || /["“”'‘’_]/u.test(text));
+    // Đáp án bài điền là mảnh chữ trong câu: xét câu đã điền; câu đã điền không nhắc khối nào thì xét đáp án riêng, chỉ khi là trọn tên khối ("Ẩn").
+    // "Màu" của "Thay đổi hiệu ứng ___" là đầu nhãn "Màu … đang chạm màu …?", không tính (dựng thử 23/12).
+    const fill = exercise.type === "FILL_BLANK" && exercise.question.includes("___");
+    const found = [...(fill ? [exercise.question.replace("___", () => exercise.answer)] : [exercise.question, exercise.answer]), ...options].flatMap((text) => mentions(text, tool));
+    for (const ids of fill && !found.length ? mentions(exercise.answer, tool, false) : found) {
         if (!ids.some((id) => taught.has(id)) && !exercise.uses.includes(ids[0]!)) out.push({ where, code: "UNTAUGHT", message: `${where} uses ${named(ids[0]!, tool)}, which is not taught yet; use only taught blocks, also in the options.` });
     }
     if (exercise.type === "MCQ") {
@@ -61,6 +72,9 @@ function exerciseProblems(exercise: Exercise, where: string, taught: ReadonlySet
     // Đáp số tính từ 2 số trong đề ("Đợi 2 giây" lặp 3 lần → 6 giây) là đúng, không phải lệch số (dựng thử 18/12).
     // Chỉ khi đề hỏi kết quả ("tổng", "bao nhiêu", "giá trị mới"…): "đợi 2 giây rồi đi 3 bước, em đi ___ bước" mà đáp 5 vẫn bị bắt (review 18/12).
     const computes = /tổng|tất cả|bao nhiêu|sau khi|giá trị mới|còn lại|total|altogether|in all|how many|how much|after|new value/iu.test(exercise.question);
+    // Câu "chọn khối nào" mà đáp án là khối kèm giá trị ("Đi tới điểm x: -200 y: -150"): số là giá trị trong khối như bài sắp xếp, không phải đáp số (dựng thử 23/12).
+    // Đặt trong ngoặc để nhãn có ô ở mép ("Thay đổi y một lượng …") khớp được cả đáp án.
+    if (exercise.type === "MCQ" && !computes && mentions(`"${exercise.answer.replace(/["“”]/gu, "")}"`, tool).length) return;
     const asked = computes ? numbers(exercise.question).map((x) => Number(x.replace(",", "."))) : [];
     for (const a of asked) for (const b of asked) for (const r of [a + b, a - b, a * b, b !== 0 ? a / b : NaN]) if (Number.isInteger(r)) seenNumbers.add(String(r));
     // Số viết trong đề/bài so không dấu trừ: đề "đặt Di chuyển … bước là -5" mà đáp "đi lùi 5 bước" là đúng (prod 22/12 bị chặn xuất bản vì câu này).
@@ -91,6 +105,7 @@ export function checkPlan(plan: Plan, spec: CourseSpec): Problem[] {
             const review = lesson.review ?? [];
             for (const id of review) if (!taught.has(id)) out.push({ where, code: "UNTAUGHT", message: `${where} lists ${id} under review, but no earlier lesson introduces it.` });
             if (number > 1 && !review.length) out.push({ where, code: "NO_REUSE", message: `${where} reviews no earlier concept; list at least one in review.` });
+            if (EXAM_TITLE.test(lesson.title)) out.push({ where, code: "COUNTS", message: `${where} "${lesson.title}" is an exam or graduation lesson; mock exams, the certificate exam and the graduation project are written by later calls, so make it a normal lesson that teaches its new concepts.` });
             if (!Number.isInteger(lesson.difficulty) || lesson.difficulty! < 1 || lesson.difficulty! > 5) out.push({ where, code: "COUNTS", message: `${where} difficulty must be an integer 1-5.` });
             if (lesson.new_concepts.length === 0) out.push({ where, code: "COUNTS", message: `${where} introduces no concept; expected 1-${limit}.` });
             if (lesson.new_concepts.length > limit) out.push({ where, code: "TOO_MANY_NEW", message: `${where} introduces ${lesson.new_concepts.length} concepts; the limit is ${limit} for this age range.` });
@@ -98,6 +113,17 @@ export function checkPlan(plan: Plan, spec: CourseSpec): Problem[] {
                 if (!allowed.has(id)) out.push({ where, code: "UNKNOWN_CONCEPT", message: `${where} introduces unknown programming concept ${id}.` });
                 else if (taught.has(id)) out.push({ where, code: "REINTRODUCED", message: `${where} introduces ${id} again; it was already introduced earlier.` });
                 taught.add(id);
+            }
+            // Tên bài kể nhiều khối ("Ẩn và Hiện" mà bài chỉ dạy Ẩn) thì bài viết ra buộc phải dùng khối chưa dạy (ScratchJr dựng thử 23/12).
+            // Chỉ xét tên có nhiều vế: tên một vế như "Phát âm thanh" là chủ đề chung, trùng đầu nhãn "Phát âm thanh … đến hết" (Scratch 3 dựng thử 23/12).
+            // Tách theo dấu trước; mỗi vế xét trọn trước rồi mới tách "và": tên khối có chữ "và" ("Trò chuyện: Hỏi và đợi") không bị tách đôi.
+            const pieces = lesson.title.split(/\s*[,:&+/]\s*/u).map((piece) => ({ piece, sides: piece.split(/\s+(?:và|and)\s+/u) }));
+            const listed = pieces.flatMap((p) => p.sides).length > 1 ? pieces.flatMap(({ piece, sides }) => {
+                const whole = mentions(piece, tool);
+                return whole.length || sides.length < 2 ? whole : sides.flatMap((side) => mentions(side, tool));
+            }) : [];
+            for (const ids of listed) if (!ids.some((id) => taught.has(id))) {
+                out.push({ where, code: "UNTAUGHT", message: `${where} title "${lesson.title}" names ${named(ids[0]!, tool)}, which neither this lesson nor an earlier one introduces; add it to this lesson's new_concepts (move a concept to another lesson if over the limit) or rename the lesson.` });
             }
         }
     }
@@ -168,7 +194,10 @@ export function checkLesson(lesson: Lesson, taughtBefore: readonly (string | { i
         if (image.source.dsl.scripts.flat().length === 0) out.push({ where: `${where}, image ${i + 1}`, code: "IMAGE_MISSING", message: `${where} image ${i + 1} has no blocks.` });
         for (const [si, script] of image.source.dsl.scripts.entries()) for (const [bi, block] of script.flatMap(dslBlocks).entries()) {
             const blockWhere = `${where}, image ${i + 1}, script ${si + 1}, block ${bi + 1}`;
-            if (!allowed.has(block.opcode)) out.push({ where: blockWhere, code: "IMAGE_TEXT", message: `${blockWhere} has unknown ${pack.displayName} opcode ${block.opcode}.` });
+            // Ô tròn lấy giá trị biến ("Điểm") không phải khái niệm riêng: vẽ được khi đã dạy khối biến.
+            if (tool === "SCRATCH3" && block.opcode === "data_variable") {
+                if (!VARIABLE_BLOCKS.some((id) => taught.has(id))) out.push({ where: blockWhere, code: "UNTAUGHT", message: `${blockWhere} uses a variable reporter (data_variable) before any variable block is taught.` });
+            } else if (!allowed.has(block.opcode)) out.push({ where: blockWhere, code: "IMAGE_TEXT", message: `${blockWhere} has unknown ${pack.displayName} opcode ${block.opcode}.` });
             else if (!taught.has(block.opcode)) out.push({ where: blockWhere, code: "UNTAUGHT", message: `${blockWhere} uses ${named(block.opcode, tool)}, which is not taught yet.` });
             for (const [key, value] of Object.entries(block.inputs ?? {})) if (typeof value === "string" && !SHORT_VALUE.test(value)) {
                 out.push({ where: blockWhere, code: "IMAGE_TEXT", message: `${blockWhere} input ${key} is too long; a block input holds a number or at most 30 characters on one line.` });
@@ -217,11 +246,10 @@ function rubricProblems(rubric: Rubric, task: string, taught: ReadonlySet<string
     return reasons.length ? [{ where: `${label}, rubric`, code: "RUBRIC", message: `${label} rubric: ${reasons.join("; ")}.` }] : [];
 }
 
-/** `taughtIn` (bài → khái niệm mới, các bài tới hết chặng): đề chặng T3, mỗi câu ghi "Dạy ở bài", độ khó và lời giải. */
 /** Chữ bài dạy (lý thuyết + các bước): số trong đáp án phải có ở đề hoặc ở đây. */
 export const lessonText = (lesson: Pick<Lesson, "theory" | "steps">) => `${lesson.theory} ${lesson.steps.map((step) => step.text).join(" ")}`;
 
-/** `texts`: chữ bài dạy theo số bài; câu đề chặng so số trong đáp án với bài ghi ở `taught_in` ("Thay đổi x một lượng 10" mà bài dạy dùng 10 là đúng). */
+/** `taughtIn` (bài → khái niệm mới, các bài tới hết chặng): đề chặng T3, mỗi câu ghi "Dạy ở bài", độ khó và lời giải. `texts`: chữ bài dạy theo số bài; câu đề chặng so số trong đáp án với bài ghi ở `taught_in` ("Thay đổi x một lượng 10" mà bài dạy dùng 10 là đúng). */
 export function checkTest(test: Test, taught: readonly (string | { id: string })[], at = "test", limits?: { min: number; max: number }, tool: CourseTool = "SCRATCH3", taughtIn?: ReadonlyMap<number, string[]>, texts?: ReadonlyMap<number, string>): Problem[] {
     const out: Problem[] = [];
     if (!test.questions.length) out.push({ where: at, code: "COUNTS", message: `${at} has no questions.` });

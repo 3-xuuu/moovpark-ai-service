@@ -42,6 +42,8 @@ const clip = (text: string) => (text.length > MAX_ITEM_CHARS ? `${text.slice(0, 
 function valueText(value: unknown, tool: CourseTool, language: Language): string {
     if (!value || typeof value !== "object" || Array.isArray(value)) return JSON.stringify(value);
     const block = value as DslBlock;
+    // Ô biến không có tên khối trong danh mục: in như trên màn hình, không thì model kiểm chéo tưởng khối bịa.
+    if (block.opcode === "data_variable") return `(${language === "vi" ? "biến" : "variable"} ${JSON.stringify(block.inputs?.VARIABLE ?? "")})`;
     const inner = Object.entries(block.inputs ?? {}).map(([key, v]) => `${key}=${valueText(v, tool, language)}`);
     return `(${TOOL_PACKS[tool].label(block.opcode, language)}${inner.length ? ` ${inner.join(", ")}` : ""})`;
 }

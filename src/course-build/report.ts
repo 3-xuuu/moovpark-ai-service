@@ -17,7 +17,7 @@ export function courseReport(course: Course, problems: Problem[], spec?: CourseS
         `# Báo cáo tự kiểm tra: ${course.title}`, "",
         `- Công cụ: ${pack.displayName}; tuổi ${course.age_min}–${course.age_max}; ${course.stages.length} chặng, ${lessons.length} bài.`,
         ...(course.exams ? [`- Đề chặng ${course.exams.checkpoint_questions} câu bốc ${course.exams.checkpoint_draw}; thi thử bốc ${course.exams.mock1_draw} và ${course.exams.mock2_draw}; chứng chỉ bốc ${course.exams.cert_draw} câu lý thuyết + 1 trong ${course.final?.cert_practicals.length ?? 0} đề thực hành; ${course.exams.requires_mock ? "phải thi thử trước" : "không bắt thi thử"}.`] : []),
-        `- Dự án tốt nghiệp: ${course.final?.capstone.title || "chưa có"}.`,
+        `- Dự án tốt nghiệp: ${(course.final?.capstone.title.replace(/^dự án tốt nghiệp\s*[:：–-]?\s*/iu, "") || course.final?.capstone.title) || "chưa có"}.`,
         `- Xuất bản được: ${course.publishable ? "có" : "chưa"} (${problems.length} lỗi soát bằng code, ${course.needs_review.length} chỗ cần kiểm tra).`, "",
     ];
     if (course.description) out.push("## Mô tả khoá", "", course.description, "");

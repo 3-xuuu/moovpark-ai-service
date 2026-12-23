@@ -1,12 +1,14 @@
 import { languageName, parseJson, scrubSource } from "../evaluation/activity-generate.js";
 import { readSpan, sourceBlocks, sourceRange, type SourceBlock } from "../evaluation/course-outline.js";
+import { maxBlocksForAge, namesSprite } from "../evaluation/block-projects.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
+import { logger } from "../logger.js";
 import { Value } from "@sinclair/typebox/value";
 import { checkCourse, checkFinal, checkLesson, checkPlan, checkPractice, checkTest, collectNeedsReview, lessonText, type Plan, type PlanLesson, type Problem } from "./check.js";
 import { courseReport } from "./report.js";
 import { coursePrompt } from "./prompts.js";
 import { applyCrossCheck, crossCheckUnits, unitsFromCourse, type CrossCheckResult } from "./crosscheck.js";
-import { TOOL_PACKS, toolIds, withoutRawIds } from "./tools.js";
+import { TOOL_PACKS, toolIds, withoutRawIds, type CourseTool } from "./tools.js";
 import { conceptLimit, CourseSpec as CourseSpecSchema, examSizes, type Course as CourseT, type CourseSpec, type DslBlock, type Exercise, type Final, type Image, type Lesson, type Practice, type Rubric, type Test } from "./schema.js";
 
 export type Meter = { promptTokens: number; completionTokens: number; model: string; calls: number };
@@ -30,6 +32,10 @@ const list = (value: unknown, where: string): unknown[] => (value === undefined 
 const text = (value: unknown, where: string): string => (value === undefined || value === null ? "" : asString(value, where));
 const numbers = (value: unknown, where: string): number[] => list(value, where).map((x) => (typeof x === "number" ? x : Number(x))).filter(Number.isInteger);
 const conceptId = (id: unknown) => (typeof id === "string" ? id : asString(asObject(id, "concept").id, "concept.id"));
+// Tên model hay viết thay id thật: khối đỏ "Kết thúc" của ScratchJr là endstack (dựng thử 23/12 ghi "end" ở ảnh, bài tập, rubric).
+// Thu âm tắt (Sân khấu Bé): rubric ghi khối thu âm thì đòi "Phát âm thanh" như checkJrRubric, đừng để bước lọc id bỏ mất yêu cầu âm thanh.
+const ALIASES: Partial<Record<CourseTool, Record<string, string>>> = { SCRATCHJR: { end: "endstack", playusersnd: "playsnd" } };
+const canon = (id: string, tool: CourseTool) => ALIASES[tool]?.[id] ?? id;
 const dataBlock = (kind: Kind, data: unknown) => `<data type="course_build_${kind}">${JSON.stringify(data).replace(/</gu, "\\u003c")}</data>`;
 // Có trần: lỗi đọc JSON có thể chép lại cả đoạn output dài của model.
 const problemText = (problems: Problem[]) => problems.slice(0, 30).map((p) => `${p.where} [${p.code}]: ${p.message}`.slice(0, 300)).join("\n");
@@ -73,39 +79,41 @@ function parsePlan(raw: unknown, tool: CourseSpec["tool"], sourceBlockCount = 0)
     };
 }
 
-function parseExercise(raw: unknown, where: string): Exercise {
+function parseExercise(raw: unknown, where: string, tool: CourseTool): Exercise {
     const item = asObject(raw, where);
     const type = asString(item.type, `${where}.type`);
     if (type !== "MCQ" && type !== "FILL_BLANK" && type !== "ORDER") throw new Error(`${where}.type must be MCQ, FILL_BLANK, or ORDER`);
     return {
         type,
         question: asString(item.question, `${where}.question`),
-        answer: typeof item.answer === "number" ? String(item.answer) : asString(item.answer, `${where}.answer`),
-        distractors: asArray(item.distractors, `${where}.distractors`).map((x) => asString(x, `${where}.distractor`)),
-        uses: asArray(item.uses, `${where}.uses`).map((x) => asString(x, `${where}.use`)),
+        // Bài sắp xếp model hay ghi đáp án thành mảng dòng; bài điền/sắp xếp hay bỏ hoặc để null "distractors" (dựng thử 23/12: 3 lượt hỏng liền mất cả đề chặng).
+        answer: typeof item.answer === "number" ? String(item.answer) : Array.isArray(item.answer) ? item.answer.map((x, i) => asString(x, `${where}.answer[${i}]`)).join("\n") : asString(item.answer, `${where}.answer`),
+        distractors: list(item.distractors, `${where}.distractors`).map((x) => asString(x, `${where}.distractor`)),
+        uses: list(item.uses, `${where}.uses`).map((x) => canon(asString(x, `${where}.use`), tool)),
         ...(item.explanation === undefined || item.explanation === null ? {} : { explanation: asString(item.explanation, `${where}.explanation`) }),
         ...(Number.isInteger(Number(item.taught_in)) && item.taught_in !== null && item.taught_in !== "" ? { taught_in: Number(item.taught_in) } : {}),
         ...(item.difficulty === "easy" || item.difficulty === "medium" || item.difficulty === "hard" ? { difficulty: item.difficulty } : {}),
     };
 }
 
-function parseTest(raw: unknown, where = "test"): Test {
+function parseTest(raw: unknown, where: string, tool: CourseTool): Test {
     const root = asObject(raw, where);
-    return { questions: asArray(root.questions, `${where}.questions`).map((q, i) => parseExercise(q, `${where}.questions[${i}]`)) };
+    return { questions: asArray(root.questions, `${where}.questions`).map((q, i) => parseExercise(q, `${where}.questions[${i}]`, tool)) };
 }
 
-function parseImage(raw: unknown, where: string): Image {
+function parseImage(raw: unknown, where: string, tool: CourseTool): Image {
     const item = asObject(raw, where);
     const id = asString(item.id, `${where}.id`);
     const caption = asString(item.caption, `${where}.caption`);
     const kind = asString(item.kind, `${where}.kind`);
-    const source = asObject(item.source, `${where}.source`);
+    // Model hay bỏ lớp "source" (dsl/scenario/description để thẳng trong ảnh) hoặc ghi source là chữ: đọc theo đúng ý, không đánh hỏng cả bài (dựng thử 23/12: 3 lượt hỏng liền).
+    const source = typeof item.source === "string" ? { scenario: item.source, description: item.source } : asObject(item.source ?? item, `${where}.source`);
     if (kind === "blocks") {
         const dsl = asObject(source.dsl, `${where}.source.dsl`);
         const parseBlock = (entry: unknown, at: string, depth: number): DslBlock => {
             if (depth > 12) throw new Error(`${at} nests blocks too deep`);
             const block = asObject(entry, at);
-            const opcode = asString(block.opcode, `${at}.opcode`);
+            const opcode = canon(asString(block.opcode, `${at}.opcode`), tool);
             const rawInputs = block.inputs === undefined || block.inputs === null ? {} : asObject(block.inputs, `${at}.inputs`);
             const inputs = Object.fromEntries(Object.entries(rawInputs).map(([key, value]) => {
                 if (typeof value === "number" || typeof value === "string") return [key, value];
@@ -123,9 +131,15 @@ function parseImage(raw: unknown, where: string): Image {
     throw new Error(`${where}.kind must be blocks, screenshot, or stage`);
 }
 
-function parseRubric(raw: unknown, tool: CourseSpec["tool"], where: string): Rubric {
+/**
+ * `task`: chữ đề mà rubric chấm (như bộ soát dùng). Sửa bằng code chỗ không đổi ý đề: bỏ "data_variable" (ô biến, không phải khối nên không chấm được),
+ * khối mũ Scratch 3 về requiredEvents, tên nhân vật đề không dặn đặt (em không biết phải đặt tên đó, dựng thử 23/12: "Tạo một nhân vật 'Quả táo'").
+ * Id lạ khác giữ nguyên để bộ soát báo và model sửa (bỏ lặng lẽ thì rubric chấm thiếu khối đề đòi).
+ */
+function parseRubric(raw: unknown, tool: CourseSpec["tool"], where: string, task: string): Rubric {
     const pack = TOOL_PACKS[tool];
     const value = asObject(raw, where);
+    const ids = (list: unknown, at: string) => asArray(list, at).map((x) => canon(asString(x, "required opcode"), tool)).filter((id) => id !== "data_variable");
     const minBlocks = typeof value.minBlocks === "number" && Number.isInteger(value.minBlocks) ? value.minBlocks : (() => { throw new Error(`${where}.minBlocks must be an integer`); })();
     // ScratchJr đặt cả khối bắt đầu trong requiredOpcodes; Xưởng App dùng requiredComponents thay cho sprites/opcodes.
     if (pack.rubricKind === "app") {
@@ -136,30 +150,32 @@ function parseRubric(raw: unknown, tool: CourseSpec["tool"], where: string): Rub
         };
     }
     if (pack.rubricKind === "jr") {
-        const ids = [...(Array.isArray(value.requiredEvents) ? value.requiredEvents : []), ...asArray(value.requiredOpcodes, `${where}.requiredOpcodes`)].map((x) => asString(x, "required opcode"));
-        return { requiredOpcodes: [...new Set(ids)], minSprites: typeof value.minSprites === "number" ? value.minSprites : 1, minPages: typeof value.minPages === "number" ? value.minPages : 1, minBlocks };
+        const all = [...ids(Array.isArray(value.requiredEvents) ? value.requiredEvents : [], `${where}.requiredEvents`), ...ids(value.requiredOpcodes, `${where}.requiredOpcodes`)];
+        return { requiredOpcodes: [...new Set(all)], minSprites: typeof value.minSprites === "number" ? value.minSprites : 1, minPages: typeof value.minPages === "number" ? value.minPages : 1, minBlocks };
     }
-    return "requiredEvents" in value
-        ? {
-            requiredEvents: asArray(value.requiredEvents, `${where}.requiredEvents`).map((x) => asString(x, "required event")),
-            requiredOpcodes: asArray(value.requiredOpcodes, `${where}.requiredOpcodes`).map((x) => asString(x, "required opcode")),
-            requiredSprites: asArray(value.requiredSprites, `${where}.requiredSprites`).map((x) => asString(x, "required sprite")), minBlocks,
-        }
-        : {
-            requiredOpcodes: asArray(value.requiredOpcodes, `${where}.requiredOpcodes`).map((x) => asString(x, "required opcode")),
-            minSprites: typeof value.minSprites === "number" ? value.minSprites : 1,
-            minPages: typeof value.minPages === "number" ? value.minPages : 1,
-            minBlocks,
+    if ("requiredEvents" in value) {
+        const all = [...new Set([...ids(value.requiredEvents, `${where}.requiredEvents`), ...ids(value.requiredOpcodes, `${where}.requiredOpcodes`)])];
+        return {
+            requiredEvents: all.filter((id) => pack.eventIds.includes(id)), requiredOpcodes: all.filter((id) => !pack.eventIds.includes(id)),
+            requiredSprites: asArray(value.requiredSprites, `${where}.requiredSprites`).map((x) => asString(x, "required sprite")).filter((name) => namesSprite(task, name)), minBlocks,
         };
+    }
+    return {
+        requiredOpcodes: asArray(value.requiredOpcodes, `${where}.requiredOpcodes`).map((x) => asString(x, "required opcode")),
+        minSprites: typeof value.minSprites === "number" ? value.minSprites : 1,
+        minPages: typeof value.minPages === "number" ? value.minPages : 1,
+        minBlocks,
+    };
 }
 
 function parsePractice(raw: unknown, tool: CourseSpec["tool"]): Practice {
     const item = asObject(raw, "practice");
     const levels = asObject(item.levels ?? {}, "practice.levels");
+    const task = text(item.task, "practice.task");
+    const level = { good: text(levels.good, "practice.levels.good"), pass: text(levels.pass, "practice.levels.pass"), retry: text(levels.retry, "practice.levels.retry") };
     return {
-        title: withoutRawIds(text(item.title, "practice.title"), tool), task: text(item.task, "practice.task"),
-        levels: { good: text(levels.good, "practice.levels.good"), pass: text(levels.pass, "practice.levels.pass"), retry: text(levels.retry, "practice.levels.retry") },
-        rubric: parseRubric(item.rubric, tool, "practice.rubric"), needs_review: list(item.needs_review, "practice.needs_review").map((x) => asString(x, "practice.needs_review[]")),
+        title: withoutRawIds(text(item.title, "practice.title"), tool), task, levels: level,
+        rubric: parseRubric(item.rubric, tool, "practice.rubric", `${task}\n${level.good}\n${level.pass}\n${level.retry}`), needs_review: list(item.needs_review, "practice.needs_review").map((x) => asString(x, "practice.needs_review[]")),
     };
 }
 
@@ -170,7 +186,8 @@ function parseFinal(raw: unknown, tool: CourseSpec["tool"]): Final {
         cert_practicals: asArray(root.cert_practicals, "final.cert_practicals").map((entry, i) => {
             const at = `final.cert_practicals[${i}]`;
             const p = asObject(entry, at);
-            return { title: withoutRawIds(text(p.title, `${at}.title`), tool), task: text(p.task, `${at}.task`), teacher_criteria: text(p.teacher_criteria, `${at}.teacher_criteria`), rubric: parseRubric(p.rubric, tool, `${at}.rubric`) };
+            const task = text(p.task, `${at}.task`);
+            return { title: withoutRawIds(text(p.title, `${at}.title`), tool), task, teacher_criteria: text(p.teacher_criteria, `${at}.teacher_criteria`), rubric: parseRubric(p.rubric, tool, `${at}.rubric`, task) };
         }),
         capstone: {
             title: withoutRawIds(text(capstone.title, "final.capstone.title"), tool), task: text(capstone.task, "final.capstone.task"),
@@ -178,7 +195,7 @@ function parseFinal(raw: unknown, tool: CourseSpec["tool"]): Final {
                 const c = asObject(entry, `final.capstone.criteria[${i}]`);
                 return { name: text(c.name, `final.capstone.criteria[${i}].name`), description: text(c.description, `final.capstone.criteria[${i}].description`) };
             }),
-            rubric: parseRubric(capstone.rubric, tool, "final.capstone.rubric"),
+            rubric: parseRubric(capstone.rubric, tool, "final.capstone.rubric", text(capstone.task, "final.capstone.task")),
         },
         needs_review: list(root.needs_review, "final.needs_review").map((x) => asString(x, "final.needs_review[]")),
     };
@@ -194,14 +211,15 @@ function parseLesson(raw: unknown, plan: PlannedLesson, language: "vi" | "en", t
         if (typeof imageId !== "string" && imageId !== null) throw new Error(`lesson.steps[${i}].image_id must be a string or null`);
         return { text: asString(step.text, `lesson.steps[${i}].text`), image_id: imageId };
     });
-    const images = asArray(item.images, "lesson.images").map((image, i) => parseImage(image, `lesson.images[${i}]`));
-    const exercises = asArray(item.exercises, "lesson.exercises").map((exercise, i) => parseExercise(exercise, `lesson.exercises[${i}]`));
-    const extensions = asArray(item.extensions, "lesson.extensions").map((entry, i) => {
-        const extension = asObject(entry, `lesson.extensions[${i}]`);
+    const images = asArray(item.images, "lesson.images").map((image, i) => parseImage(image, `lesson.images[${i}]`, tool));
+    const exercises = asArray(item.exercises, "lesson.exercises").map((exercise, i) => parseExercise(exercise, `lesson.exercises[${i}]`, tool));
+    const extensions = list(item.extensions, "lesson.extensions").map((entry, i) => {
+        // Model hay ghi "Thử thêm" thành chữ trần (dựng thử 23/12: 3 lượt hỏng liền mất cả bài học).
+        const extension = typeof entry === "string" ? { text: entry, uses: [] } : asObject(entry, `lesson.extensions[${i}]`);
         return {
             label: language === "vi" ? "Tuỳ chọn – không có trong bài kiểm tra" : "Optional – not in any test",
             text: asString(extension.text, `lesson.extensions[${i}].text`),
-            uses: asArray(extension.uses, `lesson.extensions[${i}].uses`).map((id) => asString(id, `lesson.extensions[${i}].uses[]`)),
+            uses: list(extension.uses, `lesson.extensions[${i}].uses`).map((id) => canon(asString(id, `lesson.extensions[${i}].uses[]`), tool)),
         };
     });
     const sample = item.sample_project;
@@ -209,9 +227,10 @@ function parseLesson(raw: unknown, plan: PlannedLesson, language: "vi" | "en", t
         const value = asObject(sample, "lesson.sample_project");
         return { description: asString(value.description, "lesson.sample_project.description"), required_sprites: asArray(value.required_sprites, "lesson.sample_project.required_sprites").map((x) => asString(x, "required sprite")) };
     })();
-    const rubric = item.rubric === null ? null : parseRubric(item.rubric, tool, "lesson.rubric");
+    const theory = asString(item.theory, "lesson.theory");
+    const rubric = item.rubric === null ? null : parseRubric(item.rubric, tool, "lesson.rubric", [theory, ...steps.map((step) => step.text), sampleProject?.description ?? ""].join("\n"));
     return {
-        number: plan.number, title: plan.title, new_concepts: concepts, theory: asString(item.theory, "lesson.theory"), steps, images,
+        number: plan.number, title: plan.title, new_concepts: concepts, theory, steps, images,
         exercises, extensions, sample_project: sampleProject, rubric,
         needs_review: asArray(item.needs_review, "lesson.needs_review").map((x) => asString(x, "lesson.needs_review[]")),
         story: text(item.story, "lesson.story"), goals: list(item.goals, "lesson.goals").map((x) => asString(x, "lesson.goals[]")),
@@ -230,7 +249,7 @@ function taughtData(ids: readonly string[], language: "vi" | "en", tool: CourseS
 function messages(system: string, kind: Kind, data: unknown, instruction: string, corrections: { output: string; problems: Problem[] }[]): LlmMessage[] {
     const history: LlmMessage[] = corrections.flatMap((entry) => [
         { role: "assistant", content: entry.output },
-        { role: "user", content: `The previous output failed code checks. Fix these exact problems and return the full corrected JSON only:\n${problemText(entry.problems)}` },
+        { role: "user", content: `The previous output failed code checks. Fix these exact problems, change only the parts they name and keep everything else as it was. Return the full corrected JSON only:\n${problemText(entry.problems)}` },
     ]);
     return [
         { role: "system", content: system },
@@ -300,6 +319,7 @@ async function generate<T>(ctx: Ctx, kind: Kind, data: unknown, instruction: str
             choice = { value: broken, problems: [{ where, code: "COUNTS", message: (error as Error).message }], broken: true };
         }
         choices.push(choice);
+        logger.info({ where, attempt: attempt + 1, problems: choice.problems.length, codes: [...new Set(choice.problems.map((p) => p.code))], ...(choice.broken ? { unreadable: choice.problems[0]?.message.slice(0, 160) } : {}) }, "course-build attempt");
         if (!choice.problems.length) break;
         corrections.push({ output, problems: choice.problems });
     }
@@ -331,7 +351,7 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
     const imageNotes = new Map((spec.source?.images ?? []).map((image) => [image.source_ref, (scrubSource(image.description) ?? "").replace(/\s+/g, " ").trim()]));
     const sourceText = (start: number, end: number) => (scrubSource(source.slice(start, end)) ?? "").replace(IMAGE_MARK, (mark, ref: string) => (imageNotes.get(ref) ? `[ẢNH ${ref}: ${imageNotes.get(ref)}]` : mark));
     const { source: _source, ...specForModel } = spec;
-    const common = { brief: spec.brief, tool: pack.displayName, tool_facts: pack.facts, language: spec.language, age_min: spec.age_min, age_max: spec.age_max, device: spec.device, requirements: spec.requirements ?? [] };
+    const common = { brief: spec.brief, tool: pack.displayName, tool_facts: pack.facts, language: spec.language, age_min: spec.age_min, age_max: spec.age_max, max_rubric_blocks: maxBlocksForAge(spec.age_max), device: spec.device, requirements: spec.requirements ?? [] };
 
     const planData = {
         prompt_version: prompt.version, spec: specForModel, max_new_concepts: limit,
@@ -365,10 +385,13 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
             taught_before: taught(prior), next_lessons: upcoming, parent_read_aloud: !!spec.parent_read_aloud, fixes: fixesFor(planned.number),
             ...(range ? { source_excerpt: sourceText(range.start, range.end).slice(0, EXCERPT_MAX) } : {}),
         };
-        const extra = `${planned.kind === "debug" ? " This is a find-and-fix-the-bug lesson (kind debug)." : ""}${spec.parent_read_aloud ? " Include read_aloud." : ""}`;
+        // Chưa dạy khối nào ngoài khối bắt đầu (bài 1 chỉ dạy cờ xanh) thì không có dự án chấm được: rubric bắt buộc ít nhất một khối hành động.
+        const canBuild = [...prior, ...planned.new_concepts].some((id) => pack.blockIds.includes(id));
+        const extra = `${planned.kind === "debug" ? " This is a find-and-fix-the-bug lesson (kind debug)." : ""}${spec.parent_read_aloud ? " Include read_aloud." : ""}${canBuild ? "" : " Only start blocks are taught so far: sample_project and rubric are null."}`;
         const empty = parseLesson({ theory: "", steps: [], images: [], exercises: [], extensions: [], sample_project: null, rubric: null, needs_review: [] }, planned, spec.language, spec.tool, range);
         return generate<Lesson>(ctx, "lesson", data, `Lesson call: write lesson ${planned.number} in ${lang}. Its new concepts are exactly: ${planned.new_concepts.join(", ") || "none"}.${extra}`, 8000, `lesson ${planned.number}`,
-            (raw) => parseLesson(raw, planned, spec.language, spec.tool, range), (lesson) => checkLesson(lesson, prior, spec, { concepts: false }), empty);
+            (raw) => { const lesson = parseLesson(raw, planned, spec.language, spec.tool, range); return canBuild ? lesson : { ...lesson, sample_project: null, rubric: null }; },
+            (lesson) => checkLesson(lesson, prior, spec, { concepts: false }), empty);
     });
     const lessonByNumber = new Map(lessons.map((entry) => [entry.value.number, entry.value]));
 
@@ -387,7 +410,7 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
             `Stage call: write the checkpoint test (exactly ${sizes.checkpoint_questions} questions) and the practice project for stage ${index + 1} in ${lang}. Use only concepts in the taught list.`, 8000, where,
             (raw) => {
                 const root = asObject(raw, "stage");
-                const test = parseTest(root.checkpoint, "checkpoint");
+                const test = parseTest(root.checkpoint, "checkpoint", spec.tool);
                 try {
                     return { test, practice: parsePractice(root.practice, spec.tool), practiceError: "" };
                 } catch (error) {

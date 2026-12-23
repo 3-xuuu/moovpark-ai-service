@@ -120,6 +120,11 @@ describe("cross-check (T11)", () => {
         } }]] } } };
         const image = unitsFromCourse(c)[0]!.items.find((item) => item.id === "IMG:s1")!.text;
         expect(image).not.toContain("operator_");
+        // Ô biến in như trên màn hình (không có tên trong danh mục khối).
+        (c.stages[0]!.lessons[0]!.images[0]!.source as { dsl: { scripts: { inputs: Record<string, unknown> }[][] } }).dsl.scripts[0]![0]!.inputs.CONDITION = { opcode: "operator_gt", inputs: { OPERAND1: { opcode: "data_variable", inputs: { VARIABLE: "Điểm" } }, OPERAND2: 4 } };
+        const variable = unitsFromCourse(c)[0]!.items.find((item) => item.id === "IMG:s1")!.text;
+        expect(variable).toContain('(biến "Điểm")');
+        expect(variable).not.toContain("data_variable");
         expect(image).toMatch(/"A"\n {4}nếu không thì:\n {4}\[Nói …\] MESSAGE="B"/u);
     });
 

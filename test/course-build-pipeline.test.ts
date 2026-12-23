@@ -194,7 +194,7 @@ describe("buildCourse pipeline", () => {
             serialize(withRead(lesson("Luyện cờ xanh.", ["event_whenflagclicked"]))),
             serialize(withRead(lesson("Luyện chuyển động.", ["event_whenflagclicked", "motion_movesteps"]))),
             serialize(withRead(lesson("Tìm lỗi lời thoại.", ["looks_say"]))),
-            serialize(stageCall()), serialize(stageCall(["looks_say"], 3)), serialize(finalCall()),
+            serialize(stageCall()), serialize(stageCall(["looks_say"], 3)), serialize({ ...finalCall(), capstone: { ...finalCall().capstone, title: "Dự án tốt nghiệp: Trò chơi của em" } }),
         );
         const result = await buildCourse(khoi1, { concurrency: 1, crossCheck: false });
         expect(result.problems).toEqual([]);
@@ -220,6 +220,7 @@ describe("buildCourse pipeline", () => {
         expect(result.report).toContain("Dạy khối nói ở bài 3 trước khi hỏi. (bài 3)");
         expect(result.report).toContain("Làm hoạt cảnh có lời thoại → bài 3");
         expect(result.report).toContain("Số câu hỏi thứ chưa dạy: 0.");
+        expect(result.report).toContain("- Dự án tốt nghiệp: Trò chơi của em.");
 
         // eslint-disable-next-line @typescript-eslint/no-explicit-any -- bản nháp là JSON tự do
         const draft = courseToDraft(course, "6f1c2a9e-4b7d-4e8a-9c3f-1a2b3c4d5e6f") as any;
@@ -281,5 +282,49 @@ describe("buildCourse pipeline", () => {
         expect(result.course.stages[0]!.lessons[0]!.theory).toBe("Bài một.");
         fake.queue.push("x", "y", "z");
         await expect(buildCourse(spec)).rejects.toThrow(/Course plan unreadable/);
+    });
+
+    it("sửa bằng code khi đọc: bài chỉ có khối bắt đầu bỏ dự án; rubric bỏ id không chấm được, khối mũ về requiredEvents, bỏ tên nhân vật đề không dặn; 'end' của ScratchJr = endstack", async () => {
+        const task = "Bấm cờ xanh, nhân vật di chuyển.";
+        fake.queue.push(serialize(validPlan),
+            serialize({ ...lesson("Làm quen cờ xanh.", ["event_whenflagclicked"]), sample_project: { description: "Chỉ có cờ xanh.", required_sprites: [] }, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: [], requiredSprites: [], minBlocks: 1 } }),
+            serialize({ ...lesson("Bấm cờ xanh rồi di chuyển nhé.", ["event_whenflagclicked", "motion_movesteps"]), sample_project: { description: "Tạo một nhân vật 'Quả táo'. Bấm cờ xanh, nhân vật di chuyển.", required_sprites: [] },
+                images: [{ id: "blocks-1", kind: "blocks", caption: "Khối mẫu", dsl: { scripts: [[{ opcode: "event_whenflagclicked" }]] } }, { id: "s1", kind: "stage", caption: "Sân khấu", source: "Mèo đứng giữa sân khấu." }],
+                rubric: { requiredEvents: [], requiredOpcodes: ["event_whenflagclicked", "motion_movesteps", "data_variable"], requiredSprites: ["Quả táo"], minBlocks: 2 } }),
+            serialize({ ...lesson("Kể chuyện nhé.", ["event_whenflagclicked", "looks_say"]), extensions: ["Cho mèo nói thêm một câu."] }),
+            serialize(stageCall()), serialize((() => {
+                // Bài điền thiếu "distractors", bài sắp xếp ghi đáp án thành mảng: vẫn đọc được, không hỏng cả đề chặng.
+                const value = stageCall(["event_whenflagclicked", "motion_movesteps"], 2);
+                const questions = value.checkpoint.questions as Record<string, unknown>[];
+                questions[0] = { ...questions[0], type: "FILL_BLANK", question: "Em bấm cờ ___ để chạy.", answer: "xanh", distractors: undefined };
+                questions[1] = { ...questions[1], type: "ORDER", question: "Sắp xếp.", answer: ["Bấm cờ xanh", "Mèo đi"], distractors: null };
+                return value;
+            })()), serialize(finalCall(flagRubric, task)));
+        const result = await buildCourse(spec, { concurrency: 1, crossCheck: false });
+        const [first, second] = result.course.stages[0]!.lessons;
+        expect(first!.rubric).toBeNull();
+        expect(first!.sample_project).toBeNull();
+        expect(second!.rubric).toEqual({ requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps"], requiredSprites: [], minBlocks: 2 });
+        // Ảnh thiếu lớp "source" hoặc source là chữ vẫn đọc được.
+        expect(second!.images).toEqual([{ id: "blocks-1", kind: "blocks", caption: "Khối mẫu", source: { dsl: { scripts: [[{ opcode: "event_whenflagclicked" }]] } } }, { id: "s1", kind: "stage", caption: "Sân khấu", source: { description: "Mèo đứng giữa sân khấu." } }]);
+        expect(result.problems).toEqual([]);
+        expect(String(fake.calls[1]!.messages[1]!.content)).toContain("Only start blocks are taught so far");
+        expect(result.course.stages[1]!.lessons[0]!.extensions.map((x) => [x.text, x.uses])).toEqual([["Cho mèo nói thêm một câu.", []]]);
+        expect(result.course.stages[1]!.stage_test.questions.slice(0, 2).map((q) => [q.type, q.answer, q.distractors])).toEqual([["FILL_BLANK", "xanh", []], ["ORDER", "Bấm cờ xanh\nMèo đi", []]]);
+
+        fake.calls = [];
+        const jrPlan = { ...validPlan, stages: [{ title: "Bắt đầu", lessons: [{ title: "Bắt đầu", new_concepts: ["onflag"], review: [], project: "Chào", difficulty: 1 }, { title: "Đi rồi dừng", new_concepts: ["forward", "endstack"], review: ["onflag"], project: "Đi", difficulty: 1 }] },
+            { title: "Kể chuyện", lessons: [{ title: "Nói", new_concepts: ["say"], review: ["forward"], project: "Nói", difficulty: 2 }] }] };
+        const jrRubric = { requiredOpcodes: ["onflag", "forward"], minSprites: 1, minPages: 1, minBlocks: 2 };
+        fake.queue.push(serialize(jrPlan), serialize(lesson("Làm quen.", ["onflag"], undefined, "onflag")),
+            serialize({ ...lesson("Bấm cờ xanh rồi đi nhé.", ["onflag", "forward", "end"], undefined, "end"), sample_project: { description: task, required_sprites: [] }, rubric: { requiredOpcodes: ["onflag", "forward", "end"], minSprites: 1, minPages: 1, minBlocks: 3 } }),
+            serialize(lesson("Kể chuyện nhé.", ["onflag", "say"], undefined, "onflag")),
+            serialize(stageCall(["onflag"], 1, jrRubric, task)), serialize(stageCall(["onflag", "forward"], 2, jrRubric, task)), serialize(finalCall(jrRubric, task)));
+        const jr = await buildCourse({ ...spec, tool: "SCRATCHJR" }, { concurrency: 1, crossCheck: false });
+        const jrLesson = jr.course.stages[0]!.lessons[1]!;
+        expect(jrLesson.exercises[0]!.uses).toEqual(["onflag", "forward", "endstack"]);
+        expect(jrLesson.images[0]).toMatchObject({ source: { dsl: { scripts: [[{ opcode: "endstack" }]] } } });
+        expect(jrLesson.rubric).toMatchObject({ requiredOpcodes: ["onflag", "forward", "endstack"] });
+        expect(jr.problems).toEqual([]);
     });
 });
