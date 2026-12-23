@@ -4,7 +4,7 @@ import { maxBlocksForAge, namesSprite } from "../evaluation/block-projects.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { Value } from "@sinclair/typebox/value";
-import { checkCourse, checkFinal, checkLesson, checkPlan, checkPractice, checkTest, collectNeedsReview, lessonText, type Plan, type PlanLesson, type Problem } from "./check.js";
+import { checkCourse, checkFinal, checkLesson, checkPlan, checkPractice, checkTest, collectNeedsReview, EXERCISES_PER_LESSON, lessonText, type Plan, type PlanLesson, type Problem } from "./check.js";
 import { courseReport } from "./report.js";
 import { coursePrompt } from "./prompts.js";
 import { applyCrossCheck, crossCheckUnits, unitsFromCourse, type CrossCheckResult } from "./crosscheck.js";
@@ -39,7 +39,7 @@ const canon = (id: string, tool: CourseTool) => ALIASES[tool]?.[id] ?? id;
 const dataBlock = (kind: Kind, data: unknown) => `<data type="course_build_${kind}">${JSON.stringify(data).replace(/</gu, "\\u003c")}</data>`;
 // Có trần: lỗi đọc JSON có thể chép lại cả đoạn output dài của model.
 const problemText = (problems: Problem[]) => problems.slice(0, 30).map((p) => `${p.where} [${p.code}]: ${p.message}`.slice(0, 300)).join("\n");
-type Choice<T> = { value: T; problems: Problem[]; broken?: boolean };
+type Choice<T> = { value: T; problems: Problem[]; broken?: boolean; told?: Problem[] };
 // Bản JSON hỏng (thay bằng bản rỗng) chỉ được chọn khi không còn bản nào khác: bản rỗng ít lỗi hơn không có nghĩa là tốt hơn.
 const score = (c: Choice<unknown>) => (c.broken ? Infinity : c.problems.reduce((n, p) => n + (p.weight ?? 1), 0));
 const pick = <T>(choices: Choice<T>[]) => choices.reduce((a, b) => (score(b) < score(a) ? b : a));
@@ -118,16 +118,19 @@ function parseImage(raw: unknown, where: string, tool: CourseTool): Image {
             const inputs = Object.fromEntries(Object.entries(rawInputs).map(([key, value]) => {
                 if (typeof value === "number" || typeof value === "string") return [key, value];
                 if (Array.isArray(value)) return [key, value.map((x, k) => parseBlock(x, `${at}.inputs.${key}[${k}]`, depth + 1))];
-                if (value && typeof value === "object") return [key, parseBlock(value, `${at}.inputs.${key}`, depth + 1)];
-                throw new Error(`${at}.inputs.${key} must be a number, a short text, a block or a list of blocks`);
-            }));
+                if (value && typeof value === "object" && typeof (value as Record<string, unknown>).opcode === "string") return [key, parseBlock(value, `${at}.inputs.${key}`, depth + 1)];
+                // Ô model để null/true/{} là ô trống: bỏ ô đó, không đánh hỏng cả bài (dựng thử 23/12: 3 lượt hỏng liền).
+                return [key, null];
+            }).filter(([, value]) => value !== null));
             return { opcode, ...(Object.keys(inputs).length ? { inputs } : {}) };
         };
         const scripts = asArray(dsl.scripts, `${where}.source.dsl.scripts`).map((script, i) => asArray(script, `${where}.scripts[${i}]`).map((entry, j) => parseBlock(entry, `${where}.scripts[${i}][${j}]`, 0)));
         return { id, kind, caption, source: { dsl: { scripts } } };
     }
-    if (kind === "screenshot") return { id, kind, caption, source: { scenario: asString(source.scenario, `${where}.source.scenario`) } };
-    if (kind === "stage") return { id, kind, caption, source: { description: asString(source.description, `${where}.source.description`) } };
+    // Model hay đổi chỗ scenario/description hay bỏ trống (dựng khoá 23/12: để trống 3 lượt liền dù đã nhắc): lấy chữ có được, cuối cùng là caption (cũng tả ảnh).
+    const said = (kind === "stage" ? [source.description, source.scenario, caption] : [source.scenario, source.description, caption]).find((x): x is string => typeof x === "string" && x.trim() !== "") ?? "";
+    if (kind === "screenshot") return { id, kind, caption, source: { scenario: said } };
+    if (kind === "stage") return { id, kind, caption, source: { description: said } };
     throw new Error(`${where}.kind must be blocks, screenshot, or stage`);
 }
 
@@ -208,8 +211,7 @@ function parseLesson(raw: unknown, plan: PlannedLesson, language: "vi" | "en", t
     const steps = asArray(item.steps, "lesson.steps").map((entry, i) => {
         const step = asObject(entry, `lesson.steps[${i}]`);
         const imageId = step.image_id;
-        if (typeof imageId !== "string" && imageId !== null) throw new Error(`lesson.steps[${i}].image_id must be a string or null`);
-        return { text: asString(step.text, `lesson.steps[${i}].text`), image_id: imageId };
+        return { text: asString(step.text, `lesson.steps[${i}].text`), image_id: typeof imageId === "string" ? imageId : null };
     });
     const images = asArray(item.images, "lesson.images").map((image, i) => parseImage(image, `lesson.images[${i}]`, tool));
     const exercises = asArray(item.exercises, "lesson.exercises").map((exercise, i) => parseExercise(exercise, `lesson.exercises[${i}]`, tool));
@@ -305,8 +307,19 @@ function plannedStages(plan: Plan): PlannedStage[] {
 type Corrections = { output: string; problems: Problem[] }[];
 type Ctx = { prompt: string; signal: AbortSignal | undefined; meter: Meter };
 
-/** Một phần của khoá: gọi model, soát bằng code, sinh lại phần lỗi kèm danh sách lỗi (≤ 3 lượt), giữ bản ít lỗi nhất. */
-async function generate<T>(ctx: Ctx, kind: Kind, data: unknown, instruction: string, maxTokens: number, where: string, read: (raw: unknown) => T, check: (value: T) => Problem[], broken: T): Promise<Choice<T>> {
+/**
+ * Giữ `min`–`max` mục, ưu tiên mục không lỗi, đúng thứ tự cũ; không đổi gì thì trả lại chính mảng cũ.
+ * Lỗi model lặp lại dù đã thêm luật prompt 2 lần (lựa chọn sai nêu khối chưa dạy, đáp số lạ, 23/12): bỏ câu đó khi còn đủ câu tốt.
+ */
+export function keepGood<E>(items: E[], faulty: (index: number) => boolean, min: number, max: number): E[] {
+    const order = [...items.keys()].sort((a, b) => Number(faulty(a)) - Number(faulty(b)) || a - b);
+    const good = order.filter((i) => !faulty(i)).length;
+    const chosen = new Set(order.slice(0, Math.max(min, Math.min(max, good))));
+    return chosen.size === items.length ? items : items.filter((_, i) => chosen.has(i));
+}
+
+/** Một phần của khoá: gọi model, soát bằng code, sinh lại phần lỗi kèm danh sách lỗi (≤ 3 lượt), giữ bản ít lỗi nhất. `repair`: sửa bằng code theo lỗi vừa soát (null = không đổi), soát lại bản đã sửa. */
+async function generate<T>(ctx: Ctx, kind: Kind, data: unknown, instruction: string, maxTokens: number, where: string, read: (raw: unknown) => T, check: (value: T) => Problem[], broken: T, repair?: (value: T, problems: Problem[]) => T | null): Promise<Choice<T>> {
     const choices: Choice<T>[] = [];
     const corrections: Corrections = [];
     for (let attempt = 0; attempt < 3; attempt++) {
@@ -314,18 +327,25 @@ async function generate<T>(ctx: Ctx, kind: Kind, data: unknown, instruction: str
         let choice: Choice<T>;
         try {
             const value = read(parseJson(output));
-            choice = { value, problems: check(value) };
+            const problems = check(value);
+            const fixed = repair?.(value, problems);
+            const after = fixed ? check(fixed) : [];
+            // Lượt sửa gửi model lỗi của chính bản nó viết (số câu khớp output của nó), chấm chọn bản theo bản đã sửa bằng code.
+            // Bỏ câu có thể sinh lỗi mới (vd câu duy nhất ôn khối cũ): bản sửa tệ hơn thì giữ bản gốc.
+            choice = fixed && score({ value: fixed, problems: after }) <= score({ value, problems }) ? { value: fixed, problems: after, told: problems } : { value, problems };
         } catch (error) {
             choice = { value: broken, problems: [{ where, code: "COUNTS", message: (error as Error).message }], broken: true };
         }
         choices.push(choice);
-        logger.info({ where, attempt: attempt + 1, problems: choice.problems.length, codes: [...new Set(choice.problems.map((p) => p.code))], ...(choice.broken ? { unreadable: choice.problems[0]?.message.slice(0, 160) } : {}) }, "course-build attempt");
+        logger.info({ where, attempt: attempt + 1, problems: choice.problems.length, ...(choice.told ? { model_problems: choice.told.length } : {}), codes: [...new Set(choice.problems.map((p) => p.code))], ...(choice.broken ? { unreadable: choice.problems[0]?.message.slice(0, 160) } : {}) }, "course-build attempt");
         if (!choice.problems.length) break;
-        corrections.push({ output, problems: choice.problems });
+        corrections.push({ output, problems: choice.told ?? choice.problems });
     }
     return pick(choices);
 }
 
+/** Câu đề chặng xin thêm để bỏ câu lỗi mà vẫn đủ `checkpoint_questions`. */
+const SPARE_QUESTIONS = 3;
 /** Đoạn giáo trình gửi model mỗi bài: đủ cho một bài học cũ, không kéo cả giáo trình vào mỗi lượt. */
 const EXCERPT_MAX = 12000;
 const IMAGE_MARK = /\[ẢNH (img-\d{1,4})\]/gu;
@@ -389,9 +409,16 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
         const canBuild = [...prior, ...planned.new_concepts].some((id) => pack.blockIds.includes(id));
         const extra = `${planned.kind === "debug" ? " This is a find-and-fix-the-bug lesson (kind debug)." : ""}${spec.parent_read_aloud ? " Include read_aloud." : ""}${canBuild ? "" : " Only start blocks are taught so far: sample_project and rubric are null."}`;
         const empty = parseLesson({ theory: "", steps: [], images: [], exercises: [], extensions: [], sample_project: null, rubric: null, needs_review: [] }, planned, spec.language, spec.tool, range);
-        return generate<Lesson>(ctx, "lesson", data, `Lesson call: write lesson ${planned.number} in ${lang}. Its new concepts are exactly: ${planned.new_concepts.join(", ") || "none"}.${extra}`, 8000, `lesson ${planned.number}`,
+        // 5 câu (trần): còn chỗ bỏ câu lỗi mà vẫn đủ 3.
+        return generate<Lesson>(ctx, "lesson", data, `Lesson call: write lesson ${planned.number} in ${lang} with ${EXERCISES_PER_LESSON.max} exercises. Its new concepts are exactly: ${planned.new_concepts.join(", ") || "none"}.${extra}`, 8000, `lesson ${planned.number}`,
             (raw) => { const lesson = parseLesson(raw, planned, spec.language, spec.tool, range); return canBuild ? lesson : { ...lesson, sample_project: null, rubric: null }; },
-            (lesson) => checkLesson(lesson, prior, spec, { concepts: false }), empty);
+            (lesson) => checkLesson(lesson, prior, spec, { concepts: false }), empty,
+            // Bài debug không tự bỏ câu: câu "khối nào sai" nêu tên khối nên dễ bị soát bắt, mà code không kiểm bài debug còn câu đó.
+            planned.kind === "debug" ? undefined : (lesson, problems) => {
+                const faulty = (i: number) => problems.some((p) => p.where === `lesson ${lesson.number}, exercise ${i + 1}`);
+                const exercises = keepGood(lesson.exercises, faulty, EXERCISES_PER_LESSON.min, EXERCISES_PER_LESSON.max);
+                return exercises === lesson.exercises ? null : { ...lesson, exercises };
+            });
     });
     const lessonByNumber = new Map(lessons.map((entry) => [entry.value.number, entry.value]));
 
@@ -401,13 +428,14 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
         const known = upTo.flatMap((lesson) => lesson.new_concepts);
         const taughtIn = new Map(upTo.map((lesson) => [lesson.number, lesson.new_concepts]));
         const texts = new Map(upTo.map((lesson) => [lesson.number, lessonText(lessonByNumber.get(lesson.number)!)]));
+        const asked = sizes.checkpoint_questions + SPARE_QUESTIONS;
         const data = {
             ...common, course_title: plan.title, stage: { number: index + 1, title: stage.title, lessons: stage.lessons.map((l) => ({ number: l.number, title: l.title, new_concepts: taught(l.new_concepts) })) },
-            taught: taught(known), taught_by_lesson: upTo.map((l) => ({ lesson: l.number, concepts: l.new_concepts })), checkpoint_questions: sizes.checkpoint_questions,
+            taught: taught(known), taught_by_lesson: upTo.map((l) => ({ lesson: l.number, concepts: l.new_concepts })), checkpoint_questions: sizes.checkpoint_questions, spare_questions: SPARE_QUESTIONS,
         };
         const where = `stage ${index + 1}`;
         return generate<{ test: Test; practice: Practice | null; practiceError?: string }>(ctx, "stage", data,
-            `Stage call: write the checkpoint test (exactly ${sizes.checkpoint_questions} questions) and the practice project for stage ${index + 1} in ${lang}. Use only concepts in the taught list.`, 8000, where,
+            `Stage call: write the checkpoint test (exactly ${sizes.checkpoint_questions} questions, then ${SPARE_QUESTIONS} spare questions at the end: ${asked} in total) and the practice project for stage ${index + 1} in ${lang}. Use only concepts in the taught list.`, 8000, where,
             (raw) => {
                 const root = asObject(raw, "stage");
                 const test = parseTest(root.checkpoint, "checkpoint", spec.tool);
@@ -418,13 +446,20 @@ export async function buildCourse(spec: CourseSpec, options: { signal?: AbortSig
                 }
             },
             (value) => [
-                ...checkTest(value.test, known, `${where} test`, { min: sizes.checkpoint_questions, max: sizes.checkpoint_questions }, spec.tool, taughtIn, texts),
+                ...checkTest(value.test, known, `${where} test`, { min: sizes.checkpoint_questions, max: asked }, spec.tool, taughtIn, texts),
                 ...(value.practice
                     ? checkPractice(value.practice, new Set(known), spec, `${where} practice`)
                     // Nặng hơn mọi bản Thực hành đọc được: lượt mất Thực hành không thắng lượt có Thực hành còn vài lỗi.
                     : [{ where: `${where} practice`, code: "COUNTS" as const, weight: 10, message: `${where} practice could not be read (${(value.practiceError ?? "").slice(0, 200)}); return it in the Practice shape (title, task, levels, rubric).` }]),
             ],
-            { test: { questions: [] }, practice: null });
+            { test: { questions: [] }, practice: null },
+            // Xin thừa SPARE_QUESTIONS câu ở cuối danh sách, giữ đúng checkpoint_questions câu: câu lỗi bỏ trước, đủ câu tốt thì bỏ câu dự phòng (phần đầu đã phủ đủ bài).
+            (value, problems) => {
+                const n = sizes.checkpoint_questions;
+                const faulty = (i: number) => problems.some((p) => p.where === `${where} test, question ${i + 1}`);
+                const questions = keepGood(value.test.questions, faulty, n, n);
+                return questions === value.test.questions ? null : { ...value, test: { questions } };
+            });
     });
     const stages: CourseT["stages"] = outline.map((stagePlan, index) => {
         const { test, practice } = stageResults[index]!.value;

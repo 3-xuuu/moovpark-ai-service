@@ -175,7 +175,8 @@ export function checkJrRubric(raw: unknown, task: string, age: number | null | u
     // Bỏ các cụm xoay/nhìn ("nhìn sang phải", "turn the cat to the right") trước khi tìm cụm đi sang một bên.
     // "mũi tên cong sang trái" / "curved arrow pointing left" tả hình nút xoay, không phải đi (dựng khoá ScratchJr 18/12).
     // Giữa động từ xoay và hướng cho tối đa 3 chữ ("xoay nhân vật sang phải", "turn your sprite to the right") nhưng không qua "rồi/và/đi…"; "theo hướng" là đi.
-    const directions = lower(task).replace(/(?:quay|xoay|rẽ|nhìn|cong|(?<!theo\s)hướng)(?:\s+(?!(?:rồi|và|đi|chạy|thì|sang|về)(?!\p{L}))\p{L}+){0,3}?\s+(?:sang|về)\s+(?:phía\s+)?(?:bên\s+)?(?:phải|trái)|\b(?:turn|turns|turning|rotate|rotates|face|faces|facing|look|looks|looking|curved|curving|pointing)\s+(?:(?!(?:and|then|to|towards?)\b)\p{L}+\s+){0,3}?(?:to(?:wards?)?\s+(?:the\s+)?)?(?:right|left)\b/giu, " ");
+    // Bỏ dấu in đậm/nghiêng ("**xoay mặt** sang trái") và tên khối nêu để so sánh ("khác với khối đi sang trái"): không phải đề bảo đi (dựng khoá 23/12).
+    const directions = lower(task).replace(/[*_`]+/g, "").replace(/(?:khối|block)\s+(?:\p{L}+\s+){1,2}?(?:sang|về)\s+(?:phía\s+)?(?:bên\s+)?(?:phải|trái)/giu, " ").replace(/(?:quay|xoay|rẽ|nhìn|cong|(?<!theo\s)hướng)(?:\s+(?!(?:rồi|và|đi|chạy|thì|sang|về)(?!\p{L}))\p{L}+){0,3}?\s+(?:sang|về)\s+(?:phía\s+)?(?:bên\s+)?(?:phải|trái)|\b(?:turn|turns|turning|rotate|rotates|face|faces|facing|look|looks|looking|curved|curving|pointing)\s+(?:(?!(?:and|then|to|towards?)\b)\p{L}+\s+){0,3}?(?:to(?:wards?)?\s+(?:the\s+)?)?(?:right|left)\b/giu, " ");
     const goes = "\\b(?:move|moves|moving|go|goes|walk|walks|run|runs)";
     for (const [turn, move, side] of [
         ["right", "forward", new RegExp(`(?:sang|về) (?:phía |hướng )?(?:bên )?phải|to the right|${goes} right\\b`, "u")],

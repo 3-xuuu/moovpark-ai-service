@@ -248,6 +248,8 @@ describe("course-build schema and checks", () => {
         expect(TOOL_PACKS.SCRATCH3.mentions("'Điểm > 5 và chạm màu đỏ'", { anyOf: true })).toEqual([["operator_and"]]);
         expect(TOOL_PACKS.SCRATCH3.mentions('"Chuột được nhấn? và phím space được bấm?"', { anyOf: true })).toEqual([["operator_and"]]);
         expect(TOOL_PACKS.SCRATCH3.mentions('Tạo một biến tên là "Màu".', { anyOf: true })).toEqual([]);
+        // "và" không có vế bên kia (tách không được): trước đây gọi lại chính nó tới tràn ngăn xếp.
+        expect(TOOL_PACKS.SCRATCH3.mentions("a … và", { anyOf: true })).toEqual([["operator_and"]]);
         // Câu chọn khối: số trong đáp án là giá trị của khối; câu hỏi tính kết quả thì vẫn so số.
         const pick = (question: string, answer: string) => {
             const value = course();
