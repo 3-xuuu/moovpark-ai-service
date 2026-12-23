@@ -11,8 +11,12 @@ export function invalidBody(reply: FastifyReply, schema: TSchema, body: unknown)
     return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: first ? `${first.path || "body"}: ${first.message}` : "Body không hợp lệ." } });
 }
 
-/** Gọi AI không tính credit: quá hạn hoặc BE ngắt kết nối thì huỷ lượt gọi để khỏi tốn token vô ích. */
-export async function runFree<T>(reply: FastifyReply, deadlineMs: number, run: (signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
+/**
+ * Gọi AI không tính credit: quá hạn hoặc BE ngắt kết nối thì huỷ lượt gọi để khỏi tốn token vô ích.
+ * `privateInput`: request chứa bài của học sinh (chấm viết/nói, hợp đồng 23/12): lỗi chỉ log tên lỗi (chữ lỗi phía AI có thể chép lại request) và 502 theo dạng
+ * `{ error: { code: "AI_FAILED", message } }`.
+ */
+export async function runFree<T>(reply: FastifyReply, deadlineMs: number, run: (signal: AbortSignal) => Promise<T>, opts: { privateInput?: boolean } = {}): Promise<T | undefined> {
     const gone = new AbortController();
     reply.raw.on("close", () => {
         if (!reply.raw.writableFinished) gone.abort();
@@ -22,6 +26,9 @@ export async function runFree<T>(reply: FastifyReply, deadlineMs: number, run: (
     } catch (error) {
         if (error instanceof AiActionError) {
             reply.code(error.status).send(error.body);
+        } else if (opts.privateInput) {
+            logger.error({ err: (error as Error)?.name ?? "Error", url: reply.request.url }, "free AI call failed");
+            reply.code(502).send({ error: { code: "AI_FAILED", message: "AI chưa chấm được bài, thử lại sau." } });
         } else {
             // Lỗi phía AI có thể chép lại phần request (ảnh base64 của em): bỏ data URL, cắt ngắn trước khi log và trả về.
             const message = String((error as Error).message).replace(/data:[^"'\s]+/g, "data:…").slice(0, 300);

@@ -36,6 +36,8 @@ export interface StreamParams {
     tools?: LlmTool[];
     toolChoice?: "auto" | "none";
     temperature?: number;
+    /** Cùng seed + temperature 0 → kết quả lặp lại ổn định hơn (chấm điểm). */
+    seed?: number;
     maxTokens?: number;
     thinking?: boolean;
     thinkingBudget?: number;
@@ -94,7 +96,7 @@ function openai(): OpenAI {
 }
 
 /** Purpose Moov App dùng model riêng moovAppModel (rẻ, tách khỏi MoovPark) — thêm purpose mới của app phải vào đây. */
-const MOOV_APP_PURPOSES = new Set(["activity-generate", "translate", "course-outline", "course-build", "hint", "pronunciation", "code-debug", "buddy", "source-check", "parent-pulse", "lookup"]);
+const MOOV_APP_PURPOSES = new Set(["activity-generate", "translate", "course-outline", "course-build", "hint", "pronunciation", "code-debug", "buddy", "source-check", "parent-pulse", "lookup", "writing-grade"]);
 
 /** Xuất để test routing model (test/llm-model-routing.test.ts). */
 export function defaultModel(p: Pick<StreamParams, "purpose" | "model">): string {
@@ -128,7 +130,9 @@ export async function streamChat(p: StreamParams): Promise<StreamResult> {
         const fb = config.llm.fallbackModel;
         if (!fb || fb === model || p.fallback === false || p.signal?.aborted || emitted) throw e;
         // Không log nguyên lỗi: chữ lỗi phía AI có thể chép lại request (ảnh base64 của Buddy).
-        logger.warn({ err: String((e as Error)?.message ?? e).replace(/data:[^"'\s]+/g, "data:…").slice(0, 300), purpose: p.purpose }, "primary model failed → fallback");
+        // Chấm viết: hợp đồng chỉ cho log mã lỗi (chữ lỗi có thể chép lại bài của em).
+        const err = p.purpose === "writing-grade" ? (e as Error)?.name ?? "Error" : String((e as Error)?.message ?? e).replace(/data:[^"'\s]+/g, "data:…").slice(0, 300);
+        logger.warn({ err, purpose: p.purpose }, "primary model failed → fallback");
         return streamWithModel(fb, tracked);
     }
 }
@@ -187,6 +191,7 @@ async function openaiCompatStream(model: string, p: StreamParams): Promise<Strea
             stream_options: { include_usage: true },
             temperature: p.temperature ?? config.chat.temperature,
             max_tokens: p.maxTokens ?? config.chat.maxTokens,
+            ...(p.seed != null ? { seed: p.seed } : {}),
             ...(p.tools?.length ? { tools: p.tools, tool_choice: p.toolChoice ?? "auto" } : {}),
             ...(p.jsonMode ? { response_format: { type: "json_object" as const } } : {}),
             ...extra,

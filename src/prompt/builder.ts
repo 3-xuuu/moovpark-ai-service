@@ -79,6 +79,10 @@ export const BUDDY_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(buddyRaw)
 const parentPulseRaw = load("parent-pulse.system.md");
 export const PARENT_PULSE_PROMPT = stripComments(parentPulseRaw);
 export const PARENT_PULSE_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(parentPulseRaw)?.[1] ?? "parent-pulse-unknown";
+/** Moov App: chấm bài Luyện viết tiếng Anh theo thang Cambridge (W1, BE 23/12). */
+const writingGradeRaw = load("writing-grade.system.md");
+export const WRITING_GRADE_PROMPT = stripComments(writingGradeRaw);
+export const WRITING_GRADE_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(writingGradeRaw)?.[1] ?? "writing-grade-unknown";
 /** Moov App: học sinh bôi đen chữ ở trang học → tra từ hoặc dịch (22/12). */
 const lookupRaw = load("lookup.system.md");
 export const LOOKUP_PROMPT = stripComments(lookupRaw);
