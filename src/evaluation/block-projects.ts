@@ -92,7 +92,8 @@ const int = (v: unknown, field: string, min: number, max: number) => {
 /** minBlocks phản ánh đúng số khối bắt buộc, không lấy con số ước lượng của model. */
 function minBlocks(required: number, age: number | null | undefined): number {
     const cap = maxBlocksForAge(age);
-    if (required > cap) throw new Error(`rubric.minBlocks is ${required}, too many for learners aged ${age ?? "unknown"}: keep the project at most ${cap} blocks (fewer required blocks or a smaller task)`);
+    // Nói rõ là đếm khối bắt buộc: "minBlocks is 11" khi model ghi minBlocks 8 thì model sửa minBlocks mãi không qua (dựng thử 23/12).
+    if (required > cap) throw new Error(`the rubric requires ${required} different blocks, too many for learners aged ${age ?? "unknown"}: require at most ${cap} blocks in total (only the key blocks, or a smaller task)`);
     return required;
 }
 const lower = (s: string) => s.normalize("NFC").toLowerCase();

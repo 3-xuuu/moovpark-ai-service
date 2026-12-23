@@ -15,7 +15,7 @@ export type ToolPack = {
     rubricKind: RubricKind;
     imageKinds: readonly ("blocks" | "screenshot" | "stage")[];
     stepImageKind: "screenshot" | null;
-    mentions: (text: string) => string[][];
+    mentions: (text: string, options?: { shortNames?: boolean; anyOf?: boolean }) => string[][];
     facts: string;
 };
 
@@ -34,7 +34,7 @@ export const TOOL_PACKS: Record<CourseTool, ToolPack> = {
         imageKinds: ["blocks", "screenshot", "stage"],
         stepImageKind: null,
         // Cả catalogue như trước (gồm extension): nhắc khối extension chưa dạy vẫn phải bị bắt.
-        mentions: (text) => courseBlockMentions(text, toolIds("SCRATCH3"), BLOCK_LABELS),
+        mentions: (text, options) => courseBlockMentions(text, toolIds("SCRATCH3"), BLOCK_LABELS, options),
         facts: "Sân khấu Khối is built on TurboWarp. It has built-in libraries of 64 sprites (Cat, Dog, Robot…), 32 backdrops and 40 sounds, plus painting and uploading; there is no sound recording; only the Pen and Music extensions are available.",
     },
     SCRATCHJR: {
@@ -47,7 +47,7 @@ export const TOOL_PACKS: Record<CourseTool, ToolPack> = {
         rubricKind: "jr",
         imageKinds: ["blocks", "screenshot", "stage"],
         stepImageKind: null,
-        mentions: (text) => courseBlockMentions(text, toolIds("SCRATCHJR"), BLOCK_LABELS),
+        mentions: (text, options) => courseBlockMentions(text, toolIds("SCRATCHJR"), BLOCK_LABELS, options),
         facts: "ScratchJr is for young children and has no Vietnamese interface. Teach with icons rather than requiring children to read; each block affects only its own character. Forward moves right and back moves left, while right and left turn. Messages are orange envelopes, not speech bubbles. Block palettes by colour: yellow = start (triggering), blue = motion (move, turn, hop, go home), purple = looks (say, grow, shrink, reset size, hide, show), green = sound, orange = control (wait, stop, set speed, repeat), red = end (end, repeat forever, go to page). A program runs when the child taps the green flag above the stage; there is no triangle Play button. Sound recording and the camera are turned off.",
     },
     APPINVENTOR: {
