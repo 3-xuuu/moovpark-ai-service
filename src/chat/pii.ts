@@ -50,7 +50,7 @@ const ADDRESS_RE = new RegExp(
 /** Số đứng ngay sau "mã …/ID/code/#" là mã định danh (mã học sinh, mã đơn), không phải SĐT. */
 const ID_BEFORE = /(?:^|[^\p{L}])(?:mã(?:\s+\p{L}+){0,2}|id|code|order|#)\s*[:#.]?\s*$/iu;
 /** Dạng SĐT VN đầy đủ — chấm phân cách kiểu "84.912.345.678" vẫn là SĐT, không phải số tiền. */
-const VN_PHONE_DIGITS = /^(?:84|0)[3-9]\d{8}$/;
+export const VN_PHONE_DIGITS = /^(?:84|0)[3-9]\d{8}$/;
 
 /**
  * Số tiền / năm / tuổi — KHÔNG mask dù regex phone bắt trúng.
@@ -89,7 +89,7 @@ export interface MaskResult {
  * Mask PII trong `text`. `existing` = map ref→value đã có của chat (để tái dùng cùng ref
  * cho cùng số, không đẻ <PHONE_2> khi khách nhắc lại). Không mutate `existing`.
  */
-export function maskPii(text: string, existing: PiiMap = new Map(), opts: { maskAddresses?: boolean } = {}): MaskResult {
+export function maskPii(text: string, existing: PiiMap = new Map(), opts: { maskAddresses?: boolean; keepPhone?: (match: string) => boolean } = {}): MaskResult {
     const added: PiiMap = new Map();
     const all: PiiMap = new Map(existing);
     const counters = { PHONE: 0, EMAIL: 0, ADDRESS: 0 };
@@ -116,13 +116,21 @@ export function maskPii(text: string, existing: PiiMap = new Map(), opts: { mask
     let out = text.replace(EMAIL_RE, (m) => refFor("EMAIL", m));
     // Địa chỉ che TRƯỚC SĐT: số nhà "12/3" hay "45" không được phone regex xé ra.
     if (opts.maskAddresses) out = out.replace(ADDRESS_RE, (m) => refFor("ADDRESS", m.trim()));
-    out = out.replace(PHONE_RE, (m, ...rest) => {
-        const idx = rest[rest.length - 2] as number;
-        const src = rest[rest.length - 1] as string;
-        if (looksLikeNonPhone(m, src, idx)) return m;
-        return refFor("PHONE", m.trim());
-    });
-    return { masked: out, added };
+    let masked = "";
+    let from = 0;
+    PHONE_RE.lastIndex = 0;
+    for (let m = PHONE_RE.exec(out); m; m = PHONE_RE.exec(out)) {
+        if (looksLikeNonPhone(m[0], out, m.index)) continue;
+        if (opts.keepPhone?.(m[0])) {
+            // Chỗ khớp được giữ có thể nuốt đầu một SĐT ("điểm 9.5 091 234 5678") → dò lại từ nhóm số kế tiếp bên trong nó.
+            const gap = m[0].search(/[\s.-]/);
+            if (gap > 0) PHONE_RE.lastIndex = m.index + gap + 1;
+            continue;
+        }
+        masked += out.slice(from, m.index) + refFor("PHONE", m[0].trim());
+        from = m.index + m[0].length;
+    }
+    return { masked: masked + out.slice(from), added };
 }
 
 /**

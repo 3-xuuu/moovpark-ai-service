@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { config } from "../config.js";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
-import { maskPii } from "../chat/pii.js";
+import { maskPii, VN_PHONE_DIGITS } from "../chat/pii.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, TFNG_CHECK_PROMPT, TOPIC_COVERAGE_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
@@ -225,7 +225,7 @@ export async function screenSource(
     const text = [input.topic, input.objective, input.instructions, source].filter(Boolean).join("\n");
     if (!VIOLENCE_VI.test(text.normalize("NFC").toLowerCase()) && !VIOLENCE_WORDS.test(plain(text))) return;
     // shortcut: chỉ xem 4.000 ký tự đầu tài liệu (bản tin nằm gọn trong đó); sách dài có đoạn bạo lực ở giữa thì chưa bắt được.
-    const data = { topic: input.topic ?? null, objective: input.objective ?? null, instructions: scrub(input.instructions) || null, source_start: source?.slice(0, 4000) ?? null };
+    const data = { topic: scrub(input.topic), objective: scrub(input.objective), instructions: scrub(input.instructions) || null, source_start: source?.slice(0, 4000) ?? null };
     const result = await streamChat({
         purpose: "source-check",
         messages: [
@@ -339,10 +339,31 @@ export function validateActivityInput(input: ActivityGenerateRequestT): ApiError
     return null;
 }
 
-/** Văn bản GV dán vào có thể chứa SĐT/email (bất biến PII, plan §5.4). Cùng cách che với report-draft. */
+/**
+ * Văn bản GV dán vào có thể chứa SĐT/email (bất biến PII, plan §5.4). Cùng cách che với report-draft.
+ * `maskPii` (chat nhiều nước) bắt nhầm cả dãy số của bài học: "Đếm cách 5: 0 5 10 15 20 25" trùng dạng SĐT VN, "98 765 432" trùng dạng
+ * SĐT Singapore → model mất số cần dạy. Các luồng Moov App dùng `scrub` (soạn bài, dàn bài, gợi ý, Buddy, tra từ, dịch bài tập…) giữ lại số đó;
+ * chat, `texts/translate`, `content/translate` và sinh cả khoá vẫn gọi `maskPii` thường.
+ */
 export function scrub(s: string | null | undefined): string | null {
     if (!s) return s ?? null;
-    return maskPii(s).masked.replace(/<(PHONE|EMAIL)_\d+>/g, (_m, k: string) => (k === "PHONE" ? "[phone]" : "[email]"));
+    return maskPii(s, new Map(), { keepPhone: lessonNumber }).masked.replace(/<(PHONE|EMAIL)_\d+>/g, (_m, k: string) => (k === "PHONE" ? "[phone]" : "[email]"));
+}
+
+/**
+ * Số của bài học mà `maskPii` tưởng là SĐT: dãy có nhóm ngắn hơn 3 chữ số sau nhóm đầu ("0 5 10 15", "54 63 72 81 90"), hoặc số chia nhóm
+ * nghìn ("98 765 432") mà không phải SĐT VN đủ số. Vẫn che: SĐT viết liền, nhóm đầu "0x…" (đầu số trong nước: "0909.68.68.68", "09 12 34 56 78";
+ * nhánh ID/MY của regex còn nuốt cả số đứng sau như "0812-3456-7890\n1"), có "+" hay ngoặc.
+ * shortcut: số bài học viết liền 8 chữ số ("98765432") hay các số 4 chữ số đứng cạnh nhau ("6000 7000 8000") vẫn bị che (trùng hẳn dạng SĐT
+ * Singapore); SĐT dạng hiếm "84 91 234 56 78", "91 23 45 67" lọt qua; dãy đếm dính sát SĐT ("6 7 8 9 0912 345 678") lọt
+ * vài số cuối. Gặp thật thì thêm luật theo dạng đó.
+ */
+function lessonNumber(value: string): boolean {
+    if (/[+()]/.test(value)) return false;
+    const [first = "", ...rest] = value.trim().split(/[\s.-]+/);
+    if (!rest.length || (first.length > 1 && first.startsWith("0"))) return false;
+    if (rest.some((g) => g.length < 3)) return true;
+    return first.length <= 3 && rest.every((g) => g.length === 3) && !VN_PHONE_DIGITS.test(first + rest.join(""));
 }
 
 // Dòng giấy tờ cá nhân trong CV, đơn từ, hoá đơn: nhãn + giá trị. Test file lạ 2026-11-30: CV người thật → bài hỏi địa chỉ nhà,
@@ -406,8 +427,8 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         learner_age: input.learner_age,
         instruction_language: input.instruction_language,
         content_language: input.content_language,
-        topic: input.topic,
-        objective: input.objective,
+        topic: scrub(input.topic),
+        objective: scrub(input.objective),
         instructions: scrub(input.instructions),
         source_text: sourceWithImages(scrubSource(input.source?.text), images ? labels : []),
         // Mô tả do model vision đọc file giáo viên: có thể dính SĐT/email trên ảnh chụp (bất biến PII).
@@ -2217,7 +2238,7 @@ async function disputedTfng(activity: Activity, usage: { promptTokens: number; c
  */
 async function undeterminedBlanks(activity: Activity, input: ActivityGenerateRequestT, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal) {
     const c = activity.content as { text: string; blanks: { answers: string[] }[] };
-    const data = { topic: input.topic ?? input.objective ?? null, text: c.text.replace(/\{\{(\d+)\}\}/g, "[$1]"), blanks: c.blanks.map((b, i) => ({ n: i + 1, answer: b.answers[0] ?? "" })) };
+    const data = { topic: scrub(input.topic ?? input.objective), text: c.text.replace(/\{\{(\d+)\}\}/g, "[$1]"), blanks: c.blanks.map((b, i) => ({ n: i + 1, answer: b.answers[0] ?? "" })) };
     const result = await streamChat({
         purpose: "activity-generate",
         messages: [
