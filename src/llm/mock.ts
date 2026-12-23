@@ -301,15 +301,19 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const blockCount = input.source_text?.match(/\[#\d+\]/g)?.length ?? 0;
         const lessonCount = input.module_sizes ? input.module_sizes.reduce((sum, m) => sum + m.lessons, 0) : (input.modules ?? 0) * (input.lessons_per_module ?? 0);
         let lessonIndex = 0;
+        // "[blocks 1-2 3-3]" trong instructions → khối của từng bài học theo thứ tự, lượt nào cũng vậy (test luật khối ở lượt làm lại); "[blocks]" → không bài nào có khối.
+        const fixedBlocks = /\[blocks([\d -]*)\]/.exec(input.instructions ?? "")?.[1]!.trim().split(/\s+/).filter(Boolean).map((pair) => pair.split("-").map(Number));
         const blocksFor = () => {
             const k = lessonIndex++;
+            if (fixedBlocks) return fixedBlocks[k] ? { blocks: fixedBlocks[k] } : {};
             const first = Math.floor((k * blockCount) / lessonCount) + 1;
             return blockCount ? { blocks: [first, Math.max(first, Math.floor(((k + 1) * blockCount) / lessonCount))] } : {};
         };
-        // "[invalid]" trong instructions → output luôn hỏng, để test nhánh 422.
+        // "[invalid]" trong instructions → output luôn hỏng, để test nhánh 422; "[retry-broken]" → chỉ lượt làm lại bước khung hỏng.
+        const retried = p.messages.some((m) => m.role === "assistant");
         visible = unusable
             ? JSON.stringify({ unusable })
-            : input.instructions?.includes("[invalid]")
+            : input.instructions?.includes("[invalid]") || (retried && skeleton && input.instructions?.includes("[retry-broken]"))
             ? "not json"
             : skeleton
               ? JSON.stringify({

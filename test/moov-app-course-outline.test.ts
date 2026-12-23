@@ -1,5 +1,5 @@
 import Fastify from "fastify";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
     blockedTypes,
     buildOutlineMessages,
@@ -9,6 +9,7 @@ import {
     planChunks,
     readSpan,
     sourceBlocks,
+    sourceDocs,
     sourceRange,
     toPlans,
     toSkeleton,
@@ -16,6 +17,7 @@ import {
     type CourseOutlineRequestT,
 } from "../src/evaluation/course-outline.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
+import { logger } from "../src/logger.js";
 
 /** POST /api/moov-app/courses/outline — "AI tạo cả khóa" bước 1 (dàn bài). */
 
@@ -449,7 +451,7 @@ describe("source_range: khối nguồn → vị trí trong source.text gốc", (
         expect(text.slice(...Object.values(sourceRange(blocks, [1, 1])))).toBe(chapters[0]);
     });
 
-    it("khối model ghi sai → bài học không có khối (không bắt làm lại)", () => {
+    it("khối model ghi sai → điền khối giữa hai bài kề (không bắt làm lại); bước 2 chỉ thấy đoạn nguồn của bài đang lên kế hoạch", () => {
         const cases: [unknown, [number, number] | null][] = [
             [[2, 3], [2, 3]], [[3], [3, 3]], [["#2", "[#3]"], [2, 3]], [[1, 2, 3], [1, 3]],
             [undefined, null], [null, null], [[], null], ["1-3", null], [[0, 1], null], [[3, 2], null], [[1, 4], null], [[1.5, 2], null], [["", 2], null], [[true, 2], null],
@@ -461,14 +463,21 @@ describe("source_range: khối nguồn → vị trí trong source.text gốc", (
         raw.modules[1]!.lessons[0]!.blocks = ["#1"];
         raw.modules[1]!.lessons[1]!.title = "Màu của trái cây [#1]";
         const s = toSkeleton(base, raw);
-        expect(s.modules.flatMap((m) => m.lessons.map((l) => l.blocks))).toEqual([[1, 1], undefined, [1, 1], undefined]);
+        // Nguồn 1 khối: bài ghi sai/không ghi được điền khối 1 (thiếu source_range thì moov-app chia đều cả nguồn).
+        expect(s.modules.flatMap((m) => m.lessons.map((l) => l.blocks))).toEqual([[1, 1], [1, 1], [1, 1], [1, 1]]);
         // Nhãn khối chép nhầm vào chữ model viết thì bỏ đi.
         expect(s.modules[1]!.lessons[1]!.title).toBe("Màu của trái cây");
         expect(toPlans(base, { lessons: [{ n: 1, plan: [entry("MCQ", "[#1] Màu vàng"), entry("MATCH", "b"), entry("FLASHCARD", "c")] }] }, [1])[0]![0]!.topic).toBe("Màu vàng");
-        // Bước 2 biết khối của bài học và thấy nguồn có nhãn.
-        const data = JSON.parse(/<data type="course_plan_input">(.*)<\/data>/s.exec(String(buildPlanMessages(base, s, [1, 2])[1]?.content))![1]!);
-        expect(data.course.modules[0].lessons.map((l: { blocks?: number[] }) => l.blocks)).toEqual([[1, 1], undefined]);
-        expect(data.source_text).toBe(`[#1] ${base.source!.text}`);
+        // Bước 2: bài trong write_for có `source` = đúng đoạn BE sẽ cắt (không nhãn khối); không còn cả nguồn chung (live 23/12: bài k lấy chủ đề "BÀI k").
+        const data = JSON.parse(/<data type="course_plan_input">(.*)<\/data>/s.exec(String(buildPlanMessages(base, s, [2])[1]?.content))![1]!);
+        expect(data.course.modules.flatMap((m: { lessons: { source?: string }[] }) => m.lessons.map((l) => l.source))).toEqual([undefined, base.source!.text, undefined, undefined]);
+        expect([data.source_text, data.course.modules[0].lessons[1].blocks]).toEqual([undefined, undefined]);
+        // `source` của bước 2 cũng che SĐT/email và bỏ dòng giấy tờ cá nhân như nguồn bước 1 (model không thấy PII thật).
+        const pii = { ...base, source: { kind: "TEXT" as const, text: "Lớp màu sắc. Gọi cô Lan 0912 345 678 hoặc gửi lan.nguyen@example.com.\nĐịa chỉ: 12 Lê Lợi, Quận 1\nA banana is yellow." } };
+        const piiData = JSON.parse(/<data type="course_plan_input">(.*)<\/data>/s.exec(String(buildPlanMessages(pii, toSkeleton(pii, raw), [1])[1]?.content))![1]!);
+        const shown = piiData.course.modules[0].lessons[0].source as string;
+        expect(shown).toContain("A banana is yellow.");
+        expect(shown).not.toMatch(/0912|345 678|lan\.nguyen|example\.com|Lê Lợi/);
     });
 
     it("route: mỗi bài học có source_range, source.text.slice(start, end) là đúng phần của bài; không nguồn thì không có", async () => {
@@ -485,5 +494,225 @@ describe("source_range: khối nguồn → vị trí trong source.text gốc", (
         const none = await post({ ...base, source: null });
         expect(none.json().outline.modules.flatMap((m: { lessons: object[] }) => m.lessons).some((l: object) => "source_range" in l)).toBe(false);
         await app.close();
+    });
+});
+
+describe("nguồn nhiều file (BE 23/12): bài học không trộn nội dung hai file, khối theo thứ tự", () => {
+    const body = (n = 450) => "Cây xanh dùng ánh sáng để tạo chất hữu cơ. ".repeat(Math.ceil(n / 43)).trim();
+    /** Các phần mở đầu bằng tiêu đề "Bài k." → mỗi phần đúng một khối. */
+    const sections = (n: number, from = 1) => Array.from({ length: n }, (_, i) => `Bài ${from + i}. Phần ${from + i}\n${body()}`).join("\n\n");
+    // Như moov-app `StudioJobService.joinSources`: từ 2 file mỗi file có dòng tên đứng trước, các phần nối bằng một dòng trống; link/chữ dán nối sau file cuối, không có dòng tên.
+    const joined = (bodies: string[], pasted?: string) => [...bodies.map((b, i) => `--- Term ${i + 1}.pdf ---\n${b}`), ...(pasted ? [pasted] : [])].join("\n\n");
+    const sourceText = (input: CourseOutlineRequestT) => JSON.parse(/<data type="course_outline_input">(.*)<\/data>/s.exec(String(buildOutlineMessages(input)[1]?.content))![1]!).source_text as string;
+    const withSource = (text: string, scale: Partial<CourseOutlineRequestT> = {}) => ({ ...base, source: { kind: "TEXT" as const, text }, ...scale });
+    /** Khung khoá tiếng Việt, khối của từng bài học theo thứ tự trong khoá, mỗi chương `perModule` bài. */
+    const outline = (spans: [number, number][], perModule: number) => ({
+        title: "Khoá ba học kỳ",
+        description: "Khoá học theo các tài liệu của giáo viên.",
+        modules: Array.from({ length: spans.length / perModule }, (_, m) => ({
+            title: `Chương ${m + 1} học kỳ`,
+            lessons: spans.slice(m * perModule, (m + 1) * perModule).map((blocks, j) => ({ title: `Bài học số ${m * perModule + j + 1}`, objective: "Hiểu nội dung phần này.", blocks })),
+        })),
+    });
+    type Soft = Error & { soft?: boolean; value?: { modules: { lessons: { blocks?: number[] }[] }[] } };
+    const softOf = (fn: () => unknown): Soft => {
+        try {
+            fn();
+        } catch (error) {
+            return error as Soft;
+        }
+        throw new Error("expected a soft error");
+    };
+    const blocksOf = (s: { modules: { lessons: { blocks?: number[] }[] }[] }) => s.modules.flatMap((m) => m.lessons.map((l) => l.blocks));
+
+    it("không khối nào chứa dòng tên file hay vắt qua hai file; '--- ghi chú ---' không phải ranh giới; chữ dán thuộc file cuối; model thấy dòng ranh giới", () => {
+        const text = joined([`Bài 1. Lá cây\n${body(2000)}`, `Unit 1. Animals\n--- ghi chú ---\n${body(300)}`, `Chapter 1. Rocks\n${body(900)}`], "https://example.com/bai-doc\nChữ giáo viên dán thêm.");
+        const blocks = sourceBlocks(text);
+        const docs = sourceDocs(text);
+        expect(docs.map((d) => [d.name, d.first, d.last])).toEqual([["Term 1.pdf", 1, 2], ["Term 2.pdf", 3, 3], ["Term 3.pdf", 4, 4]]);
+        const heads = [...text.matchAll(/^--- Term \d\.pdf ---$/gm)].map((m) => m.index);
+        for (const [k, d] of docs.entries()) {
+            for (const b of blocks.slice(d.first - 1, d.last)) {
+                expect([b.start > heads[k]!, b.end <= (heads[k + 1] ?? text.length)]).toEqual([true, true]);
+                expect(text.slice(b.start, b.end)).not.toMatch(/--- Term/);
+            }
+        }
+        expect(text.slice(blocks[2]!.start, blocks[2]!.end)).toContain("--- ghi chú ---");
+        expect(text.slice(blocks[3]!.start, blocks[3]!.end)).toMatch(/^Chapter 1\. Rocks[\s\S]*Chữ giáo viên dán thêm\.$/);
+        const shown = sourceText(withSource(text));
+        expect(shown).toContain("=== Document 1/3: Term 1.pdf (blocks 1-2) ===\n\n[#1] Bài 1. Lá cây");
+        expect(shown).toContain("=== Document 2/3: Term 2.pdf (blocks 3-3) ===\n\n[#3] Unit 1. Animals");
+        expect(shown.match(/=== Document/g)).toHaveLength(3);
+        // Dòng tên file sát dòng chữ trong một file không phải file mới (moov-app nối các file bằng dòng trống).
+        expect(sourceDocs(joined([`Bài 1\n${body()}\n--- Phụ lục.pdf ---\n${body()}`, body()])).map((d) => d.name)).toEqual(["Term 1.pdf", "Term 2.pdf"]);
+        // Tên > 100 ký tự không đuôi (client không phải web moov-app): vẫn là dòng tên. File không có chữ thì không tính.
+        const long = "Giáo trình Tin học lớp 3 học kỳ một ".repeat(4).slice(0, 100);
+        expect(sourceDocs(`--- ${long} ---\n${body()}\n\n--- b.docx ---\n\n--- c.PDF ---\n${body()}`).map((d) => d.name)).toEqual([long, "c.PDF"]);
+    });
+
+    it("1 file (không dòng tên): khối y như trước khi sửa; dòng tên file giữa giáo trình hay '--- ghi chú ---' ở đầu không phải ranh giới", () => {
+        const single = ["Bài 1. Quang hợp", body(700), "--- ghi chú ---", body(200), "<!-- trang 2 -->", "Bài 2. Hô hấp", body(900), "--- Phụ lục.pdf ---", body(400), "Bài 3. Thoát hơi nước", body(1600)].join("\n");
+        // Đo bằng code trước khi sửa (c975f61).
+        expect(sourceBlocks(single).map((b) => [b.start, b.end])).toEqual([[0, 978], [996, 2362], [2363, 3846], [3847, 4018]]);
+        expect(sourceDocs(single)).toEqual([]);
+        expect(sourceText(withSource(single))).not.toContain("=== Document");
+        expect(sourceDocs(`--- ghi chú ---\n${body()}\n\n--- Term 2.pdf ---\n${body()}`)).toEqual([]);
+    });
+
+    it("bài học vắt hai file: lỗi mềm nêu tên bài; lượt cuối kẹp về file chiếm nhiều khối hơn (bằng nhau: file trước), không bỏ khối", () => {
+        const input = withSource(joined([sections(3), sections(2, 4), sections(1, 6)]), { modules: 3, lessons_per_module: 1 });
+        expect(sourceDocs(input.source.text).map((d) => [d.first, d.last])).toEqual([[1, 3], [4, 5], [6, 6]]);
+        const error = softOf(() => toSkeleton(input, outline([[1, 4], [4, 5], [6, 6]], 1)));
+        expect(error.soft).toBe(true);
+        expect(error.message).toBe('lesson "Bài học số 1" has blocks [1, 4], from document 1 into document 2; a lesson takes all its blocks from one document');
+        expect(blocksOf(error.value!)).toEqual([[1, 3], [4, 5], [6, 6]]);
+        expect(blocksOf(softOf(() => toSkeleton(input, outline([[3, 4], [5, 5], [6, 6]], 1))).value!)).toEqual([[3, 3], [5, 5], [6, 6]]);
+        expect(blocksOf(toSkeleton(input, outline([[1, 3], [4, 5], [6, 6]], 1)))).toEqual([[1, 3], [4, 5], [6, 6]]);
+    });
+
+    it("luật chương ↔ file: chương lấy hai file, một file cắt cho hai chương, file không có bài nào → lỗi mềm; gộp file liền nhau được", () => {
+        const two = withSource(joined([sections(3), sections(2, 4)]), { modules: 2, lessons_per_module: 2 });
+        expect(softOf(() => toSkeleton(two, outline([[1, 3], [4, 4], [5, 5], [5, 5]], 2))).message).toBe(
+            'module "Chương 1 học kỳ" takes lessons from documents 1 and 2; with at least as many modules as documents, each module is taught from one document only (unless the teacher\'s instructions divide the modules another way)',
+        );
+        const text = joined([sections(3), sections(2, 4), sections(1, 6)]);
+        const fewer = withSource(text, { modules: 2, lessons_per_module: 2 });
+        expect(softOf(() => toSkeleton(fewer, outline([[1, 3], [4, 4], [5, 5], [6, 6]], 2))).message).toMatch(/^document 2 is split over modules "Chương 1 học kỳ" and "Chương 2 học kỳ"; with fewer modules than documents, keep each document in one module/);
+        expect(blocksOf(toSkeleton(fewer, outline([[1, 2], [3, 3], [4, 5], [6, 6]], 2)))).toEqual([[1, 2], [3, 3], [4, 5], [6, 6]]);
+        const three = withSource(text, { modules: 3, lessons_per_module: 1 });
+        const longer = withSource(joined([sections(3), sections(2, 4), sections(2, 6)]), { modules: 3, lessons_per_module: 1 });
+        expect(softOf(() => toSkeleton(longer, outline([[1, 3], [4, 5], [4, 5]], 1))).message).toMatch(/^no lesson is taught from document 3; every document needs at least one module/);
+        // File chỉ 1 khối (mục lục, đáp án) không bị đòi bài.
+        expect(blocksOf(toSkeleton(three, outline([[1, 3], [4, 5], [4, 5]], 1)))).toEqual([[1, 3], [4, 5], [4, 5]]);
+        // Ít bài học hơn file thì không đòi file nào cũng có bài.
+        expect(blocksOf(toSkeleton(withSource(text, { modules: 1, lessons_per_module: 2 }), outline([[1, 3], [4, 5]], 2)))).toEqual([[1, 3], [4, 5]]);
+        // Bài thiếu khối: điền giữa hai bài kề, trong file của chương (chương không bài nào có khối: theo vị trí chương), không bắt làm lại.
+        const holes = outline([[1, 3], [4, 5], [6, 6]], 1) as { modules: { lessons: { blocks?: number[] }[] }[] };
+        delete holes.modules[1]!.lessons[0]!.blocks;
+        expect(blocksOf(toSkeleton(three, holes))).toEqual([[1, 3], [4, 5], [6, 6]]);
+    });
+
+    it("khối lệch thứ tự (mọi nguồn, qua mọi chương): lỗi mềm nêu hai bài và hai cặp khối; lượt cuối giữ khối model chọn (khớp tên bài)", () => {
+        const input = withSource(sections(6), { modules: 2, lessons_per_module: 2 });
+        expect(sourceBlocks(input.source.text)).toHaveLength(6);
+        const error = softOf(() => toSkeleton(input, outline([[1, 1], [6, 6], [2, 3], [4, 5]], 2)));
+        expect(error.message).toBe('lesson "Bài học số 3" has blocks [2, 3] but comes after lesson "Bài học số 2" with blocks [6, 6]; lessons follow the source\'s order, so a later lesson never starts or ends at an earlier block than the lesson before it');
+        // Đoạn model chọn nằm trọn một file thì giữ, kể cả khi lệch thứ tự: điền lại từ bài kề thì tên bài lệch nội dung (review 23/12).
+        expect(blocksOf(error.value!)).toEqual([[1, 1], [6, 6], [2, 3], [4, 5]]);
+        // Giáo viên muốn dạy file 2 trước: giữ nguyên.
+        const two = withSource(joined([sections(4), sections(4, 5)]), { modules: 2, lessons_per_module: 2 });
+        expect(blocksOf(softOf(() => toSkeleton(two, outline([[5, 6], [7, 8], [1, 2], [3, 4]], 2))).value!)).toEqual([[5, 6], [7, 8], [1, 2], [3, 4]]);
+        // Bài kề nhau dùng chung khối ranh giới vẫn đúng.
+        expect(blocksOf(toSkeleton(input, outline([[1, 2], [2, 3], [3, 5], [5, 6]], 2)))).toEqual([[1, 2], [2, 3], [3, 5], [5, 6]]);
+    });
+
+    it("điền khối: bài thiếu nhận các khối nằm giữa hai bài kề (không lấy khối của bài kề), nhiều bài thiếu thì chia đều; bài kề sát/chồng nhau thì nhận khối ranh giới; file theo chương", () => {
+        const holes = (spans: ([number, number] | null)[], perModule: number) => {
+            const raw = outline(spans.map((b) => b ?? [0, 0]), perModule) as { modules: { lessons: { blocks?: number[] }[] }[] };
+            raw.modules.flatMap((m) => m.lessons).forEach((l, i) => spans[i] ?? delete l.blocks);
+            return raw;
+        };
+        const six = withSource(sections(6), { modules: 1, lessons_per_module: 4 });
+        expect(blocksOf(toSkeleton(six, holes([[1, 1], null, null, [6, 6]], 4)))).toEqual([[1, 1], [2, 3], [4, 5], [6, 6]]);
+        expect(blocksOf(toSkeleton({ ...six, lessons_per_module: 3 }, holes([[1, 1], null, [3, 3]], 3)))).toEqual([[1, 1], [2, 2], [3, 3]]);
+        expect(blocksOf(toSkeleton({ ...six, lessons_per_module: 3 }, holes([[1, 2], null, [5, 6]], 3)))).toEqual([[1, 2], [3, 4], [5, 6]]);
+        expect(blocksOf(toSkeleton({ ...six, lessons_per_module: 3 }, holes([[1, 4], null, [3, 6]], 3)))).toEqual([[1, 4], [3, 4], [3, 6]]);
+        expect(blocksOf(toSkeleton({ ...six, lessons_per_module: 3 }, holes([[1, 3], null, [4, 6]], 3)))).toEqual([[1, 3], [3, 4], [4, 6]]);
+        expect(blocksOf(toSkeleton({ ...six, lessons_per_module: 2 }, holes([null, [3, 4]], 2)))).toEqual([[1, 2], [3, 4]]);
+        expect(blocksOf(toSkeleton({ ...six, lessons_per_module: 2 }, holes([null, [1, 4]], 2)))).toEqual([[1, 1], [1, 4]]);
+        expect(blocksOf(toSkeleton({ ...six, lessons_per_module: 2 }, holes([[1, 2], null], 2)))).toEqual([[1, 2], [3, 6]]);
+        expect(blocksOf(toSkeleton({ ...six, lessons_per_module: 2 }, holes([[1, 6], null], 2)))).toEqual([[1, 6], [6, 6]]);
+        // Hai file, mỗi chương một file: bài thiếu ở cuối chương 1 nằm trong file 1, ở cuối chương 2 nằm trong file 2.
+        const two = withSource(joined([sections(3), sections(3, 4)]), { modules: 2, lessons_per_module: 2 });
+        expect(blocksOf(toSkeleton(two, holes([[1, 3], null, [4, 5], null], 2)))).toEqual([[1, 3], [3, 3], [4, 5], [6, 6]]);
+    });
+
+    it("ngẫu nhiên (seed cố định, 300 ca): model ghi sai đủ kiểu thì bài nào cũng vẫn có khối, nằm trọn một file; đoạn hợp lệ trong một file giữ nguyên", () => {
+        let seed = 7;
+        const rand = (n: number) => (seed = (seed * 16807) % 2147483647) % n;
+        for (let run = 0; run < 300; run++) {
+            const files = 1 + rand(4);
+            const text = files === 1 ? sections(1 + rand(8)) : joined(Array.from({ length: files }, (_, k) => sections(1 + rand(4), 1 + k * 10)));
+            const count = sourceBlocks(text).length;
+            const docs = sourceDocs(text).length ? sourceDocs(text) : [{ first: 1, last: count }];
+            const [modules, perModule] = [1 + rand(4), 1 + rand(4)];
+            const raw = outline(Array.from({ length: modules * perModule }, () => [0, 0] as [number, number]), perModule) as { modules: { lessons: { blocks?: unknown }[] }[] };
+            for (const l of raw.modules.flatMap((m) => m.lessons)) {
+                const [first, kind] = [1 + rand(count + 1), rand(5)];
+                if (kind === 0) delete l.blocks;
+                else l.blocks = kind === 1 ? ["x"] : kind === 2 ? [first, first + rand(count)] : [first, first + rand(3) - 1];
+            }
+            const given = raw.modules.flatMap((m) => m.lessons.map((l) => l.blocks));
+            let s: { modules: { lessons: { blocks?: number[] }[] }[] };
+            try {
+                s = toSkeleton(withSource(text, { modules, lessons_per_module: perModule }), raw);
+            } catch (error) {
+                s = (error as Soft).value!;
+            }
+            const spans = blocksOf(s);
+            const docOf = (x: number) => docs.findIndex((d) => x <= d.last);
+            spans.forEach((b, i) => {
+                const g = given[i] as number[] | undefined;
+                const valid = Array.isArray(g) && typeof g[0] === "number" && g[0] >= 1 && g[0] <= g[1]! && g[1]! <= count;
+                // Đoạn hợp lệ: trong một file thì giữ nguyên, vắt hai file thì kẹp bên trong đoạn đó.
+                const kept = !valid || (docOf(g[0]!) === docOf(g[1]!) ? b?.[0] === g[0] && b?.[1] === g[1] : b![0]! >= g[0]! && b![1]! <= g[1]!);
+                const ok = !!b && b[0]! >= 1 && b[0]! <= b[1]! && b[1]! <= count && docOf(b[0]!) === docOf(b[1]!) && kept;
+                expect({ run, lesson: i + 1, b, g, ok }).toMatchObject({ ok: true });
+            });
+        }
+    });
+
+    it("lỗi ngôn ngữ và lỗi khối cùng lúc: một lời nhắn nêu cả hai, bản lượt cuối vẫn sạch khối", () => {
+        const error = softOf(() => toSkeleton(withSource(sections(3), { content_language: "en" }), outline([[1, 1], [3, 3], [2, 2], [3, 3]], 2)));
+        expect(error.message).toMatch(/^lesson "Bài học số 3" has blocks \[2, 2\] but comes after lesson "Bài học số 2" with blocks \[3, 3\];.*; write the course title, description, module and lesson titles and objectives in English/);
+        expect(blocksOf(error.value!)).toEqual([[1, 1], [3, 3], [2, 2], [3, 3]]);
+    });
+
+    it("route: model sai cả hai lượt → bài vắt hai file vẫn có source_range nằm trọn một file, bài lệch thứ tự giữ đoạn của nó, không bài nào thiếu", async () => {
+        const app = Fastify();
+        registerMoovAppRoutes(app);
+        const bodies = [`Bài 1. Lá cây\n${body()}`, `Bài 1. Động vật\n${body()}`, `Bài 1. Đá\n${body()}`];
+        const text = joined(bodies);
+        const ranges = async (instructions: string) => {
+            const payload = { ...withSource(text, { modules: 1, lessons_per_module: 3, activities_per_lesson: 1 }), instructions };
+            const r = await app.inject({ method: "POST", url: "/api/moov-app/courses/outline", headers: { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" }, payload });
+            expect(r.statusCode).toBe(200);
+            return r.json().outline.modules[0].lessons.map((l: { source_range?: { start: number; end: number } }) => l.source_range && text.slice(l.source_range.start, l.source_range.end));
+        };
+        // Mock ghi khối theo "[blocks …]" ở mọi lượt. Bài 1 lấy khối 1–2 (file 1 và 2, mỗi file một khối) → kẹp về file 1.
+        expect(await ranges("[blocks 1-2 2-2 3-3]")).toEqual(bodies);
+        // Bài 3 (khối 2, lệch sau bài 2 ở khối 3) giữ đoạn model chọn: nằm trọn file 2.
+        expect(await ranges("[blocks 1-1 3-3 2-2]")).toEqual([bodies[0], bodies[2], bodies[1]]);
+        // Lượt làm lại hỏng hẳn (JSON hỏng): trả bản lượt đầu (chỉ có lỗi mềm) thay vì 422.
+        expect(await ranges("[blocks 1-1 3-3 2-2] [retry-broken]")).toEqual([bodies[0], bodies[2], bodies[1]]);
+        // Model bỏ trống hết: vẫn không bài nào thiếu source_range, mỗi bài nằm trọn một file.
+        expect(await ranges("[blocks]")).toEqual(bodies);
+        await app.close();
+    });
+
+    it("lượt khung đầu xong sau 30 giây: lỗi mềm khỏi làm lại (tránh quá hạn 90 giây), vẫn trả bản lượt đầu (đã sửa khối)", async () => {
+        const app = Fastify();
+        registerMoovAppRoutes(app);
+        const bodies = [`Bài 1. Lá cây\n${body()}`, `Bài 1. Động vật\n${body()}`, `Bài 1. Đá\n${body()}`];
+        const text = joined(bodies);
+        // Mỗi lần đọc giờ trôi 20 giây: lượt khung đầu (đọc giờ lúc nhận yêu cầu, trong gateway và log) xong sau mốc 30 giây.
+        let now = 0;
+        const clock = vi.spyOn(Date, "now").mockImplementation(() => (now += 20_000));
+        const info = vi.spyOn(logger, "info");
+        const warn = vi.spyOn(logger, "warn");
+        try {
+            const payload = { ...withSource(text, { modules: 1, lessons_per_module: 3, activities_per_lesson: 1 }), instructions: "[blocks 1-1 3-3 2-2]" };
+            const r = await app.inject({ method: "POST", url: "/api/moov-app/courses/outline", headers: { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" }, payload });
+            expect(r.statusCode).toBe(200);
+            const got = r.json().outline.modules[0].lessons.map((l: { source_range: { start: number; end: number } }) => text.slice(l.source_range.start, l.source_range.end));
+            expect(got).toEqual([bodies[0], bodies[2], bodies[1]]);
+            expect(info.mock.calls.some((call) => call[1] === "course outline retry")).toBe(false);
+            expect(warn).toHaveBeenCalledWith(expect.objectContaining({ late: true }), "course outline soft problems remain after retry, returned anyway");
+        } finally {
+            clock.mockRestore();
+            info.mockRestore();
+            warn.mockRestore();
+            await app.close();
+        }
     });
 });
