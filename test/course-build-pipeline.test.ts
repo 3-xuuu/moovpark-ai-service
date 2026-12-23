@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { Value } from "@sinclair/typebox/value";
 import { BLOCK_LABELS as COURSE_BLOCK_NAMES } from "../src/blocks/index.js";
-import { buildCourse } from "../src/course-build/pipeline.js";
+import { buildCourse, keepGood } from "../src/course-build/pipeline.js";
 import { Course } from "../src/course-build/schema.js";
 import { checkCourse } from "../src/course-build/check.js";
 import { courseToDraft } from "../src/course-build/to-draft.js";
@@ -284,12 +284,52 @@ describe("buildCourse pipeline", () => {
         await expect(buildCourse(spec)).rejects.toThrow(/Course plan unreadable/);
     });
 
+    it("hướng A 23/12: bỏ bài tập lỗi khi còn ≥ 3 câu, đề chặng xin thừa 3 câu và giữ đúng số câu tốt, không gọi model thêm", async () => {
+        expect(keepGood(["a", "b", "c", "d", "e"], (i) => i === 1, 3, 5)).toEqual(["a", "c", "d", "e"]);
+        expect(keepGood(["a", "b", "c"], (i) => i === 1, 3, 5)).toEqual(["a", "b", "c"]);
+        expect(keepGood(["a", "b", "c", "d"], (i) => i === 0 || i === 1, 3, 3)).toEqual(["a", "c", "d"]);
+        const items = ["x"];
+        expect(keepGood(items, () => false, 1, 1)).toBe(items);
+        const good = question(["event_whenflagclicked"], 1);
+        const bad = { ...question(["event_whenflagclicked"], 1), answer: "Khi nhận tin nhắn …", distractors: ["Khi bấm vào cờ xanh", "Nói …"] };
+        fake.queue.push(serialize(validPlan),
+            serialize({ ...lesson("Luyện cờ xanh.", ["event_whenflagclicked"]), exercises: [question(["event_whenflagclicked"]), question(["control_forever"]), question(["event_whenflagclicked"]), question(["event_whenflagclicked"]), question(["event_whenflagclicked"])] }),
+            serialize(lesson("Luyện chuyển động.", ["event_whenflagclicked", "motion_movesteps"])),
+            serialize(lesson("Bài luyện lời thoại.", ["looks_say"])),
+            serialize({ ...stageCall(), checkpoint: { questions: [good, bad, good, good, bad, good, good, good, good] } }), serialize(stageCall(["looks_say"], 3)), serialize(finalCall()));
+        const result = await buildCourse(spec, { concurrency: 1, crossCheck: false });
+        expect(fake.queue).toHaveLength(0);
+        expect(result.problems).toEqual([]);
+        expect(result.course.stages[0]!.lessons[0]!.exercises.map((e) => e.uses)).toEqual(Array.from({ length: 4 }, () => ["event_whenflagclicked"]));
+        expect(result.course.stages[0]!.stage_test.questions).toHaveLength(6);
+        expect(result.course.stages[0]!.stage_test.questions.every((q) => q.answer === "A")).toBe(true);
+        const stageData = String(fake.calls.find((call) => String(call.messages[1]!.content).includes("Stage call"))!.messages[1]!.content);
+        expect(stageData).toContain('"checkpoint_questions":6,"spare_questions":3');
+        expect(stageData).toContain("exactly 6 questions, then 3 spare questions at the end: 9 in total");
+    });
+
+    it("hướng A: bản sửa bằng code còn lỗi khác thì lượt sửa báo model đúng số câu theo bản nó viết", async () => {
+        const first = lesson("Làm quen cờ xanh.", ["event_whenflagclicked"]);
+        // Câu 2 dùng khối chưa dạy (bỏ được), bước 1 trỏ ảnh không có (code không sửa được) → phải gọi lại.
+        const faulty = { ...first, steps: first.steps.map((step, i) => (i === 0 ? { ...step, image_id: "khong-co" } : step)), exercises: [question(["event_whenflagclicked"]), question(["control_forever"]), question(["event_whenflagclicked"]), question(["event_whenflagclicked"]), question(["event_whenflagclicked"])] };
+        fake.queue.push(serialize(validPlan), serialize(faulty), serialize(first),
+            serialize(lesson("Luyện chuyển động.", ["event_whenflagclicked", "motion_movesteps"])), serialize(lesson("Bài luyện lời thoại.", ["looks_say"])),
+            serialize(stageCall()), serialize(stageCall(["looks_say"], 3)), serialize(finalCall()));
+        const result = await buildCourse(spec, { concurrency: 1, crossCheck: false });
+        expect(fake.queue).toHaveLength(0);
+        expect(result.problems).toEqual([]);
+        const retry = fake.calls.find((call) => call.messages.length > 2)!;
+        const told = String(retry.messages.at(-1)!.content);
+        expect(told).toContain("lesson 1, exercise 2");
+        expect(told).toContain("khong-co");
+    });
+
     it("sửa bằng code khi đọc: bài chỉ có khối bắt đầu bỏ dự án; rubric bỏ id không chấm được, khối mũ về requiredEvents, bỏ tên nhân vật đề không dặn; 'end' của ScratchJr = endstack", async () => {
         const task = "Bấm cờ xanh, nhân vật di chuyển.";
         fake.queue.push(serialize(validPlan),
             serialize({ ...lesson("Làm quen cờ xanh.", ["event_whenflagclicked"]), sample_project: { description: "Chỉ có cờ xanh.", required_sprites: [] }, rubric: { requiredEvents: ["event_whenflagclicked"], requiredOpcodes: [], requiredSprites: [], minBlocks: 1 } }),
             serialize({ ...lesson("Bấm cờ xanh rồi di chuyển nhé.", ["event_whenflagclicked", "motion_movesteps"]), sample_project: { description: "Tạo một nhân vật 'Quả táo'. Bấm cờ xanh, nhân vật di chuyển.", required_sprites: [] },
-                images: [{ id: "blocks-1", kind: "blocks", caption: "Khối mẫu", dsl: { scripts: [[{ opcode: "event_whenflagclicked" }]] } }, { id: "s1", kind: "stage", caption: "Sân khấu", source: "Mèo đứng giữa sân khấu." }],
+                images: [{ id: "blocks-1", kind: "blocks", caption: "Khối mẫu", dsl: { scripts: [[{ opcode: "event_whenflagclicked" }, { opcode: "motion_movesteps", inputs: { STEPS: null, A: true, B: {} } }]] } }, { id: "s1", kind: "stage", caption: "Sân khấu", source: "Mèo đứng giữa sân khấu." }, { id: "e1", kind: "screenshot", caption: "Màn hình", source: { description: "Bấm cờ xanh ở góc trên." } }],
                 rubric: { requiredEvents: [], requiredOpcodes: ["event_whenflagclicked", "motion_movesteps", "data_variable"], requiredSprites: ["Quả táo"], minBlocks: 2 } }),
             serialize({ ...lesson("Kể chuyện nhé.", ["event_whenflagclicked", "looks_say"]), extensions: ["Cho mèo nói thêm một câu."] }),
             serialize(stageCall()), serialize((() => {
@@ -306,7 +346,8 @@ describe("buildCourse pipeline", () => {
         expect(first!.sample_project).toBeNull();
         expect(second!.rubric).toEqual({ requiredEvents: ["event_whenflagclicked"], requiredOpcodes: ["motion_movesteps"], requiredSprites: [], minBlocks: 2 });
         // Ảnh thiếu lớp "source" hoặc source là chữ vẫn đọc được.
-        expect(second!.images).toEqual([{ id: "blocks-1", kind: "blocks", caption: "Khối mẫu", source: { dsl: { scripts: [[{ opcode: "event_whenflagclicked" }]] } } }, { id: "s1", kind: "stage", caption: "Sân khấu", source: { description: "Mèo đứng giữa sân khấu." } }]);
+        // Ô khối null/true/{} bỏ đi; screenshot ghi nhầm "description" vẫn lấy chữ đó.
+        expect(second!.images).toEqual([{ id: "blocks-1", kind: "blocks", caption: "Khối mẫu", source: { dsl: { scripts: [[{ opcode: "event_whenflagclicked" }, { opcode: "motion_movesteps" }]] } } }, { id: "s1", kind: "stage", caption: "Sân khấu", source: { description: "Mèo đứng giữa sân khấu." } }, { id: "e1", kind: "screenshot", caption: "Màn hình", source: { scenario: "Bấm cờ xanh ở góc trên." } }]);
         expect(result.problems).toEqual([]);
         expect(String(fake.calls[1]!.messages[1]!.content)).toContain("Only start blocks are taught so far");
         expect(result.course.stages[1]!.lessons[0]!.extensions.map((x) => [x.text, x.uses])).toEqual([["Cho mèo nói thêm một câu.", []]]);

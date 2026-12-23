@@ -1133,6 +1133,9 @@ describe("activity output validation", () => {
         expect(() => check("Tap the cat to turn your sprite to the right.", ["onclick", "right"])).not.toThrow();
         expect(() => check("Mèo di chuyển theo hướng sang phải.", ["right"])).toThrow(/use "forward"/);
         expect(() => check("Mèo quay lại rồi đi sang phải.", ["right"])).toThrow(/use "forward"/);
+        // Dựng khoá 23/12: chữ in đậm và tên khối nêu để so sánh không phải đề bảo đi; đi thật vẫn bị chặn.
+        expect(() => check("Robot sẽ **xoay mặt** sang trái. Nó khác với khối **đi sang trái** (mũi tên thẳng).", ["left"])).not.toThrow();
+        expect(() => check("Robot **đi** sang trái.", ["left"])).toThrow(/use "back"/);
         expect(() => check("Mèo đi về hướng bên trái.", ["left"])).toThrow(/use "back"/);
     });
 

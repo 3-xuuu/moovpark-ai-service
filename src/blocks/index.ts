@@ -94,7 +94,9 @@ export function courseBlockMentions(text: string, ids: readonly string[], labels
         // "A và B" nối hai tên khối (lựa chọn "Khi bấm vào cờ xanh và Di chuyển … bước") là hai khối, không phải khối "… và …" (dựng thử 23/12).
         // Hai vế đều là khối đúng/sai ("Chuột được nhấn? và phím space được bấm?") thì vẫn là khối "… và …" thật.
         const joiner = anyOf ? matched.find((pattern) => pattern.length === longest && JOINERS.has(pattern.stripped))?.stripped : undefined;
-        const sides = joiner ? segment.split(new RegExp(`\\s+${joiner}\\s+`, "u")).map((side) => courseBlockMentions(side, ids, labels, { shortNames, anyOf })) : [];
+        // Chỉ gọi lại khi tách được thật ("…và…" không có khoảng trắng thì không tách): gọi lại trên chính đoạn đó là đệ quy vô hạn (dựng thử 23/12 tràn ngăn xếp).
+        const split = joiner ? segment.split(new RegExp(`\\s+${joiner}\\s+`, "u")) : [];
+        const sides = split.length > 1 ? split.map((side) => courseBlockMentions(side, ids, labels, { shortNames, anyOf })) : [];
         const boolean = (id: string) => id.startsWith("operator_") || /\?$/u.test(labels[id]?.en ?? "");
         if (sides.length > 1 && sides.every((side) => side.length) && sides.flat(2).some((id) => !boolean(id))) {
             mentions.push(...sides.flat());
