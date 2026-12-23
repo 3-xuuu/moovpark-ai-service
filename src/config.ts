@@ -248,6 +248,8 @@ export const config = {
         hintDeadlineMs: num("HINT_DEADLINE_MS", 15_000),
         /** Tra từ/dịch khi học sinh bôi đen chữ: em đang chờ popup, moov-app đọc 15 giây (hợp đồng 22/12). */
         lookupDeadlineMs: num("LOOKUP_DEADLINE_MS", 12_000),
+        /** Chấm bài viết: moov-app chờ 45 giây (hợp đồng 23/12) → dừng ở 40 giây. */
+        writingGradeDeadlineMs: num("WRITING_GRADE_DEADLINE_MS", 40_000),
         // moov-app chờ 20 giây (hợp đồng code/debug) → tự dừng sớm hơn.
         codeDebugDeadlineMs: num("CODE_DEBUG_DEADLINE_MS", 15_000),
         /** Chấm phát âm (xin vé + viết nhận xét): người học đang chờ trên app. */

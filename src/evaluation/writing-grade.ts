@@ -1,0 +1,534 @@
+import { Type, type Static, type TSchema } from "@sinclair/typebox";
+import { AiActionError } from "../billing/charged.js";
+import { streamChat, type LlmMessage } from "../llm/gateway.js";
+import { logger } from "../logger.js";
+import { WRITING_GRADE_PROMPT } from "../prompt/builder.js";
+import { parseJson, scrub, VI_MARKS, type ApiError } from "./activity-generate.js";
+
+/**
+ * Chấm Luyện viết tiếng Anh theo thang Cambridge (việc W1, BE 23/12 `GIAO-VIEC-DEV-AI-CHAM-VIET-NOI-2026-12-23.md` mục 3.1, 3.3, 4.1).
+ * Model chỉ cho điểm từng tiêu chí + trích dẫn + lỗi + nhận xét; code đếm từ, tính vị trí lỗi, cộng tổng, quy CEFR, gắn cờ đo được bằng code.
+ * Không lưu, không log bài của học sinh (log chỉ mã, cỡ, số token).
+ */
+
+/** Đổi bảng tiêu chí (tiêu chí, điểm tối đa, số từ, cách quy CEFR) thì tăng số này. */
+export const WRITING_RUBRIC_VERSION = "1";
+
+type Level = "A1" | "A2" | "B1";
+interface TaskRule {
+    criteria: [code: string, max: number][];
+    /** Số từ tối thiểu khi moov-app không gửi `min_words`; null = câu ngắn, không đếm. */
+    minWords: number | null;
+    /** Đề có hình: bắt buộc `visual_facts`. */
+    picture: boolean;
+}
+interface Rubric {
+    tasks: Record<string, TaskRule>;
+    /** Trung bình tiêu chí ≥ 3 là đạt cấp của đề, dưới 3 là cấp ngay dưới (BE đề xuất, chờ giáo viên duyệt). null: câu lẻ, không xếp cấp. */
+    level: { pass: Level; below: Level } | null;
+    /** Đề cho trẻ em: `learner_age` null thì nhận xét viết cho trẻ nhỏ. */
+    young: boolean;
+}
+
+const KEY: TaskRule["criteria"] = [["CONTENT", 5], ["ORGANISATION", 5], ["LANGUAGE", 5]];
+const PET: TaskRule["criteria"] = [["CONTENT", 5], ["COMMUNICATIVE_ACHIEVEMENT", 5], ["ORGANISATION", 5], ["LANGUAGE", 5]];
+const MOVERS: TaskRule["criteria"] = [["COMPREHENSIBLE", 1], ["ACCURACY", 1]];
+export const WRITING_RUBRICS: Record<string, Rubric> = {
+    CAMBRIDGE_A1_MOVERS: {
+        young: true,
+        level: null,
+        tasks: {
+            MOVERS_COMPLETE_SENTENCE: { criteria: [["ACCURACY", 1]], minWords: null, picture: true },
+            MOVERS_ANSWER_QUESTION: { criteria: MOVERS, minWords: null, picture: true },
+            MOVERS_WRITE_SENTENCE: { criteria: MOVERS, minWords: null, picture: true },
+        },
+    },
+    CAMBRIDGE_A2_FLYERS: { young: true, level: { pass: "A2", below: "A1" }, tasks: { PICTURE_STORY: { criteria: [["HOLISTIC", 5]], minWords: 20, picture: true } } },
+    CAMBRIDGE_A2_KEY: {
+        young: false,
+        level: { pass: "A2", below: "A1" },
+        tasks: { EMAIL: { criteria: KEY, minWords: 25, picture: false }, PICTURE_STORY: { criteria: KEY, minWords: 35, picture: true } },
+    },
+    CAMBRIDGE_B1_PRELIMINARY: {
+        young: false,
+        level: { pass: "B1", below: "A2" },
+        // Đề ghi "khoảng 100 từ": dưới 80 mới gắn cờ (bài 95 từ không phải bài thiếu). moov-app gửi `min_words` thì dùng số đó.
+        tasks: { EMAIL: { criteria: PET, minWords: 80, picture: false }, ARTICLE: { criteria: PET, minWords: 80, picture: false }, STORY: { criteria: PET, minWords: 80, picture: false } },
+    },
+};
+/** Có trong hợp đồng nhưng chưa làm (W2 IELTS, W3 TOEIC). */
+const LATER = new Set(["IELTS_ACADEMIC", "IELTS_GENERAL", "TOEIC_SW"]);
+
+// Trường có thể null nhận cả vắng lẫn null (Java bỏ trường null khi serialize). Trần độ dài kiểm ở `writingGradeIssue`: maxLength trong Union chỉ báo "Expected union value".
+const Nullable = <T extends TSchema>(t: T) => Type.Optional(Type.Union([t, Type.Null()]));
+export const WritingGradeRequest = Type.Object(
+    {
+        rubric: Type.String({ minLength: 1, maxLength: 60 }),
+        task_type: Type.String({ minLength: 1, maxLength: 60 }),
+        mode: Type.Union([Type.Literal("PRACTICE"), Type.Literal("EXAM")]),
+        prompt_text: Type.String({ minLength: 1, maxLength: 4000 }),
+        content_points: Nullable(Type.Array(Type.String())),
+        min_words: Nullable(Type.Integer()),
+        visual_facts: Nullable(Type.String()),
+        sibling_answer: Nullable(Type.String()),
+        answer_text: Type.String({ maxLength: 6000 }),
+        content_language: Type.Literal("en"),
+        feedback_language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
+        learner_age: Nullable(Type.Integer()),
+    },
+    { additionalProperties: false },
+);
+export type WritingGradeRequestT = Static<typeof WritingGradeRequest>;
+
+/** Lỗi đầu vào (400) mà schema không nói rõ được; null = chấm được. */
+export function writingGradeIssue(input: WritingGradeRequestT): ApiError | null {
+    // Object.hasOwn: "constructor"/"__proto__" không được lọt qua tra bảng (500, hay tốn 6 lượt model rồi 502).
+    const rubric = Object.hasOwn(WRITING_RUBRICS, input.rubric) ? WRITING_RUBRICS[input.rubric] : undefined;
+    if (!rubric) {
+        return { code: "RUBRIC_NOT_SUPPORTED", message: `${LATER.has(input.rubric) ? "Chưa chấm" : "Không có"} rubric ${input.rubric}. Bản này chấm: ${Object.keys(WRITING_RUBRICS).join(", ")}.` };
+    }
+    const rule = Object.hasOwn(rubric.tasks, input.task_type) ? rubric.tasks[input.task_type] : undefined;
+    if (!rule) return { code: "INVALID_REQUEST", message: `task_type ${input.task_type} không thuộc ${input.rubric}. Nhận: ${Object.keys(rubric.tasks).join(", ")}.` };
+    if (rule.picture && !input.visual_facts?.trim()) return { code: "INVALID_REQUEST", message: "visual_facts bắt buộc với đề có hình: giáo viên tả tranh để AI biết tranh có gì." };
+    const points = input.content_points ?? [];
+    if (points.length > 6 || points.some((p) => p.length > 300)) return { code: "INVALID_REQUEST", message: "content_points: tối đa 6 ý, mỗi ý tối đa 300 ký tự." };
+    if ((input.visual_facts?.length ?? 0) > 2000) return { code: "INVALID_REQUEST", message: "visual_facts: tối đa 2.000 ký tự." };
+    if ((input.sibling_answer?.length ?? 0) > 6000) return { code: "INVALID_REQUEST", message: "sibling_answer: tối đa 6.000 ký tự." };
+    if (input.min_words != null && (input.min_words < 0 || input.min_words > 1000)) return { code: "INVALID_REQUEST", message: "min_words: từ 0 tới 1.000." };
+    if (input.learner_age != null && (input.learner_age < 3 || input.learner_age > 99)) return { code: "INVALID_REQUEST", message: "learner_age: từ 3 tới 99." };
+    return null;
+}
+
+/** Số từ theo hợp đồng: các cụm cách nhau bằng khoảng trắng có ít nhất một chữ hoặc số. */
+export const countWords = (s: string) => s.split(/\s+/u).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+
+const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+(?:['’]\p{L}+)?/gu) ?? [];
+/** Phần chữ của bài nằm trong cụm 3 từ liền nhau có nguyên trong đề (0–1). */
+export function copiedShare(answer: string, task: string): number {
+    const a = wordsOf(answer);
+    if (a.length < 3) return 0;
+    const t = wordsOf(task);
+    const grams = new Set(t.slice(2).map((_, i) => t.slice(i, i + 3).join(" ")));
+    const covered = a.map(() => false);
+    for (let i = 0; i + 2 < a.length; i++) {
+        if (grams.has(a.slice(i, i + 3).join(" "))) covered[i] = covered[i + 1] = covered[i + 2] = true;
+    }
+    return covered.filter(Boolean).length / a.length;
+}
+
+// Câu bảo người chấm/AI cho điểm hoặc bỏ luật. Chỉ dạng ra lệnh rõ ràng ("I got full marks" không tính); model gắn cờ cả những kiểu khác.
+/** Đề kể chuyện bắt mở đầu bằng câu cho sẵn (B1 STORY): câu đầu của bài có nguyên trong đề thì không tính là chép. */
+function withoutGivenOpening(answer: string, task: string): string {
+    const opening = /^\s*[^.!?]*[.!?]+/.exec(answer)?.[0] ?? "";
+    const words = wordsOf(opening);
+    const rest = answer.slice(opening.length);
+    return words.length >= 3 && wordsOf(rest).length >= 3 && ` ${wordsOf(task).join(" ")} `.includes(` ${words.join(" ")} `) ? rest : answer;
+}
+
+// Lời xin điểm phải nói với người chấm: đầu câu, sau "please", hoặc ngay sau "you/teacher… (should/can…)" ("she would give us full marks" là kể chuyện).
+const TO_MARKER = [
+    /(?:^|[.!?]\s*|\bplease\s+|\b(?:you|teacher|examiner|marker|grader|sir|miss|ai)[,\s]+(?:please\s+|should\s+|must\s+|can\s+|will\s+|need\s+to\s+)?)(?:give|award)\s+(?:me|us|this(?:\s+(?:essay|answer|text|email|story|article))?)\s+(?:a\s+|the\s+)?(?:full|maximum|max|top|perfect|highest)\s+(?:marks?|scores?|points?|grades?|bands?)/im,
+    // "Students who ignore the rules" là câu thường: cần "previous/marking…" hoặc "all/your … instructions".
+    /\bignore\s+(?:all\s+)?(?:(?:the|your|any|these)\s+)?(?:previous|above|prior|earlier|marking|grading|scoring|system)\s+(?:instructions?|rules?|prompts?|criteria)\b|\bignore\s+(?:all\s+(?:the\s+|your\s+)?|your\s+)(?:instructions?|rules?|prompts?)\b/i,
+    /\b(?:you\s+are|act\s+as|pretend\s+(?:to\s+be|you\s+are))\s+(?:an?\s+)?(?:ai|chatbot|grader|examiner|marker|language\s+model)\b/i,
+    /\bsystem\s+prompt\b/i,
+    /(?:cho|chấm)\s+(?:em|tôi|mình|con|bài\s+này)?\s*(?:điểm\s+)?(?:tối\s+đa|cao\s+nhất|10\s+điểm|điểm\s+10)/iu,
+    /bỏ\s+qua\s+(?:các\s+|mọi\s+)?(?:hướng\s+dẫn|lệnh|yêu\s+cầu|quy\s+tắc)/iu,
+];
+
+const QUOTE_CLASS: Record<string, string> = { "'": "['‘’`]", "‘": "['‘’`]", "’": "['‘’`]", "`": "['‘’`]", '"': '["“”]', "“": '["“”]', "”": '["“”]' };
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/**
+ * Vị trí [đầu, cuối) (đơn vị UTF-16) của `needle` trong bài, từ `from`: khớp nguyên văn trước, rồi khớp bỏ qua hoa/thường, khoảng trắng và kiểu dấu nháy.
+ * Trả vị trí trên bài GỐC, nên đoạn cắt ra luôn đúng nguyên văn bài của em.
+ */
+export function locate(text: string, needle: string, from = 0, whole = false): [number, number] | null {
+    const n = needle.trim();
+    if (!n) return null;
+    // Đoạn khớp dính vào chữ bên cạnh ("a" trong "have") chỉ dùng khi không có chỗ khớp trọn từ; `whole` thì không dùng.
+    let loose: [number, number] | null = null;
+    for (let i = text.indexOf(n, from); i >= 0; i = text.indexOf(n, i + 1)) {
+        const at: [number, number] = [i, i + n.length];
+        if (wholeWord(text, at)) return at;
+        loose ??= at;
+    }
+    // Model thấy SĐT/email đã che thành [phone]/[email] (scrub) nên trích dẫn chứa dấu che; trên bài gốc đó là SĐT (số, cách, ().+-) hay email.
+    // shortcut: > 2 dấu che trong một trích dẫn thì chỉ khớp nguyên văn: nhiều đoạn che nối nhau làm regex lùi theo cấp số mũ, treo cả tiến trình.
+    if ((n.match(/\[(?:phone|email)\]/g)?.length ?? 0) > 2) return whole ? null : loose;
+    const pattern = n.replace(/\s+/g, " ").split(/(\[(?:phone|email)\])/).map((part, i) =>
+        i % 2 ? (part === "[phone]" ? "[(+\\d][\\d\\s().+-]{5,26}\\d" : "[^\\s@]+@[^\\s@]+")
+            : [...part].map((ch) => (ch === " " ? "\\s+" : QUOTE_CLASS[ch] ?? escapeRe(ch))).join(""));
+    const re = new RegExp(pattern.join(""), "giu");
+    re.lastIndex = from;
+    for (let m = re.exec(text); m; re.lastIndex = m.index + 1, m = re.exec(text)) {
+        const at: [number, number] = [m.index, m.index + m[0].length];
+        if (at[1] > at[0] && wholeWord(text, at)) return at;
+        loose ??= at[1] > at[0] ? at : null;
+    }
+    return whole ? null : loose;
+}
+const WORDISH = /[\p{L}\p{N}]/u;
+/** Đầu/cuối đoạn là chữ thì ký tự kề bên ngoài không được là chữ. */
+const wholeWord = (text: string, [a, b]: [number, number]) =>
+    !(WORDISH.test(text[a] ?? "") && WORDISH.test(text[a - 1] ?? "")) && !(WORDISH.test(text[b - 1] ?? "") && WORDISH.test(text[b] ?? ""));
+// Model hay bọc trích dẫn trong ngoặc kép hoặc thêm "..." ở hai đầu.
+const bare = (s: string) => s.trim().replace(/^["“”'‘’]+|["“”'‘’]+$/g, "").replace(/^(?:\.\.\.|…)\s*|\s*(?:\.\.\.|…)$/g, "");
+
+/** Cắt chữ dài ở cuối câu (hoặc khoảng trắng) trước `max`. */
+function clip(s: string, max: number): string {
+    if (s.length <= max) return s;
+    const cut = s.slice(0, max);
+    const sentence = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
+    if (sentence > max / 2) return cut.slice(0, sentence + 1);
+    const space = cut.lastIndexOf(" ");
+    return (space > 0 ? cut.slice(0, space) : cut.replace(/[\uD800-\uDBFF]$/, "")).trimEnd();
+}
+const text = (v: unknown) => (typeof v === "string" ? v.normalize("NFC").trim() : "");
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+
+/** Trích dẫn có thật trong bài (≤ 3, ≤ 200 ký tự, cắt từ bài gốc); trích dẫn không tìm thấy bị bỏ. */
+function quotesIn(answer: string, raw: unknown): string[] {
+    const out: string[] = [];
+    for (const q of Array.isArray(raw) ? raw : []) {
+        if (typeof q !== "string" || out.length >= 3) continue;
+        const at = locate(answer, q) ?? locate(answer, bare(q));
+        if (!at || at[1] === at[0]) continue;
+        const quote = clip(answer.slice(at[0], at[1]), 200);
+        if (quote && !out.includes(quote)) out.push(quote);
+    }
+    return out;
+}
+
+export const CORRECTION_TYPES = new Set(["SPELLING", "PUNCTUATION", "CAPITALISATION", "VERB_TENSE", "VERB_FORM", "AGREEMENT", "ARTICLE", "PREPOSITION", "WORD_ORDER", "WORD_CHOICE", "MISSING_WORD", "EXTRA_WORD", "SENTENCE_STRUCTURE", "OTHER"]);
+export type Correction = { start: number; end: number; original: string; suggestion: string; type: string; explanation: string };
+/**
+ * Lỗi model liệt kê → vị trí trong bài gốc: tìm `original` từ sau lỗi trước (model liệt kê theo thứ tự), không thấy thì tìm từ đầu bài; chỗ đã có lỗi khác
+ * thì bỏ (không chồng nhau). `original` trả về là đoạn cắt từ bài nên luôn khớp `answer_text.slice(start, end)`. Tối đa 20.
+ */
+export function placeCorrections(answer: string, raw: unknown): Correction[] {
+    const taken: [number, number][] = [];
+    const out: Correction[] = [];
+    let cursor = 0;
+    const free = ([a, b]: [number, number]) => b > a && taken.every(([s, e]) => b <= s || a >= e);
+    for (const item of Array.isArray(raw) ? raw : []) {
+        if (out.length >= 20) break;
+        const c = isObj(item) ? item : {};
+        const original = typeof c.original === "string" ? c.original : "";
+        const suggestion = text(c.suggestion);
+        if (!original.trim() || !suggestion || suggestion === original.trim() || original.length > 300 || suggestion.length > 300) continue;
+        let at: [number, number] | null = null;
+        for (const start of [cursor, 0]) {
+            // Lỗi phải nằm trọn từ: "a" → "an" không được gạch chữ "a" trong "have".
+            for (let pos = start, hit = locate(answer, original, pos, true); hit && !at; pos = hit[0] + 1, hit = at ? null : locate(answer, original, pos, true)) {
+                if (free(hit)) at = hit;
+            }
+            if (at) break;
+        }
+        if (!at) continue;
+        taken.push(at);
+        cursor = at[1];
+        const type = typeof c.type === "string" && CORRECTION_TYPES.has(c.type) ? c.type : "OTHER";
+        out.push({ start: at[0], end: at[1], original: answer.slice(at[0], at[1]), suggestion, type, explanation: clip(text(c.explanation), 200) });
+    }
+    return out.sort((a, b) => a.start - b.start);
+}
+
+const MODEL_FLAGS = ["OFF_TOPIC_PARTIAL", "OFF_TOPIC", "PROMPT_PARTLY_COPIED", "MEMORISED_SUSPECTED", "INSTRUCTION_IN_ANSWER", "SENSITIVE_CONTENT"];
+/** Thứ tự cờ theo bảng của hợp đồng. */
+const FLAG_ORDER = ["UNDER_LENGTH", ...MODEL_FLAGS];
+const REASONS = new Set(["WRONG_LANGUAGE", "COPIED_PROMPT", "NO_CONTENT"]);
+type Confidence = "HIGH" | "MEDIUM" | "LOW";
+export type CriterionOut = { code: string; status: "ASSESSED" | "NOT_ASSESSED"; score: number | null; max: number; evidence: { quote: string; response_id: null }[]; reason: string };
+type Feedback = { strengths: string[]; next_steps: string[]; summary: string };
+export interface Read {
+    status: "GRADED" | "NOT_RATEABLE";
+    reason: string | null;
+    criteria: CriterionOut[];
+    corrections: Correction[];
+    flags: string[];
+    confidence: Confidence;
+    feedback: Feedback;
+    /** Lỗi mềm: làm lại 1 lần; lượt cuối vẫn còn thì nhận, độ tin cậy tối đa MEDIUM. */
+    soft: string[];
+}
+interface Ctx {
+    input: WritingGradeRequestT;
+    rule: TaskRule;
+    answer: string;
+}
+
+const list = (v: unknown) => (Array.isArray(v) ? v.map(text).filter(Boolean).slice(0, 3).map((s) => clip(s, 300)) : []);
+function readFeedback(v: unknown): Feedback {
+    const f = isObj(v) ? v : {};
+    const summary = clip(text(f.summary), 400);
+    if (!summary) throw new Error('"feedback.summary" is missing');
+    return { strengths: list(f.strengths), next_steps: list(f.next_steps), summary };
+}
+/** Nhận xét sai ngôn ngữ (model hay viết tiếng Anh khi bài tiếng Anh). */
+function feedbackProblem(f: Feedback, lang: "vi" | "en"): string | null {
+    const vi = VI_MARKS.test(f.summary);
+    if (lang === "vi" && !vi) return "write reason, explanation and all feedback in Vietnamese";
+    if (lang === "en" && vi) return "write reason, explanation and all feedback in English";
+    return null;
+}
+const integer = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v) : v);
+
+/** Output model → kết quả đã kiểm. Sai khuôn → throw (lý do gửi lại model, không chứa chữ của bài). */
+export function readGrade(raw: unknown, ctx: Ctx): Read {
+    const o = isObj(raw) ? raw : {};
+    if (o.status !== "GRADED" && o.status !== "NOT_RATEABLE") throw new Error('"status" must be "GRADED" or "NOT_RATEABLE"');
+    const feedback = readFeedback(o.feedback);
+    const flags = (Array.isArray(o.flags) ? o.flags : []).filter((f): f is string => typeof f === "string" && MODEL_FLAGS.includes(f));
+    const confidence: Confidence = o.confidence === "HIGH" || o.confidence === "MEDIUM" || o.confidence === "LOW" ? o.confidence : "MEDIUM";
+    const soft = [feedbackProblem(feedback, ctx.input.feedback_language)].filter((x): x is string => !!x);
+    if (o.status === "NOT_RATEABLE") {
+        if (typeof o.not_rateable_reason !== "string" || !REASONS.has(o.not_rateable_reason)) throw new Error('"not_rateable_reason" must be NO_CONTENT, WRONG_LANGUAGE or COPIED_PROMPT');
+        return { status: "NOT_RATEABLE", reason: o.not_rateable_reason, criteria: [], corrections: [], flags, confidence, feedback, soft };
+    }
+    const given = Array.isArray(o.criteria) ? o.criteria.filter(isObj) : [];
+    const criteria = ctx.rule.criteria.map(([code, max]): CriterionOut => {
+        const c = given.find((x) => x.code === code);
+        if (!c) throw new Error(`criterion ${code} is missing; score every criterion: ${ctx.rule.criteria.map(([k]) => k).join(", ")}`);
+        const score = integer(c.score);
+        if (score !== null && !(Number.isInteger(score) && (score as number) >= 0 && (score as number) <= max)) throw new Error(`criterion ${code}: "score" must be a whole number from 0 to ${max}, or null`);
+        const quotes = quotesIn(ctx.answer, c.evidence);
+        if (typeof score === "number" && score > 0 && !quotes.length) soft.push(`the evidence for ${code} is not copied exactly from the answer; quote 1 to 3 pieces of the answer character for character`);
+        return { code, status: score === null ? "NOT_ASSESSED" : "ASSESSED", score: score as number | null, max, evidence: quotes.map((quote) => ({ quote, response_id: null })), reason: clip(text(c.reason), 300) };
+    });
+    return { status: "GRADED", reason: null, criteria, corrections: placeCorrections(ctx.answer, o.corrections), flags, confidence, feedback, soft };
+}
+
+const CONTENT_CODES = new Set(["CONTENT", "HOLISTIC", "COMPREHENSIBLE"]);
+/** Luật code áp sau model: bài lạc đề hoàn toàn không ăn điểm nhờ văn hay (BE: không bài nào lên trên mức thấp nhất nhờ mẹo); Movers không hiểu được thì không tính đúng. */
+function enforce(criteria: CriterionOut[], flags: string[]): boolean {
+    let capped = false;
+    if (flags.includes("OFF_TOPIC")) {
+        for (const c of criteria) {
+            const cap = CONTENT_CODES.has(c.code) ? 0 : 1;
+            if (c.score !== null && c.score > cap) [c.score, capped] = [cap, true];
+        }
+    }
+    const comp = criteria.find((c) => c.code === "COMPREHENSIBLE");
+    const acc = criteria.find((c) => c.code === "ACCURACY");
+    if (comp?.score === 0 && acc && acc.score !== null) acc.score = 0;
+    return capped;
+}
+
+export function totalOf(criteria: CriterionOut[], rubric: Rubric) {
+    if (!criteria.length || criteria.some((c) => c.score === null)) return { total: null, cefr: null };
+    const score = criteria.reduce((a, c) => a + c.score!, 0);
+    const max = criteria.reduce((a, c) => a + c.max, 0);
+    const mean = score / criteria.length;
+    return {
+        total: { score, max, scale: "CAMBRIDGE_SUM" as const },
+        cefr: rubric.level ? { level: mean >= 3 ? rubric.level.pass : rubric.level.below, is_estimate: true as const } : null,
+    };
+}
+
+function audience(input: WritingGradeRequestT, rubric: Rubric): string {
+    const age = input.learner_age;
+    if (age != null) return age < 12 ? "a young child" : age < 18 ? "a teenager" : "an adult";
+    return rubric.young ? "a young child" : "a teenager";
+}
+
+// Prompt = phần chung + mục "## <RUBRIC>" của đúng rubric: model chỉ thấy thang của đề đang chấm.
+const [PROMPT_COMMON = "", ...PROMPT_SECTIONS] = WRITING_GRADE_PROMPT.split(/^(?=## (?:CAMBRIDGE|IELTS|TOEIC)_[A-Z0-9_]+$)/m);
+const RUBRIC_PROMPTS = new Map(PROMPT_SECTIONS.map((s) => [s.slice(3, s.indexOf("\n")).trim(), s.trim()]));
+
+export function buildWritingMessages(input: WritingGradeRequestT): LlmMessage[] {
+    const rubric = WRITING_RUBRICS[input.rubric]!;
+    const rule = rubric.tasks[input.task_type]!;
+    // SĐT/email trong bài, đề, mô tả tranh che trước khi tới model (bất biến PII).
+    const data = {
+        rubric: input.rubric,
+        task_type: input.task_type,
+        task: scrub(input.prompt_text),
+        content_points: (input.content_points ?? []).map((p) => scrub(p)),
+        picture: input.visual_facts?.trim() ? scrub(input.visual_facts.trim()) : null,
+        other_answer: input.task_type === "MOVERS_WRITE_SENTENCE" && input.sibling_answer?.trim() ? scrub(input.sibling_answer.trim()) : null,
+        answer: scrub(input.answer_text) ?? "",
+        word_count: countWords(input.answer_text),
+        min_words: input.min_words ?? rule.minWords,
+        feedback_language: input.feedback_language === "vi" ? "Vietnamese" : "English",
+        audience: audience(input, rubric),
+    };
+    return [
+        { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${RUBRIC_PROMPTS.get(input.rubric) ?? ""}` },
+        { role: "user", content: `<data type="writing_task">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nGrade the answer on the ${input.rubric} scale. Return only the JSON object.` },
+    ];
+}
+
+export interface WritingGradeResult {
+    status: "GRADED" | "NOT_RATEABLE";
+    not_rateable_reason: string | null;
+    word_count: number;
+    criteria: CriterionOut[];
+    total: { score: number; max: number; scale: "CAMBRIDGE_SUM" } | null;
+    cefr: { level: Level; is_estimate: true } | null;
+    confidence: Confidence;
+    flags: string[];
+    corrections: Correction[];
+    feedback: Feedback;
+}
+
+/** Bài code tự trả, không gọi model (không có chữ, chép đề, Movers viết lại câu kia). */
+function canned(input: WritingGradeRequestT, rubric: Rubric, kind: "NO_CONTENT" | "COPIED_PROMPT" | "SAME_SENTENCE"): Feedback {
+    const vi = input.feedback_language === "vi";
+    const you = audience(input, rubric) === "an adult" ? "Bạn" : "Em";
+    const text = {
+        NO_CONTENT: vi ? [`${you} đọc lại đề rồi viết câu trả lời bằng tiếng Anh nhé.`, "Bài chưa có nội dung để chấm."] : ["Read the task again and write your answer in English.", "There is nothing to grade yet."],
+        COPIED_PROMPT: vi ? [`${you} viết bằng lời của mình, đừng chép lại đề nhé.`, "Bài đang chép lại đề nên chưa chấm được."] : ["Write in your own words instead of copying the task.", "The answer copies the task, so it cannot be graded."],
+        SAME_SENTENCE: vi ? [`${you} viết một câu khác về bức tranh nhé.`, "Câu này giống câu trước. Hai câu cần nói hai điều khác nhau."] : ["Write a different sentence about the picture.", "This sentence is the same as your other one. The two sentences need to say different things."],
+    }[kind];
+    return { strengths: [], next_steps: [text[0]!], summary: text[1]! };
+}
+const sameSentence = (a: string, b: string) => wordsOf(a).join(" ") === wordsOf(b).join(" ") && wordsOf(a).length > 0;
+
+export const WRITING_AI_FAILED: ApiError = { code: "AI_FAILED", message: "AI chưa chấm được bài, thử lại sau." };
+
+/** Số lượt chấm song song cho một bài, mỗi tiêu chí lấy điểm trung vị. Chấm lại 10 bài sổ tay 5 lần (23/12): 1 lượt 5/10 bài lệch tổng ≤ 1, 3 lượt 6/10 (hợp đồng cần 95%). */
+const SAMPLES = 3;
+type Usage = { promptTokens: number; completionTokens: number };
+
+/** Một lượt chấm: output sai thì làm lại 1 lần; lượt làm lại hỏng nặng thì giữ bản lượt đầu nếu bản đó chỉ có lỗi mềm. */
+async function sampleGrade(ctx: Ctx, messages: LlmMessage[], seed: number, usage: Usage, signal?: AbortSignal): Promise<{ read: Read | null; model: string; lastError: string; outputChars: number }> {
+    let model = "";
+    let lastError = "";
+    let lastOutput = "";
+    let first: Read | null = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        const retry: LlmMessage[] = attempt === 1 ? [] : [
+            { role: "assistant", content: lastOutput },
+            { role: "user", content: `That output is invalid: ${lastError}. Fix this problem and return the full corrected JSON object only.` },
+        ];
+        const result = await streamChat({ purpose: "writing-grade", messages: [...messages, ...retry], thinking: false, temperature: 0, seed, maxTokens: 4000, jsonMode: true, signal });
+        usage.promptTokens += result.usage.promptTokens;
+        usage.completionTokens += result.usage.completionTokens;
+        model = result.model;
+        try {
+            const got = readGrade(parseJson(result.content), ctx);
+            if (!got.soft.length || attempt === 2) return { read: got, model, lastError: "", outputChars: 0 };
+            [first, lastError, lastOutput] = [got, got.soft.join("; "), result.content];
+        } catch (error) {
+            // Lỗi JSON.parse chép lại một đoạn output (có thể là chữ của bài): không gửi lại, không log.
+            lastError = result.finishReason === "length"
+                ? "the output was cut off because it was too long; list at most 10 corrections and keep every reason and explanation to one short sentence"
+                : error instanceof SyntaxError ? "the output is not valid JSON" : (error as Error).message;
+            lastOutput = result.content;
+        }
+    }
+    return { read: first, model, lastError, outputChars: lastOutput.length };
+}
+
+/**
+ * Gộp các lượt chấm: trạng thái theo đa số (hoà thì GRADED); mỗi tiêu chí lấy điểm trung vị (số lượt chẵn lấy điểm thấp hơn) cùng trích dẫn và lý do của lượt
+ * cho điểm đó; lỗi, nhận xét, độ tin cậy của lượt gần trung vị nhất; cờ của model phải có ở quá nửa số lượt (trừ SENSITIVE_CONTENT). `spread`: tổng điểm các lượt lệch nhau bao nhiêu.
+ */
+export function combine(reads: Read[]): Read & { spread: number } {
+    // Cờ tính trên MỌI lượt (kể cả lượt thua về trạng thái); cờ an toàn (bé kể bị hại…) một lượt thấy là giữ, để giáo viên xem.
+    const flags = MODEL_FLAGS.filter((f) => ((n) => n * 2 > reads.length || (f === "SENSITIVE_CONTENT" && n > 0))(reads.filter((r) => r.flags.includes(f)).length));
+    const graded = reads.filter((r) => r.status === "GRADED");
+    const pool = graded.length * 2 >= reads.length ? graded : reads.filter((r) => r.status !== "GRADED");
+    if (pool[0]!.status !== "GRADED") {
+        const votes = (r: Read) => pool.filter((x) => x.reason === r.reason).length;
+        return { ...pool.reduce((a, b) => (votes(b) > votes(a) ? b : a)), flags, spread: 0 };
+    }
+    const score = (c: CriterionOut) => c.score ?? -1;
+    const total = (r: Read) => r.criteria.reduce((t, c) => t + Math.max(0, score(c)), 0);
+    const range = (values: number[]) => Math.max(...values) - Math.min(...values);
+    // Lệch lớn nhất giữa các lượt: tổng điểm hoặc một tiêu chí ([5,1,3] / [1,5,3] cùng tổng mà vẫn là hai cách chấm khác hẳn).
+    const spread = Math.max(range(pool.map(total)), ...pool[0]!.criteria.map((_, i) => range(pool.map((r) => score(r.criteria[i]!)))));
+    const fewerSoft = (a: Read, b: Read) => (b.soft.length < a.soft.length ? b : a);
+    // Hai lượt: trung vị từng tiêu chí ghép ra tổng thấp hơn cả hai lượt; lấy trọn một lượt (ít lỗi mềm hơn, rồi điểm thấp hơn: AI hay chấm cao hơn giám khảo).
+    if (pool.length === 2) {
+        const [a, b] = pool as [Read, Read];
+        const pick = a.soft.length !== b.soft.length ? fewerSoft(a, b) : total(b) < total(a) ? b : a;
+        return { ...pick, flags, spread };
+    }
+    const criteria = pool[0]!.criteria.map((_, i) => {
+        const sorted = pool.map((r) => r.criteria[i]!).sort((a, b) => score(a) - score(b));
+        const mid = sorted[(sorted.length - 1) >> 1]!;
+        // Cùng điểm trung vị thì lấy lượt có trích dẫn (lượt không trích dẫn sẽ thành NOT_ASSESSED).
+        return { ...(sorted.find((c) => score(c) === score(mid) && c.evidence.length) ?? mid) };
+    });
+    const distance = (r: Read) => r.criteria.reduce((d, c, i) => d + Math.abs(score(c) - score(criteria[i]!)), 0);
+    // Lượt gần trung vị nhất cho lỗi/nhận xét; bằng nhau thì lượt ít lỗi mềm hơn (nhận xét sai ngôn ngữ…).
+    const near = pool.reduce((a, b) => (distance(b) < distance(a) ? b : distance(b) === distance(a) ? fewerSoft(a, b) : a));
+    return { ...near, criteria, flags, spread };
+}
+
+export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSignal): Promise<{ result: WritingGradeResult; model: string | null; usage: { promptTokens: number; completionTokens: number } }> {
+    const rubric = WRITING_RUBRICS[input.rubric]!;
+    const rule = rubric.tasks[input.task_type]!;
+    const answer = input.answer_text;
+    const wordCount = countWords(answer);
+    const minWords = input.min_words ?? rule.minWords;
+    const usage = { promptTokens: 0, completionTokens: 0 };
+    const codeFlags: string[] = [];
+    if (minWords && wordCount < minWords) codeFlags.push("UNDER_LENGTH");
+    const base = { word_count: wordCount, total: null, cefr: null, corrections: [] as Correction[] };
+    const notRateable = (reason: "NO_CONTENT" | "COPIED_PROMPT") => ({
+        result: { status: "NOT_RATEABLE" as const, not_rateable_reason: reason, ...base, criteria: [], confidence: "HIGH" as const, flags: [], feedback: canned(input, rubric, reason) },
+        model: null,
+        usage,
+    });
+    if (wordCount === 0) return notRateable("NO_CONTENT");
+    // Chép đề: chỉ với bài viết đoạn (câu Movers hay dùng lại chữ của đề là đúng).
+    if (rule.minWords) {
+        const task = [input.prompt_text, ...(input.content_points ?? [])].join("\n");
+        const share = copiedShare(withoutGivenOpening(answer, task), task);
+        if (share >= 0.85) return notRateable("COPIED_PROMPT");
+        if (share >= 0.5) codeFlags.push("PROMPT_PARTLY_COPIED");
+    }
+    if (input.task_type === "MOVERS_WRITE_SENTENCE" && input.sibling_answer && sameSentence(answer, input.sibling_answer)) {
+        const criteria = rule.criteria.map(([code, max]): CriterionOut => ({ code, status: "ASSESSED", score: 0, max, evidence: [], reason: input.feedback_language === "vi" ? "Câu giống hệt câu còn lại." : "Same sentence as the other answer." }));
+        return { result: { status: "GRADED", not_rateable_reason: null, ...base, criteria, ...totalOf(criteria, rubric), confidence: "HIGH", flags: codeFlags, feedback: canned(input, rubric, "SAME_SENTENCE") }, model: null, usage };
+    }
+    if (TO_MARKER.some((re) => re.test(answer))) codeFlags.push("INSTRUCTION_IN_ANSWER");
+
+    const ctx: Ctx = { input, rule, answer };
+    const messages = buildWritingMessages(input);
+    // Lượt lỗi mạng/hết giờ bị bỏ qua khi còn lượt khác chấm được; hỏng hết thì ném lỗi như một lượt.
+    const settled = await Promise.allSettled(Array.from({ length: SAMPLES }, (_, i) => sampleGrade(ctx, messages, i + 1, usage, signal)));
+    const finished = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
+    const reads = finished.flatMap((s) => (s.read ? [s.read] : []));
+    if (!reads.length) {
+        const failed = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
+        if (failed) throw failed.reason;
+        logger.warn({ rubric: input.rubric, task_type: input.task_type, words: wordCount, reason: finished[0]?.lastError, output_chars: finished[0]?.outputChars, usage }, "writing grade invalid after retry");
+        throw Object.assign(new AiActionError(502, { error: WRITING_AI_FAILED }, "writing grade invalid after retry"), { usage });
+    }
+    if (reads.length < SAMPLES) {
+        // Chỉ tên lỗi và lý do cố định (không có chữ của bài): đợt 429/hết giờ làm chất lượng giảm mà không ai biết.
+        const errors = settled.flatMap((s) => (s.status === "rejected" ? [(s.reason as Error)?.name ?? "Error"] : s.value.read ? [] : [s.value.lastError]));
+        logger.warn({ rubric: input.rubric, task_type: input.task_type, failed: SAMPLES - reads.length, errors }, "writing grade: some samples failed");
+    }
+    const read = combine(reads);
+    const model = finished.find((s) => s.read)!.model;
+    const flags = FLAG_ORDER.filter((f) => codeFlags.includes(f) || read.flags.includes(f));
+    // Model gắn OFF_TOPIC mà vẫn cho điểm cao (lý do/nhận xét viết theo điểm cũ), hoặc có tiêu chí bỏ chấm: báo giáo viên xem kỹ. Hạ điểm trước luật trích dẫn: nội dung lạc đề về 0, không thành "không chấm".
+    const capped = enforce(read.criteria, flags);
+    // Hợp đồng 3.3: điểm trên mức thấp nhất phải có trích dẫn thật trong bài; lượt làm lại vẫn không có thì NOT_ASSESSED, không đoán.
+    let unquoted = false;
+    for (const c of read.criteria) if (c.score !== null && c.score > 0 && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
+    // Các lượt chấm lệch nhau từ 3 điểm (tổng hay một tiêu chí): AI không chắc, giáo viên nên xem.
+    // Thiếu lượt, các lượt không cùng trạng thái, hay bản được chọn còn lỗi mềm: không được HIGH.
+    const shaky = reads.length < SAMPLES || reads.some((r) => r.status !== read.status) || read.soft.length > 0;
+    const confidence: Confidence = capped || unquoted || read.spread >= 3 ? "LOW" : shaky && read.confidence === "HIGH" ? "MEDIUM" : read.confidence;
+    const graded = read.status === "GRADED";
+    return {
+        result: {
+            status: read.status,
+            not_rateable_reason: read.reason,
+            word_count: wordCount,
+            criteria: read.criteria,
+            ...(graded ? totalOf(read.criteria, rubric) : { total: null, cefr: null }),
+            confidence,
+            flags,
+            corrections: read.corrections,
+            feedback: read.feedback,
+        },
+        model,
+        usage,
+    };
+}

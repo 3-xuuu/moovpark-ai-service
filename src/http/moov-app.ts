@@ -9,7 +9,8 @@ import { cachedHint, generateHint, HintRequest, prepareHint, type HintRequestT }
 import { CodeDebugRequest, debugCode, type CodeDebugRequestT } from "../evaluation/code-debug.js";
 import { prepareTts, synthesize, TtsRequest, type TtsRequestT } from "../evaluation/tts.js";
 import { askBuddy, BUDDY_IMAGE_MAX_BYTES, BuddyRequest, buddyImage, type BuddyRequestT } from "../evaluation/buddy.js";
-import { BUDDY_PROMPT_VERSION, LOOKUP_PROMPT_VERSION, PARENT_PULSE_PROMPT_VERSION } from "../prompt/builder.js";
+import { BUDDY_PROMPT_VERSION, LOOKUP_PROMPT_VERSION, PARENT_PULSE_PROMPT_VERSION, WRITING_GRADE_PROMPT_VERSION } from "../prompt/builder.js";
+import { gradeWriting, WRITING_RUBRIC_VERSION, WritingGradeRequest, writingGradeIssue, type WritingGradeRequestT } from "../evaluation/writing-grade.js";
 import { ParentPulseRequest, parentPulseIssue, writeParentPulse, type ParentPulseRequestT } from "../evaluation/parent-pulse.js";
 import { lookup, LookupRequest, lookupIssue, type LookupRequestT } from "../evaluation/lookup.js";
 import {
@@ -189,6 +190,24 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             strengths: result.strengths,
             next_steps: result.next_steps,
             meta: { model: result.model, prompt_version: PARENT_PULSE_PROMPT_VERSION, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
+        };
+    });
+
+    /**
+     * POST /api/moov-app/writing/grade — chấm một bài Luyện viết tiếng Anh theo thang Cambridge (W1, hợp đồng BE 23/12 mục 4.1). moov-app chờ 45 giây.
+     * Bài của học sinh không lưu, không log: lỗi chỉ log mã (`privateInput`), mọi lỗi theo dạng `{ error: { code, message } }`.
+     */
+    app.post<{ Body: unknown }>("/api/moov-app/writing/grade", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(WritingGradeRequest, req.body)) return invalidBody(reply, WritingGradeRequest, req.body);
+        const input = req.body as WritingGradeRequestT;
+        const issue = writingGradeIssue(input);
+        if (issue) return reply.code(400).send({ error: issue });
+        const graded = await runFree(reply, config.chat.writingGradeDeadlineMs, (signal) => gradeWriting(input, signal), { privateInput: true });
+        if (!graded) return;
+        return {
+            ...graded.result,
+            meta: { model: graded.model, rubric_version: WRITING_RUBRIC_VERSION, prompt_version: WRITING_GRADE_PROMPT_VERSION, prompt_tokens: graded.usage.promptTokens, completion_tokens: graded.usage.completionTokens },
         };
     });
 
