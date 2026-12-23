@@ -512,7 +512,7 @@ describe("chạy lời giải mẫu", () => {
         const gateway = await import("../src/llm/gateway.js");
         const llm = vi.spyOn(gateway, "streamChat");
         const calls = llm.mock.calls.length;
-        await expect(generateActivity({ ...input, instructions: "[wrong-solution]" })).rejects.toMatchObject({ status: 422, body: { error: GENERATION_INVALID } });
+        await expect(generateActivity({ ...input, instructions: "[wrong-solution]" })).rejects.toMatchObject({ status: 422, body: { error: { code: GENERATION_INVALID.code, reason: "TYPE_FAILED" } } });
         expect(llm.mock.calls.length - calls).toBe(2);
         expect(String(llm.mock.calls.at(-1)?.[0].messages.at(-1)?.content)).toMatch(/expected "6" but printed "3"/);
         const { activity } = await generateActivity(input);

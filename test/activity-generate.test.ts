@@ -26,6 +26,7 @@ import {
     screenSource,
     scrub,
     checkTopicInSource,
+    suggestTypes,
     shiftLastNumber,
     stripLeadRef,
     toActivity,
@@ -925,7 +926,7 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(r.activity.title).toBe("Sơ cứu");
         expect(spy).toHaveBeenCalledTimes(2);
         spy.mockResolvedValue(reply({ title: "Điền từ", explanation: "Giải thích.", text: "A banana is {{1}}. The sky is {{2}}. It is {{3}}.", blanks: [{ answers: ["yelow"] }, { answers: ["blue"] }, { answers: ["yellow"] }] }) as never);
-        await expect(generateActivity(ofType("FILL_BLANK"))).rejects.toMatchObject({ status: 422, body: { error: GENERATION_INVALID } });
+        await expect(generateActivity(ofType("FILL_BLANK"))).rejects.toMatchObject({ status: 422, body: { error: { code: GENERATION_INVALID.code, reason: "TYPE_FAILED" } } });
         spy.mockRestore();
     });
 
@@ -1214,7 +1215,7 @@ describe("activity output validation", () => {
     });
 
     it("output hỏng 2 lần → 422 đúng hợp đồng", async () => {
-        await expect(generateActivity({ ...base, instructions: "[invalid]" })).rejects.toMatchObject({ status: 422, body: { error: GENERATION_INVALID } });
+        await expect(generateActivity({ ...base, instructions: "[invalid]" })).rejects.toMatchObject({ status: 422, body: { error: { code: GENERATION_INVALID.code, reason: "TYPE_FAILED" } } });
     });
 
     it("chuyển công thức sang display math ở Activity cuối trả về", async () => {
@@ -1232,10 +1233,13 @@ describe("activity output validation", () => {
         const gateway = await import("../src/llm/gateway.js");
         const llm = vi.spyOn(gateway, "streamChat");
         const calls = llm.mock.calls.length;
-        await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "Quảng cáo casino [unsuitable]" } })).rejects.toMatchObject({ status: 422, body: { error: SOURCE_UNSUITABLE } });
-        await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "asdkjh qwe [no_content]" } })).rejects.toMatchObject({ status: 422, body: { error: SOURCE_NO_CONTENT } });
-        // Mỗi lượt: lượt kiểm C13 (chủ đề "Colors" không nằm nguyên trong tài liệu, mock nói có) + 1 lượt sinh bài, không làm lại.
-        expect(llm.mock.calls.slice(calls).map(([p]) => p.purpose)).toEqual(["source-check", "activity-generate", "source-check", "activity-generate"]);
+        await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "Quảng cáo casino [unsuitable]" } }))
+            .rejects.toMatchObject({ status: 422, body: { error: { ...SOURCE_UNSUITABLE, reason: "UNSUITABLE", suggested_types: [], suggested_topics: [] } } });
+        // Có chủ đề + tài liệu → hỏi chủ đề tài liệu có dạy; tài liệu không có gì dạy được → lý do là tài liệu, không phải chủ đề.
+        await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "asdkjh qwe [no_content] [no-topics]" } }))
+            .rejects.toMatchObject({ status: 422, body: { error: { code: SOURCE_NO_CONTENT.code, reason: "SOURCE_EMPTY", suggested_types: [], suggested_topics: [] } } });
+        // Mỗi lượt: lượt kiểm C13 (chủ đề "Colors" không nằm nguyên trong tài liệu, mock nói có) + 1 lượt sinh bài, không làm lại (+ lượt gợi ý chủ đề).
+        expect(llm.mock.calls.slice(calls).map(([p]) => p.purpose)).toEqual(["source-check", "activity-generate", "source-check", "activity-generate", "source-check"]);
     });
 
     it("nhiều lượt cùng đề (1 job Studio): lượt sau thấy bài trước, lặp câu thì làm lại 1 lần", async () => {
@@ -1626,7 +1630,7 @@ describe("activity output validation", () => {
         expect(JSON.stringify(spy.mock.calls[2]![0].messages.at(-1))).toContain('the answer of blank 1 is \\"17,95\\" but the text gives 26,45');
         // Lượt cuối vẫn sai đáp án, không có bài dự phòng → 422, không trả đáp án đã biết là sai.
         spy.mockReset().mockResolvedValueOnce(sum("17,95")).mockResolvedValueOnce(wrongKey).mockResolvedValueOnce(sum("17,95")).mockResolvedValueOnce(wrongKey);
-        await expect(generateActivity({ ...input, topic: "Cộng ba số thập phân" })).rejects.toMatchObject({ status: 422, body: { error: GENERATION_INVALID } });
+        await expect(generateActivity({ ...input, topic: "Cộng ba số thập phân" })).rejects.toMatchObject({ status: 422, body: { error: { code: GENERATION_INVALID.code, reason: "TYPE_FAILED" } } });
         // Ô "số liệu đề cho" + nhóm ô "số nào cũng đúng": điền ô đề cho và nhóm trừ ô cuối.
         const mixed = fill("Bao gạo {{1}} kg. {{2}} × 4 là lấy số {{3}} bốn lần. Bao ngô nhẹ hơn 0,5 kg, nặng {{4}} kg.", ["12,5", "5", "5", "12"]);
         const mixedVerdict = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "given" }, { n: 2, verdict: "open" }, { n: 3, verdict: "open" }, { n: 4, verdict: "ok" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
@@ -1662,12 +1666,14 @@ describe("activity output validation", () => {
         expect(spy).toHaveBeenCalledTimes(2);
         expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).toContain("there is no source_text");
         spy.mockReset().mockResolvedValue(refuse);
-        await expect(generateActivity(noSource)).rejects.toMatchObject({ status: 422, body: { error: SOURCE_NO_CONTENT } });
+        await expect(generateActivity(noSource)).rejects.toMatchObject({ status: 422, body: { error: { code: SOURCE_NO_CONTENT.code, reason: "TOPIC_UNCLEAR" } } });
         expect(spy).toHaveBeenCalledTimes(2);
         // Có tài liệu thì vẫn tin model: 422 ngay, không làm lại.
         spy.mockClear();
-        await expect(generateActivity(base)).rejects.toMatchObject({ status: 422, body: { error: SOURCE_NO_CONTENT } });
-        expect(spy).toHaveBeenCalledTimes(1);
+        // Lượt gợi ý chủ đề trả output hỏng → vẫn 422 đúng lý do, không có gợi ý (tài liệu riêng: gợi ý nhớ theo tài liệu, test khác không được ghi trước).
+        await expect(generateActivity({ ...base, source: { kind: "TEXT", text: "Colors of fruit. A lemon is yellow." } }))
+            .rejects.toMatchObject({ status: 422, body: { error: { code: SOURCE_NO_CONTENT.code, reason: "TOPIC_NOT_IN_SOURCE", suggested_topics: [] } } });
+        expect(spy.mock.calls.filter(([p]) => p.purpose === "activity-generate")).toHaveLength(1);
         spy.mockRestore();
     });
 
@@ -1765,7 +1771,11 @@ describe("activity output validation", () => {
         expect(JSON.stringify(llm.mock.calls[from]![0].messages)).not.toContain("0912345678");
         // Mock nói không có → 422 SOURCE_NO_CONTENT; lượt sinh bài chạy song song bị huỷ, không làm lại.
         from = llm.mock.calls.length;
-        await expect(generateActivity({ ...base, topic: "Multiplication [absent]" })).rejects.toMatchObject({ status: 422, body: { error: SOURCE_NO_CONTENT } });
+        await expect(generateActivity({ ...base, topic: "Multiplication [absent]" })).rejects.toMatchObject({
+            status: 422,
+            // Gợi ý chủ đề: bỏ số thứ tự đầu dòng, dấu chấm cuối và dòng trùng; giữ số thuộc chủ đề.
+            body: { error: { code: SOURCE_NO_CONTENT.code, reason: "TOPIC_NOT_IN_SOURCE", suggested_types: [], suggested_topics: ["Phép nhân với 2", "3 trạng thái của nước"] } },
+        });
         expect(purposes(from)[0]).toBe("source-check");
         // Mock không dừng theo signal; gateway thật thì dừng ngay. Mọi lượt sinh bài phải mang signal đã bị huỷ.
         for (const [p] of llm.mock.calls.slice(from).filter(([p]) => p.purpose === "activity-generate")) expect(p.signal?.aborted).toBe(true);
@@ -1797,6 +1807,111 @@ describe("activity output validation", () => {
         expect(out.activity.type).toBe("MCQ");
         expect(Date.now() - started).toBeLessThan(10_000);
     }, 15_000);
+
+    it("422 kèm lý do + dạng/chủ đề gợi ý để BE dựng nút (họp 23/12)", async () => {
+        // Hợp môn, EXAM chỉ dạng thi, không gợi ý lại dạng vừa hỏng, tối đa 3.
+        expect(suggestTypes({ subject: "Math", requested_type: "MCQ", lesson_kind: "STANDARD" })).toEqual(["NUMERIC", "FILL_BLANK", "MATCH"]);
+        expect(suggestTypes({ subject: "Programming", requested_type: "BLOCK_STAGE", lesson_kind: "STANDARD" })).toEqual(["MCQ", "FILL_BLANK", "ORDER"]);
+        expect(suggestTypes({ subject: "Tiếng Anh", requested_type: "FLASHCARD", lesson_kind: "STANDARD" })).toEqual(["MCQ", "FILL_BLANK", "MATCH"]);
+        expect(suggestTypes({ subject: null, requested_type: "ORDER", lesson_kind: "EXAM" })).toEqual(["MCQ", "FILL_BLANK", "MATCH"]);
+        expect(suggestTypes({ subject: "English (foreign language)", requested_type: "MCQ", lesson_kind: "EXAM" })).toEqual(["FILL_BLANK", "MATCH"]);
+        // "an toàn"/"toàn cầu" không phải Toán; "Programming language" là Lập trình; "toán" gõ không dấu vẫn nhận.
+        expect(suggestTypes({ subject: "An toàn giao thông", requested_type: "MCQ", lesson_kind: "STANDARD" })).toEqual(["FILL_BLANK", "FLASHCARD", "MATCH"]);
+        expect(suggestTypes({ subject: "Programming language", requested_type: "MCQ", lesson_kind: "STANDARD" })).toEqual(["FILL_BLANK", "ORDER", "CONTENT"]);
+        expect(suggestTypes({ subject: "toan lop 3", requested_type: "MCQ", lesson_kind: "STANDARD" })).toEqual(["NUMERIC", "FILL_BLANK", "MATCH"]);
+        // Giáo viên dặn bằng tiếng Anh → câu báo tiếng Anh.
+        await expect(generateActivity({ ...base, instruction_language: "en", instructions: "[invalid]" })).rejects.toMatchObject({
+            body: { error: { reason: "TYPE_FAILED", message: expect.stringContaining("Switch to Flashcards, Fill in the blank or Matching") } },
+        });
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (content: string) => ({ content, usage: { promptTokens: 1, completionTokens: 1 }, model: "test" }) as never;
+        const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) =>
+            reply(JSON.stringify(p.messages).includes("source_topics_input") ? '{"topics": ["phép nhân với 2", "Đo độ dài bằng thước"]}' : '{"unusable": "no_content"}'));
+        // Hỏng giữa chừng thì vẫn gỡ mock, không lan sang test sau.
+        try {
+            // Chủ đề có nguyên chữ trong tài liệu (khỏi lượt kiểm C13) mà model vẫn nói không có: chủ đề vừa hỏng không quay lại thành gợi ý.
+            const ask = { ...base, topic: "Phep nhan voi 2", source: { kind: "TEXT" as const, text: "Đo độ dài bằng thước. Phép nhân với 2: 2 x 3 = 6." } };
+            await expect(generateActivity(ask)).rejects.toMatchObject({
+                body: { error: { reason: "TOPIC_NOT_IN_SOURCE", suggested_topics: ["Đo độ dài bằng thước"], message: expect.stringContaining("(ví dụ: Đo độ dài bằng thước)") } },
+            });
+            const topicCalls = () => spy.mock.calls.filter(([p]) => JSON.stringify(p.messages).includes("source_topics_input"));
+            // Chủ đề vừa hỏng không gửi cho model (kết quả nhớ theo tài liệu): cùng tài liệu, chủ đề khác hỏng → dùng lại, chỉ bỏ chủ đề mới hỏng.
+            expect(JSON.stringify(topicCalls()[0]![0].messages)).not.toContain("Phep nhan voi 2");
+            await expect(generateActivity({ ...ask, topic: "Đo độ dài bằng thước" })).rejects.toMatchObject({
+                body: { error: { reason: "TOPIC_NOT_IN_SOURCE", suggested_topics: ["phép nhân với 2"] } },
+            });
+            expect(topicCalls()).toHaveLength(1);
+            // Model chỉ thấy đúng chủ đề vừa hỏng: tài liệu vẫn có nội dung → không đổi thành "tài liệu rỗng".
+            spy.mockImplementation(async (p) => reply(JSON.stringify(p.messages).includes("source_topics_input") ? '{"topics": ["Phép nhân với 2."]}' : '{"unusable": "no_content"}'));
+            await expect(generateActivity({ ...ask, source: { kind: "TEXT", text: "Phép nhân với 2: 2 x 4 = 8." } })).rejects.toMatchObject({
+                body: { error: { reason: "TOPIC_NOT_IN_SOURCE", suggested_topics: [] } },
+            });
+            // Mục chỉ chép chỗ đã che hoặc sai khuôn → không mục nào dùng được: "không biết" (không phải tài liệu rỗng), lần sau hỏi lại.
+            spy.mockImplementation(async (p) => reply(JSON.stringify(p.messages).includes("source_topics_input") ? '{"topics": ["Gọi 0912345678", "x"]}' : '{"unusable": "no_content"}'));
+            const odd = { ...ask, source: { kind: "TEXT" as const, text: "Bảng nhân 3: 3 x 2 = 6. Gọi cô Lan 0912345678." } };
+            await expect(generateActivity(odd)).rejects.toMatchObject({ body: { error: { reason: "TOPIC_NOT_IN_SOURCE", suggested_topics: [] } } });
+            const asked = topicCalls().length;
+            await expect(generateActivity(odd)).rejects.toMatchObject({ body: { error: { reason: "TOPIC_NOT_IN_SOURCE", suggested_topics: [] } } });
+            expect(topicCalls()).toHaveLength(asked + 1);
+            expect(JSON.stringify(topicCalls().at(-1)![0].messages)).not.toContain("0912345678");
+            // Tài liệu chỉ có dòng giấy tờ cá nhân (bỏ trước khi tới model) → lỗi ở tài liệu, không hỏi chủ đề.
+            await expect(generateActivity({ ...ask, source: { kind: "TEXT", text: "Phone: 0912345678\nEmail: lan@example.com" } })).rejects.toMatchObject({
+                body: { error: { code: SOURCE_NO_CONTENT.code, reason: "SOURCE_EMPTY", suggested_topics: [] } },
+            });
+            expect(topicCalls()).toHaveLength(asked + 1);
+            // Tài liệu trống (giáo viên xoá hết chữ) = chưa có tài liệu, như mọi chỗ khác trong sinh bài.
+            await expect(generateActivity({ ...ask, source: { kind: "TEXT", text: "  \n " } })).rejects.toMatchObject({ body: { error: { reason: "TOPIC_UNCLEAR" } } });
+            // Sách tranh: mô tả ảnh là một phần tài liệu, gửi kèm lượt gợi ý chủ đề.
+            spy.mockImplementation(async (p) => reply(JSON.stringify(p.messages).includes("source_topics_input") ? '{"topics": ["Tên các hành tinh"]}' : '{"unusable": "no_content"}'));
+            const book = {
+                ...ask, topic: "Planets", source: { kind: "TEXT" as const, text: "Look and say. [ẢNH img-1]" },
+                available_media: [{ mediaId: "0b6f8f2e-3c1a-4d2b-9a7e-1f2d3c4b5a69", kind: "IMAGE", description: "Mars is a red planet", source_ref: "img-1" }],
+            };
+            await expect(generateActivity(book)).rejects.toMatchObject({ body: { error: { reason: "TOPIC_NOT_IN_SOURCE", suggested_topics: ["Tên các hành tinh"] } } });
+            expect(JSON.stringify(topicCalls().at(-1)![0].messages)).toContain("Mars is a red planet");
+            // Hai bài cùng đoạn tài liệu hỏng cùng lúc (job Studio) → một lượt gợi ý chủ đề.
+            spy.mockImplementation(async (p) => {
+                if (!JSON.stringify(p.messages).includes("source_topics_input")) return reply('{"unusable": "no_content"}');
+                await new Promise((r) => setTimeout(r, 50));
+                return reply('{"topics": ["Bảng nhân 4"]}');
+            });
+            const twin = { ...ask, source: { kind: "TEXT" as const, text: "Bảng nhân 4: 4 x 2 = 8, 4 x 3 = 12." } };
+            const before = topicCalls().length;
+            const both = await Promise.allSettled([generateActivity(twin), generateActivity(twin)]);
+            expect(both.map((r) => (r.status === "rejected" ? (r.reason as { body: unknown }).body : null))).toMatchObject([
+                { error: { suggested_topics: ["Bảng nhân 4"] } },
+                { error: { suggested_topics: ["Bảng nhân 4"] } },
+            ]);
+            expect(topicCalls()).toHaveLength(before + 1);
+            // Bài tạo lượt chung hết hạn/bị huỷ giữa chừng: bài đó thôi chờ (422 không gợi ý), bài đang chờ vẫn nhận gợi ý.
+            spy.mockImplementation(async (p) => {
+                if (!JSON.stringify(p.messages).includes("source_topics_input")) return reply('{"unusable": "no_content"}');
+                await new Promise((done, fail) => {
+                    const timer = setTimeout(done, 200);
+                    p.signal?.addEventListener("abort", () => (clearTimeout(timer), fail(new Error("aborted"))), { once: true });
+                });
+                return reply('{"topics": ["Bảng nhân 6"]}');
+            });
+            const six = { ...ask, source: { kind: "TEXT" as const, text: "Bảng nhân 6: 6 x 2 = 12, 6 x 3 = 18." } };
+            const quit = new AbortController();
+            setTimeout(() => quit.abort(), 50);
+            const [starter, patient] = await Promise.allSettled([generateActivity(six, quit.signal), generateActivity(six)]);
+            expect([starter, patient].map((r) => (r.status === "rejected" ? (r.reason as { body: unknown }).body : null))).toMatchObject([
+                { error: { reason: "TOPIC_NOT_IN_SOURCE", suggested_topics: [] } },
+                { error: { reason: "TOPIC_NOT_IN_SOURCE", suggested_topics: ["Bảng nhân 6"] } },
+            ]);
+            // Lượt gợi ý chủ đề lỗi mạng → vẫn 422 đúng lý do, không gợi ý.
+            spy.mockImplementation(async (p) => {
+                if (JSON.stringify(p.messages).includes("source_topics_input")) throw new Error("upstream 500");
+                return reply('{"unusable": "no_content"}');
+            });
+            await expect(generateActivity({ ...ask, source: { kind: "TEXT", text: "Phép nhân với 2 và phép chia cho 2." } })).rejects.toMatchObject({
+                status: 422, body: { error: { code: SOURCE_NO_CONTENT.code, reason: "TOPIC_NOT_IN_SOURCE", suggested_topics: [] } },
+            });
+        } finally {
+            spy.mockRestore();
+        }
+    });
 
     it("C13 + tin bạo lực cùng lúc → SOURCE_UNSUITABLE thắng", async () => {
         await expect(generateActivity({ ...base, topic: "Fractions [absent]", source: { kind: "TEXT", text: "Hung thủ dùng dao đâm nạn nhân tử vong tại chỗ. [violent]" } }))
@@ -1879,7 +1994,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
     });
 
     it("PASSAGE: bỏ câu TFNG làm thiếu số câu giáo viên đòi → 422, không trả bài thiếu", async () => {
-        await expect(generateActivity(ofType("PASSAGE", { instructions: "[tfng-dispute] 3 câu hỏi" }))).rejects.toMatchObject({ status: 422, body: { error: GENERATION_INVALID } });
+        await expect(generateActivity(ofType("PASSAGE", { instructions: "[tfng-dispute] 3 câu hỏi" }))).rejects.toMatchObject({ status: 422, body: { error: { code: GENERATION_INVALID.code, reason: "TYPE_FAILED" } } });
     });
 
     it("WRITING: giáo viên gõ số từ thì lấy đúng số đó làm maxWords", () => {
@@ -2187,7 +2302,15 @@ describe("POST /api/moov-app/activities/generate", () => {
 
         const failed = await app.inject({ method: "POST", url, headers, payload: { ...base, instructions: "[invalid]" } });
         expect(failed.statusCode).toBe(422);
-        expect(failed.json()).toEqual({ error: GENERATION_INVALID });
+        expect(failed.json()).toEqual({
+            error: {
+                code: GENERATION_INVALID.code,
+                message: "AI đã soạn lại nhưng bài dạng này vẫn chưa qua kiểm tra tự động. Hãy đổi sang dạng Thẻ từ vựng, Điền từ hoặc Nối cặp, hoặc thử lại.",
+                reason: "TYPE_FAILED",
+                suggested_types: ["FLASHCARD", "FILL_BLANK", "MATCH"],
+                suggested_topics: [],
+            },
+        });
         expect(profile).not.toHaveBeenCalled();
         await app.close();
     });
