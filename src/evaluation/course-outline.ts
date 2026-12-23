@@ -172,8 +172,8 @@ function common(input: CourseOutlineRequestT) {
         learner_age: input.learner_age,
         instruction_language: input.instruction_language,
         content_language: input.content_language,
-        topic: input.topic,
-        objective: input.objective,
+        topic: scrub(input.topic),
+        objective: scrub(input.objective),
         instructions: scrub(input.instructions),
         activity_types: effectiveTypes(input),
     };

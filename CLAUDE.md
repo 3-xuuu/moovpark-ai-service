@@ -382,6 +382,7 @@ Node 22, TypeScript strict (NodeNext ESM — import nội bộ phải có đuôi
 - BE `X-AI-Service-Key` blank ở dev = bỏ gate; prod bắt buộc khớp. ai-service dùng cùng quy tắc cho
   endpoint BE-only (`requireServiceKey`).
 - `MetaStreamFilter` giữ tail 12 ký tự + không cắt giữa `<…>` → sentinel/ref PII không lọt/đứt.
+- `maskPii` (chat nhiều nước) bắt nhầm số bài học là SĐT ("0 5 10 15 20 25" dạng VN, "98 765 432" dạng SG). Các luồng Moov App dùng `scrub` (activity-generate.ts: soạn bài, dàn bài, gợi ý, Buddy, tra từ, dịch bài tập, tìm lỗi code, Parent Pulse, phát âm) truyền `keepPhone: lessonNumber` vào `maskPii`, xét TỪNG chỗ khớp (chỗ được giữ thì dò lại từ nhóm số kế tiếp bên trong, vì nó có thể nuốt đầu một SĐT: "điểm 9.5 091 234 5678"): giữ số có nhóm < 3 chữ số sau nhóm đầu hoặc nhóm nghìn không phải SĐT VN đủ số; nhóm đầu "0x…" (hotline "0909.68.68.68"), "+"/ngoặc thì vẫn che. Còn che nhầm "98765432", "6000 7000"; còn lọt "84 91 234 56 78", SG "91 23 45 67". Chat, `src/repo/feedback.ts`, `texts/translate`/`content/translate` (`maskItem` trong `src/translation/engine.ts`, số bị che được trả lại sau khi dịch) và sinh cả khoá (`course-build/`) vẫn gọi `maskPii` thường. `topic`/`objective` cũng qua `scrub` (23/12; trước đó đi thẳng tới model).
 - 2 `chat.generate` liên tiếp cùng kết nối → lượt cũ nhận `stop{superseded}`; frame trễ của lượt cũ bị nuốt.
 - Bash heredoc trên máy này hay vỡ với file TS dài (bash parse cả block) → dùng Write tool.
 - Push `main` = deploy PROD (CI). Hỏi user trước khi push.
