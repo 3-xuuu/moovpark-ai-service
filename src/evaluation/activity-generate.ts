@@ -3,7 +3,7 @@ import { config } from "../config.js";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { maskPii, VN_PHONE_DIGITS } from "../chat/pii.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
-import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, TFNG_CHECK_PROMPT, TOPIC_COVERAGE_PROMPT } from "../prompt/builder.js";
+import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, SOURCE_TOPICS_PROMPT, TFNG_CHECK_PROMPT, TOPIC_COVERAGE_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
@@ -314,6 +314,157 @@ export async function checkTopicInSource(
         topicVerdicts.set(key, covered);
     }
     if (!covered) throw Object.assign(new AiActionError(422, { error: SOURCE_NO_CONTENT }, "source unusable: topic absent"), { usage });
+}
+
+/**
+ * Vì sao không soạn được: BE chỉ giữ mã dạng [A-Z_] (bỏ `message` vì có thể chép lại nội dung gửi đi) nên dựng câu báo + nút theo mã này.
+ * Đổi dạng bài chỉ giúp được TYPE_FAILED; chủ đề lệch tài liệu thì gợi ý chủ đề tài liệu có dạy.
+ */
+export type FailReason = "TOPIC_NOT_IN_SOURCE" | "SOURCE_EMPTY" | "TOPIC_UNCLEAR" | "TYPE_FAILED" | "UNSUITABLE";
+
+// Dạng bài ít hỏng nhất theo môn (nhãn môn BE gửi: "Math", "English (foreign language)", "Programming", "Science" hoặc giáo viên tự ghi); BE lọc tiếp theo dạng khoá cho phép.
+const SAFE_TYPES: Record<"math" | "language" | "coding" | "other", readonly string[]> = {
+    math: ["MCQ", "NUMERIC", "FILL_BLANK", "MATCH"],
+    language: ["MCQ", "FLASHCARD", "FILL_BLANK", "MATCH"],
+    coding: ["MCQ", "FILL_BLANK", "ORDER", "CONTENT"],
+    other: ["MCQ", "FILL_BLANK", "FLASHCARD", "MATCH"],
+};
+const TYPE_NAMES: Record<string, readonly [vi: string, en: string]> = {
+    MCQ: ["Trắc nghiệm", "Multiple choice"],
+    FILL_BLANK: ["Điền từ", "Fill in the blank"],
+    FLASHCARD: ["Thẻ từ vựng", "Flashcards"],
+    MATCH: ["Nối cặp", "Matching"],
+    ORDER: ["Sắp xếp thứ tự", "Ordering"],
+    NUMERIC: ["Điền đáp số", "Number answer"],
+    CONTENT: ["Trang nội dung", "Content page"],
+};
+
+/** Tối đa 3 dạng khác dạng vừa hỏng, hợp môn và loại bài học (EXAM chỉ 7 dạng). */
+export function suggestTypes(input: Pick<ActivityGenerateRequestT, "subject" | "requested_type" | "lesson_kind">): string[] {
+    const raw = (input.subject ?? "").normalize("NFC").toLowerCase();
+    const subject = plain(raw);
+    // Lập trình xét trước ("Programming language" không phải môn ngôn ngữ). Bỏ dấu thì "toàn" (an toàn, toàn cầu) trùng "toán":
+    // có dấu thì tìm "toán", gõ không dấu thì chỉ nhận "toan" đứng đầu.
+    const kind = /\b(?:program\w*|coding|scratch\w*|computing|informatics|lap trinh|tin hoc)\b/.test(subject) ? "coding"
+        : /\bmath|to\u00e1n/.test(raw) || /^(?:mon )?toan\b/.test(subject) ? "math"
+        : /\b(?:english|language|tieng|ngoai ngu|ngu van)\b/.test(subject) ? "language"
+        : "other";
+    const allowed = input.lesson_kind === "EXAM" ? EXAM_TYPES : (SUPPORTED_TYPES as readonly string[]);
+    return SAFE_TYPES[kind].filter((t) => t !== input.requested_type && allowed.includes(t)).slice(0, 3);
+}
+
+const topicKey = (s: string) => plain(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+const sourceTopicCache = new Map<string, Promise<string[] | null>>();
+const SOURCE_TOPICS_TIMEOUT_MS = 10_000;
+
+/**
+ * Chủ đề tài liệu có dạy (≤ 4, theo ngôn ngữ giáo viên) để gợi ý khi chủ đề lệch tài liệu.
+ * [] = model đọc cả tài liệu mà không thấy gì dạy được; null = không biết (lượt gọi hỏng, không mục nào dùng được).
+ * Không gửi chủ đề vừa hỏng: kết quả nhớ theo tài liệu và dùng chung cho mọi chủ đề, người gọi tự lọc chủ đề đó.
+ */
+function sourceTopics(input: ActivityGenerateRequestT, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal): Promise<string[] | null> {
+    // shortcut: chỉ gửi 40.000 ký tự đầu như lượt kiểm C13; tài liệu dài hơn thì chủ đề gợi ý chỉ lấy từ phần đầu.
+    const source = scrubSource(input.source?.text)?.trim().slice(0, TOPIC_CHECK_MAX_CHARS);
+    if (!source) return Promise.resolve(null);
+    // Sách tranh: chữ nằm trong ảnh (như lượt kiểm C13).
+    const images = mediaLabels(input.available_media, input.source?.text).map((l) => scrubSource(l.description)).filter((d): d is string => !!d);
+    const data = { subject: input.subject ?? null, language: languageName(input.instruction_language), source, images };
+    const key = createHash("sha256").update(JSON.stringify(data)).digest("hex");
+    let topics = sourceTopicCache.get(key);
+    if (!topics) {
+        // Nhớ cả lượt đang chạy: nhiều bài Studio cùng đoạn tài liệu hỏng cùng lúc chỉ tốn 1 lượt. Không biết (null) thì lần sau hỏi lại.
+        // Lượt chung không theo signal của bài nào (bài tạo lượt bị huỷ thì bài đang chờ vẫn nhận gợi ý), chỉ theo trần 10 giây.
+        const asking = askSourceTopics(data, usage);
+        if (sourceTopicCache.size >= 200) sourceTopicCache.clear();
+        sourceTopicCache.set(key, asking);
+        void asking.then((found) => {
+            if (!found && sourceTopicCache.get(key) === asking) sourceTopicCache.delete(key);
+        });
+        topics = asking;
+    }
+    // Mỗi bài chỉ chờ tới hạn của chính nó (hạn 55 giây của route), hết hạn thì trả 422 không gợi ý.
+    if (!signal) return topics;
+    if (signal.aborted) return Promise.resolve(null);
+    return Promise.race([topics, new Promise<null>((resolve) => signal.addEventListener("abort", () => resolve(null), { once: true }))]);
+}
+
+async function askSourceTopics(data: object, usage: { promptTokens: number; completionTokens: number }): Promise<string[] | null> {
+    try {
+        const result = await streamChat({
+            purpose: "source-check",
+            messages: [
+                { role: "system", content: SOURCE_TOPICS_PROMPT },
+                { role: "user", content: `<data type="source_topics_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>` },
+            ],
+            thinking: false,
+            temperature: 0,
+            maxTokens: 300,
+            jsonMode: true,
+            signal: AbortSignal.timeout(SOURCE_TOPICS_TIMEOUT_MS),
+        });
+        usage.promptTokens += result.usage.promptTokens;
+        usage.completionTokens += result.usage.completionTokens;
+        const raw = (parseJson(result.content) as { topics?: unknown }).topics;
+        if (!Array.isArray(raw)) return null;
+        if (!raw.length) return [];
+        const seen = new Set<string>();
+        const topics = raw
+            .filter((t): t is string => typeof t === "string")
+            // Bỏ dấu đầu dòng/số thứ tự "1. " và ngoặc kép, giữ số thuộc chủ đề ("3 states of matter").
+            .map((t) => (scrub(t) ?? "").trim().replace(/^(?:[-–•*]\s*|\d+[.)]\s+)/u, "").replace(/^["“”']+|["“”'.]+$/gu, "").trim())
+            // Chỗ đã che ("Liên hệ [phone]") không làm nhãn nút được.
+            .filter((t) => t.length >= 2 && t.length <= 80 && !MASKED.test(t) && !seen.has(topicKey(t)) && !!seen.add(topicKey(t)))
+            .slice(0, 4);
+        // Có liệt kê mà không mục nào dùng được: không biết, không phải "tài liệu rỗng".
+        return topics.length ? topics : null;
+    } catch (e) {
+        logger.warn({ err: (e as Error).name }, "source topics failed, 422 sent without topic suggestions");
+        return null;
+    }
+}
+
+/** 422 của sinh bài → thêm `reason`, `suggested_types`, `suggested_topics` và câu báo rõ theo lý do (cùng mã `code`, thêm trường không phá hợp đồng). */
+async function explainFailure(e: unknown, input: ActivityGenerateRequestT, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal): Promise<unknown> {
+    if (!(e instanceof AiActionError) || e.status !== 422) return e;
+    const base = (e.body as { error?: ApiError } | null)?.error;
+    if (!base) return e;
+    // Tài liệu trống = chưa có tài liệu (như cả file này); có chữ mà chỉ là dòng giấy tờ cá nhân (bỏ trước khi tới model) thì lỗi ở tài liệu.
+    const usable = !!scrubSource(input.source?.text)?.trim();
+    let reason: FailReason = base.code === SOURCE_UNSUITABLE.code ? "UNSUITABLE"
+        : base.code !== SOURCE_NO_CONTENT.code ? "TYPE_FAILED"
+        : !input.source?.text?.trim() ? "TOPIC_UNCLEAR"
+        : usable && input.topic?.trim() ? "TOPIC_NOT_IN_SOURCE"
+        : "SOURCE_EMPTY";
+    let topics: string[] = [];
+    if (reason === "TOPIC_NOT_IN_SOURCE") {
+        const found = await sourceTopics(input, usage, signal);
+        // Model đọc cả tài liệu mà không thấy chủ đề nào dạy được: lỗi ở tài liệu, không ở chủ đề.
+        if (found && !found.length) reason = "SOURCE_EMPTY";
+        // Chủ đề vừa hỏng không được quay lại làm gợi ý.
+        const failed = topicKey(scrub(input.topic) ?? "");
+        topics = (found ?? []).filter((t) => topicKey(t) !== failed);
+    }
+    const types = reason === "TYPE_FAILED" ? suggestTypes(input) : [];
+    const vi = input.instruction_language.toLowerCase().startsWith("vi");
+    const joinOr = (items: string[], or: string) => items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${or} ${items.at(-1)}`;
+    const typeNames = joinOr(types.map((t) => TYPE_NAMES[t]?.[vi ? 0 : 1] ?? t), vi ? "hoặc" : "or");
+    const message = {
+        TOPIC_NOT_IN_SOURCE: vi
+            ? `Tài liệu không nói về chủ đề này nên AI không soạn được bài (đổi dạng bài cũng không giúp được). Hãy chọn chủ đề có trong tài liệu${topics.length ? ` (ví dụ: ${topics.join("; ")})` : ""}, hoặc bỏ tài liệu để AI soạn theo chủ đề.`
+            : `The source does not cover this topic, so the AI could not write the exercise (another exercise type will not help). Pick a topic the source covers${topics.length ? ` (for example: ${topics.join("; ")})` : ""}, or remove the source so the AI writes from the topic alone.`,
+        SOURCE_EMPTY: vi
+            ? "Tài liệu không có nội dung dạy được (chỉ có số trang, ký hiệu hoặc chữ lỗi). Hãy dán thêm chữ, dùng tài liệu khác hoặc ghi chủ đề cần soạn."
+            : "The source has nothing that can be taught (only page numbers, symbols or broken text). Paste more text, use another source or write the topic you want.",
+        TOPIC_UNCLEAR: vi
+            ? "AI chưa hiểu cần soạn bài về gì. Hãy ghi chủ đề hoặc lời dặn cụ thể hơn, hoặc gửi kèm tài liệu."
+            : "The AI could not tell what the exercise should be about. Write a clearer topic or instructions, or attach a source.",
+        TYPE_FAILED: vi
+            ? `AI đã soạn lại nhưng bài dạng này vẫn chưa qua kiểm tra tự động. Hãy đổi sang dạng ${typeNames || "khác"}, hoặc thử lại.`
+            : `The AI tried again but this exercise type still failed the automatic checks. Switch to ${typeNames || "another type"}, or try again.`,
+        UNSUITABLE: vi ? SOURCE_UNSUITABLE.message : "The source or request has content that is not suitable for learners (for example gambling, violence or adult content). Please choose another source.",
+    }[reason];
+    const error = { code: base.code, message, reason, suggested_types: types, suggested_topics: topics };
+    return Object.assign(new AiActionError(422, { error }, e.message), { usage });
 }
 
 const EXAM_TYPES: readonly string[] = ["MCQ", "FILL_BLANK", "NUMERIC", "MATCH", "ORDER", "PASSAGE", "WRITING"];
@@ -2416,7 +2567,7 @@ export async function generateActivity(input: ActivityGenerateRequestT, signal?:
         const miss = await absent;
         // Tài liệu không phù hợp học sinh nặng hơn chủ đề lệch tài liệu.
         const unsuitable = e instanceof AiActionError && (e.body as { error?: unknown } | null)?.error === SOURCE_UNSUITABLE;
-        throw miss instanceof AiActionError && !unsuitable ? miss : e;
+        throw await explainFailure(miss instanceof AiActionError && !unsuitable ? miss : e, input, usage, signal);
     }
 }
 

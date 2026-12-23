@@ -57,6 +57,8 @@ export const SENSE_CHECK_PROMPT = stripComments(load("fill-sense-check.system.md
 export const SOURCE_SAFETY_PROMPT = stripComments(load("source-safety.system.md"));
 /** C13: có tài liệu mà chủ đề không có trong đó → lượt riêng hỏi "chủ đề có trong tài liệu không" (prompt sinh bài không giữ được luật này với tiếng Anh). */
 export const TOPIC_COVERAGE_PROMPT = stripComments(load("topic-coverage.system.md"));
+/** Chủ đề lệch tài liệu (422): lượt riêng liệt kê ≤ 4 chủ đề tài liệu có dạy để giáo viên bấm chọn. */
+export const SOURCE_TOPICS_PROMPT = stripComments(load("source-topics.system.md"));
 /** Moov App: học sinh bấm vào 1 câu để xem nghĩa (Việt ↔ Anh). */
 export const TRANSLATE_PROMPT = stripComments(load("translate.system.md"));
 /** Moov App Studio: dịch chữ rời của khóa (tên khóa, mô tả, tên chương, tên bài học) khi thêm ngôn ngữ cho khóa. */
