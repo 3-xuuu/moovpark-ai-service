@@ -2224,7 +2224,11 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(markdown(toActivity(b1, { ...raw, task: "Write your email in about 2100 words." }))).toBe("Write your email in about 100 words.");
         expect(markdown(toActivity(ielts, { ...raw, task: "Discuss both views.\n\nWrite at least **250** words." }))).toBe("Discuss both views.\n\nWrite at least **250** words.");
         // Chừa chỗ cho câu độ dài dưới trần 4000 ký tự của moov-app.
-        expect(() => toActivity(b1, { ...raw, task: "x".repeat(3960) })).toThrow(/task exceeds 3950 characters/);
+        expect(() => toActivity(b1, { ...raw, task: "x".repeat(3960) })).toThrow(/task exceeds 3900 characters/);
+        // Giáo viên dặn dài hơn chuẩn ("viet 200 tu" cho thư IELTS 150 từ): giữ câu chuẩn, thêm mục tiêu của giáo viên; ngắn hơn chuẩn hay không phải độ dài thì thôi.
+        const letter = ofType("WRITING", { content_language: "en", writing_guide: { rubric: "IELTS_GENERAL", task_type: "IELTS_TASK_1" }, instructions: "viet 200 tu" });
+        expect(markdown(toActivity(letter, { ...raw, task: "Write a letter to your landlord.\n\nWrite at least 150 words." }))).toBe("Write a letter to your landlord.\n\nWrite at least 150 words.\n\nAim for about 200 words.");
+        expect(markdown(toActivity({ ...ielts, instructions: "viết 80 từ" }, { ...raw, task: "Discuss both views.\n\nWrite at least 250 words." }))).toBe("Discuss both views.\n\nWrite at least 250 words.");
         const points = (content_points: string[]) => toActivity(b1, { ...raw, content_points }).content.aiGuide;
         expect(points(["Discuss key advantages such as flexibility, reduced commute time, and better work-life balance", "State the action wanted (e.g., refund, repair).", "Give reasons, for example cost and time", "Explain your view (like most people)"])).toMatchObject({
             contentPoints: ["Discuss key advantages", "State the action wanted.", "Give reasons", "Explain your view"],
@@ -2242,10 +2246,25 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const storyTask = { title: "A surprise", task: 'Your story must begin with this sentence: "I opened the door and saw a big box."\n\nWrite your story in about 100 words.' };
         expect(toActivity(story, { ...storyTask, content_points: [] }).content.aiGuide).toEqual({ rubric: "CAMBRIDGE_B1_PRELIMINARY", taskType: "STORY" });
         expect(toActivity(story, storyTask).content.aiGuide).toEqual({ rubric: "CAMBRIDGE_B1_PRELIMINARY", taskType: "STORY" });
-        // Thư TOEIC không có số từ: không thêm câu nào.
+        // Truyện B1 thật không có ý bắt buộc: ý model tự thêm bị bỏ (máy chấm sẽ trừ điểm oan).
+        expect(toActivity(story, { ...storyTask, content_points: ["describe how the characters react"] }).content.aiGuide).toEqual({ rubric: "CAMBRIDGE_B1_PRELIMINARY", taskType: "STORY" });
+        // Thư TOEIC không có số từ: thêm thời gian của đề thật (đã có "minutes" thì thôi); địa chỉ email thành link bấm được nên bỏ.
         const toeic = ofType("WRITING", { content_language: "en", writing_guide: { rubric: "TOEIC_SW", task_type: "TOEIC_W_WRITTEN_REQUEST" } });
-        const reply = { title: "Reply to a customer", task: "Respond to the email. In your email, ask two questions and make one suggestion.", content_points: ["ask two questions", "make one suggestion"] };
-        expect([markdown(toActivity(toeic, reply)), toActivity(toeic, reply).content.aiGuide]).toEqual([reply.task, { rubric: "TOEIC_SW", taskType: "TOEIC_W_WRITTEN_REQUEST", contentPoints: reply.content_points }]);
+        const reply = { title: "Reply to a customer", task: "**From:** Sarah Jenkins <s.jenkins@company.com>\n**To:** Office Manager <office.manager@company.com>\n\nRespond to the e-mail as if you are the office manager. In your e-mail, ask TWO questions and make ONE suggestion.", content_points: ["ask two questions", "make one suggestion"] };
+        expect([markdown(toActivity(toeic, reply)), toActivity(toeic, reply).content.aiGuide]).toEqual([
+            "**From:** Sarah Jenkins\n**To:** Office Manager\n\nRespond to the e-mail as if you are the office manager. In your e-mail, ask TWO questions and make ONE suggestion.\n\nYou have 10 minutes to read and answer the e-mail.",
+            { rubric: "TOEIC_SW", taskType: "TOEIC_W_WRITTEN_REQUEST", contentPoints: reply.content_points },
+        ]);
+        expect(markdown(toActivity(toeic, { ...reply, task: "Reply in 10 minutes. Ask TWO questions." }))).toBe("Reply in 10 minutes. Ask TWO questions.");
+        expect(markdown(toActivity({ ...toeic, instructions: "dùng 2 từ nối" }, { ...reply, task: "Reply in 10 minutes." }))).toBe("Reply in 10 minutes.");
+    });
+
+    it("G1: IELTS Task 2 nêu hai phe mà câu hỏi không phải bàn hai phe → lỗi mềm (người học không biết viết theo hướng nào)", () => {
+        const t2 = ofType("WRITING", { content_language: "en", writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } });
+        const essay = (task: string) => () => toActivity(t2, { title: "Air pollution", task: `${task}\n\nWrite at least 250 words.`, content_points: ["answer the question"] });
+        expect(essay("Some people believe the government should act, while others think individuals are responsible. To what extent do you agree or disagree?")).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("must not give two opposing views") }));
+        expect(essay("Some people believe the government should act. Others think individuals are responsible. Discuss both these views and give your own opinion.")).not.toThrow();
+        expect(essay("Some people say that helping others is the best way to be happy. To what extent do you agree or disagree?")).not.toThrow();
     });
 
     it("PASSAGE ≥ 3 câu TFNG mà thiếu NOT_GIVEN → lỗi mềm (làm lại 1 lần, vẫn thiếu thì vẫn trả bài)", () => {
