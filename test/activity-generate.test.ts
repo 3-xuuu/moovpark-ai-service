@@ -1189,7 +1189,7 @@ describe("activity output validation", () => {
         // Đợt 3–4
         ["CODE_GRID 2 ô xuất phát", ofType("CODE_GRID"), grid({ rows: [">.*<"] }), /exactly one start/],
         ["CODE_GRID hàng quá 10 ô (không bù hàng ngắn)", ofType("CODE_GRID"), grid({ rows: [">..o*", "..........."] }), /row 2 "\.{11}" has 11 cells/],
-        ["CODE_GRID maxBlocks nhỏ hơn lời giải", ofType("CODE_GRID"), grid({ maxBlocks: 3 }), /needs 4 blocks but maxBlocks is 3/],
+        ["CODE_GRID giáo viên ghi số khối nhỏ hơn lời giải", ofType("CODE_GRID", { instructions: "robot nhặt xu, tối đa 3 khối" }), grid({ maxBlocks: 3 }), /needs 4 blocks but maxBlocks is 3/],
         ["CODE_GRID khối lạ", ofType("CODE_GRID"), grid({ allowedBlocks: ["FORWARD", "FLY"] }), /allowedBlocks must list/],
         ["APP_BUILDER rubric đòi thành phần có sẵn", ofType("APP_BUILDER"), app({ rubric: { requiredComponents: ["Button"], requiredEvents: ["Button.Click"], minBlocks: 2 } }), /already on the starting screen/],
         ["APP_BUILDER dùng ảnh", ofType("APP_BUILDER"), app({ design: { components: [{ id: "Image1", type: "Image", parent: null, props: {} }] } }), /no pictures or sounds/],
@@ -2395,6 +2395,24 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(three).toMatchObject({ rows: [">ooo*"], sampleSolution: [{ type: "REPEAT", times: 3, body: [{ type: "FORWARD" }, { type: "PICK" }] }, { type: "FORWARD" }] });
         // Hàng thiếu ô → server bù ô trống, không bắt model vẽ lại.
         expect(toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi" }), { ...raw, rows: [">..o*", "..."] }).content.rows).toEqual([">..o*", "....."]);
+        // Model ghi maxBlocks nhỏ hơn lời giải (4 khối) mà không ai ghi số khối → server nới về mốc 3 sao + 3, không bắt vẽ lại.
+        const vi = (instructions: string | null) => ofType("CODE_GRID", { instructions, content_language: "vi" });
+        for (const said of [null, "bài vòng lặp, nhặt 1 xu, lặp 3 lần", "Bài vòng lặp. These activities already exist in this set, so pick a DIFFERENT topic and a different title: Robot 3 khối."]) {
+            expect(toActivity(vi(said), { ...raw, maxBlocks: 3 }).content.maxBlocks).toBe(7);
+        }
+        // Giáo viên hay đề có ghi số khối → vẫn bắt model vẽ đường ngắn hơn, không nới quá số đó.
+        for (const said of ["toi da 3 khoi", "at most 3 blocks", "tối đa 3 câu lệnh", "Số khối tối đa: 3", "a 3-block challenge", "max blocks: 3"]) {
+            expect(() => toActivity(vi(said), { ...raw, maxBlocks: 3 }), said).toThrow(/needs 4 blocks but maxBlocks is 3; the block limit written/);
+        }
+        // Chỉ đề model viết có số khối → model được chọn bỏ số đó khỏi đề.
+        expect(() => toActivity(vi(null), { ...raw, task: "Đưa robot nhặt đồng xu rồi tới lá cờ. Dùng tối đa 3 khối.", maxBlocks: 3 })).toThrow(/or remove the block count from the task/);
+        // Chuỗi dài toàn số và dấu cách: regex số khối không được chạy hàng giây (review 25/12: bản cũ 1,6 s).
+        const t0 = Date.now();
+        expect(toActivity(vi("1".repeat(660) + " ".repeat(1340)), { ...raw, maxBlocks: 3 }).content.maxBlocks).toBe(7);
+        expect(Date.now() - t0).toBeLessThan(200);
+        // Nới không quá 50 khối (trần moov-app): đường 48 khối mà model ghi 5 → 50.
+        const corridor = [">.........", "TTTTTTTTT.", "..........", ".TTTTTTTTT", "..........", "TTTTTTTTT.", "*........."];
+        expect(toActivity(vi(null), { ...raw, rows: corridor, allowedBlocks: ["FORWARD", "TURN_LEFT", "TURN_RIGHT"], maxBlocks: 5 }).content).toMatchObject({ starBlocks: 48, maxBlocks: 50 });
         // Không ghi maxBlocks → mốc 3 sao + 3.
         expect(toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi" }), { ...raw, maxBlocks: null }).content.maxBlocks).toBe(7);
     });
