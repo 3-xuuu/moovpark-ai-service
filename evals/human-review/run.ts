@@ -108,6 +108,7 @@ switch (a.type) {
   case "ORDER": h += ui("Drag the items into the right order.") + rot(c.items).map((it) => '<div class="opt">' + md(it.text) + '</div>').join(""); break;
   case "FLASHCARD": h += c.cards.map((x) => '<div class="card2"><b style="font-size:24px">' + x.front + '</b>' + (x.phonetic ? ' <i>' + x.phonetic + '</i>' : '') + '<div>' + md(x.back) + '</div>' + (x.example ? '<div style="color:#556">' + md(x.example) + '</div>' : '') + '</div>').join(""); break;
   case "CONTENT": h += blocks(c.blocks); break;
+  case "WRITING": h += blocks(c.prompt) + '<div class="blank" style="display:block;width:auto;height:140px"></div>'; break;
   default: h += blocks(c.prompt || c.blocks) + '<pre style="font-size:13px;white-space:pre-wrap">' + JSON.stringify(c, null, 1).slice(0, 1500) + '</pre>';
 }
 if (c.explanation) h += '<div class="expl">' + ui("Shown after the student submits:") + md(c.explanation) + '</div>';
