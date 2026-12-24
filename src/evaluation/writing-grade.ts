@@ -371,20 +371,28 @@ export interface WritingGradeResult {
     feedback: Feedback;
 }
 
-/** Bài code tự trả, không gọi model (không có chữ, chép đề, Movers viết lại câu kia). */
-function canned(input: WritingGradeRequestT, rubric: Rubric, kind: "NO_CONTENT" | "COPIED_PROMPT" | "SAME_SENTENCE"): Feedback {
+/** Bài code tự trả, không có lượt model nào chấm được (không có chữ, chép đề, Movers viết lại câu kia, bộ lọc nội dung chặn bài). */
+function canned(input: WritingGradeRequestT, rubric: Rubric, kind: "NO_CONTENT" | "COPIED_PROMPT" | "SAME_SENTENCE" | "CONTENT_BLOCKED"): Feedback {
     const vi = input.feedback_language === "vi";
     const you = audience(input, rubric) === "an adult" ? "Bạn" : "Em";
     const text = {
         NO_CONTENT: vi ? [`${you} đọc lại đề rồi viết câu trả lời bằng tiếng Anh nhé.`, "Bài chưa có nội dung để chấm."] : ["Read the task again and write your answer in English.", "There is nothing to grade yet."],
         COPIED_PROMPT: vi ? [`${you} viết bằng lời của mình, đừng chép lại đề nhé.`, "Bài đang chép lại đề nên chưa chấm được."] : ["Write in your own words instead of copying the task.", "The answer copies the task, so it cannot be graded."],
         SAME_SENTENCE: vi ? [`${you} viết một câu khác về bức tranh nhé.`, "Câu này giống câu trước. Hai câu cần nói hai điều khác nhau."] : ["Write a different sentence about the picture.", "This sentence is the same as your other one. The two sentences need to say different things."],
+        // Trung tính, không bảo em viết lại: bài bị chặn có thể là em kể chuyện bị hại (cờ SENSITIVE_CONTENT để giáo viên xem).
+        CONTENT_BLOCKED: vi ? [`${you} nhờ thầy cô xem bài này nhé.`, "AI chưa chấm được bài này."] : ["Ask your teacher to look at this answer.", "The AI could not grade this answer."],
     }[kind];
     return { strengths: [], next_steps: [text[0]!], summary: text[1]! };
 }
 const sameSentence = (a: string, b: string) => wordsOf(a).join(" ") === wordsOf(b).join(" ") && wordsOf(a).length > 0;
 
 export const WRITING_AI_FAILED: ApiError = { code: "AI_FAILED", message: "AI chưa chấm được bài, thử lại sau." };
+
+/** Bộ lọc nội dung của Alibaba từ chối: chặn chữ gửi vào là 400 `data_inspection_failed` (thử thật 24/12); chặn chữ model viết ra là lỗi giữa luồng, SDK lấy mã từ thân lỗi (chưa thấy thật). API gốc DashScope viết "DataInspectionFailed" (tts.ts). */
+const contentBlocked = (e: unknown) => {
+    const code = (e as { code?: unknown } | null)?.code;
+    return code === "data_inspection_failed" || code === "DataInspectionFailed";
+};
 
 /** Số lượt chấm song song cho một bài, mỗi tiêu chí lấy điểm trung vị. Chấm lại 10 bài sổ tay 5 lần (23/12): 1 lượt 5/10 bài lệch tổng ≤ 1, 3 lượt 6/10 (hợp đồng cần 95%). */
 const SAMPLES = 3;
@@ -467,8 +475,8 @@ export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSi
     const codeFlags: string[] = [];
     if (minWords && wordCount < minWords) codeFlags.push("UNDER_LENGTH");
     const base = { word_count: wordCount, total: null, cefr: null, corrections: [] as Correction[] };
-    const notRateable = (reason: "NO_CONTENT" | "COPIED_PROMPT") => ({
-        result: { status: "NOT_RATEABLE" as const, not_rateable_reason: reason, ...base, criteria: [], confidence: "HIGH" as const, flags: [], feedback: canned(input, rubric, reason) },
+    const notRateable = (reason: "NO_CONTENT" | "COPIED_PROMPT" | "CONTENT_BLOCKED", flags: string[] = []) => ({
+        result: { status: "NOT_RATEABLE" as const, not_rateable_reason: reason, ...base, criteria: [], confidence: "HIGH" as const, flags, feedback: canned(input, rubric, reason) },
         model: null,
         usage,
     });
@@ -492,7 +500,13 @@ export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSi
     const settled = await Promise.allSettled(Array.from({ length: SAMPLES }, (_, i) => sampleGrade(ctx, messages, i + 1, usage, signal)));
     const finished = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
     const reads = finished.flatMap((s) => (s.read ? [s.read] : []));
+    const blocked = settled.some((s) => s.status === "rejected" && contentBlocked(s.reason));
     if (!reads.length) {
+        // Gửi lại vẫn bị chặn (BE 24/12): báo không chấm được thay vì 502, cờ để giáo viên xem bài.
+        if (blocked) {
+            logger.warn({ rubric: input.rubric, task_type: input.task_type, words: wordCount }, "writing grade: blocked by the provider content filter");
+            return notRateable("CONTENT_BLOCKED", FLAG_ORDER.filter((f) => codeFlags.includes(f) || f === "SENSITIVE_CONTENT"));
+        }
         const failed = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
         if (failed) throw failed.reason;
         logger.warn({ rubric: input.rubric, task_type: input.task_type, words: wordCount, reason: finished[0]?.lastError, output_chars: finished[0]?.outputChars, usage }, "writing grade invalid after retry");
@@ -500,12 +514,13 @@ export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSi
     }
     if (reads.length < SAMPLES) {
         // Chỉ tên lỗi và lý do cố định (không có chữ của bài): đợt 429/hết giờ làm chất lượng giảm mà không ai biết.
-        const errors = settled.flatMap((s) => (s.status === "rejected" ? [(s.reason as Error)?.name ?? "Error"] : s.value.read ? [] : [s.value.lastError]));
+        const errors = settled.flatMap((s) => (s.status === "rejected" ? [contentBlocked(s.reason) ? "CONTENT_BLOCKED" : (s.reason as Error)?.name ?? "Error"] : s.value.read ? [] : [s.value.lastError]));
         logger.warn({ rubric: input.rubric, task_type: input.task_type, failed: SAMPLES - reads.length, errors }, "writing grade: some samples failed");
     }
     const read = combine(reads);
     const model = finished.find((s) => s.read)!.model;
-    const flags = FLAG_ORDER.filter((f) => codeFlags.includes(f) || read.flags.includes(f));
+    // Một lượt bị bộ lọc chặn (thường là chặn chữ model viết ra) mà lượt khác vẫn chấm được: vẫn trả điểm, gắn cờ như một lượt thấy SENSITIVE_CONTENT.
+    const flags = FLAG_ORDER.filter((f) => codeFlags.includes(f) || read.flags.includes(f) || (blocked && f === "SENSITIVE_CONTENT"));
     // Model gắn OFF_TOPIC mà vẫn cho điểm cao (lý do/nhận xét viết theo điểm cũ), hoặc có tiêu chí bỏ chấm: báo giáo viên xem kỹ. Hạ điểm trước luật trích dẫn: nội dung lạc đề về 0, không thành "không chấm".
     const capped = enforce(read.criteria, flags);
     // Hợp đồng 3.3: điểm trên mức thấp nhất phải có trích dẫn thật trong bài; lượt làm lại vẫn không có thì NOT_ASSESSED, không đoán.
