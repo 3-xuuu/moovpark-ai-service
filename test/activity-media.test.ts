@@ -87,11 +87,24 @@ describe("T7: gắn ảnh tài liệu vào bài", () => {
         expect((pairs.content.pairs as { leftImageMediaId: string | null }[]).map((p) => p.leftImageMediaId)).toEqual([A, B]);
     });
 
-    it("MATCH hai cặp trùng vế phải (Stage 1 24/12 bài 13.4): bỏ cặp sau, ảnh vẫn đúng cặp; còn 1 cặp thì vẫn báo lỗi", () => {
+    it("MATCH hai cặp trùng vế phải (Stage 1 24/12 bài 13.4): bài dự phòng bỏ cặp sau, ảnh vẫn đúng cặp; còn 1 cặp thì vẫn báo lỗi", () => {
         const match = (pairs: object[]) => toActivity(of({ requested_type: "MATCH" }), { title: "Nối", explanation: "Mỗi khối một việc.", pairs });
-        const a = match([{ left: "di chuyển", right: "đi tới", left_image: "m1" }, { left: "bước", right: "Đi tới" }, { left: "nói", right: "hiện lời", left_image: "M2" }]);
+        // Bỏ cặp trùng = lỗi mềm kèm bài đã bỏ cặp (bài dự phòng khi lượt làm lại hỏng).
+        const repaired = (pairs: object[]) => {
+            try {
+                match(pairs);
+            } catch (error) {
+                const e = error as { soft?: boolean; activity?: { content: Record<string, unknown> } };
+                if (e.soft && e.activity) return e.activity;
+                throw error;
+            }
+            throw new Error("expected a soft error carrying the repaired activity");
+        };
+        const a = repaired([{ left: "di chuyển", right: "đi tới", left_image: "m1" }, { left: "bước", right: "Đi tới" }, { left: "nói", right: "hiện lời", left_image: "M2" }]);
         expect((a.content.pairs as { id: string; left: string; leftImageMediaId: string | null }[]).map((p) => [p.id, p.left, p.leftImageMediaId])).toEqual([["p1", "di chuyển", A], ["p2", "nói", B]]);
-        expect(() => match([{ left: "di chuyển", right: "đi tới" }, { left: "bước", right: "đi tới" }])).toThrow(/pairs right must not repeat/);
+        const two = () => match([{ left: "di chuyển", right: "đi tới" }, { left: "bước", right: "đi tới" }]);
+        expect(two).toThrow(/pairs right must not repeat/);
+        expect(two).toThrow(expect.not.objectContaining({ soft: true }));
     });
 
     it("mô tả ảnh viết theo ngôn ngữ tài liệu: dấu [ẢNH img-k] không làm tài liệu tiếng Anh thành tiếng Việt", () => {
