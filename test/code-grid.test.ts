@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { checkProgram, checkRows, countBlocks, describeProgram, repairGrid, runGrid, setCoins, solveGrid, toProgram, type GridNode } from "../src/evaluation/code-grid.js";
+import { checkProgram, checkRows, countBlocks, describeProgram, padRows, repairGrid, runGrid, setCoins, solveGrid, toProgram, type GridNode } from "../src/evaluation/code-grid.js";
 
 /** Bộ chạy Robot (CODE_GRID) phải cho đúng kết quả GridRunner.java: 28 ca mẫu dùng chung của moov-app (BE gửi 01/12/2026). */
 const cases = JSON.parse(readFileSync(new URL("./fixtures/grid-cases.json", import.meta.url), "utf8")) as {
@@ -57,6 +57,20 @@ describe("tự tìm lời giải mẫu", () => {
 });
 
 describe("luật lưới và chương trình (GridPrograms.java)", () => {
+    it("padRows: hàng ngắn bù ô trống tới hàng dài nhất; có hàng quá 10 ô hoặc không phải mảng chữ thì để nguyên", () => {
+        // Lưới thật model vẽ (eval 25/12): hàng 1 thiếu một ô, lỗi "same length" không nói hàng nào nên lượt sửa vẽ lại y nguyên → 422.
+        // Bù xong thì model được nhắc đúng lỗi còn lại (thiếu ô xuất phát) để sửa.
+        const drawn = ["..o..", ".B...T", "..*...", "...~..", ".....o"];
+        expect(padRows(drawn)).toEqual(["..o...", ".B...T", "..*...", "...~..", ".....o"]);
+        expect(() => checkRows(padRows(drawn))).toThrow(/exactly one start/);
+        expect(padRows([">........*", "........."])).toEqual([">........*", ".........."]);
+        expect(padRows([">.*", ""])).toEqual([">.*", "..."]);
+        const long = [">..", "...........*"];
+        expect(padRows(long)).toBe(long);
+        expect(padRows([">.*", 3])).toEqual([">.*", 3]);
+        expect(padRows(null)).toBeNull();
+    });
+
     it("lưới sai → lý do rõ để model sửa", () => {
         expect(() => checkRows([">.*", ".."])).toThrow(/same length/);
         expect(() => checkRows([">.X*"])).toThrow(/cell "X"/);

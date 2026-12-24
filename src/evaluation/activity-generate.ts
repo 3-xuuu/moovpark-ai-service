@@ -11,7 +11,7 @@ import { blockList, blockNamesPrompt, checkJrRubric, checkStageRubric, JR_OFF_FE
 import { codeTextProblem } from "./code-text.js";
 import { attachMedia, hasMediaMark, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks, type MediaItem } from "./activity-media.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
-import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
+import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, padRows, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
 
 /**
  * activity-generate — sinh 1 Activity cho Moov App Studio theo hợp đồng dữ liệu V2
@@ -1971,7 +1971,8 @@ const BUILDERS: Record<SupportedType, Builder> = {
         return { blocks, questions, explanation: str(o.explanation, "explanation", 1000) };
     },
     CODE_GRID(o, _rng, input) {
-        let rows = checkRows(o.rows);
+        // Lưới lệch hàng → server bù ô trống chứ không bắt vẽ lại; lời giải server tự tìm nên vẫn khớp lưới.
+        let rows = checkRows(padRows(o.rows));
         if (coinsIn(rows) > 6) throw new Error("use at most 6 coins (o)");
         const asked = list(o.allowedBlocks, "allowedBlocks", 1, 8);
         if (asked.some((b) => !ALL_BLOCKS.includes(b as BlockType)) || new Set(asked).size !== asked.length) {

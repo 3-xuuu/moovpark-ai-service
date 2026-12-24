@@ -156,6 +156,13 @@ export function checkRows(rows: unknown): string[] {
     return rows as string[];
 }
 
+/** Bù ô trống "." cho hàng ngắn tới hàng dài nhất: model hay vẽ thiếu một ô mà lượt sửa vẽ lại y nguyên (eval 25/12: 4/30 bài lưới hỏng vì lệch hàng → 0/30). Hàng quá MAX_WIDTH thì để nguyên cho checkRows nói rõ hàng nào. */
+export function padRows(rows: unknown): unknown {
+    if (!Array.isArray(rows) || !rows.every((r) => typeof r === "string")) return rows;
+    const width = Math.max(0, ...rows.map((r: string) => r.length));
+    return width > MAX_WIDTH ? rows : rows.map((r: string) => r.padEnd(width, "."));
+}
+
 /** GridPrograms.checkProgram: khối cho phép, id hợp lệ không trùng, REPEAT 1–20 lần có thân, IF_OBSTACLE có then, lồng ≤ 6, ≤ maxBlocks. */
 export function checkProgram(program: readonly GridNode[], allowed: ReadonlySet<string>, maxBlocks: number): void {
     if (!program.length) throw new Error("the program has no blocks");
