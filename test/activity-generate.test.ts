@@ -1030,6 +1030,22 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(requestedCount("MCQ", "tạo 3 câu hỏi")).toBeNull();
         expect(requestedCount("FLASHCARD", "the 3 animals")).toBeNull();
         expect(requestedCount("ORDER", null)).toBeNull();
+        // Job dựng khoá nối tên các bài đã soạn sau lời giáo viên (StudioJobProcessor.instructions): số trong tên bài không phải số lượng dặn.
+        const note = "The source is one excerpt (part 3 of 30) of a longer document: write the activity about THIS excerpt only. These activities already exist in this set, so pick a DIFFERENT topic and a different title: Khung 10 ô kỳ diệu; Ghép 5 cặp số.";
+        expect(requestedCount("FILL_BLANK", note)).toBeNull();
+        expect(requestedCount("MATCH", note)).toBeNull();
+        expect(requestedCount("FILL_BLANK", `3 cho trong ${note}`)).toBe(3);
+        expect(requestedCount("MATCH", "These activities already exist in this set, so pick a DIFFERENT topic and a different title: Ghép 5 cặp số.")).toBeNull();
+    });
+
+    it("tên bài khác của job không biến bài này thành bài luyện dấu / âm đầu / từ láy (review 24/12)", () => {
+        const note = "These activities already exist in this set, so pick a DIFFERENT topic and a different title: Luyện dấu hỏi, dấu ngã; Phân biệt ch/tr; Chính tả từ láy.";
+        const input = { content_language: "vi", subject: "Tiếng Việt", topic: "Từ chỉ con vật", instructions: note };
+        expect(practisedTones(input)).toEqual([]);
+        expect(lessonInitials(input)).toEqual([]);
+        expect(marksMatter({ subject: "Toán", topic: "Đếm đến 10", instructions: note })).toBe(false);
+        // Lời giáo viên gõ trước phần job nối thêm vẫn được đọc.
+        expect(lessonInitials({ ...input, instructions: `phân biệt s/x ${note}` })).toEqual(["s", "x"]);
     });
 
     it("sai ngôn ngữ 2 lần → vẫn trả bài (không 422); đáp án sai chính tả 2 lần → 422", async () => {
