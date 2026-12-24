@@ -214,6 +214,16 @@ export const config = {
         appSecret: str("ORAL_EVAL_APP_SECRET", ""),
         authUrl: str("ORAL_EVAL_AUTH_URL", "https://api.cloud.ssapi.cn/auth/authorize"),
     },
+    /**
+     * Máy chấm phát âm tự chạy (wav2vec2 + GOP, máy GPU công ty, không API key bên ngoài; user chốt 24/12/2026). `url` vd "http://10.0.0.5:8771",
+     * `key` = PRONUN_KEY của dịch vụ đó. Một trong hai rỗng → `speaking/pronunciation` trả 503 NOT_CONFIGURED.
+     */
+    pronun: {
+        url: str("PRONUN_URL", ""),
+        key: str("PRONUN_KEY", ""),
+        /** Hợp đồng 4.2: ai-service dừng sau 12 giây, moov-app chờ 15 giây. */
+        deadlineMs: num("PRONUN_DEADLINE_MS", 12_000),
+    },
 
     chat: {
         /** Số tin lịch sử nạp vào prompt (plan §16.2). */
