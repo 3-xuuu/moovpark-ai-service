@@ -1383,7 +1383,7 @@ const consonantsOnly = (w: string) => /^\p{L}{1,3}$/u.test(w) && !/[aeiouy]/i.te
 const VI_INITIALS = new Set("b c ch d đ g gh gi h k kh l m n ng ngh nh p ph q r s t th tr v x".split(" "));
 /** Bài chính tả âm đầu tiếng Việt ("Chính tả: phân biệt ch/tr", "s hay x"): ô điền có thể chỉ là phụ âm đầu của chữ. */
 type LessonText = { content_language: string; subject?: string | null; topic?: string | null; objective?: string | null; instructions?: string | null };
-const lessonText = (input: LessonText, title: string) => [input.topic, input.objective, input.instructions, title].filter(Boolean).join(" ").normalize("NFC").toLowerCase();
+const lessonText = (input: LessonText, title: string) => [input.topic, input.objective, teacherInstructions(input.instructions), title].filter(Boolean).join(" ").normalize("NFC").toLowerCase();
 const SPELLING_CUE = /chính tả|chinh ta|âm đầu|am dau|phụ âm|phu am/u;
 /**
  * Phụ âm đầu bài đang luyện ("ch/tr", "s hay x", "d/gi/r" → ["d", "gi", "r"]). Chỉ phụ âm đầu tiếng Việt: "cm/m", "kg hay g", "BC/CD" là đơn vị, đoạn thẳng.
@@ -1449,7 +1449,7 @@ const TONE = "sắc|sac|huyền|huyen|hỏi|hoi|ngã|nga|nặng|nang";
  * "dấu hỏi chấm" là dấu câu, không tính.
  */
 export function practisedTones(input: { topic?: string | null; objective?: string | null; instructions?: string | null }): string[] {
-    const t = [input.topic, input.objective, input.instructions].filter(Boolean).join(" ").normalize("NFC").toLowerCase().replace(/(?:dấu|dau) (?:hỏi|hoi) (?:chấm|cham|cuối câu|cuoi cau)/g, " ");
+    const t = [input.topic, input.objective, teacherInstructions(input.instructions)].filter(Boolean).join(" ").normalize("NFC").toLowerCase().replace(/(?:dấu|dau) (?:hỏi|hoi) (?:chấm|cham|cuối câu|cuoi cau)/g, " ");
     // Bài dấu câu ("Dấu câu: dấu chấm, dấu hỏi, dấu chấm than"): "dấu hỏi" ở đây là dấu "?".
     if (/(?<!\p{L})(?:dấu|dau) (?:câu|cau|chấm|cham|phẩy|phay)(?!\p{L})|(?:chấm|cham) than/u.test(t)) return [];
     const lists = [
@@ -1553,7 +1553,7 @@ const markTwins = (words: string[]) => words.some((w, i) => words.some((v, j) =>
 export function marksMatter(input: { subject?: string | null; topic?: string | null; objective?: string | null; instructions?: string | null }, text = ""): boolean {
     const lower = (parts: unknown[]) => parts.filter(Boolean).join(" ").normalize("NFC").toLowerCase();
     const title = lower([input.subject, input.topic]);
-    return /tiếng việt|tieng viet/.test(lower([title, input.objective])) || MARK_LESSON.test(lower([input.topic, input.objective, input.instructions, text])) || markTwins([...new Set(title.match(/\p{L}+/gu) ?? [])]);
+    return /tiếng việt|tieng viet/.test(lower([title, input.objective])) || MARK_LESSON.test(lower([input.topic, input.objective, teacherInstructions(input.instructions), text])) || markTwins([...new Set(title.match(/\p{L}+/gu) ?? [])]);
 }
 /**
  * Bài tiếng Việt nhận đáp án gõ không dấu ("luc lap" cho "lục lạp", user chốt 09/12), trừ bài dạy chính dấu/chữ và bài có hai ô mà đáp án
@@ -1679,7 +1679,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
             if (extra.length) b.answers = [...new Set([...b.answers, ...withTypedForms(extra, input.content_language, (a) => a, unmarked)])].slice(0, 10);
         });
         // Bài từ láy lặp chữ có chủ đích ("xanh {{1}}" đáp án "xanh") thì không bỏ.
-        const reduplication = /từ láy|tu lay|láy/iu.test([input.topic, input.objective, input.instructions].join(" "));
+        const reduplication = /từ láy|tu lay|láy/iu.test([input.topic, input.objective, teacherInstructions(input.instructions)].join(" "));
         // Bài luyện dấu thanh: server tự viết lại lời giải (contentProblem), model viết dài quá trần (đo 09/12: 1/4 bài) cũng không sao.
         const explanation = practisedTones(input).length && input.content_language === "vi" && typeof o.explanation === "string" ? o.explanation.slice(0, 1000) : o.explanation;
         const title = typeof o.title === "string" ? o.title : "";
@@ -1874,7 +1874,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
             moves = solveGrid(rows, allowed)!;
         }
         // Số xu giáo viên gõ ("nhat 3 xu") → server đặt đúng số đó trên đường đi, không bắt model vẽ lại.
-        const askedCoins = /(\d+)\s*(?:đồng xu|dong xu|xu|coins?)(?![\p{L}])/iu.exec((input.instructions ?? "").normalize("NFC"));
+        const askedCoins = /(\d+)\s*(?:đồng xu|dong xu|xu|coins?)(?![\p{L}])/iu.exec(teacherInstructions(input.instructions));
         const wanted = askedCoins ? Math.min(Number(askedCoins[1]), 6) : null;
         if (wanted !== null && coinsIn(rows) !== wanted) {
             rows = setCoins(rows, moves, wanted);
@@ -2111,10 +2111,18 @@ const COUNT: Partial<Record<SupportedType, { unit: RegExp; max: number; list: st
     PASSAGE: { unit: /câu hỏi|cau hoi|câu|cau|questions?/, max: 15, list: "questions", name: "questions", sum: true },
     CODE_TEXT: { unit: /bộ test|bo test|tests?/, max: 20, list: "tests", name: "tests" },
 };
+// Job dựng khoá của moov-app (StudioJobProcessor.instructions) nối sau lời giáo viên "The source is one excerpt (part i of N)…" và
+// "These activities already exist in this set, …: <tên các bài đã soạn>". Số trong tên bài ("Khung 10 ô", "Ghép 5 cặp") không phải số lượng
+// giáo viên dặn (job Stage 1 24/12: bài điền sau bài "khung 10 ô" bị đòi 10 chỗ trống), "Luyện dấu hỏi" của bài khác không biến bài này thành bài luyện dấu
+// → mọi luật đọc lời giáo viên bằng code (đếm, dấu thanh, âm đầu, bài về dấu, từ láy) chỉ đọc phần giáo viên gõ; model vẫn nhận đủ.
+// shortcut: dò đúng câu tiếng Anh moov-app ghép, moov-app đổi câu thì sửa ở đây; bỏ khi BE gửi tên bài đã soạn ở trường riêng.
+const JOB_NOTE = /\s*(?:The source is one excerpt \(part \d+ of \d+\)|These activities already exist in this set)[\s\S]*$/u;
+export const teacherInstructions = (s: string | null | undefined) => (s ?? "").normalize("NFC").replace(JOB_NOTE, "");
+
 export function requestedCount(type: SupportedType, instructions: string | null | undefined): number | null {
     const spec = COUNT[type];
     if (!spec) return null;
-    const found = [...(instructions ?? "").normalize("NFC").matchAll(new RegExp(`(\\d+)\\s*(?:${spec.unit.source})(?![\\p{L}])`, "giu"))].map((m) => Number(m[1]));
+    const found = [...teacherInstructions(instructions).matchAll(new RegExp(`(\\d+)\\s*(?:${spec.unit.source})(?![\\p{L}])`, "giu"))].map((m) => Number(m[1]));
     if (!found.length) return null;
     return Math.min(spec.sum ? found.reduce((a, b) => a + b, 0) : (found[0] as number), spec.max);
 }
@@ -2365,7 +2373,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     const title = stripMarks(str(o.title, "title", 200));
     if (type === "FILL_BLANK" && input.source?.text) fixBlankSpelling(content as C, input.source.text, acceptsUnmarked(input, String(content.text), (content.blanks as { answers: string[] }[]).map((b) => b.answers)));
     // Giáo viên gõ "80 từ" mà model vẫn đặt giới hạn 100 dù prompt dặn (eval 2026-12-01) → lấy đúng số giáo viên gõ.
-    const wordLimit = type === "WRITING" ? /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu.exec((input.instructions ?? "").normalize("NFC")) : null;
+    const wordLimit = type === "WRITING" ? /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu.exec(teacherInstructions(input.instructions)) : null;
     if (wordLimit && Number(wordLimit[1]) >= 1) content.maxWords = Math.min(Number(wordLimit[1]), 2000);
     const labels = mediaLabels(input.available_media, input.source?.text);
     const media = mediaProblem(type, content, labels);
