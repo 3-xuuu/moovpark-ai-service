@@ -149,6 +149,8 @@ export const ActivityGenerateRequest = Type.Object(
         avoid: Nullable(Type.Array(Type.String({ minLength: 1, maxLength: 400 }), { maxItems: 30 })),
         points: Nullable(Type.Integer({ minimum: 0, maximum: 1000 })),
         section: Nullable(Type.String({ maxLength: 60 })),
+        // G1 (giao việc chấm viết 23/12): đề viết theo dạng đề thi, bài trả thêm `content.aiGuide` (WritingGuide của moov-app) để AI chấm nháp.
+        writing_guide: Nullable(Type.Object({ rubric: Type.String(), task_type: Type.String() }, { additionalProperties: false })),
         // T7: ảnh của tài liệu (kind IMAGE) để gắn vào bài (`activity-media.ts`). `source_ref` = "img-k" của dấu "[ẢNH img-k]" trong source.text (thêm vào hợp đồng, không bắt buộc).
         available_media: Type.Optional(
             Type.Array(
@@ -468,6 +470,37 @@ async function explainFailure(e: unknown, input: ActivityGenerateRequestT, usage
 }
 
 const EXAM_TYPES: readonly string[] = ["MCQ", "FILL_BLANK", "NUMERIC", "MATCH", "ORDER", "PASSAGE", "WRITING"];
+/**
+ * G1: dạng đề viết AI tự soạn được kèm `aiGuide`, giá trị = số từ đề phải nói với học sinh (null: đề TOEIC thư không có số từ).
+ * Dạng có hình (Movers, Flyers, A2 Key PICTURE_STORY, IELTS Academic Task 1, TOEIC câu tả ảnh) cần ảnh thật nên chưa có.
+ * Mỗi khoá phải có trong `WRITING_RUBRICS` của writing-grade.ts (test kiểm; không import để khỏi vòng lặp module).
+ */
+export const WRITING_TASKS: Record<string, number | null> = {
+    "CAMBRIDGE_A2_KEY/EMAIL": 25,
+    "CAMBRIDGE_B1_PRELIMINARY/EMAIL": 100,
+    "CAMBRIDGE_B1_PRELIMINARY/ARTICLE": 100,
+    "CAMBRIDGE_B1_PRELIMINARY/STORY": 100,
+    "IELTS_GENERAL/IELTS_TASK_1": 150,
+    "IELTS_ACADEMIC/IELTS_TASK_2": 250,
+    "IELTS_GENERAL/IELTS_TASK_2": 250,
+    "TOEIC_SW/TOEIC_W_WRITTEN_REQUEST": null,
+    "TOEIC_SW/TOEIC_W_OPINION_ESSAY": 300,
+};
+const writingTaskKey = (g: { rubric: string; task_type: string }) => `${g.rubric}/${g.task_type}`;
+/**
+ * "(e.g. …)", ", such as …" trong ý bắt buộc: ví dụ do model tự nghĩ, máy chấm sẽ đòi đúng các ví dụ đó (đo thật 24/12: 6/18 đề, đều là ngoặc
+ * hoặc đuôi câu). Chỉ cắt ngoặc không lồng ngoặc, hoặc đuôi ý tới hết ý / tới ", and <động từ>" (yêu cầu thật sau ví dụ giữ lại).
+ * shortcut: ví dụ giữa câu có dấu chấm ("such as Mr. Smith, about the trip") hay ngoặc lồng thì để nguyên (máy chấm đòi thêm ví dụ, không vỡ chữ); gặp nhiều thì cho model viết lại.
+ */
+const EXAMPLE_CLAUSE =
+    /\s*\((?:e\.\s?g\.|(?:for (?:example|instance)|such as|like)(?![\p{L}]))[^()]*\)|,?\s+(?:such as|e\.\s?g\.|for (?:example|instance))(?![\p{L}])[^.;()]*?(?=,?\s+and\s+(?:explain|say|give|describe|suggest|tell|ask|state|mention|include|discuss)(?![\p{L}])|\.?\s*$)/giu;
+/** Số từ đề đang ghi: "25 words", "**250** words", "about 100 words". */
+const STATED_WORDS = /(?<!\d)(\d{2,4})(?!\d)(?=[^\n\d]{0,12}?\bwords?\b)/gi;
+/** Câu nêu độ dài theo khuôn từng đề; model quên thì server thêm (đo thật 24/12: làm lại vẫn quên). */
+const lengthLine = (rubric: string, words: number) =>
+    rubric === "CAMBRIDGE_A2_KEY" ? `Write ${words} words or more.` : rubric === "CAMBRIDGE_B1_PRELIMINARY" ? `Write about ${words} words.` : `Write at least ${words} words.`;
+/** IELTS Task 2: server chọn kiểu câu hỏi (model tự chọn thì 7/8 đề "agree or disagree", có đề nêu hai quan điểm mà vẫn hỏi agree). */
+export const IELTS_QUESTIONS = ["agree or disagree", "discuss both views and give your own opinion", "advantages and disadvantages", "causes and solutions"] as const;
 /** Luật input không diễn được bằng schema. Chặn trước khi gọi LLM để khỏi tốn tiền. */
 export function validateActivityInput(input: ActivityGenerateRequestT): ApiError | null {
     if (!(SUPPORTED_TYPES as readonly string[]).includes(input.requested_type)) {
@@ -476,8 +509,16 @@ export function validateActivityInput(input: ActivityGenerateRequestT): ApiError
     if (input.lesson_kind === "STANDARD" && input.section != null) {
         return { code: "INVALID_REQUEST", message: "section phải là null khi lesson_kind là STANDARD." };
     }
-    if (input.requested_type === "WRITING" && input.lesson_kind !== "EXAM") {
-        return { code: "INVALID_REQUEST", message: "WRITING chỉ dùng trong bài học EXAM." };
+    const guide = input.writing_guide;
+    if (guide) {
+        if (input.requested_type !== "WRITING") return { code: "INVALID_REQUEST", message: "writing_guide chỉ dùng với requested_type WRITING." };
+        if (!Object.hasOwn(WRITING_TASKS, writingTaskKey(guide))) {
+            return {
+                code: "INVALID_REQUEST",
+                message: `AI chưa soạn được dạng đề ${writingTaskKey(guide).slice(0, 100)}. Soạn được: ${Object.keys(WRITING_TASKS).join(", ")}. Dạng đề có hình cần ảnh thật: giáo viên tự chọn ảnh và tả tranh.`,
+            };
+        }
+        if (!/^en(?![a-z])/i.test(input.content_language)) return { code: "INVALID_REQUEST", message: "writing_guide là đề thi tiếng Anh: content_language phải là en." };
     }
     // Đề thi chỉ gồm các loại moov-app cho vào đề (`allowedFor`, BE 12/12 mục 7): bài lập trình, dự án khối, thẻ, trang lý thuyết, hội thoại,
     // đọc to chỉ ở bài học STANDARD.
@@ -569,7 +610,8 @@ function toneWords(input: ActivityGenerateRequestT): Record<string, string[]> | 
 
 export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWritten: string[] = []): LlmMessage[] {
     const labels = mediaLabels(input.available_media, input.source?.text);
-    const images = imagesForModel(input.requested_type, labels);
+    // writing_guide chỉ có dạng đề không hình; máy chấm chỉ đọc chữ của đề.
+    const images = input.writing_guide ? null : imagesForModel(input.requested_type, labels);
     const data = {
         requested_type: input.requested_type,
         lesson_kind: input.lesson_kind,
@@ -588,6 +630,14 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         difficulty: input.difficulty ?? undefined,
         avoid: input.avoid?.length ? input.avoid.map((q) => scrub(q)) : undefined,
         tone_words: toneWords(input),
+        writing_guide: input.writing_guide
+            ? {
+                  exam: input.writing_guide.rubric,
+                  task_type: input.writing_guide.task_type,
+                  length_words: WRITING_TASKS[writingTaskKey(input.writing_guide)],
+                  question: input.writing_guide.task_type === "IELTS_TASK_2" ? IELTS_QUESTIONS[Math.floor(Math.random() * IELTS_QUESTIONS.length)] : undefined,
+              }
+            : undefined,
     };
     const languages = languageLine(input.requested_type, languageName(input.content_language));
     return [
@@ -1806,12 +1856,35 @@ const BUILDERS: Record<SupportedType, Builder> = {
         if (!turns.some((t) => t.speaker === "STUDENT")) throw new Error("turns need at least one STUDENT turn");
         return { partnerName, turns, explanation: str(o.explanation, "explanation", 1000) };
     },
-    WRITING(o) {
-        const maxWords = o.maxWords ?? null;
+    WRITING(o, _rng, input) {
+        const guide = input.writing_guide;
+        // Đề thi có số từ TỐI THIỂU nằm trong đề; maxWords là trần hiển thị nên để trống.
+        const maxWords = guide ? null : (o.maxWords ?? null);
         if (maxWords !== null && !(Number.isInteger(maxWords) && (maxWords as number) >= 1 && (maxWords as number) <= 2000)) {
             throw new Error("maxWords must be an integer 1-2000 or null");
         }
-        return { prompt: [{ type: "TEXT", markdown: str(o.task, "task", 4000) }], maxWords };
+        // Câu độ dài server thêm vẫn phải dưới trần 4000 ký tự của khối chữ moov-app.
+        let task = str(o.task, "task", guide ? 3950 : 4000);
+        const words = guide ? WRITING_TASKS[writingTaskKey(guide)] : null;
+        if (guide && words) {
+            // Học sinh chỉ thấy đề (không thấy aiGuide): đề phải ghi độ dài của dạng đề thi; ghi số khác thì đổi thành số của dạng đề.
+            const stated = [...task.matchAll(STATED_WORDS)];
+            if (!stated.length) task = `${task}\n\n${lengthLine(guide.rubric, words)}`;
+            else if (!stated.some((m) => Number(m[1]) === words)) task = task.replace(STATED_WORDS, String(words));
+        }
+        const content: C = { prompt: [{ type: "TEXT", markdown: task }], maxWords };
+        if (guide) {
+            // Ý bắt buộc gửi lại cho writing/grade (moov-app WritingGuide: ≤ 6 ý, ≤ 300 ký tự); truyện B1 chỉ viết tiếp câu mở đầu nên được để trống.
+            const story = guide.task_type === "STORY";
+            const cut = list(o.content_points ?? [], "content_points", story ? 0 : 1, 6)
+                .map((x, i) => str(x, `content_points[${i}]`, 300).replace(EXAMPLE_CLAUSE, "").replace(/\s+/g, " ").replace(/\s+([.,;:!?])/g, "$1").replace(/[,;:]+$/, "").trim())
+                .filter((x) => /\p{L}/u.test(x));
+            // moov-app tách ý theo dòng: mỗi ý một dòng, không trùng (cắt ví dụ có thể làm hai ý thành một).
+            const points = [...new Map(cut.map((x) => [choiceKey(x), x])).values()];
+            if (!points.length && !story) throw new Error("content_points must restate what the task asks the learner to do, not only examples");
+            content.aiGuide = { rubric: guide.rubric, taskType: guide.task_type, ...(points.length ? { contentPoints: points } : {}) };
+        }
+        return content;
     },
     SPEAKING(o) {
         const sentences = list(o.sentences, "sentences", 1, 20).map((x, i) => {
@@ -2373,7 +2446,8 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     const title = stripMarks(str(o.title, "title", 200));
     if (type === "FILL_BLANK" && input.source?.text) fixBlankSpelling(content as C, input.source.text, acceptsUnmarked(input, String(content.text), (content.blanks as { answers: string[] }[]).map((b) => b.answers)));
     // Giáo viên gõ "80 từ" mà model vẫn đặt giới hạn 100 dù prompt dặn (eval 2026-12-01) → lấy đúng số giáo viên gõ.
-    const wordLimit = type === "WRITING" ? /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu.exec(teacherInstructions(input.instructions)) : null;
+    // writing_guide: đề thi chỉ có số từ TỐI THIỂU, trần hiển thị sẽ tô đỏ bài viết đủ dài (review G1) → giữ maxWords null.
+    const wordLimit = type === "WRITING" && !input.writing_guide ? /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu.exec(teacherInstructions(input.instructions)) : null;
     if (wordLimit && Number(wordLimit[1]) >= 1) content.maxWords = Math.min(Number(wordLimit[1]), 2000);
     const labels = mediaLabels(input.available_media, input.source?.text);
     const media = mediaProblem(type, content, labels);

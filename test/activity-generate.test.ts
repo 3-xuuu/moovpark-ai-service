@@ -32,6 +32,8 @@ import {
     toActivity,
     TYPE_PROMPTS,
     validateActivityInput,
+    WRITING_TASKS,
+    IELTS_QUESTIONS,
     withTypedForms,
     noMarks,
     marksMatter,
@@ -61,6 +63,7 @@ import {
 } from "../src/evaluation/activity-generate.js";
 import { BLOCK_NAMES, blockList, blockNamesPrompt, blocksOf, checkJrRubric, checkStageRubric, JR_BLOCKS, nameBlocks, STAGE_BLOCKS, STAGE_EVENTS, withoutBlockList } from "../src/evaluation/block-projects.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
+import { WRITING_RUBRICS } from "../src/evaluation/writing-grade.js";
 
 // Input đúng ví dụ trang 2 hợp đồng Moov App V1 (miễn phí: không root_id/partner_id).
 const base: ActivityGenerateRequestT = {
@@ -92,7 +95,7 @@ const CONTENT_KEYS: Record<(typeof SUPPORTED_TYPES)[number], string[]> = {
     BLOCK_STAGE: ["explanation", "prompt", "rubric", "starterMediaId"],
     BLOCK_JR: ["explanation", "prompt", "rubric", "starterMediaId"],
 };
-// WRITING chỉ dùng trong bài học EXAM.
+// Đề viết hay nằm trong bài học EXAM (G1 bỏ luật chỉ-EXAM, test vẫn dùng EXAM cho giống thật).
 const forType = (type: (typeof SUPPORTED_TYPES)[number]) => ofType(type, type === "WRITING" ? { lesson_kind: "EXAM", section: "Writing" } : {});
 
 describe("uploaded source references", () => {
@@ -2161,6 +2164,90 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(toActivity(ofType("WRITING", { ...exam, instructions: "Viết đoạn văn về gia đình" }), raw).content.maxWords).toBe(100);
     });
 
+    it("G1: writing_guide chỉ đi với WRITING, đúng dạng đề AI soạn được, đề tiếng Anh; WRITING giờ dùng được ở bài học thường", () => {
+        expect(validateActivityInput(ofType("WRITING"))).toBeNull();
+        const check = (rubric: string, task_type: string, extra: Partial<ActivityGenerateRequestT> = {}) => validateActivityInput(ofType("WRITING", { content_language: "en", writing_guide: { rubric, task_type }, ...extra }));
+        expect(check("CAMBRIDGE_A2_KEY", "EMAIL")).toBeNull();
+        expect(check("CAMBRIDGE_A2_KEY", "PICTURE_STORY")?.message).toMatch(/chưa soạn được dạng đề CAMBRIDGE_A2_KEY\/PICTURE_STORY.*cần ảnh thật/);
+        expect(check("CAMBRIDGE_A2_KEY", "ESSAY")?.code).toBe("INVALID_REQUEST");
+        expect(check("CAMBRIDGE_A2_KEY", "EMAIL", { content_language: "vi" })?.message).toMatch(/content_language phải là en/);
+        expect(check("TOEIC_SW", "TOEIC_W_OPINION_ESSAY", { content_language: "en-US" })).toBeNull();
+        expect(validateActivityInput(ofType("MCQ", { writing_guide: { rubric: "CAMBRIDGE_A2_KEY", task_type: "EMAIL" } }))?.message).toMatch(/chỉ dùng với requested_type WRITING/);
+        // Dạng G1 nào cũng phải chấm được ở writing/grade, không cần ảnh, và số từ đề ghi không dưới số từ máy chấm đòi.
+        for (const key of Object.keys(WRITING_TASKS)) {
+            const [rubric, task] = key.split("/");
+            const rule = WRITING_RUBRICS[rubric!]?.tasks[task!];
+            expect(rule?.picture, key).toBe(false);
+            if (rule?.minWords) expect(WRITING_TASKS[key] ?? 0, key).toBeGreaterThanOrEqual(rule.minWords);
+        }
+    });
+
+    it("G1: bài viết theo dạng đề thi trả aiGuide (WritingGuide của moov-app), maxWords trống; không có writing_guide thì như cũ", async () => {
+        const en = { content_language: "en", writing_guide: { rubric: "CAMBRIDGE_A2_KEY", task_type: "EMAIL" } };
+        expect(String(buildActivityMessages(ofType("WRITING", en))[1]?.content)).toContain('"writing_guide":{"exam":"CAMBRIDGE_A2_KEY","task_type":"EMAIL","length_words":25}');
+        const { activity } = await generateActivity(ofType("WRITING", en));
+        expect([activity.content.aiGuide, activity.content.maxWords, activity.points]).toEqual([{ rubric: "CAMBRIDGE_A2_KEY", taskType: "EMAIL", contentPoints: ["say where to meet", "say what to do", "say what to bring"] }, null, 0]);
+        const plain = await generateActivity(ofType("WRITING"));
+        expect(plain.activity.content).not.toHaveProperty("aiGuide");
+        // Model quên số từ: server thêm câu, không tốn lượt làm lại.
+        const unstated = await generateActivity(ofType("WRITING", { ...en, instructions: "[no-length]" }));
+        expect((unstated.activity.content.prompt as { markdown: string }[])[0]!.markdown).toMatch(/say what to bring\n\nWrite 25 words or more\.$/);
+        // IELTS Task 2: server chọn kiểu câu hỏi gửi model.
+        const ielts = String(buildActivityMessages(ofType("WRITING", { content_language: "en", writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } }))[1]?.content);
+        expect(IELTS_QUESTIONS.some((q) => ielts.includes(`"question":"${q}"`))).toBe(true);
+        expect(String(buildActivityMessages(ofType("WRITING", en))[1]?.content)).not.toContain('"question"');
+        // Dạng đề G1 không có hình: ảnh tài liệu không gửi model (bài viết thường vẫn gửi).
+        const media = { source: { kind: "TEXT" as const, text: "Look and write. [ẢNH img-1]" }, available_media: [{ mediaId: "0b6f8f2e-3c1a-4d2b-9a7e-1f2d3c4b5a69", kind: "IMAGE" as const, description: "A red apple", source_ref: "img-1" }] };
+        expect(String(buildActivityMessages(ofType("WRITING", { ...en, ...media }))[1]?.content)).not.toContain("available_images");
+        expect(String(buildActivityMessages(ofType("WRITING", media))[1]?.content)).toContain("available_images");
+    });
+
+    it("G1: đề quên độ dài → server thêm câu đúng khuôn; ý bắt buộc kèm ví dụ → server cắt ví dụ; thiếu ý → lỗi cứng; truyện B1 được để trống", () => {
+        const b1 = ofType("WRITING", { content_language: "en", writing_guide: { rubric: "CAMBRIDGE_B1_PRELIMINARY", task_type: "EMAIL" } });
+        const raw = { title: "Reply to Alex", task: "Read the email from Alex and write a reply.\n\nWrite your email in about 100 words.", maxWords: 120, content_points: ["say which day suits you", "suggest a place to meet"] };
+        const markdown = (a: { content: Record<string, unknown> }) => (a.content.prompt as { markdown: string }[])[0]!.markdown;
+        expect(toActivity(b1, raw).content).toMatchObject({ maxWords: null, aiGuide: { rubric: "CAMBRIDGE_B1_PRELIMINARY", taskType: "EMAIL", contentPoints: raw.content_points } });
+        expect(markdown(toActivity(b1, raw))).toBe(raw.task);
+        // Giáo viên gõ số từ: đề thi vẫn theo số từ của dạng đề, maxWords vẫn trống.
+        expect(toActivity({ ...b1, instructions: "viet 80 tu ve ky nghi" }, raw).content.maxWords).toBeNull();
+        const a2 = ofType("WRITING", { content_language: "en", writing_guide: { rubric: "CAMBRIDGE_A2_KEY", task_type: "EMAIL" } });
+        const ielts = ofType("WRITING", { content_language: "en", writing_guide: { rubric: "IELTS_GENERAL", task_type: "IELTS_TASK_2" } });
+        // Số không đi với "words" (1000 khách, lớp 25 bạn) không phải độ dài: vẫn thêm câu.
+        for (const [input, task, line] of [
+            [b1, "Write a reply to Alex about the 1000 visitors.", "Write about 100 words."],
+            [a2, "Write an email to Sam.", "Write 25 words or more."],
+            [a2, "Write an email to the class of 25 students.", "Write 25 words or more."],
+            [ielts, "Some people work from home. Discuss both views.", "Write at least 250 words."],
+        ] as const) expect(markdown(toActivity(input, { ...raw, task }))).toBe(`${task}\n\n${line}`);
+        // Đề ghi số từ khác dạng đề → đổi thành số của dạng đề ("2100" là một số, không chứa "100"); ghi đúng (kể cả in đậm) → giữ.
+        expect(markdown(toActivity(b1, { ...raw, task: "Write your email in about 150 words." }))).toBe("Write your email in about 100 words.");
+        expect(markdown(toActivity(b1, { ...raw, task: "Write your email in about 2100 words." }))).toBe("Write your email in about 100 words.");
+        expect(markdown(toActivity(ielts, { ...raw, task: "Discuss both views.\n\nWrite at least **250** words." }))).toBe("Discuss both views.\n\nWrite at least **250** words.");
+        // Chừa chỗ cho câu độ dài dưới trần 4000 ký tự của moov-app.
+        expect(() => toActivity(b1, { ...raw, task: "x".repeat(3960) })).toThrow(/task exceeds 3950 characters/);
+        const points = (content_points: string[]) => toActivity(b1, { ...raw, content_points }).content.aiGuide;
+        expect(points(["Discuss key advantages such as flexibility, reduced commute time, and better work-life balance", "State the action wanted (e.g., refund, repair).", "Give reasons, for example cost and time", "Explain your view (like most people)"])).toMatchObject({
+            contentPoints: ["Discuss key advantages", "State the action wanted.", "Give reasons", "Explain your view"],
+        });
+        // Yêu cầu thật sau ví dụ ("and explain …") giữ lại; ví dụ có dấu chấm hay ngoặc lồng thì để nguyên (không làm vỡ chữ); bỏ dấu câu treo cuối ý.
+        expect(points(["Suggest some activities such as hiking, and explain why Alex would enjoy them", "Describe a place, for example a park, and say why you like it", "Write to a teacher, such as Mr. Smith, about the trip", "Describe a device (e.g. a phone (or tablet)) you use", "say what you saw at the museum;"])).toMatchObject({
+            contentPoints: ["Suggest some activities, and explain why Alex would enjoy them", "Describe a place, and say why you like it", "Write to a teacher, such as Mr. Smith, about the trip", "Describe a device (e.g. a phone (or tablet)) you use", "say what you saw at the museum"],
+        });
+        expect(points(["Say what you like about the town"])).toMatchObject({ contentPoints: ["Say what you like about the town"] });
+        expect(() => toActivity(b1, { ...raw, content_points: [] })).toThrow(/content_points must have 1-6 entries/);
+        // Ý chỉ có ví dụ → cắt xong không còn gì → lỗi cứng; hai ý thành một sau khi cắt → giữ một.
+        expect(() => toActivity(b1, { ...raw, content_points: ["(e.g. a park)"] })).toThrow(/content_points must restate what the task asks/);
+        expect(points(["suggest a place such as a cafe", "Suggest a place"])).toMatchObject({ contentPoints: ["Suggest a place"] });
+        const story = ofType("WRITING", { content_language: "en", writing_guide: { rubric: "CAMBRIDGE_B1_PRELIMINARY", task_type: "STORY" } });
+        const storyTask = { title: "A surprise", task: 'Your story must begin with this sentence: "I opened the door and saw a big box."\n\nWrite your story in about 100 words.' };
+        expect(toActivity(story, { ...storyTask, content_points: [] }).content.aiGuide).toEqual({ rubric: "CAMBRIDGE_B1_PRELIMINARY", taskType: "STORY" });
+        expect(toActivity(story, storyTask).content.aiGuide).toEqual({ rubric: "CAMBRIDGE_B1_PRELIMINARY", taskType: "STORY" });
+        // Thư TOEIC không có số từ: không thêm câu nào.
+        const toeic = ofType("WRITING", { content_language: "en", writing_guide: { rubric: "TOEIC_SW", task_type: "TOEIC_W_WRITTEN_REQUEST" } });
+        const reply = { title: "Reply to a customer", task: "Respond to the email. In your email, ask two questions and make one suggestion.", content_points: ["ask two questions", "make one suggestion"] };
+        expect([markdown(toActivity(toeic, reply)), toActivity(toeic, reply).content.aiGuide]).toEqual([reply.task, { rubric: "TOEIC_SW", taskType: "TOEIC_W_WRITTEN_REQUEST", contentPoints: reply.content_points }]);
+    });
+
     it("PASSAGE ≥ 3 câu TFNG mà thiếu NOT_GIVEN → lỗi mềm (làm lại 1 lần, vẫn thiếu thì vẫn trả bài)", () => {
         const tf = (answer: string) => ({ kind: "TFNG", prompt: `Tom likes ${answer}.`, answer });
         const raw = { title: "Đọc hiểu", passage: "Tom likes blue.", explanation: "Giải thích.", questions: [tf("TRUE"), tf("FALSE"), tf("FALSE")] };
@@ -2373,7 +2460,6 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
 
 describe("activity input", () => {
     it("chặn loại chưa hỗ trợ, section sai, thiếu nguồn — trước khi gọi LLM", () => {
-        expect(validateActivityInput(ofType("WRITING"))?.message).toMatch(/WRITING chỉ dùng trong bài học EXAM/);
         expect(validateActivityInput(ofType("WRITING", { lesson_kind: "EXAM", section: "Writing" }))).toBeNull();
         // Đề thi chỉ gồm 7 loại moov-app cho vào đề (BE 12/12 mục 7); loại khác → 400 ACTIVITY_TYPE_NOT_SUPPORTED.
         for (const type of ["CODE_GRID", "APP_BUILDER", "CODE_TEXT", "BLOCK_STAGE", "FLASHCARD", "CONTENT", "DIALOGUE", "SPEAKING"] as const) {
