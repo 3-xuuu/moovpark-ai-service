@@ -628,8 +628,21 @@ const choiceKey = (s: string, caseSensitive = false) => (caseSensitive ? s : s.t
  * ORDER thì phân biệt: xếp câu "The cat … the sofa" cần cả "The" lẫn "the" (eval live 2026-11-23).
  */
 export function unique(values: string[], field: string, caseSensitive = false): void {
-    if (new Set(values.map((v) => choiceKey(v, caseSensitive))).size !== values.length) throw new Error(`${field} must not repeat`);
+    const message = repeats(values, field, caseSensitive);
+    if (message) throw new Error(message);
 }
+
+/** Lỗi "không được trùng" nêu giá trị trùng (cắt 80 ký tự) cho lượt làm lại; null khi không trùng.
+ *  Chỉ báo "must not repeat" thì model trả lại y nguyên ba phép trừ cùng "11" (Stage 1 24/12). */
+function repeats(values: string[], field: string, caseSensitive = false): string | null {
+    const keys = values.map((v) => choiceKey(v, caseSensitive));
+    const repeated = [...new Set(keys.filter((k, i) => keys.indexOf(k) !== i))].map((k) => JSON.stringify(values[keys.indexOf(k)]!.slice(0, 80)));
+    return repeated.length ? `${field} must not repeat (repeated: ${repeated.join(", ")})` : null;
+}
+
+/** Bài ghép cặp mà builder đã bỏ cặp trùng → lời nhắn cho lượt làm lại (toActivity đổi thành lỗi mềm, bản đã bỏ là bài dự phòng)
+ *  và số cặp model viết: luật "giáo viên dặn N cặp" đếm số này, thiếu cặp do chính việc bỏ không được che các luật sau nó (review 24/12). */
+const repairedPairs = new WeakMap<object, { note: string; before: number }>();
 
 function shuffle<T>(xs: T[], rng: () => number): T[] {
     const a = [...xs];
@@ -1679,8 +1692,10 @@ const BUILDERS: Record<SupportedType, Builder> = {
             const p = obj(x, `pairs[${i}]`);
             return { left: str(p.left, `pairs[${i}].left`, 300), right: str(p.right, `pairs[${i}].right`, 300) };
         });
-        // Một cặp trùng vế với cặp trước (Stage 1 24/12 bài 13.4: hai phép trừ cùng nối "11") → bỏ cặp sau khi còn ≥ 2 cặp, khỏi làm lại cả bài.
-        // Không sửa khi trùng từ hai cặp (nối theo nhóm: model hiểu sai dạng bài) hay cặp giữ lại tính sai ("18 − 6 → 11" giữ thì sai đáp án) → để lỗi bên dưới báo model.
+        // Cặp trùng vế với cặp trước (Stage 1 24/12 bài 13.4: hai phép trừ cùng nối "11") → bỏ cặp sau khi còn ≥ 2 cặp. Bản đã bỏ chỉ là bài dự phòng:
+        // toActivity báo lỗi mềm để model làm lại một lượt trước (review 24/12: bỏ ngay thì bài 10 cặp "cộng ra 10/20" còn 2 cặp).
+        // Trùng từ hai cặp chỉ sửa khi mọi cặp là số ở cả hai vế ("17 − 6" ↔ "11", prod 24/12: ba phép trừ cùng "11", lượt làm lại vẫn y nguyên);
+        // cặp chữ trùng nhiều là nối theo nhóm (model hiểu sai dạng bài). Có cặp tính sai ("18 − 6 → 11", kể cả cặp sẽ bỏ: lời giải có thể còn nhắc) → không sửa.
         // Bỏ cả trong o.pairs: attachMedia đọc ảnh "left_image" theo vị trí cặp trong output model.
         const seen = new Set<string>();
         const keep = pairs.map((p) => {
@@ -1694,16 +1709,22 @@ const BUILDERS: Record<SupportedType, Builder> = {
             const [l, r] = [mathValue(p.left, vi), mathValue(p.right, vi)];
             return l !== null && r !== null && Math.abs(l - r) > 1e-9;
         };
-        if (keep.filter((k) => !k).length === 1 && pairs.length >= 3 && !pairs.some((p, i) => keep[i] && miscalculated(p))) {
+        const dropped = keep.filter((k) => !k).length;
+        const numeric = pairs.every((p) => mathValue(p.left, vi) !== null && mathValue(p.right, vi) !== null);
+        const repair = dropped > 0 && (dropped === 1 || numeric) && pairs.length - dropped >= 2 && !pairs.some(miscalculated);
+        const note = repair ? `${[repeats(pairs.map((p) => p.left), "pairs left"), repeats(pairs.map((p) => p.right), "pairs right")].filter(Boolean).join("; ")}: replace each repeated pair with a new pair instead of deleting it` : "";
+        if (repair) {
             o.pairs = (o.pairs as unknown[]).filter((_, i) => keep[i]);
             pairs = pairs.filter((_, i) => keep[i]);
         }
         unique(pairs.map((p) => p.left), "pairs left");
         unique(pairs.map((p) => p.right), "pairs right");
-        return {
+        const content = {
             pairs: pairs.map((p, i) => ({ id: `p${i + 1}`, left: p.left, leftImageMediaId: null, right: p.right })),
             explanation: str(o.explanation, "explanation", 1000),
         };
+        if (repair) repairedPairs.set(content, { note, before: keep.length });
+        return content;
     },
     ORDER(o) {
         // Chấp nhận cả ["The", …] lẫn [{text: "The"}, …]: model hay trả dạng thứ hai, lệch nhỏ không đáng một lượt thử lại.
@@ -2142,7 +2163,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     // Test thật: "3 cho trong" có lúc ra 1–2 ô, "15 chỗ trống" ra 8–10 ô.
     const asked = requestedCount(type, input.instructions);
     const spec = COUNT[type];
-    const got = spec ? (c[spec.list] as unknown[]).length : 0;
+    const got = spec ? (repairedPairs.get(c)?.before ?? (c[spec.list] as unknown[]).length) : 0;
     if (spec && asked && got !== asked) return soft(`the teacher asked for ${asked} ${spec.name}, you wrote ${got}; write exactly ${asked}`);
     if (type === "ORDER" && got < 3 && asked === null) return soft("an ORDER activity needs at least 3 items forming a real sequence (steps, events in time, stages of a process, words of a sentence); write 3 or more");
     // Bộ TFNG kiểu IELTS luôn có đủ 3 đáp án; model gần như không bao giờ tự viết câu NOT_GIVEN dù giáo viên gõ "khong co thong tin" (test file thật 2026-12-01).
@@ -2230,7 +2251,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
             if (visual) return soft(`the pictures of the source were lost when it was read: do not write a colour, a place on the screen or a direction that its words do not state (found "${visual}"); name the thing instead, or leave that detail out`);
         }
     }
-    // Đáp án điền từ phải chép từ tài liệu. Chỉ bắt khi phần lớn ô đã khớp tài liệu: không ô nào khớp thường là tài liệu khác ngôn ngữ bài tập.
+    // Đáp án điền từ phải chép từ tài liệu. Chỉ bắt khi phần lớn ô chữ đã khớp tài liệu: không ô nào khớp thường là tài liệu khác ngôn ngữ bài tập.
     if (type === "FILL_BLANK" && input.source?.text) {
         const src = words(input.source.text);
         // Đáp án đầu tiên là đáp án app hiện cho học sinh: phải đúng chính tả như tài liệu ("khi cacbonic" khi tài liệu ghi "khí cacbonic").
@@ -2241,9 +2262,16 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const fill = c as { text: string; blanks: { answers: string[] }[] };
         const brief = words(`${input.topic ?? ""} ${input.objective ?? ""}`);
         const inBrief = (a: string) => (input.content_language !== "vi" || noMarks(a) !== a) && brief.includes(words(a));
-        const off = fill.blanks.flatMap((b, i) => (src.includes(words(b.answers[0] ?? "")) || src.includes(words(blankWord(fill, i))) ? [] : [i]));
-        const missing = off.filter((i) => !inBrief(fill.blanks[i]!.answers[0] ?? "") && !inBrief(blankWord(fill, i))).map((i) => i + 1);
-        if (missing.length && off.length * 2 < fill.blanks.length) {
+        // Chỉ báo ô chữ không có số: đáp án dấu ("ta dùng phép tính {{3}}" đáp án "-", words() rỗng nên không bao giờ khớp; Stage 1 24/12 bài 13.3) hay có số
+        // ("11", "11 hình dán": kết quả tính ra) không có chính tả để chép. Phần lớn: ô số/dấu lệch tài liệu vẫn tính là lệch như trước (luật không gắt hơn),
+        // ô số khớp tài liệu thì không tính (số không cho biết tài liệu cùng ngôn ngữ bài tập; review 24/12).
+        const wordy = (i: number) => /\p{L}/u.test(fill.blanks[i]!.answers[0] ?? "") && !/\d/.test(fill.blanks[i]!.answers[0] ?? "");
+        const hit = (i: number) => src.includes(words(fill.blanks[i]!.answers[0] ?? "")) || src.includes(words(blankWord(fill, i)));
+        const all = fill.blanks.map((_, i) => i);
+        const off = all.filter((i) => !hit(i));
+        const counted = all.filter((i) => wordy(i) || !hit(i));
+        const missing = off.filter((i) => wordy(i) && !inBrief(fill.blanks[i]!.answers[0] ?? "") && !inBrief(blankWord(fill, i))).map((i) => i + 1);
+        if (missing.length && off.length * 2 < counted.length) {
             return { message: `the first answer of blank ${missing.join(", ")} does not appear in source_text; the first answer of every blank must be copied exactly from the source (same spelling and tone marks), other spellings may follow it. Keep the same number of blanks and change only those answers`, soft: false };
         }
     }
@@ -2341,7 +2369,10 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     if (wordLimit && Number(wordLimit[1]) >= 1) content.maxWords = Math.min(Number(wordLimit[1]), 2000);
     const labels = mediaLabels(input.available_media, input.source?.text);
     const media = mediaProblem(type, content, labels);
-    const problem = contentProblem(input, type, title, content as C) ?? (media ? { message: media, soft: true } : null);
+    const found = contentProblem(input, type, title, content as C) ?? (media ? { message: media, soft: true } : null);
+    const repaired = repairedPairs.get(content)?.note;
+    // Đã bỏ cặp trùng: báo cặp trùng kèm lỗi mềm khác để lượt làm lại sửa hết (review 24/12: chỉ báo cặp trùng thì tên bài tiếng Anh ở lại); lỗi cứng vẫn đứng trước.
+    const problem = repaired && found?.soft !== false ? { message: [repaired, found?.message].filter(Boolean).join("; also "), soft: true } : found;
     delete content.answer_expression;
     // Sau mọi bước xử lý chữ: dấu "[IMAGE mN]" → khối IMAGE / trường ảnh (T7); dấu sót luôn bị xoá.
     attachMedia(type, o, content, labels);
@@ -2675,7 +2706,11 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 logger.warn({ type: input.requested_type, reason: (error as Error).message }, "retry failed, first usable activity returned");
                 // Bài dự phòng trùng câu đã có trong ngân hàng đề (`avoid`) thì bài lỗi mềm của lượt này còn dùng được hơn (eval 13/12).
                 const softError = error as { soft?: boolean; activity?: Activity };
-                activity = fallbackBanked && softError.soft && softError.activity ? softError.activity : fallback;
+                // Bài dự phòng là bài ghép cặp đã bỏ cặp trùng mà còn lỗi khác (lastError là lời nhắn của chính nó) hay chỉ còn 2 cặp: lượt làm lại chỉ lỗi mềm
+                // thì dùng được hơn; chỉ thiếu cặp thì giữ (lượt làm lại có thể bỏ nhiều cặp hơn hay mang lỗi mới, review 24/12).
+                const repaired = repairedPairs.get(fallback.content);
+                const weak = repaired && (lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2);
+                activity = (fallbackBanked || weak) && softError.soft && softError.activity ? softError.activity : fallback;
             } else {
                 if (error instanceof AiActionError) throw error;
                 const softError = error as { soft?: boolean; activity?: Activity };
