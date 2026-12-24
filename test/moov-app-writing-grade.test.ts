@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import { APIError, BadRequestError } from "openai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildWritingMessages, combine, copiedShare, countWords, locate, placeCorrections, totalOf, writingGradeIssue, WRITING_RUBRICS, type Read, type WritingGradeRequestT } from "../src/evaluation/writing-grade.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
@@ -235,6 +236,27 @@ describe("writing/grade: output model sai thì sửa hoặc làm lại", () => {
         expect(thrown.meta.prompt_tokens * 3).toBe(full.meta.prompt_tokens * 2);
         expect(warn.mock.calls.find(([, msg]) => msg === "writing grade: some samples failed")?.[0]).toMatchObject({ failed: 1, errors: ["TypeError"] });
         expect(JSON.stringify(warn.mock.calls)).not.toContain("zebra-42");
+    });
+
+    it("bộ lọc nội dung chặn bài (BE 24/12): mọi lượt bị chặn → 200 NOT_RATEABLE CONTENT_BLOCKED + cờ SENSITIVE_CONTENT; một lượt bị chặn → vẫn chấm, thêm cờ; lỗi 400 khác vẫn 502", async () => {
+        const warn = vi.spyOn(logger, "warn");
+        const b = await ok({ ...base, answer_text: `My secret diary text zebra-42. ${SAMPLE} [wg-blocked]` });
+        expect([b.status, b.not_rateable_reason, b.criteria, b.total, b.cefr, b.corrections, b.flags, b.confidence, b.meta.model])
+            .toEqual(["NOT_RATEABLE", "CONTENT_BLOCKED", [], null, null, [], ["SENSITIVE_CONTENT"], "HIGH", null]);
+        expect(b.feedback).toEqual({ strengths: [], next_steps: ["Em nhờ thầy cô xem bài này nhé."], summary: "AI chưa chấm được bài này." });
+        expect(JSON.stringify(warn.mock.calls)).not.toContain("zebra-42");
+        // Cờ đo bằng code vẫn đi kèm, theo thứ tự hợp đồng.
+        expect((await ok({ ...base, answer_text: "Hi Sam [wg-blocked]" })).flags).toEqual(["UNDER_LENGTH", "SENSITIVE_CONTENT"]);
+        const once = await ok({ ...base, answer_text: `${SAMPLE} [wg-blocked-seed-1]` });
+        expect([once.status, once.not_rateable_reason, once.flags, once.confidence]).toEqual(["GRADED", null, ["SENSITIVE_CONTENT"], "MEDIUM"]);
+        expect(warn.mock.calls.find(([, msg]) => msg === "writing grade: some samples failed")?.[0]).toMatchObject({ failed: 1, errors: ["CONTENT_BLOCKED"] });
+        const gateway = await import("../src/llm/gateway.js");
+        // Cách viết mã của API gốc DashScope.
+        vi.spyOn(gateway, "streamChat").mockRejectedValue(new APIError(undefined, { code: "DataInspectionFailed", message: "x" }, undefined, new Headers()));
+        expect((await ok(base)).not_rateable_reason).toBe("CONTENT_BLOCKED");
+        vi.restoreAllMocks();
+        vi.spyOn(gateway, "streamChat").mockRejectedValue(new BadRequestError(400, { code: "invalid_parameter_error", message: "x" }, undefined, new Headers()));
+        expect((await grade(base)).statusCode).toBe(502);
     });
 
     it("runFree privateInput: lỗi bất kỳ (chữ lỗi chép lại request) → 502 { error: { code, message } }, log chỉ tên lỗi", async () => {

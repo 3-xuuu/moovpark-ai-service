@@ -1,3 +1,4 @@
+import { APIError, BadRequestError } from "openai";
 import type { StreamParams, StreamResult } from "./gateway.js";
 import { META_SENTINEL } from "../chat/meta.js";
 
@@ -455,6 +456,9 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const input = JSON.parse(/<data type="writing_task">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}") as { rubric?: string; task_type?: string; answer?: string; feedback_language?: string };
         const retry = p.messages.some((m) => m.role === "assistant");
         const answer = input.answer ?? "";
+        // Bộ lọc nội dung DashScope, đúng lỗi SDK openai ném: [wg-blocked] chặn chữ gửi vào (400, mọi lượt); [wg-blocked-seed-1] chặn chữ model viết ra ở lượt seed 1 (lỗi giữa luồng, không có mã HTTP).
+        if (answer.includes("[wg-blocked]")) throw new BadRequestError(400, { code: "data_inspection_failed", message: "Input text data may contain inappropriate content.", type: "data_inspection_failed" }, undefined, new Headers());
+        if (answer.includes("[wg-blocked-seed-1]") && p.seed === 1) throw new APIError(undefined, { code: "data_inspection_failed", message: "Output data may contain inappropriate content.", type: "data_inspection_failed" }, undefined, new Headers());
         const codes: Record<string, [string, number][]> = {
             CAMBRIDGE_A2_FLYERS: [["HOLISTIC", 5]],
             CAMBRIDGE_A2_KEY: [["CONTENT", 5], ["ORGANISATION", 5], ["LANGUAGE", 5]],
