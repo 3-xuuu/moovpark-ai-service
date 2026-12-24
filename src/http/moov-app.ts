@@ -194,7 +194,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
     });
 
     /**
-     * POST /api/moov-app/writing/grade — chấm một bài Luyện viết tiếng Anh theo thang Cambridge (W1, hợp đồng BE 23/12 mục 4.1). moov-app chờ 45 giây.
+     * POST /api/moov-app/writing/grade — chấm một bài Luyện viết tiếng Anh theo thang Cambridge (W1) hoặc IELTS (W2), hợp đồng BE 23/12 mục 4.1. moov-app chờ 45 giây.
      * Bài của học sinh không lưu, không log: lỗi chỉ log mã (`privateInput`), mọi lỗi theo dạng `{ error: { code, message } }`.
      */
     app.post<{ Body: unknown }>("/api/moov-app/writing/grade", async (req, reply) => {
