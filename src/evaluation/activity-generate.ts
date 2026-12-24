@@ -498,6 +498,9 @@ const EXAMPLE_CLAUSE =
 const STATED_WORDS = /(?<!\d)(\d{2,4})(?!\d)(?=[^\n\d]{0,12}?\bwords?\b)/gi;
 /** Số từ giáo viên gõ trong lời dặn: "viet 200 tu", "80 chữ", "150 words". */
 const TEACHER_WORDS = /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu;
+// Số khối giáo viên (hoặc đề model viết) đặt ra: "tối đa 3 khối", "3 câu lệnh", "3-block", "Số khối tối đa: 3" (nhãn Studio), "max blocks: 3" (review 25/12).
+// (?<!\d) và mỗi \s* thứ hai nằm trong nhóm tuỳ chọn: chuỗi dài toàn số và dấu cách không làm regex chạy hàng giây.
+const BLOCK_LIMIT = /(?<!\d)\d+\s*(?:-\s*)?(?:(?:câu|cau)\s+)?(?:khối|khoi|lệnh|lenh|blocks?|commands?|instructions?)(?![\p{L}])|(?:khối|khoi|blocks?)\s*(?:tối đa|toi da|max(?:imum)?|limit)\s*(?:(?:là|la|[:=])\s*)?\d|max(?:imum)?\s*blocks?\s*(?:(?:là|la|[:=])\s*)?\d/iu;
 /** Đề nêu hai phe ("…, while others think …"): chỉ hợp với câu hỏi "discuss both views". */
 const TWO_VIEWS = /\b(?:while|whereas|but)\s+others\b|\bothers\s+(?:think|believe|argue|feel|say|claim|disagree)\b|\bother people\s+(?:think|believe|argue|feel|say)\b/i;
 const BOTH_VIEWS = /\bboth\s+(?:(?:of\s+)?these\s+|the\s+)?(?:views|opinions|sides)\b/i;
@@ -1999,10 +2002,20 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const sampleSolution = toProgram(moves, allowed.has("REPEAT"));
         const starBlocks = countBlocks(sampleSolution);
         if (starBlocks > MAX_BLOCKS) throw new Error(`the solution needs ${starBlocks} blocks, more than ${MAX_BLOCKS}; use a smaller grid or allow REPEAT`);
-        const maxBlocks = o.maxBlocks == null ? Math.min(MAX_BLOCKS, starBlocks + 3) : o.maxBlocks;
+        const roomy = Math.min(MAX_BLOCKS, starBlocks + 3);
+        let maxBlocks = o.maxBlocks == null ? roomy : o.maxBlocks;
         if (!Number.isInteger(maxBlocks) || (maxBlocks as number) > MAX_BLOCKS) throw new Error(`maxBlocks must be an integer up to ${MAX_BLOCKS}`);
         if ((maxBlocks as number) < starBlocks) {
-            throw new Error(`the shortest solution needs ${starBlocks} blocks but maxBlocks is ${maxBlocks}; make the path shorter or more repetitive, or raise maxBlocks`);
+            // Model đếm khối kém (prod 25/12: 2/4 bài "Loops with REPEAT" 422 vì maxBlocks nhỏ hơn lời giải server tìm, lượt sửa vẫn nhỏ):
+            // không ai ghi số khối thì server nới như khi model để trống; giáo viên hay đề có ghi thì bắt model vẽ đường ngắn hơn, không nới quá số đó.
+            if (BLOCK_LIMIT.test(teacherInstructions(input.instructions))) {
+                throw new Error(`the shortest solution needs ${starBlocks} blocks but maxBlocks is ${maxBlocks}; the block limit written in the instructions or the task must stay, so make the path shorter or more repetitive`);
+            }
+            if (typeof o.task === "string" && BLOCK_LIMIT.test(o.task)) {
+                throw new Error(`the shortest solution needs ${starBlocks} blocks but maxBlocks is ${maxBlocks}; make the path shorter or more repetitive, or remove the block count from the task`);
+            }
+            logger.info({ from: maxBlocks, to: roomy }, "code grid maxBlocks raised");
+            maxBlocks = roomy;
         }
         checkProgram(sampleSolution, allowed, maxBlocks as number);
         const run = runGrid(rows, starBlocks, sampleSolution);
