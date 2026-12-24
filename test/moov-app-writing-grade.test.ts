@@ -255,6 +255,10 @@ describe("writing/grade: output model sai thì sửa hoặc làm lại", () => {
         vi.spyOn(gateway, "streamChat").mockRejectedValue(new APIError(undefined, { code: "DataInspectionFailed", message: "x" }, undefined, new Headers()));
         expect((await ok(base)).not_rateable_reason).toBe("CONTENT_BLOCKED");
         vi.restoreAllMocks();
+        // Model dự phòng qwen3.7-flash: thân lỗi dạng SSE, SDK không đọc ra mã (prod 24/12).
+        vi.spyOn(gateway, "streamChat").mockRejectedValue(new BadRequestError(400, undefined, 'data: {"error":{"code":"data_inspection_failed","param":null,"message":"Input text data may contain inappropriate content.","type":"data_inspection_failed"},"id":"chatcmpl-x"}\n\n', new Headers()));
+        expect((await ok(base)).not_rateable_reason).toBe("CONTENT_BLOCKED");
+        vi.restoreAllMocks();
         vi.spyOn(gateway, "streamChat").mockRejectedValue(new BadRequestError(400, { code: "invalid_parameter_error", message: "x" }, undefined, new Headers()));
         expect((await grade(base)).statusCode).toBe(502);
     });

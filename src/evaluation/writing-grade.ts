@@ -390,8 +390,10 @@ export const WRITING_AI_FAILED: ApiError = { code: "AI_FAILED", message: "AI ch�
 
 /** Bộ lọc nội dung của Alibaba từ chối: chặn chữ gửi vào là 400 `data_inspection_failed` (thử thật 24/12); chặn chữ model viết ra là lỗi giữa luồng, SDK lấy mã từ thân lỗi (chưa thấy thật). API gốc DashScope viết "DataInspectionFailed" (tts.ts). */
 const contentBlocked = (e: unknown) => {
-    const code = (e as { code?: unknown } | null)?.code;
-    return code === "data_inspection_failed" || code === "DataInspectionFailed";
+    const x = e as { code?: unknown; status?: unknown; message?: unknown } | null;
+    if (x?.code === "data_inspection_failed" || x?.code === "DataInspectionFailed") return true;
+    // Model dự phòng qwen3.7-flash trả thân lỗi dạng SSE "data: {…}" nên SDK không đọc ra mã: mã chỉ nằm trong chữ lỗi (prod 24/12).
+    return x?.status === 400 && /"code"\s*:\s*"(?:data_inspection_failed|DataInspectionFailed)"/.test(String(x.message));
 };
 
 /** Số lượt chấm song song cho một bài, mỗi tiêu chí lấy điểm trung vị. Chấm lại 10 bài sổ tay 5 lần (23/12): 1 lượt 5/10 bài lệch tổng ≤ 1, 3 lượt 6/10 (hợp đồng cần 95%). */
