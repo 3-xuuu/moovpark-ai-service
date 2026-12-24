@@ -62,6 +62,7 @@ import {
     type ActivityGenerateRequestT,
 } from "../src/evaluation/activity-generate.js";
 import { BLOCK_NAMES, blockList, blockNamesPrompt, blocksOf, checkJrRubric, checkStageRubric, JR_BLOCKS, nameBlocks, STAGE_BLOCKS, STAGE_EVENTS, withoutBlockList } from "../src/evaluation/block-projects.js";
+import { config } from "../src/config.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 import { WRITING_RUBRICS } from "../src/evaluation/writing-grade.js";
 
@@ -2171,8 +2172,88 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(String(retry)).toMatch(/different answer for TFNG question q2/);
     });
 
-    it("PASSAGE: bỏ câu TFNG làm thiếu số câu giáo viên đòi → 422, không trả bài thiếu", async () => {
+    it("PASSAGE: bỏ câu TFNG làm thiếu số câu giáo viên đòi → làm thêm 1 lượt, vẫn lệch thì 422 (BE L2), không trả bài thiếu", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        const calls = llm.mock.calls.length;
         await expect(generateActivity(ofType("PASSAGE", { instructions: "[tfng-dispute] 3 câu hỏi" }))).rejects.toMatchObject({ status: 422, body: { error: { code: GENERATION_INVALID.code, reason: "TYPE_FAILED" } } });
+        expect(llm.mock.calls.length - calls).toBe(6); // 3 lượt sinh + 3 lượt kiểm TFNG
+        expect(String(llm.mock.calls.at(-2)?.[0].messages.at(-1)?.content)).toMatch(/different answer for TFNG question q2/);
+        expect(String(llm.mock.calls.at(-2)?.[0].messages.at(-2)?.content)).toContain("[ng]");
+        llm.mockRestore();
+    });
+
+    it("PASSAGE: lượt sinh thêm hết lệch → trả đủ số câu; hết nửa hạn chờ thì không làm thêm", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const { mockStream } = await import("../src/llm/mock.js");
+        let n = 0;
+        // Lời gọi thứ 5 là lượt sinh thứ 3: bỏ chữ "[ng]" để bước kiểm TFNG hết lệch.
+        const llm = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
+            const r = await mockStream(p);
+            return ++n === 5 ? { ...r, content: r.content.replaceAll(" [ng]", "") } : r;
+        });
+        const input = ofType("PASSAGE", { instructions: "[tfng-dispute] 3 câu hỏi" });
+        try {
+            const { activity } = await generateActivity(input);
+            expect((activity.content.questions as { id: string }[]).map((q) => q.id)).toEqual(["q1", "q2", "q3"]);
+            expect(n).toBe(6);
+            const deadline = config.chat.activityGenerateDeadlineMs;
+            config.chat.activityGenerateDeadlineMs = 0;
+            n = 0;
+            try {
+                await expect(generateActivity(input)).rejects.toMatchObject({ status: 422 });
+                expect(n).toBe(4);
+            } finally {
+                config.chat.activityGenerateDeadlineMs = deadline;
+            }
+        } finally {
+            llm.mockRestore();
+        }
+    });
+
+    it("PASSAGE: lượt sinh thêm xoá câu lệch (thiếu số câu giáo viên đòi) → vẫn 422, không trả bài lỗi mềm", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const { mockStream } = await import("../src/llm/mock.js");
+        let n = 0;
+        const llm = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
+            const r = await mockStream(p);
+            if (++n !== 5) return r;
+            const raw = JSON.parse(r.content) as { questions: { kind: string }[] };
+            return { ...r, content: JSON.stringify({ ...raw, questions: raw.questions.filter((q) => q.kind !== "TFNG") }) };
+        });
+        try {
+            await expect(generateActivity(ofType("PASSAGE", { instructions: "[tfng-dispute] 3 câu hỏi" }))).rejects.toMatchObject({
+                status: 422,
+                message: expect.stringContaining("after one more attempt for disputed TFNG questions: the teacher asked for 3"),
+            });
+            expect(n).toBe(5); // không còn câu TFNG nên lượt sinh thứ 3 không cần kiểm
+        } finally {
+            llm.mockRestore();
+        }
+    });
+
+    it("PASSAGE: bài dự phòng còn lệch TFNG → lượt sinh thêm xem đúng output của bài dự phòng, hỏng thì không quay lại bài đó", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const { mockStream } = await import("../src/llm/mock.js");
+        let n = 0;
+        let first = "";
+        // Lượt 1: tên bài không dấu (lỗi mềm → giữ làm dự phòng); lượt 2 hỏng hẳn → dùng bài dự phòng, bài này lệch TFNG → lượt sinh thêm;
+        // lượt sinh thêm (lời gọi thứ 4) cũng hỏng hẳn → 422 ngay, không kiểm lại bài dự phòng đã biết là lệch.
+        const llm = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
+            const r = await mockStream(p);
+            n++;
+            if (n === 1) return { ...r, content: (first = r.content.replace("Đọc đoạn văn về màu sắc", "Reading about colours")) };
+            return n === 2 || n === 4 ? { ...r, content: "not json" } : r;
+        });
+        try {
+            await expect(generateActivity(ofType("PASSAGE", { instructions: "[tfng-dispute] 3 câu hỏi" }))).rejects.toMatchObject({ status: 422 });
+            expect(n).toBe(4);
+            expect(first).toContain("Reading about colours");
+            expect(llm.mock.calls[3]?.[0].messages.at(-2)?.content).toBe(first);
+            expect(String(llm.mock.calls[3]?.[0].messages.at(-1)?.content)).toMatch(/different answer for TFNG question q2/);
+        } finally {
+            llm.mockRestore();
+        }
     });
 
     it("WRITING: giáo viên gõ số từ thì lấy đúng số đó làm maxWords", () => {
