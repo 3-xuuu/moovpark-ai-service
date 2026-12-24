@@ -1187,6 +1187,7 @@ describe("activity output validation", () => {
         ["PASSAGE dạng câu lạ", ofType("PASSAGE"), passage([{ kind: "ESSAY", prompt: "Q?" }]), /MCQ, TFNG or FILL/],
         // Đợt 3–4
         ["CODE_GRID 2 ô xuất phát", ofType("CODE_GRID"), grid({ rows: [">.*<"] }), /exactly one start/],
+        ["CODE_GRID hàng quá 10 ô (không bù hàng ngắn)", ofType("CODE_GRID"), grid({ rows: [">..o*", "..........."] }), /row 2 "\.{11}" has 11 cells/],
         ["CODE_GRID maxBlocks nhỏ hơn lời giải", ofType("CODE_GRID"), grid({ maxBlocks: 3 }), /needs 4 blocks but maxBlocks is 3/],
         ["CODE_GRID khối lạ", ofType("CODE_GRID"), grid({ allowedBlocks: ["FORWARD", "FLY"] }), /allowedBlocks must list/],
         ["APP_BUILDER rubric đòi thành phần có sẵn", ofType("APP_BUILDER"), app({ rubric: { requiredComponents: ["Button"], requiredEvents: ["Button.Click"], minBlocks: 2 } }), /already on the starting screen/],
@@ -2311,6 +2312,8 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         // Giáo viên xin "3 xu" mà lưới có 1 xu → server thêm 2 xu lên đường đi rồi tìm lại lời giải.
         const three = toActivity(ofType("CODE_GRID", { instructions: "bai robot nhat 3 xu", content_language: "vi" }), raw).content;
         expect(three).toMatchObject({ rows: [">ooo*"], sampleSolution: [{ type: "REPEAT", times: 3, body: [{ type: "FORWARD" }, { type: "PICK" }] }, { type: "FORWARD" }] });
+        // Hàng thiếu ô → server bù ô trống, không bắt model vẽ lại.
+        expect(toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi" }), { ...raw, rows: [">..o*", "..."] }).content.rows).toEqual([">..o*", "....."]);
         // Không ghi maxBlocks → mốc 3 sao + 3.
         expect(toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi" }), { ...raw, maxBlocks: null }).content.maxBlocks).toBe(7);
     });

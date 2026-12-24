@@ -259,7 +259,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   **2026-12-21 (T12) — bảng thuật ngữ khi dịch**: `activities/translate` và `texts/translate` nhận `glossary: [{source, target}]` (≤ 500, `src/translation/glossary.ts`): chỉ cặp có trong chữ mới gửi model (`glossaryFor`, ≤ 60), "…" = ô điền; code CHỈ kiểm thuật ngữ nằm trong ngoặc ở chữ gốc (`glossaryMisses`; dò chữ trần bắt nhầm câu thường), bỏ mục có ô điền mà chữ cố định < 3 ký tự và mục > 3 ô điền (chuỗi "…" liền = 1 ô; nhiều ô điền nối regex lùi theo cấp số mũ, treo cả tiến trình); thiếu → làm lại 1 lần, lượt làm lại hỏng thì giữ bản lượt đầu (luật mềm không được biến bài đúng thành 422), `meta.glossary_missed` (chỉ khi request có glossary). Cache tách theo mã băm các cặp khớp.
   **2026-12-01 — CODE_GRID + APP_BUILDER (nhánh `feat/code-grid-app-builder`)**: `src/evaluation/code-grid.ts` chép GridRunner/GridPrograms
   của moov-app (test chạy 28 ca mẫu BE ở `test/fixtures/grid-cases.json`; BE đổi luật thì chép lại), lời giải mẫu do server tìm
-  (`solveGrid`), lưới model vẽ không giải được thì `repairGrid` sửa ít nhất. `src/evaluation/app-builder.ts` chép luật kiểm màn hình của
+  (`solveGrid`), lưới model vẽ không giải được thì `repairGrid` sửa ít nhất, hàng dài ngắn khác nhau thì `padRows` bù ô trống "." trước `checkRows` (25/12). `src/evaluation/app-builder.ts` chép luật kiểm màn hình của
   AppProjects; rubric chỉ đòi thành phần học sinh tự thêm.
   **CODE_TEXT + container `code-runner`**: `src/evaluation/code-text.ts` chạy lời giải mẫu trên mọi test qua `src/runner/server.ts` (container
   riêng trong docker-compose, mạng `code-sandbox` internal, env rỗng, read-only, nobody); engine = Pyodide 0.29.3 + QuickJS 0.32.0 như
