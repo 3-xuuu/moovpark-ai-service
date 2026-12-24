@@ -2784,6 +2784,8 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
     // Trùng đáp số được làm lại tới 2 lần (prod 09/12: làm lại 1 lần vẫn còn 2 đáp số trùng trong 1 job 5 câu); lỗi khác 1 lần như cũ.
     let last = 2;
     const triedAnswers: number[] = [];
+    const started = Date.now();
+    let disputeRetried = false;
     // Bài luyện dấu thanh: chữ bỏ dấu sau ô đã cho biết ô là chữ nào → không cần lượt kiểm "suy ra được" (PR #32); thay bằng lượt kiểm nghĩa.
     // Chỉnh dấu lại trên bản sao (bài dự phòng từ lỗi mềm có thể chưa qua bước này), câu vô nghĩa thì bỏ cả câu, bỏ hết thì báo lý do.
     const tones = input.requested_type === "FILL_BLANK" && input.content_language === "vi" ? practisedTones(input) : [];
@@ -2952,17 +2954,35 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
         const disputed = disputes.map((d) => d.id);
         if (disputed.length) {
             lastError = `a careful reader gets a different answer for TFNG question ${disputed.join(", ")}; rewrite each of these statements so the passage clearly gives its answer (FALSE only when the passage states the opposite, NOT_GIVEN when it does not say), or fix the answer`;
-            lastOutput = result.content;
+            // Bài dự phòng (lượt trước) thì lastOutput vẫn là output của chính nó.
+            if (activity !== fallback) lastOutput = result.content;
             if (attempt < last) continue;
             // Lần 2 vẫn lệch: bỏ câu đó (đáp án sai là lỗi nặng nhất, hợp đồng V2 trang 2); bỏ hết thì 422.
             const questions = (activity.content.questions as { id: string }[]).filter((q) => !disputed.includes(q.id));
             if (!questions.length) break;
-            logger.warn({ disputes }, "PASSAGE TFNG answers still disputed after retry, questions dropped");
-            // Lời giải viết cho cả câu đã bỏ → bỏ luôn; kiểm lại số câu giáo viên đòi và luật đủ 3 đáp án TFNG (BE L2).
-            activity = { ...activity, content: { ...activity.content, questions, explanation: null } };
-            const recheck = contentProblem(input, activity.type, activity.title, activity.content);
+            // Lời giải viết cho cả câu đã bỏ → bỏ luôn; kiểm lại số câu giáo viên đòi và luật đủ 3 đáp án TFNG (BE L2: sai thì 422).
+            const dropped = { ...activity, content: { ...activity.content, questions, explanation: null } };
+            const recheck = contentProblem(input, dropped.type, dropped.title, dropped.content);
             if (recheck) {
+                // Trước khi 422: model sửa câu lệch thêm một lượt nếu các lượt trước chưa tốn nửa hạn chờ (eval 25/12: 2/14 bài IELTS 10 câu hỏng ở đây).
+                if (!disputeRetried && Date.now() - started < config.chat.activityGenerateDeadlineMs / 2) {
+                    logger.warn({ disputes, reason: recheck.message }, "PASSAGE TFNG still disputed and the passage fails the re-check after dropping, one more attempt");
+                    disputeRetried = true;
+                    last++;
+                    if (activity === fallback) fallback = undefined;
+                    continue;
+                }
                 lastError = `after dropping disputed TFNG questions: ${recheck.message}`;
+                break;
+            }
+            logger.warn({ disputes }, "PASSAGE TFNG answers still disputed after retry, questions dropped");
+            activity = dropped;
+        }
+        // Lượt thêm chỉ để cứu bài khỏi 422: bài còn lỗi mềm (vd model xoá câu lệch → thiếu câu) thì vẫn 422 như khi chưa có lượt thêm (luật BE L2, review 25/12).
+        if (disputeRetried) {
+            const problem = contentProblem(input, activity.type, activity.title, activity.content);
+            if (problem) {
+                lastError = `after one more attempt for disputed TFNG questions: ${problem.message}`;
                 break;
             }
         }
