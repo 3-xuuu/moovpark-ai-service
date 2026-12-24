@@ -2455,7 +2455,10 @@ async function disputedTfng(activity: Activity, usage: { promptTokens: number; c
  */
 async function undeterminedBlanks(activity: Activity, input: ActivityGenerateRequestT, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal) {
     const c = activity.content as { text: string; blanks: { answers: string[] }[] };
-    const data = { topic: scrub(input.topic ?? input.objective), text: c.text.replace(/\{\{(\d+)\}\}/g, "[$1]"), blanks: c.blanks.map((b, i) => ({ n: i + 1, answer: b.answers[0] ?? "" })) };
+    // Tên bài: học sinh thấy nó trên đầu bài (moov-app LessonScreen), topic thì không (fill-blank-check-v3).
+    // Bỏ số khỏi topic: job dặn đổi đề nên bài hay dùng số khác topic; chỉ dặn bằng prompt thì bước kiểm vẫn lấy số của topic 1/10 lượt (bài 15.3, 24/12).
+    const topic = scrub(input.topic ?? input.objective)?.replace(/\p{Nd}+(?:[.,]\p{Nd}+)*/gu, "…") ?? null;
+    const data = { topic, title: activity.title, text: c.text.replace(/\{\{(\d+)\}\}/g, "[$1]"), blanks: c.blanks.map((b, i) => ({ n: i + 1, answer: b.answers[0] ?? "" })) };
     const result = await streamChat({
         purpose: "activity-generate",
         messages: [
@@ -2749,7 +2752,11 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             checkedBlanks.add(activity);
             if (loose.length) {
                 const repaired = repairBlanks(activity.content, loose);
-                const fixed = repaired ? { ...activity, content: repaired } : null;
+                // Ô điền sẵn có thể là số mà ô còn lại tính theo ("đứng ở vạch [1] … dừng ở [2]": chưa biết ô 1 thì lượt kiểm không tính được ô 2):
+                // kiểm lại bản đã điền, còn ô sai thì bỏ bản đó (review 24/12). Chỉ điền mục danh sách ("swap") thì không có số mới để tính theo: khỏi kiểm lại.
+                const refilled = loose.some((v) => v.verdict === "given" || v.verdict === "open");
+                const after = repaired && refilled ? (await undeterminedBlanks({ ...activity, content: repaired }, input, usage, signal)).filter((v) => v.verdict === "wrong") : [];
+                const fixed = repaired && !after.length ? { ...activity, content: repaired } : null;
                 if (fixed) checkedBlanks.add(fixed);
                 const wrong = loose.filter((v) => v.verdict === "wrong");
                 if (activity !== fallback && attempt < last) {
@@ -2761,17 +2768,18 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                         unclear.length ? `the learner cannot work out blank ${unclear.map((b) => b.n).join(", ")} (${unclear.map((b) => `${b.n}: ${b.verdict}, ${b.why}`).join("; ")}); write every number and fact the problem gives in the text, and keep ${count} blanks by blanking only results the learner works out from them (a sum, a difference, a product, a word from the lesson)` : "",
                         swapped.length ? `blank ${swapped.map((v) => `${v.n} and the next blank`).join(", ")} are items of one list, so the learner may write them in either order and be marked wrong; blank only one item of each list, or give each blank a clue that fits only its answer, and keep ${count} blanks` : "",
                         wrong.length ? `the answer of blank ${wrong.map((b) => `${b.n} is "${blanks[b.n - 1]?.answers[0]}" but the text gives ${b.answer || "another value"} (${b.why})`).join("; ")}; recompute it and make the answers and the explanation agree` : "",
+                        after.length ? `once the blanks the learner cannot work out are written in, ${after.map((b) => `the answer "${(repaired!.blanks as { answers: string[] }[])[b.n - 1]?.answers[0]}" is wrong: the text gives ${b.answer || "another value"} (${b.why})`).join("; ")}; recompute it` : "",
                     ].filter(Boolean).join("; also ");
                     lastOutput = result.content;
                     if (fixed && (!fallback || fallbackSoft)) [fallback, fallbackSoft] = [fixed, true];
                     continue;
                 }
                 if (fixed) activity = fixed;
-                else if (wrong.length) {
+                else if (wrong.length || after.length) {
                     // Không bao giờ trả đáp án đã biết là sai: dùng bài dự phòng đã qua kiểm, không có thì 422.
                     if (fallback && fallback !== activity && checkedBlanks.has(fallback)) activity = fallback;
                     else {
-                        logger.warn({ loose }, "FILL_BLANK answer still miscalculated after retry");
+                        logger.warn({ loose, after }, "FILL_BLANK answer still miscalculated after retry");
                         throw Object.assign(new AiActionError(422, { error: GENERATION_INVALID }, "fill-in answer miscalculated after retry"), { usage });
                     }
                 } else logger.warn({ loose }, "FILL_BLANK still has blanks the learner cannot work out after retry");
