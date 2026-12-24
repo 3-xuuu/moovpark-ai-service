@@ -496,6 +496,11 @@ const EXAMPLE_CLAUSE =
     /\s*\((?:e\.\s?g\.|(?:for (?:example|instance)|such as|like)(?![\p{L}]))[^()]*\)|,?\s+(?:such as|e\.\s?g\.|for (?:example|instance))(?![\p{L}])[^.;()]*?(?=,?\s+and\s+(?:explain|say|give|describe|suggest|tell|ask|state|mention|include|discuss)(?![\p{L}])|\.?\s*$)/giu;
 /** Số từ đề đang ghi: "25 words", "**250** words", "about 100 words". */
 const STATED_WORDS = /(?<!\d)(\d{2,4})(?!\d)(?=[^\n\d]{0,12}?\bwords?\b)/gi;
+/** Số từ giáo viên gõ trong lời dặn: "viet 200 tu", "80 chữ", "150 words". */
+const TEACHER_WORDS = /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu;
+/** Đề nêu hai phe ("…, while others think …"): chỉ hợp với câu hỏi "discuss both views". */
+const TWO_VIEWS = /\b(?:while|whereas|but)\s+others\b|\bothers\s+(?:think|believe|argue|feel|say|claim|disagree)\b|\bother people\s+(?:think|believe|argue|feel|say)\b/i;
+const BOTH_VIEWS = /\bboth\s+(?:(?:of\s+)?these\s+|the\s+)?(?:views|opinions|sides)\b/i;
 /** Câu nêu độ dài theo khuôn từng đề; model quên thì server thêm (đo thật 24/12: làm lại vẫn quên). */
 const lengthLine = (rubric: string, words: number) =>
     rubric === "CAMBRIDGE_A2_KEY" ? `Write ${words} words or more.` : rubric === "CAMBRIDGE_B1_PRELIMINARY" ? `Write about ${words} words.` : `Write at least ${words} words.`;
@@ -1863,20 +1868,31 @@ const BUILDERS: Record<SupportedType, Builder> = {
         if (maxWords !== null && !(Number.isInteger(maxWords) && (maxWords as number) >= 1 && (maxWords as number) <= 2000)) {
             throw new Error("maxWords must be an integer 1-2000 or null");
         }
-        // Câu độ dài server thêm vẫn phải dưới trần 4000 ký tự của khối chữ moov-app.
-        let task = str(o.task, "task", guide ? 3950 : 4000);
+        // Các câu server thêm (độ dài/thời gian ≤ 52 ký tự + mục tiêu giáo viên ≤ 27) vẫn phải dưới trần 4000 ký tự của khối chữ moov-app.
+        let task = str(o.task, "task", guide ? 3900 : 4000);
         const words = guide ? WRITING_TASKS[writingTaskKey(guide)] : null;
-        if (guide && words) {
-            // Học sinh chỉ thấy đề (không thấy aiGuide): đề phải ghi độ dài của dạng đề thi; ghi số khác thì đổi thành số của dạng đề.
-            const stated = [...task.matchAll(STATED_WORDS)];
-            if (!stated.length) task = `${task}\n\n${lengthLine(guide.rubric, words)}`;
-            else if (!stated.some((m) => Number(m[1]) === words)) task = task.replace(STATED_WORDS, String(words));
+        if (guide) {
+            // "Name <a@b.com>" trong thư TOEIC thành link mailto bấm được ở trang làm bài (người thật xem 24/12): chỉ giữ tên.
+            task = task.replace(/\s*<[^\s<>@]+@[^\s<>]+>/g, "");
+            if (words) {
+                // Học sinh chỉ thấy đề (không thấy aiGuide): đề phải ghi độ dài của dạng đề thi; ghi số khác thì đổi thành số của dạng đề.
+                const stated = [...task.matchAll(STATED_WORDS)];
+                if (!stated.length) task = `${task}\n\n${lengthLine(guide.rubric, words)}`;
+                else if (!stated.some((m) => Number(m[1]) === words)) task = task.replace(STATED_WORDS, String(words));
+            } else if (!/\bminutes?\b/i.test(task)) {
+                // Thư TOEIC không có số từ: thời gian của đề thật là chỉ dẫn độ dài duy nhất.
+                task = `${task}\n\nYou have 10 minutes to read and answer the e-mail.`;
+            }
+            // Giáo viên dặn dài hơn chuẩn của đề ("viết 200 từ" cho thư IELTS 150 từ): giữ câu chuẩn, thêm mục tiêu của giáo viên. Dưới 20 từ không phải độ dài ("2 từ nối").
+            const asked = Number(TEACHER_WORDS.exec(teacherInstructions(input.instructions))?.[1] ?? 0);
+            if (asked > Math.max(words ?? 0, 20) && asked <= 2000 && !new RegExp(`(?<!\\d)${asked}(?!\\d)`).test(task)) task = `${task}\n\nAim for about ${asked} words.`;
         }
         const content: C = { prompt: [{ type: "TEXT", markdown: task }], maxWords };
         if (guide) {
-            // Ý bắt buộc gửi lại cho writing/grade (moov-app WritingGuide: ≤ 6 ý, ≤ 300 ký tự); truyện B1 chỉ viết tiếp câu mở đầu nên được để trống.
+            // Ý bắt buộc gửi lại cho writing/grade (moov-app WritingGuide: ≤ 6 ý, ≤ 300 ký tự).
+            // Truyện B1 thật không có ý bắt buộc, chỉ câu mở đầu; ý model tự thêm ("tả nhân vật phản ứng ra sao") làm máy chấm trừ điểm oan → bỏ.
             const story = guide.task_type === "STORY";
-            const cut = list(o.content_points ?? [], "content_points", story ? 0 : 1, 6)
+            const cut = (story ? [] : list(o.content_points ?? [], "content_points", 1, 6))
                 .map((x, i) => str(x, `content_points[${i}]`, 300).replace(EXAMPLE_CLAUSE, "").replace(/\s+/g, " ").replace(/\s+([.,;:!?])/g, "$1").replace(/[,;:]+$/, "").trim())
                 .filter((x) => /\p{L}/u.test(x));
             // moov-app tách ý theo dòng: mỗi ý một dòng, không trùng (cắt ví dụ có thể làm hai ý thành một).
@@ -2235,6 +2251,11 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         if (!VI_MARKS.test(title)) return soft('write "title" in Vietnamese (content_language "vi"), even when the source is in another language');
         if (typeof c.explanation === "string" && !VI_MARKS.test(c.explanation)) return soft('write "explanation" in Vietnamese (content_language "vi"), quoting content-language words when needed');
     }
+    // IELTS Task 2 nêu hai phe mà câu hỏi không phải "discuss both views": người học không biết bàn hai phe hay chỉ nêu ý mình (người thật xem 24/12; server chọn kiểu câu hỏi + luật prompt vẫn lọt).
+    if (type === "WRITING" && input.writing_guide?.task_type === "IELTS_TASK_2") {
+        const task = learnerTexts(type, c).join("\n");
+        if (TWO_VIEWS.test(task) && !BOTH_VIEWS.test(task)) return soft('the question does not ask the learner to discuss both views, so the statement must not give two opposing views ("while others think ..."): give only the one view, trend or problem that the question is about');
+    }
     // Eval 12/12: lời giải bài Bé ghi 'onclick', 'say' — trẻ không đọc được tên khối thô.
     if (type === "BLOCK_STAGE" || type === "BLOCK_JR") {
         const r = c.rubric as { requiredOpcodes: string[]; requiredEvents?: string[] };
@@ -2447,7 +2468,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     if (type === "FILL_BLANK" && input.source?.text) fixBlankSpelling(content as C, input.source.text, acceptsUnmarked(input, String(content.text), (content.blanks as { answers: string[] }[]).map((b) => b.answers)));
     // Giáo viên gõ "80 từ" mà model vẫn đặt giới hạn 100 dù prompt dặn (eval 2026-12-01) → lấy đúng số giáo viên gõ.
     // writing_guide: đề thi chỉ có số từ TỐI THIỂU, trần hiển thị sẽ tô đỏ bài viết đủ dài (review G1) → giữ maxWords null.
-    const wordLimit = type === "WRITING" && !input.writing_guide ? /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu.exec(teacherInstructions(input.instructions)) : null;
+    const wordLimit = type === "WRITING" && !input.writing_guide ? TEACHER_WORDS.exec(teacherInstructions(input.instructions)) : null;
     if (wordLimit && Number(wordLimit[1]) >= 1) content.maxWords = Math.min(Number(wordLimit[1]), 2000);
     const labels = mediaLabels(input.available_media, input.source?.text);
     const media = mediaProblem(type, content, labels);
