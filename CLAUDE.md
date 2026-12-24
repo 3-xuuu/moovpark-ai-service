@@ -307,6 +307,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   luật "giáo viên dặn N cặp" đếm `before` (số cặp model viết), kẻo nó che các luật sau; lượt làm lại chỉ lỗi mềm thì lấy nó khi bài dự phòng còn lỗi khác hoặc chỉ còn 2 cặp, không thì giữ bài dự phòng;
   cặp có số ở cả hai vế (`mathValue`) bỏ được nhiều cặp trùng (còn ≥ 2), có cặp tính sai (kể cả cặp sẽ bỏ) thì không sửa. Lỗi `unique` nêu giá trị trùng (`repeats`, cắt 80 ký tự).
   Kiểm chính tả chỉ báo ô chữ không có số (đáp án "-": `words()` rỗng nên không bao giờ khớp; "11 hình dán" là số tính ra); đếm phần lớn: ô số/dấu lệch tài liệu vẫn tính là lệch, ô số khớp tài liệu không tính.
+  Emoji ra từ cuối 2019 (Emoji 12.1+, `NEW_EMOJI` trong `emojiProblem`, báo chung với lỗi emoji khác: Windows 10/máy cũ hiện ô trống, emoji ghép mới hiện tách đôi) = lỗi mềm mọi dạng bài. Emoji gần giống (🦢 cho ngỗng, 🌊 cho cá ngựa, 👕 cho cái cổ khi giáo viên dặn có hình) prompt v32 không sửa hết: giáo viên duyệt, đừng thêm luật prompt nữa.
 
   **2026-12-16 — sinh cả khoá (việc giao `docs/GIAO-VIEC-DEV-AI-2026-12-16.md`, bước 1)**: `src/course-build/` (thư viện, CHƯA có route/DB: chờ chốt với BE ai nhập
   bài, A10/A11) + CLI `npm run course:build <spec.json> [--out f]` / `npm run course:check <course.json>`. Prompt theo môn: `prompts/course-packs/common` + `<subject>`

@@ -963,6 +963,22 @@ export function emojiStats(text: string): EmojiStats {
     return { count: runs.length, maxRun: Math.max(0, ...runs.map((run) => run.count)), runs };
 }
 
+/**
+ * Emoji 12.1 trở đi (từ cuối 2019): Windows 10, Android ≤ 10 (chỉ tới Emoji 12.0) và iOS < 13.2 (12.1) / < 14.2 (13.0+) hiện ô vuông, emoji ghép mới hiện tách đôi
+ * (🐻‍❄️ thành 🐻❄️, bé đếm sai)
+ * (icon-battery 24/12: 🪿 ngỗng, 🪼 sứa, 🪨 hòn đá). Theo emoji-data: khối 1FA70–1FAFF chỉ 16 mã có từ 12.0, vài mã lẻ ở khối khác, chuỗi ghép mới
+ * (người 🧑‍…, màu/hiệu ứng ghép sau ZWJ, 🧔/🤵/👰 kèm giới tính), 🤝 có màu da (14.0), ⚧ (13.0). Đối chiếu đủ emoji-test.txt 16.0 (review 25/12): không bắt nhầm emoji ≤ 12.0.
+ */
+const NEW_EMOJI = new RegExp(
+    String.raw`(?![\u{1FA70}-\u{1FA73}\u{1FA78}-\u{1FA7A}\u{1FA80}-\u{1FA82}\u{1FA90}-\u{1FA95}])[\u{1FA70}-\u{1FAFF}]` +
+        String.raw`|[\u{1F90C}\u{1F972}\u{1F977}-\u{1F979}\u{1F9A3}\u{1F9A4}\u{1F9AB}-\u{1F9AD}\u{1F9CB}\u{1F9CC}\u{1F6D6}-\u{1F6D8}\u{1F6DC}-\u{1F6DF}\u{1F6FB}\u{1F6FC}\u{1F7F0}]` +
+        String.raw`|\u{1F9D1}[\u{1F3FB}-\u{1F3FF}]?\u200D(?!\u{1F91D})` +
+        String.raw`|\u200D[\u2B1B\u{1F7E9}\u{1F7EB}\u2744\u{1F525}\u{1FA79}\u{1F4A8}\u{1F4AB}\u{1F32B}\u27A1\u2194\u2195\u{1F4A5}\u{1F37C}\u{1F384}\u26A7]` +
+        String.raw`|[\u{1F9D4}\u{1F935}\u{1F470}][\u{1F3FB}-\u{1F3FF}]?\u200D[\u2640\u2642]` +
+        String.raw`|\u{1F91D}[\u{1F3FB}-\u{1F3FF}]|\u26A7`,
+    "u",
+);
+
 function stringFields(value: unknown): string[] {
     if (typeof value === "string") return [value];
     if (Array.isArray(value)) return value.flatMap(stringFields);
@@ -972,6 +988,15 @@ function stringFields(value: unknown): string[] {
 
 /** Luật trình bày là lỗi mềm để lượt thử lại có thể sửa emoji thừa hoặc emoji trong đáp án nhập. */
 export function emojiProblem(type: SupportedType, content: C): string | null {
+    const fresh = stringFields(content).flatMap((field) => field.match(EMOJI_TOKEN) ?? []).find((emoji) => NEW_EMOJI.test(emoji));
+    // Báo chung với lỗi trình bày khác: lượt làm lại chỉ nhận một lời nhắn, sửa mỗi emoji mới thì bài dự phòng (lượt đầu) vẫn còn lỗi kia (review 25/12).
+    const problems = [
+        fresh && `${fresh} is a new emoji (added in late 2019 or later): Windows 10 and older phones show it as an empty box. Use no emoji for that thing (an emoji must show exactly that thing, never a look-alike); in a counting row use 🔵 instead`,
+        layoutProblem(type, content),
+    ].filter(Boolean);
+    return problems.length ? problems.join("; also ") : null;
+}
+function layoutProblem(type: SupportedType, content: C): string | null {
     const fields = stringFields(content);
     // Mọi đáp án học sinh gõ (FILL_BLANK, câu điền của PASSAGE…) nằm ở "answers"/"answer".
     const typed = (value: unknown, key = ""): string[] => typeof value === "string" ? (key === "answers" || key === "answer" ? [value] : [])

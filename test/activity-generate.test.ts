@@ -359,6 +359,23 @@ describe("friendly emoji and display math", () => {
         expect(tablesToLists("> | A | B |\n> |---|---|\n> | x | y |")).toBe("> - **x**: y");
     });
 
+    it("icon theo chủ đề 24/12: emoji ra từ 2020 là lỗi mềm ở mọi dạng bài (Windows 10, máy cũ hiện ô trống)", () => {
+        const flash = (emoji: string) => emojiProblem("FLASHCARD", { cards: [{ id: "c1", front: "goose", back: `con ngỗng ${emoji}` }] });
+        // Unicode 12.1+ và chuỗi ghép mới: máy cũ hiện ô vuông, chuỗi ghép hiện tách đôi (bé đếm sai).
+        for (const e of ["🪿", "🪼", "🪨", "🫀", "🫁", "🪥", "🪷", "🦫", "🛻", "🥲", "🐈‍⬛", "🐻‍❄️", "🧑‍🍳", "🧑🏽‍🏫", "🤵‍♀️", "❤️‍🔥", "😮‍💨"]) expect(flash(e)).toMatch(/new emoji/);
+        // Ranh giới khối 1FA70–1FAFF (🩳/🩴, 🩺/🩻, 🪂/🪃, 🪕/🪖), mỗi mã lẻ, mỗi đích ghép sau ZWJ, 🧔/👰 kèm giới tính, 🤝 có màu da, ⚧ (review 25/12).
+        for (const e of ["🩴", "🩻", "🪃", "🪖", "🛖", "🛝", "🛟", "🛼", "🟰", "🤌", "🥷", "🦭", "🧋", "🧌", "🥹", "🦣",
+            "🚶‍➡️", "🙂‍↔️", "🙂‍↕️", "⛓️‍💥", "👩‍🍼", "🏳️‍⚧️", "🍋‍🟩", "🍄‍🟫", "🐦‍⬛", "🐦‍🔥", "❤️‍🩹", "😵‍💫", "😶‍🌫️", "🧔‍♂️", "👰‍♀️", "🤝🏽", "⚧️", "🦤", "🛜"]) expect(flash(e)).toMatch(/new emoji/);
+        // Emoji 12.0 trở về trước (kể cả 🩺 🪁 🪑 trong khối 1FA70–1FAFF) và chuỗi ghép cũ: không báo.
+        for (const e of ["🐄", "🦢", "🦆", "🩺", "🪁", "🪑", "🦦", "🦩", "👨‍🍳", "👩‍🏫", "🧑‍🤝‍🧑", "🐕‍🦺", "👁️‍🗨️", "🧑", "☀️",
+            "🩳", "🪂", "🪕", "🤝", "🏳️‍🌈", "👩‍🦰", "🏃‍♀️", "🧔", "🤵", "👰", "👨‍👩‍👧", "🟢", "🟫", "🩰", "🩸", "🪀", "🪐"]) expect(flash(e)).toBeNull();
+        // Mọi dạng bài, mọi ô chữ (câu hỏi MCQ, lựa chọn).
+        expect(emojiProblem("MCQ", { prompt: [{ type: "TEXT", markdown: "Con nào biết bơi? 🪼" }], options: [{ id: "a", text: "Cá", correct: true }, { id: "b", text: "Mèo", correct: false }] })).toMatch(/🪼 is a new emoji/);
+        expect(emojiProblem("MCQ", { prompt: [{ type: "TEXT", markdown: "Con nào biết bơi?" }], options: [{ id: "a", text: "Sứa 🪼", correct: true }, { id: "b", text: "Mèo 🐱", correct: false }] })).toMatch(/new emoji/);
+        // Báo chung với lỗi trình bày khác (lượt làm lại chỉ nhận một lời nhắn).
+        expect(emojiProblem("MCQ", { prompt: [{ type: "TEXT", markdown: `Đếm sứa 🪼 ${"🐟".repeat(11)}` }], options: [] })).toMatch(/^🪼 is a new emoji.*; also never use more than 10 identical emoji in a row$/);
+    });
+
     it("review 18/12: leaves prices, code, blanks and sets alone; guards nested duplicates; catches emoji in nested answers", () => {
         expect(displayMath("Tickets cost $5-$10.")).toBe("Tickets cost $5-$10.");
         expect(displayMath("Ví dụ: $4 + 2 =$ ?")).toBe("Ví dụ: $$4 + 2 =$$ ?");
