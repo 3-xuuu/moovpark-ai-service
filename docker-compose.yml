@@ -87,6 +87,9 @@ services:
       GOOGLE_TTS_API_KEY: ${GOOGLE_TTS_API_KEY:-}
       # Trần ký tự gửi Google mỗi tháng (user chốt 1 triệu); chạm trần thì đọc bằng Alibaba tới tháng sau.
       GOOGLE_TTS_MONTHLY_CHARS: ${GOOGLE_TTS_MONTHLY_CHARS:-1000000}
+      # Chấm phát âm (speaking/pronunciation): máy chấm tự chạy trên máy GPU công ty, vd http://<ip nội bộ>:8771 + khoá PRONUN_KEY của nó. Thiếu thì 503 NOT_CONFIGURED.
+      PRONUN_URL: ${PRONUN_URL:-}
+      PRONUN_KEY: ${PRONUN_KEY:-}
     volumes:
       - ai-course-drafts:/data/course-drafts
     networks:

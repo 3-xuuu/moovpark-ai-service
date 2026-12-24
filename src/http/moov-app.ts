@@ -23,6 +23,7 @@ import {
     type PronunciationFeedbackRequestT,
     type PronunciationWarrantRequestT,
 } from "../evaluation/pronunciation.js";
+import { PRONUN_MAX_AUDIO_BYTES, PRONUN_MAX_TEXT, scorePronunciation } from "../evaluation/pronunciation-score.js";
 import { cachedTranslation, translateActivity, TranslateRequest, type TranslateRequestT } from "../evaluation/translate.js";
 import { translateTexts, TranslateTextsRequest, validateTextsInput, type TranslateTextsRequestT } from "../evaluation/translate-texts.js";
 import { config } from "../config.js";
@@ -281,6 +282,45 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             cached: false,
             meta: { model: result.model, prompt_tokens: result.usage.promptTokens, completion_tokens: result.usage.completionTokens },
         };
+    });
+
+    /**
+     * POST /api/moov-app/speaking/pronunciation — chấm một câu đọc to (hợp đồng BE 23/12 mục 4.2, thay `/v1/pronunciation`). multipart `text` ≤ 200 ký tự,
+     * `language` = en, `audio` webm/mp4/wav ≤ 1 MB (≤ 15 giây: máy chấm kiểm). Dừng sau `PRONUN_DEADLINE_MS` 12 giây, moov-app chờ 15 giây.
+     * Không lưu, không log câu hay giọng nói; mọi lỗi `{ error: { code, message } }`.
+     */
+    app.post("/api/moov-app/speaking/pronunciation", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        const startedAt = Date.now(); // hạn 12 giây tính từ lúc nhận request, gồm cả lúc đọc upload
+        const fail = (status: number, code: string, message: string) => reply.code(status).send({ error: { code, message } });
+        if (!req.isMultipart()) return fail(400, "INVALID_REQUEST", "Cần gửi multipart/form-data gồm text, language, audio.");
+        const fields: Record<string, string> = {};
+        let audio: Buffer | undefined;
+        let tooBig = false;
+        try {
+            // Đọc hết mọi phần trước khi trả lời: bỏ dở luồng upload thì request có thể treo.
+            for await (const part of req.parts({ limits: { fileSize: PRONUN_MAX_AUDIO_BYTES, files: 1, fields: 8, fieldSize: 4096 } })) {
+                if (part.type === "field") fields[part.fieldname] = String(part.value);
+                else {
+                    const bytes = await part.toBuffer();
+                    // toBuffer chỉ ném lỗi khi thấy cờ cắt giữa chừng; cờ đặt sau mảnh cuối thì nhận về bản bị cắt (xem sources/extract).
+                    if (part.file.truncated) tooBig = true;
+                    else if (part.fieldname === "audio") audio = bytes;
+                }
+            }
+        } catch (e) {
+            if ((e as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE") return fail(400, "INVALID_REQUEST", "Bản ghi lớn hơn 1 MB.");
+            return fail(400, "INVALID_REQUEST", "multipart không hợp lệ (chỉ gửi một file audio).");
+        }
+        if (tooBig) return fail(400, "INVALID_REQUEST", "Bản ghi lớn hơn 1 MB.");
+        const text = (fields.text ?? "").trim();
+        if (!text) return fail(400, "INVALID_REQUEST", "Thiếu text (câu học sinh phải đọc).");
+        if ([...text].length > PRONUN_MAX_TEXT) return fail(400, "INVALID_REQUEST", "text dài hơn 200 ký tự.");
+        if ((fields.language ?? "en").trim().toLowerCase() !== "en") return fail(400, "INVALID_REQUEST", "Hiện chỉ chấm tiếng Anh (language = en).");
+        if (!audio?.length) return fail(400, "INVALID_REQUEST", "Thiếu file audio.");
+        if (!config.pronun.url || !config.pronun.key) return fail(503, "NOT_CONFIGURED", "Chấm phát âm chưa được bật trên máy chủ AI.");
+        const left = Math.max(1_000, startedAt + config.pronun.deadlineMs - Date.now());
+        return runFree(reply, left, (signal) => scorePronunciation(text, audio, signal), { privateInput: true });
     });
 
     /**
