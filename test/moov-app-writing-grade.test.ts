@@ -6,7 +6,7 @@ import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 import { runFree } from "../src/http/run-free.js";
 import { logger } from "../src/logger.js";
 
-/** POST /api/moov-app/writing/grade — chấm Luyện viết theo thang Cambridge (W1) và IELTS (W2), hợp đồng BE 23/12 mục 4.1. */
+/** POST /api/moov-app/writing/grade — chấm Luyện viết theo thang Cambridge (W1), IELTS (W2) và TOEIC Writing (W3), hợp đồng BE 23/12 mục 4.1. */
 
 // Bài mẫu trong hợp đồng mục 4.1.
 const SAMPLE = "Hi Sam,\nOn Saturday we can meet at 9 o'clock in front of the park. I want play badminton with you because it is fun. Yesterday I buyed a new racket. Please bring some water and a hat.\nSee you!";
@@ -72,7 +72,7 @@ describe("writing/grade: chấm đủ khuôn hợp đồng", () => {
         assertGrounded(b, SAMPLE);
         expect(b.feedback.strengths).toHaveLength(3);
         expect(b.flags).toEqual([]);
-        expect(b.meta).toMatchObject({ rubric_version: "2", prompt_version: "writing-grade-2" });
+        expect(b.meta).toMatchObject({ rubric_version: "3", prompt_version: "writing-grade-3" });
         expect(b.meta.prompt_tokens).toBeGreaterThan(0);
     });
 
@@ -90,13 +90,14 @@ describe("writing/grade: chấm đủ khuôn hợp đồng", () => {
         expect([movers.criteria.map((c) => [c.code, c.score, c.max]), movers.total, movers.cefr, movers.flags]).toEqual([[["COMPREHENSIBLE", 1, 1], ["ACCURACY", 1, 1]], { score: 2, max: 2, scale: "CAMBRIDGE_SUM" }, null, []]);
     });
 
-    it("400: rubric chưa làm/lạ, task_type sai, đề có hình thiếu visual_facts, quá trần; dạng lỗi { error: { code, message } }", async () => {
+    it("400: rubric lạ, task_type sai, đề có hình thiếu visual_facts, quá trần; dạng lỗi { error: { code, message } }", async () => {
         const bad = async (body: object, code: string, message: RegExp) => {
             const r = await grade(body);
             expect(r.statusCode).toBe(400);
             expect(r.json().error).toMatchObject({ code, message: expect.stringMatching(message) });
         };
-        await bad({ ...base, rubric: "TOEIC_SW", task_type: "TOEIC_W_OPINION_ESSAY" }, "RUBRIC_NOT_SUPPORTED", /Chưa chấm rubric TOEIC_SW/);
+        await bad({ ...base, rubric: "TOEIC_SW", task_type: "TOEIC_W_PICTURE_SENTENCE" }, "INVALID_REQUEST", /visual_facts bắt buộc/);
+        await bad({ ...base, rubric: "TOEIC_SW" }, "INVALID_REQUEST", /task_type EMAIL không thuộc TOEIC_SW/);
         await bad({ ...base, rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_1" }, "INVALID_REQUEST", /visual_facts bắt buộc/);
         await bad({ ...base, rubric: "CAMBRIDGE_C2" }, "RUBRIC_NOT_SUPPORTED", /Không có rubric/);
         await bad({ ...base, task_type: "ARTICLE" }, "INVALID_REQUEST", /task_type ARTICLE không thuộc CAMBRIDGE_A2_KEY/);
@@ -364,6 +365,83 @@ describe("writing/grade: IELTS (W2)", () => {
         const c = (score: number) => ({ code: "X", status: "ASSESSED" as const, score, max: 9, evidence: [], reason: "" });
         expect(totalOf([c(6), c(6), c(7), c(6)], WRITING_RUBRICS.IELTS_ACADEMIC!)).toEqual({ total: { score: 6.25, max: 9, scale: "IELTS_TASK_MEAN" }, cefr: { level: "B2", is_estimate: true } });
         expect(totalOf([c(3), c(4), c(4), c(4)], WRITING_RUBRICS.IELTS_GENERAL!).cefr).toBeNull();
+    });
+});
+
+describe("writing/grade: TOEIC (W3)", () => {
+    const toeic = { ...base, rubric: "TOEIC_SW", min_words: null, content_points: null };
+    const picture = {
+        ...toeic,
+        task_type: "TOEIC_W_PICTURE_SENTENCE",
+        prompt_text: "Write one sentence about the picture. Use both words below.",
+        content_points: ["bus", "because"],
+        visual_facts: "A bus stop in the rain: two people with umbrellas wait under a shelter; a red bus is arriving.",
+        answer_text: "The people wait for the bus under the shelter because it is raining.",
+    };
+    const EMAIL = "Respond to the e-mail. In your e-mail, ask TWO questions and make ONE request.\nFrom: Green Park Apartments\nSubject: Your new home\nWe are glad you will move into Green Park Apartments next month. If you have any questions about the building or the area, please write back to us.";
+    const REPLY = "Dear Green Park Apartments,\nThank you for your e-mail. Is there a parking space for my car? Can I bring my cat? Please send me a map of the area.\nBest regards,\nNam";
+    const request = { ...toeic, task_type: "TOEIC_W_WRITTEN_REQUEST", prompt_text: EMAIL, answer_text: REPLY };
+    const essay = { ...toeic, task_type: "TOEIC_W_OPINION_ESSAY", prompt_text: "Do you agree or disagree with the following statement? It is better to live in a city than in the countryside. Give reasons or examples to support your opinion.", answer_text: `${REPLY} ${REPLY}` };
+
+    it("mỗi dạng một tiêu chí HOLISTIC (0–3 / 0–4 / 0–5), tổng TOEIC_ITEM = điểm câu, không xếp CEFR", async () => {
+        for (const [body, max] of [[picture, 3], [request, 4], [essay, 5]] as const) {
+            const b = await ok(body);
+            expect([b.status, b.criteria.map((c) => [c.code, c.score, c.max]), b.total, b.cefr]).toEqual(["GRADED", [["HOLISTIC", max - 1, max]], { score: max - 1, max, scale: "TOEIC_ITEM" }, null]);
+            assertGrounded(b, body.answer_text);
+        }
+    });
+
+    it("số từ: câu tả tranh và thư trả lời không có số tối thiểu (gửi model null); bài luận dưới 300 từ → UNDER_LENGTH", async () => {
+        expect((await ok(picture)).flags).toEqual([]);
+        expect((await ok(request)).flags).toEqual([]);
+        expect((await ok(essay)).flags).toEqual(["UNDER_LENGTH"]);
+        const minWords = (body: WritingGradeRequestT) => JSON.parse(/<data type="writing_task">(.*)<\/data>/s.exec(String(buildWritingMessages(body)[1]?.content))![1]!).min_words;
+        expect([minWords(picture), minWords(request), minWords(essay), minWords({ ...request, min_words: 50 })]).toEqual([null, null, 300, 50]);
+    });
+
+    it("không có learner_age: nhận xét viết cho người lớn (xưng \"bạn\"); có tuổi thì theo tuổi", async () => {
+        const audience = (body: WritingGradeRequestT) => JSON.parse(/<data type="writing_task">(.*)<\/data>/s.exec(String(buildWritingMessages(body)[1]?.content))![1]!).audience;
+        expect([audience(request), audience({ ...request, learner_age: 15 }), audience(base)]).toEqual(["an adult", "a teenager", "a teenager"]);
+        expect((await ok({ ...request, answer_text: EMAIL })).feedback.next_steps[0]).toMatch(/^Bạn /);
+    });
+
+    it("chép email/lời dặn/hai từ cho sẵn → COPIED_PROMPT, viết tiếng Việt → WRONG_LANGUAGE, đều do code; câu tả tranh dùng lại từ của đề thì vẫn chấm, không gắn cờ chép", async () => {
+        const spy = vi.spyOn(await import("../src/llm/gateway.js"), "streamChat");
+        const copied = await ok({ ...request, answer_text: EMAIL.split("\n").slice(3).join("\n") });
+        expect([copied.status, copied.not_rateable_reason, copied.meta.model]).toEqual(["NOT_RATEABLE", "COPIED_PROMPT", null]);
+        for (const answer_text of ["bus because", "Bus, because.", "Write one sentence about the picture."]) {
+            expect([(await ok({ ...picture, answer_text })).not_rateable_reason]).toEqual(["COPIED_PROMPT"]);
+        }
+        const vietnamese = [
+            { ...request, answer_text: "Chào anh chị, cho em hỏi tòa nhà có chỗ để xe máy không và em có được nuôi mèo không ạ? Em cảm ơn." },
+            { ...picture, answer_text: "Hai người đang chờ xe buýt dưới mái che vì trời đang mưa to." },
+        ];
+        for (const body of vietnamese) expect([(await ok(body)).not_rateable_reason]).toEqual(["WRONG_LANGUAGE"]);
+        expect(spy).not.toHaveBeenCalled();
+        // Cụm từ cho sẵn nằm trong câu thật: không phải chép đề (câu ngắn dễ vượt ngưỡng PROMPT_PARTLY_COPIED nếu kiểm như bài viết đoạn).
+        const phrase = await ok({ ...picture, content_points: ["passengers", "in front of"], answer_text: "Passengers stand in front of it." });
+        expect([phrase.status, phrase.flags, phrase.meta.model !== null]).toEqual(["GRADED", [], true]);
+        expect((await ok({ ...picture, answer_text: "The bus is red." })).status).toBe("GRADED");
+    });
+
+    it("lạc đề hoàn toàn → 0 điểm (mức 0 của ETS), độ tin cậy LOW", async () => {
+        const b = await ok({ ...request, answer_text: `${REPLY} [wg-off-topic]` });
+        expect([b.criteria.map((c) => c.score), b.total, b.confidence, b.flags]).toEqual([[0], { score: 0, max: 4, scale: "TOEIC_ITEM" }, "LOW", ["OFF_TOPIC"]]);
+    });
+
+    it("các lượt chấm lệch nhau 2 điểm: TOEIC (thang 0–3) → LOW; Flyers (0–5) vẫn giữ độ tin cậy", async () => {
+        const b = await ok({ ...picture, answer_text: `${picture.answer_text} [wg-seed-score]` });
+        expect([b.criteria.map((c) => c.score), b.confidence]).toEqual([[1], "LOW"]);
+        const flyers = await ok({ ...base, rubric: "CAMBRIDGE_A2_FLYERS", task_type: "PICTURE_STORY", min_words: null, visual_facts: "x", answer_text: "Tom woke up late. He ran to the bus stop but the bus left. Then his dad drove him to school. [wg-seed-score]" });
+        expect([flyers.criteria.map((c) => c.score), flyers.confidence]).toEqual([[1], "HIGH"]);
+    });
+
+    it("prompt chỉ có mục TOEIC; đề khác không thấy mục TOEIC", () => {
+        const system = String(buildWritingMessages(request)[0]?.content);
+        expect(system).toContain("## TOEIC");
+        expect(system).toContain("TOEIC_W_WRITTEN_REQUEST");
+        expect(system).not.toMatch(/## (IELTS|CAMBRIDGE)/);
+        for (const body of [base, { ...base, rubric: "IELTS_GENERAL", task_type: "IELTS_TASK_2" }]) expect(String(buildWritingMessages(body)[0]?.content)).not.toContain("## TOEIC");
     });
 });
 

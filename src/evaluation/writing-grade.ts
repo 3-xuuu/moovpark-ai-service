@@ -6,30 +6,30 @@ import { WRITING_GRADE_PROMPT } from "../prompt/builder.js";
 import { parseJson, scrub, VI_MARKS, type ApiError } from "./activity-generate.js";
 
 /**
- * Chấm Luyện viết tiếng Anh theo thang Cambridge (việc W1) và IELTS (việc W2, BE 23/12 `GIAO-VIEC-DEV-AI-CHAM-VIET-NOI-2026-12-23.md` mục 3.1, 3.3, 4.1).
+ * Chấm Luyện viết tiếng Anh theo thang Cambridge (việc W1), IELTS (việc W2) và TOEIC Writing (việc W3, BE 23/12 `GIAO-VIEC-DEV-AI-CHAM-VIET-NOI-2026-12-23.md` mục 3.1, 3.3, 4.1).
  * Model chỉ cho điểm từng tiêu chí + trích dẫn + lỗi + nhận xét; code đếm từ, tính vị trí lỗi, cộng tổng, quy CEFR, gắn cờ đo được bằng code.
  * Không lưu, không log bài của học sinh (log chỉ mã, cỡ, số token).
  */
 
-/** Đổi bảng tiêu chí (tiêu chí, điểm tối đa, số từ, cách quy CEFR) thì tăng số này. 2: thêm IELTS (W2). */
-export const WRITING_RUBRIC_VERSION = "2";
+/** Đổi bảng tiêu chí (tiêu chí, điểm tối đa, số từ, cách quy CEFR) thì tăng số này. 2: thêm IELTS (W2). 3: thêm TOEIC Writing (W3). */
+export const WRITING_RUBRIC_VERSION = "3";
 
 type Level = "A1" | "A2" | "B1" | "B2" | "C1" | "C2";
 interface TaskRule {
     criteria: [code: string, max: number][];
-    /** Số từ tối thiểu khi moov-app không gửi `min_words`; null = câu ngắn, không đếm. */
+    /** Số từ tối thiểu khi moov-app không gửi `min_words`; null = câu ngắn, không đếm; 0 = bài viết đoạn không có số từ tối thiểu. */
     minWords: number | null;
     /** Đề có hình: bắt buộc `visual_facts`. */
     picture: boolean;
 }
 interface Rubric {
     tasks: Record<string, TaskRule>;
-    /** Cấp CEFR theo trung bình tiêu chí; null: câu lẻ (Movers), không xếp cấp. */
+    /** Cấp CEFR theo trung bình tiêu chí; null: câu lẻ (Movers, TOEIC), không xếp cấp. */
     level: ((mean: number) => Level | null) | null;
-    /** CAMBRIDGE_SUM: tổng = cộng tiêu chí; IELTS_TASK_MEAN: tổng = trung bình 4 tiêu chí, không làm tròn (hợp đồng 4.1). */
-    scale: "CAMBRIDGE_SUM" | "IELTS_TASK_MEAN";
-    /** Đề cho trẻ em: `learner_age` null thì nhận xét viết cho trẻ nhỏ. */
-    young: boolean;
+    /** CAMBRIDGE_SUM: tổng = cộng tiêu chí; IELTS_TASK_MEAN: tổng = trung bình 4 tiêu chí, không làm tròn; TOEIC_ITEM: điểm một câu (hợp đồng 4.1). */
+    scale: "CAMBRIDGE_SUM" | "IELTS_TASK_MEAN" | "TOEIC_ITEM";
+    /** Nhận xét viết cho ai khi `learner_age` null: Movers/Flyers trẻ nhỏ, TOEIC người lớn (người đi làm, sinh viên), còn lại thiếu niên. */
+    reader: "a young child" | "a teenager" | "an adult";
     /** Mục `## …` của prompt chứa thang này; mặc định là mã rubric. */
     prompt?: string;
 }
@@ -49,7 +49,7 @@ const IELTS_REST: TaskRule["criteria"] = [["COHERENCE_COHESION", 9], ["LEXICAL_R
 const IELTS_TASK_2: TaskRule = { criteria: [["TASK_RESPONSE", 9], ...IELTS_REST], minWords: 250, picture: false };
 // Academic Task 1 tả biểu đồ/bảng/bản đồ/quy trình nên cần `visual_facts`; General Task 1 là viết thư.
 const ielts = (picture: boolean): Rubric => ({
-    young: false,
+    reader: "a teenager",
     level: ieltsLevel,
     scale: "IELTS_TASK_MEAN",
     prompt: "IELTS",
@@ -57,7 +57,7 @@ const ielts = (picture: boolean): Rubric => ({
 });
 export const WRITING_RUBRICS: Record<string, Rubric> = {
     CAMBRIDGE_A1_MOVERS: {
-        young: true,
+        reader: "a young child",
         level: null,
         scale: "CAMBRIDGE_SUM",
         tasks: {
@@ -66,15 +66,15 @@ export const WRITING_RUBRICS: Record<string, Rubric> = {
             MOVERS_WRITE_SENTENCE: { criteria: MOVERS, minWords: null, picture: true },
         },
     },
-    CAMBRIDGE_A2_FLYERS: { young: true, level: cambridge("A2", "A1"), scale: "CAMBRIDGE_SUM", tasks: { PICTURE_STORY: { criteria: [["HOLISTIC", 5]], minWords: 20, picture: true } } },
+    CAMBRIDGE_A2_FLYERS: { reader: "a young child", level: cambridge("A2", "A1"), scale: "CAMBRIDGE_SUM", tasks: { PICTURE_STORY: { criteria: [["HOLISTIC", 5]], minWords: 20, picture: true } } },
     CAMBRIDGE_A2_KEY: {
-        young: false,
+        reader: "a teenager",
         level: cambridge("A2", "A1"),
         scale: "CAMBRIDGE_SUM",
         tasks: { EMAIL: { criteria: KEY, minWords: 25, picture: false }, PICTURE_STORY: { criteria: KEY, minWords: 35, picture: true } },
     },
     CAMBRIDGE_B1_PRELIMINARY: {
-        young: false,
+        reader: "a teenager",
         level: cambridge("B1", "A2"),
         scale: "CAMBRIDGE_SUM",
         // Đề ghi "khoảng 100 từ": dưới 80 mới gắn cờ (bài 95 từ không phải bài thiếu). moov-app gửi `min_words` thì dùng số đó.
@@ -82,9 +82,21 @@ export const WRITING_RUBRICS: Record<string, Rubric> = {
     },
     IELTS_ACADEMIC: ielts(true),
     IELTS_GENERAL: ielts(false),
+    // TOEIC Writing: mỗi câu một lần gọi, moov-app tự cộng cả phần; một câu không đủ xếp cấp CEFR (hợp đồng 3.4).
+    TOEIC_SW: {
+        reader: "an adult",
+        level: null,
+        scale: "TOEIC_ITEM",
+        prompt: "TOEIC",
+        tasks: {
+            TOEIC_W_PICTURE_SENTENCE: { criteria: [["HOLISTIC", 3]], minWords: null, picture: true },
+            // ETS không đặt số từ cho thư trả lời: 0 = vẫn là bài viết đoạn (kiểm chép đề, viết tiếng Việt).
+            TOEIC_W_WRITTEN_REQUEST: { criteria: [["HOLISTIC", 4]], minWords: 0, picture: false },
+            // ETS (sổ tay thí sinh): bài luận tốt thường từ 300 từ.
+            TOEIC_W_OPINION_ESSAY: { criteria: [["HOLISTIC", 5]], minWords: 300, picture: false },
+        },
+    },
 };
-/** Có trong hợp đồng nhưng chưa làm (W3 TOEIC). */
-const LATER = new Set(["TOEIC_SW"]);
 /** IELTS: bài từ 20 từ trở xuống là band 1 ở cả bốn tiêu chí, code áp, không hỏi model (hợp đồng 3.1). */
 const IELTS_SHORT_WORDS = 20;
 
@@ -114,7 +126,7 @@ export function writingGradeIssue(input: WritingGradeRequestT): ApiError | null 
     // Object.hasOwn: "constructor"/"__proto__" không được lọt qua tra bảng (500, hay tốn 6 lượt model rồi 502).
     const rubric = Object.hasOwn(WRITING_RUBRICS, input.rubric) ? WRITING_RUBRICS[input.rubric] : undefined;
     if (!rubric) {
-        return { code: "RUBRIC_NOT_SUPPORTED", message: `${LATER.has(input.rubric) ? "Chưa chấm" : "Không có"} rubric ${input.rubric}. Bản này chấm: ${Object.keys(WRITING_RUBRICS).join(", ")}.` };
+        return { code: "RUBRIC_NOT_SUPPORTED", message: `Không có rubric ${input.rubric}. Bản này chấm: ${Object.keys(WRITING_RUBRICS).join(", ")}.` };
     }
     const rule = Object.hasOwn(rubric.tasks, input.task_type) ? rubric.tasks[input.task_type] : undefined;
     if (!rule) return { code: "INVALID_REQUEST", message: `task_type ${input.task_type} không thuộc ${input.rubric}. Nhận: ${Object.keys(rubric.tasks).join(", ")}.` };
@@ -371,7 +383,7 @@ export function totalOf(criteria: CriterionOut[], rubric: Rubric) {
 function audience(input: WritingGradeRequestT, rubric: Rubric): string {
     const age = input.learner_age;
     if (age != null) return age < 12 ? "a young child" : age < 18 ? "a teenager" : "an adult";
-    return rubric.young ? "a young child" : "a teenager";
+    return rubric.reader;
 }
 
 // Prompt = phần chung + mục "## <RUBRIC>" của đúng rubric: model chỉ thấy thang của đề đang chấm.
@@ -391,7 +403,7 @@ export function buildWritingMessages(input: WritingGradeRequestT): LlmMessage[] 
         other_answer: input.task_type === "MOVERS_WRITE_SENTENCE" && input.sibling_answer?.trim() ? scrub(input.sibling_answer.trim()) : null,
         answer: scrub(input.answer_text) ?? "",
         word_count: countWords(input.answer_text),
-        min_words: input.min_words ?? rule.minWords,
+        min_words: (input.min_words ?? rule.minWords) || null,
         feedback_language: input.feedback_language === "vi" ? "Vietnamese" : "English",
         audience: audience(input, rubric),
     };
@@ -536,14 +548,20 @@ export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSi
     });
     if (wordCount === 0) return notRateable("NO_CONTENT");
     // Bài viết tiếng Việt có dấu: code tự báo (thử IELTS 24/12 model chấm band 1 thay vì WRONG_LANGUAGE). Tiếng Việt không dấu vẫn để model xét.
-    // Chỉ bài viết đoạn: câu Movers ngắn kể tên món ăn ("bánh mì, phở, bún chả") dễ đủ ngưỡng; model tự xét.
-    if (rule.minWords && writtenInVietnamese(answer)) return notRateable("WRONG_LANGUAGE");
-    // Chép đề: chỉ với bài viết đoạn (câu Movers hay dùng lại chữ của đề là đúng).
-    if (rule.minWords) {
+    // Trừ Movers: câu ngắn của trẻ kể tên món ăn ("bánh mì, phở, bún chả") dễ đủ ngưỡng; model tự xét.
+    if (input.rubric !== "CAMBRIDGE_A1_MOVERS" && writtenInVietnamese(answer)) return notRateable("WRONG_LANGUAGE");
+    // Chép đề: chỉ với bài viết đoạn (câu Movers, câu tả tranh TOEIC hay dùng lại chữ của đề là đúng).
+    if (rule.minWords !== null) {
         const task = [input.prompt_text, ...(input.content_points ?? [])].join("\n");
         const share = copiedShare(withoutGivenOpening(answer, task), task);
         if (share >= 0.85) return notRateable("COPIED_PROMPT");
         if (share >= 0.5) codeFlags.push("PROMPT_PARTLY_COPIED");
+    }
+    // TOEIC câu 1–5 chỉ có chữ của lời dặn hay hai từ cho sẵn = chép đề (giao việc mục 6: mẹo không được trên mức thấp nhất; ETS sẽ cho 1).
+    if (input.task_type === "TOEIC_W_PICTURE_SENTENCE") {
+        const given = new Set(wordsOf([input.prompt_text, ...(input.content_points ?? [])].join("\n")));
+        const words = wordsOf(answer);
+        if (words.length && words.every((w) => given.has(w))) return notRateable("COPIED_PROMPT");
     }
     if (input.task_type === "MOVERS_WRITE_SENTENCE" && input.sibling_answer && sameSentence(answer, input.sibling_answer)) {
         const criteria = rule.criteria.map(([code, max]): CriterionOut => ({ code, status: "ASSESSED", score: 0, max, evidence: [], reason: input.feedback_language === "vi" ? "Câu giống hệt câu còn lại." : "Same sentence as the other answer." }));
@@ -590,10 +608,10 @@ export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSi
     // Hợp đồng 3.3: điểm trên mức thấp nhất phải có trích dẫn thật trong bài; lượt làm lại vẫn không có thì NOT_ASSESSED, không đoán.
     let unquoted = false;
     for (const c of read.criteria) if (c.score !== null && c.score > 0 && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
-    // Các lượt chấm lệch nhau từ 3 điểm (tổng hay một tiêu chí): AI không chắc, giáo viên nên xem.
+    // Các lượt chấm lệch nhau từ 3 điểm (tổng hay một tiêu chí; TOEIC thang 0–3/4/5: từ 2 điểm): AI không chắc, giáo viên nên xem.
     // Thiếu lượt, các lượt không cùng trạng thái, hay bản được chọn còn lỗi mềm: không được HIGH.
     const shaky = reads.length < SAMPLES || reads.some((r) => r.status !== read.status) || read.soft.length > 0;
-    const confidence: Confidence = capped || unquoted || read.spread >= 3 ? "LOW" : shaky && read.confidence === "HIGH" ? "MEDIUM" : read.confidence;
+    const confidence: Confidence = capped || unquoted || read.spread >= (rubric.scale === "TOEIC_ITEM" ? 2 : 3) ? "LOW" : shaky && read.confidence === "HIGH" ? "MEDIUM" : read.confidence;
     const graded = read.status === "GRADED";
     return {
         result: {

@@ -451,7 +451,8 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         // [wg-not-english] NOT_RATEABLE; [wg-broken] JSON hỏng mọi lượt; [wg-bad-quote] trích dẫn bịa mọi lượt, [wg-bad-quote-once] chỉ lượt đầu;
         // [wg-missing] lượt đầu thiếu tiêu chí; [wg-english-feedback]/[wg-vietnamese-feedback] nhận xét sai ngôn ngữ mọi lượt; [wg-off-topic] cờ OFF_TOPIC mà điểm cao; [wg-flags] cờ lạ + điểm chuỗi;
         // [wg-null] tiêu chí đầu không chấm được (null); [wg-incomprehensible] Movers COMPREHENSIBLE 0 mà ACCURACY 1; [wg-broken-seed-1] chỉ lượt chấm seed 1 hỏng mọi lần;
-        // [wg-off-topic-noquote] như [wg-off-topic] mà tiêu chí đầu không có trích dẫn; [wg-band-talk] lượt đầu nhận xét nhắc band; [wg-age-bands] nhận xét có chữ "bands" không phải điểm.
+        // [wg-off-topic-noquote] như [wg-off-topic] mà tiêu chí đầu không có trích dẫn; [wg-band-talk] lượt đầu nhận xét nhắc band; [wg-age-bands] nhận xét có chữ "bands" không phải điểm;
+        // [wg-seed-score] mọi tiêu chí = seed − 1 (lượt 1–3 cho 0, 1, 2: các lượt lệch nhau 2 điểm).
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const input = JSON.parse(/<data type="writing_task">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}") as { rubric?: string; task_type?: string; answer?: string; feedback_language?: string };
         const retry = p.messages.some((m) => m.role === "assistant");
@@ -466,11 +467,12 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             CAMBRIDGE_A1_MOVERS: input.task_type === "MOVERS_COMPLETE_SENTENCE" ? [["ACCURACY", 1]] : [["COMPREHENSIBLE", 1], ["ACCURACY", 1]],
         };
         codes.IELTS_ACADEMIC = codes.IELTS_GENERAL = [[input.task_type === "IELTS_TASK_1" ? "TASK_ACHIEVEMENT" : "TASK_RESPONSE", 9], ["COHERENCE_COHESION", 9], ["LEXICAL_RESOURCE", 9], ["GRAMMAR", 9]];
+        codes.TOEIC_SW = [["HOLISTIC", input.task_type === "TOEIC_W_PICTURE_SENTENCE" ? 3 : input.task_type === "TOEIC_W_WRITTEN_REQUEST" ? 4 : 5]];
         const offTopic = answer.includes("[wg-off-topic]") || answer.includes("[wg-off-topic-noquote]");
         const vi = (input.feedback_language === "Vietnamese" && !answer.includes("[wg-english-feedback]")) || answer.includes("[wg-vietnamese-feedback]");
         const quote = answer.includes("[wg-bad-quote]") || (answer.includes("[wg-bad-quote-once]") && !retry) ? "words the learner never wrote" : `"${answer.split(/\s+/).slice(0, 4).join(" ")}"`;
         const criteria = (codes[input.rubric ?? ""] ?? []).filter((_, i) => !(answer.includes("[wg-missing]") && !retry && i === 0))
-            .map(([code, max], i) => ({ code, evidence: answer.includes("[wg-off-topic-noquote]") && i === 0 ? [] : [quote], reason: vi ? "Bài đủ ý, còn vài lỗi nhỏ." : "Covers the task with a few small errors.", score: answer.includes("[wg-null]") && i === 0 ? null : answer.includes("[wg-incomprehensible]") && code === "COMPREHENSIBLE" ? 0 : answer.includes("[wg-flags]") ? String(Math.max(1, max - 1)) : offTopic ? max : Math.max(1, max - 1) }));
+            .map(([code, max], i) => ({ code, evidence: answer.includes("[wg-off-topic-noquote]") && i === 0 ? [] : [quote], reason: vi ? "Bài đủ ý, còn vài lỗi nhỏ." : "Covers the task with a few small errors.", score: answer.includes("[wg-seed-score]") ? Math.min(max, (p.seed ?? 1) - 1) : answer.includes("[wg-null]") && i === 0 ? null : answer.includes("[wg-incomprehensible]") && code === "COMPREHENSIBLE" ? 0 : answer.includes("[wg-flags]") ? String(Math.max(1, max - 1)) : offTopic ? max : Math.max(1, max - 1) }));
         const corrections = [
             ...(answer.includes("want play") ? [{ original: "want play", suggestion: "want to play", type: "MISSING_WORD", explanation: vi ? "Sau want cần có to." : "Use to after want." }] : []),
             ...(answer.includes("buyed") ? [{ original: "buyed", suggestion: "bought", type: "VERB_TENSE", explanation: vi ? "Quá khứ của buy là bought." : "The past of buy is bought." }] : []),
