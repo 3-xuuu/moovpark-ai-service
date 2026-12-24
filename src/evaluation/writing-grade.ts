@@ -385,6 +385,8 @@ function audience(input: WritingGradeRequestT, rubric: Rubric): string {
     if (age != null) return age < 12 ? "a young child" : age < 18 ? "a teenager" : "an adult";
     return rubric.reader;
 }
+/** Chữ gọi học sinh trong nhận xét tiếng Việt: người lớn "bạn", trẻ nhỏ và thiếu niên "em". */
+const address = (input: WritingGradeRequestT, rubric: Rubric) => (audience(input, rubric) === "an adult" ? "bạn" : "em");
 
 // Prompt = phần chung + mục "## <RUBRIC>" của đúng rubric: model chỉ thấy thang của đề đang chấm.
 const [PROMPT_COMMON = "", ...PROMPT_SECTIONS] = WRITING_GRADE_PROMPT.split(/^(?=## (?:CAMBRIDGE|IELTS|TOEIC)(?:_[A-Z0-9_]+)?$)/m);
@@ -406,6 +408,7 @@ export function buildWritingMessages(input: WritingGradeRequestT): LlmMessage[] 
         min_words: (input.min_words ?? rule.minWords) || null,
         feedback_language: input.feedback_language === "vi" ? "Vietnamese" : "English",
         audience: audience(input, rubric),
+        address: input.feedback_language === "vi" ? address(input, rubric) : null,
     };
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${RUBRIC_PROMPTS.get(rubric.prompt ?? input.rubric) ?? ""}` },
@@ -429,7 +432,7 @@ export interface WritingGradeResult {
 /** Bài code tự trả, không có lượt model nào chấm được (không có chữ, viết tiếng Việt, chép đề, Movers viết lại câu kia, IELTS quá ngắn, bộ lọc nội dung chặn bài). */
 function canned(input: WritingGradeRequestT, rubric: Rubric, kind: "NO_CONTENT" | "WRONG_LANGUAGE" | "COPIED_PROMPT" | "SAME_SENTENCE" | "CONTENT_BLOCKED" | "TOO_SHORT", minWords = 0): Feedback {
     const vi = input.feedback_language === "vi";
-    const you = audience(input, rubric) === "an adult" ? "Bạn" : "Em";
+    const you = address(input, rubric) === "em" ? "Em" : "Bạn";
     const text = {
         TOO_SHORT: vi ? [`${you} viết ít nhất ${minWords} từ để trả lời đủ các ý của đề nhé.`, "Bài còn quá ngắn để trả lời đề."] : [`Write at least ${minWords} words so that you answer every part of the task.`, "The answer is too short to answer the task."],
         NO_CONTENT: vi ? [`${you} đọc lại đề rồi viết câu trả lời bằng tiếng Anh nhé.`, "Bài chưa có nội dung để chấm."] : ["Read the task again and write your answer in English.", "There is nothing to grade yet."],

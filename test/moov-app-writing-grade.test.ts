@@ -72,7 +72,7 @@ describe("writing/grade: chấm đủ khuôn hợp đồng", () => {
         assertGrounded(b, SAMPLE);
         expect(b.feedback.strengths).toHaveLength(3);
         expect(b.flags).toEqual([]);
-        expect(b.meta).toMatchObject({ rubric_version: "3", prompt_version: "writing-grade-3" });
+        expect(b.meta).toMatchObject({ rubric_version: "3", prompt_version: "writing-grade-4" });
         expect(b.meta.prompt_tokens).toBeGreaterThan(0);
     });
 
@@ -227,6 +227,11 @@ describe("writing/grade: output model sai thì sửa hoặc làm lại", () => {
         vi.spyOn(gateway, "streamChat").mockImplementation((p) => (p.messages.some((m) => m.role === "assistant") && p.seed === 1 ? Promise.reject(new APIError(undefined, { code: "data_inspection_failed", message: "x" }, undefined, new Headers())) : real(p)));
         const blocked = await ok({ ...base, answer_text: `${SAMPLE} [wg-band-talk]` });
         expect([blocked.status, blocked.flags, blocked.confidence]).toEqual(["GRADED", ["SENSITIVE_CONTENT"], "MEDIUM"]);
+    });
+
+    it("dữ liệu gửi model có chữ xưng hô: học sinh nhỏ/thiếu niên \"em\", người lớn và TOEIC không tuổi \"bạn\", nhận xét tiếng Anh null", () => {
+        const address = (body: WritingGradeRequestT) => JSON.parse(/<data type="writing_task">(.*)<\/data>/s.exec(String(buildWritingMessages(body)[1]?.content))![1]!).address;
+        expect([address(base), address({ ...base, learner_age: 30 }), address({ ...base, feedback_language: "en" }), address({ ...base, rubric: "TOEIC_SW", task_type: "TOEIC_W_OPINION_ESSAY" })]).toEqual(["em", "bạn", null, "bạn"]);
     });
 
     it("trích dẫn không có trong bài: làm lại; lượt cuối vẫn sai thì tiêu chí NOT_ASSESSED (hợp đồng 3.3), tổng null, độ tin cậy LOW", async () => {
