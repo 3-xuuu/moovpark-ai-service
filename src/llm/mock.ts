@@ -451,7 +451,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         // [wg-not-english] NOT_RATEABLE; [wg-broken] JSON hỏng mọi lượt; [wg-bad-quote] trích dẫn bịa mọi lượt, [wg-bad-quote-once] chỉ lượt đầu;
         // [wg-missing] lượt đầu thiếu tiêu chí; [wg-english-feedback]/[wg-vietnamese-feedback] nhận xét sai ngôn ngữ mọi lượt; [wg-off-topic] cờ OFF_TOPIC mà điểm cao; [wg-flags] cờ lạ + điểm chuỗi;
         // [wg-null] tiêu chí đầu không chấm được (null); [wg-incomprehensible] Movers COMPREHENSIBLE 0 mà ACCURACY 1; [wg-broken-seed-1] chỉ lượt chấm seed 1 hỏng mọi lần;
-        // [wg-off-topic-noquote] như [wg-off-topic] mà tiêu chí đầu không có trích dẫn.
+        // [wg-off-topic-noquote] như [wg-off-topic] mà tiêu chí đầu không có trích dẫn; [wg-band-talk] lượt đầu nhận xét nhắc band; [wg-age-bands] nhận xét có chữ "bands" không phải điểm.
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const input = JSON.parse(/<data type="writing_task">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}") as { rubric?: string; task_type?: string; answer?: string; feedback_language?: string };
         const retry = p.messages.some((m) => m.role === "assistant");
@@ -465,6 +465,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             CAMBRIDGE_B1_PRELIMINARY: [["CONTENT", 5], ["COMMUNICATIVE_ACHIEVEMENT", 5], ["ORGANISATION", 5], ["LANGUAGE", 5]],
             CAMBRIDGE_A1_MOVERS: input.task_type === "MOVERS_COMPLETE_SENTENCE" ? [["ACCURACY", 1]] : [["COMPREHENSIBLE", 1], ["ACCURACY", 1]],
         };
+        codes.IELTS_ACADEMIC = codes.IELTS_GENERAL = [[input.task_type === "IELTS_TASK_1" ? "TASK_ACHIEVEMENT" : "TASK_RESPONSE", 9], ["COHERENCE_COHESION", 9], ["LEXICAL_RESOURCE", 9], ["GRAMMAR", 9]];
         const offTopic = answer.includes("[wg-off-topic]") || answer.includes("[wg-off-topic-noquote]");
         const vi = (input.feedback_language === "Vietnamese" && !answer.includes("[wg-english-feedback]")) || answer.includes("[wg-vietnamese-feedback]");
         const quote = answer.includes("[wg-bad-quote]") || (answer.includes("[wg-bad-quote-once]") && !retry) ? "words the learner never wrote" : `"${answer.split(/\s+/).slice(0, 4).join(" ")}"`;
@@ -485,7 +486,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
                     flags: offTopic ? ["OFF_TOPIC"] : answer.includes("[wg-flags]") ? ["SENSITIVE_CONTENT", "MADE_UP_FLAG"] : [],
                     confidence: "HIGH",
                     feedback: vi
-                        ? { strengths: ["Em trả lời đủ ý của đề.", "Em có lời chào.", "Em viết rõ ràng.", "Thừa một ý."], next_steps: ["Ôn quá khứ của động từ bất quy tắc."], summary: "Bài của em rõ ràng. Em sửa vài lỗi nhỏ là bài sẽ hay hơn." }
+                        ? { strengths: ["Em trả lời đủ ý của đề.", "Em có lời chào.", "Em viết rõ ràng.", "Thừa một ý."], next_steps: ["Ôn quá khứ của động từ bất quy tắc."], summary: answer.includes("[wg-band-talk]") && !retry ? "Bài của em đạt band 6." : answer.includes("[wg-age-bands]") ? "Em so sánh rõ các age bands trong biểu đồ." : "Bài của em rõ ràng. Em sửa vài lỗi nhỏ là bài sẽ hay hơn." }
                         : { strengths: ["You answered every point."], next_steps: ["Practise irregular past verbs."], summary: "Your writing is clear. Fix a few small errors to make it even better." },
                 });
         meta = {};

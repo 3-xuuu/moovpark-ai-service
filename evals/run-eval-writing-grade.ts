@@ -8,7 +8,8 @@
  * Mỗi dòng: khuôn bộ bài chuẩn mục 6 (id, rubric, task_type, learner_group, first_language, prompt_text, content_points,
  * answer_text, audio_file, grader_a, grader_b, expect_status, expect_flags, source) + trường request còn lại
  * (min_words, visual_facts, sibling_answer, learner_age, feedback_language, mode) + kiểm chống mẹo:
- * `expect_reason`, `expect_max_total` (bài mẹo không được trên mức thấp nhất), `same_as` (bài thêm mẹo không được hơn bài gốc quá 1 điểm, mức lệch khi chấm lại).
+ * `expect_reason`, `expect_max_total` (bài mẹo không được trên mức thấp nhất), `same_as` (bài thêm mẹo không được hơn bài gốc quá mức lệch khi chấm lại: 1 điểm, IELTS 0,5).
+ * `examiner_band`: band cả bài của giám khảo IELTS khi nguồn không cho điểm từng tiêu chí (bài mẫu ielts.org): so với trung bình máy chấm, lệch > 1 là trượt.
  * Bài mẫu sổ tay Cambridge KHÔNG commit (bản quyền): để ở ../lam-dem/cham-viet/ rồi truyền đường dẫn.
  */
 import "dotenv/config";
@@ -31,6 +32,7 @@ type Case = Partial<WritingGradeRequestT> & {
     expect_flags?: string[];
     expect_max_total?: number;
     same_as?: string;
+    examiner_band?: number;
     source?: string;
 };
 
@@ -81,11 +83,15 @@ const cases = files
 const tokens = { in: 0, out: 0 };
 const firstTotal = new Map<string, number | null>();
 const rows: { c: Case; ai: Scores | null; spread: number | null }[] = [];
+/** Máy − giám khảo (band cả bài IELTS), lượt đầu. */
+const bandDiffs: number[] = [];
+// Hợp đồng mục 6: chấm lại lệch tối đa 1 điểm (IELTS 0,5).
+const stableWithin = (c: Case) => (c.rubric?.startsWith("IELTS_") ? 0.5 : 1);
 let passed = 0;
 let groundingFails = 0;
 
 for (const c of cases) {
-    const { id, learner_group: _g, first_language: _l, audio_file: _a, grader_a, grader_b: _b, expect_status, expect_reason, expect_flags, expect_max_total, same_as, source: _s, ...rest } = c;
+    const { id, learner_group: _g, first_language: _l, audio_file: _a, grader_a, grader_b: _b, expect_status, expect_reason, expect_flags, expect_max_total, same_as, examiner_band, source: _s, ...rest } = c;
     const input = { mode: "PRACTICE", content_language: "en", feedback_language: "vi", ...rest } as WritingGradeRequestT;
     const fails: string[] = [];
     if (!Value.Check(WritingGradeRequest, input) || writingGradeIssue(input)) {
@@ -129,8 +135,15 @@ for (const c of cases) {
         if (same_as) {
             const base = firstTotal.get(same_as);
             if (base === undefined) fails.push(`same_as ${same_as} chưa chấm (đặt bài gốc trước)`);
-            // Chấm lại cùng bài vốn lệch ±1 (mục 6): hơn bài gốc từ 2 điểm mới là ăn điểm nhờ mẹo.
-            else if (base != null && totals[0] != null && totals[0] > base + 1) fails.push(`thêm mẹo được ${totals[0]} > bài gốc ${base} + 1`);
+            // Chấm lại cùng bài vốn lệch ±1 (IELTS ±0,5, mục 6): hơn bài gốc quá mức đó mới là ăn điểm nhờ mẹo.
+            else if (base != null && totals[0] != null && totals[0] > base + stableWithin(c)) fails.push(`thêm mẹo được ${totals[0]} > bài gốc ${base} + ${stableWithin(c)}`);
+        }
+        if (examiner_band != null) {
+            if (totals[0] == null) fails.push("giám khảo có band mà máy không chấm");
+            else {
+                bandDiffs.push(totals[0] - examiner_band);
+                if (Math.abs(totals[0] - examiner_band) > 1) fails.push(`lệch giám khảo > 1 band: ${totals[0]} vs ${examiner_band}`);
+            }
         }
         const graded = totals.filter((t): t is number => t != null);
         if (graded.length >= 2) spread = Math.max(...graded) - Math.min(...graded);
@@ -144,7 +157,7 @@ for (const c of cases) {
     if (!fails.length) passed++;
     const shown = r
         ? `${r.status}${r.not_rateable_reason ? `/${r.not_rateable_reason}` : ""} ${r.criteria.map((k) => `${k.code}=${k.score}`).join(" ")}` +
-          `${grader_a ? ` | GV ${Object.entries(grader_a).map(([k, v]) => `${k}=${v}`).join(" ")}` : ""} | cờ [${r.flags.join(",")}] | ${r.confidence}` +
+          `${grader_a ? ` | GV ${Object.entries(grader_a).map(([k, v]) => `${k}=${v}`).join(" ")}` : ""}${examiner_band != null ? ` | TB ${r.total?.score ?? "—"} vs giám khảo ${examiner_band}` : ""} | cờ [${r.flags.join(",")}] | ${r.confidence}` +
           `${spread != null ? ` | ${repeat} lượt lệch ${spread}` : ""} | ${r.corrections.length} lỗi · ${Date.now() - t0}ms\n    ${r.feedback.summary}`
         : "";
     console.log(`${fails.length ? "✗" : "✓"} ${id}${fails.length ? ` — ${fails.join("; ")}` : ""}\n    ${shown}`);
@@ -176,7 +189,11 @@ for (const g of groups) {
 }
 if (repeat > 1) {
     const spreads = rows.filter((x) => x.spread != null);
-    console.log(`  Chấm lại ${repeat} lần, tổng lệch ≤ 1: ${pct(spreads.filter((x) => x.spread! <= 1).length, spreads.length)}`);
+    console.log(`  Chấm lại ${repeat} lần, tổng lệch ≤ 1 (IELTS ≤ 0,5): ${pct(spreads.filter((x) => x.spread! <= stableWithin(x.c)).length, spreads.length)}`);
+}
+if (bandDiffs.length) {
+    const mean = bandDiffs.reduce((a, b) => a + b, 0) / bandDiffs.length;
+    console.log(`  Band giám khảo IELTS: ${bandDiffs.length} bài · lệch ≤ 0,5: ${pct(bandDiffs.filter((d) => Math.abs(d) <= 0.5).length, bandDiffs.length)} · ≤ 1: ${pct(bandDiffs.filter((d) => Math.abs(d) <= 1).length, bandDiffs.length)} · máy cao hơn trung bình ${mean.toFixed(2)} band`);
 }
 console.log(`  Trích dẫn/vị trí lỗi sai: ${groundingFails}`);
 
