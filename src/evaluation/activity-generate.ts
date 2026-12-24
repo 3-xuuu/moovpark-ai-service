@@ -34,7 +34,7 @@ type SupportedType = (typeof SUPPORTED_TYPES)[number];
 const ALL_TYPES = SUPPORTED_TYPES;
 
 /** Trần source.text (hợp đồng V1). API đọc file cắt chữ theo đúng số này để BE gửi thẳng sang sinh bài được. */
-export const SOURCE_MAX_CHARS = 100_000;
+export const SOURCE_MAX_CHARS = 200_000;
 
 // Học sinh không thấy tài liệu giáo viên tải lên, cả số bài/mục/hình của nó (báo cáo BE 07/12: "Theo đoạn văn", "Theo bài 6", "xem Hình 1.2").
 // Không dùng \b: JS coi chữ có dấu là ký tự ngoài từ. "…trên/sau/dưới/này" = đoạn đang hiện cho học sinh, không tính.

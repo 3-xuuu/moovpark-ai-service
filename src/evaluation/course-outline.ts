@@ -30,8 +30,8 @@ const MAX_PER_LEVEL = 30;
  * Trần cho MỘT lần soạn (30×30×30 của nền tảng = 27.000 mục). Số bài tập phải ≥ trần của `ai.studio_course_max_activities` bên moov-app
  * (`SettingValidator`), không thì BE nhận yêu cầu rồi bị từ chối ở đây.
  */
-export const OUTLINE_MAX_LESSONS = 60;
-export const OUTLINE_MAX_ACTIVITIES = 500;
+export const OUTLINE_MAX_LESSONS = 100;
+export const OUTLINE_MAX_ACTIVITIES = 600;
 /** Số mục plan tối đa mỗi lượt bước 2, và số lượt chạy cùng lúc. */
 const PLAN_ENTRIES_PER_CALL = 40;
 const PLAN_CONCURRENCY = 5;

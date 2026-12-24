@@ -120,7 +120,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   Test cục bộ cần `AI_SERVICE_KEY=ci-test-key` như CI (không có thì 11 test gate 401 hỏng sẵn).
   CHƯA: BE moov-app gọi thật; hợp đồng cần dev BE xác nhận phần thêm vào.
   **2026-11-25:** `POST /api/moov-app/sources/extract` (multipart 1 file PDF/.docx/.txt/.md → `{text, file_kind, total_chars,
-  truncated}`, cắt ở `SOURCE_MAX_CHARS` 100.000; không gọi AI, không trừ credit). Đọc PDF đổi pdf-parse → `unpdf`
+  truncated}`, cắt ở `SOURCE_MAX_CHARS` 200.000; không gọi AI, không trừ credit). Đọc PDF đổi pdf-parse → `unpdf`
   (`src/kb/extract.ts`, dùng chung với KB): pdf-parse ném "bad XRef entry" với 5/6 PDF tiếng Việt do Chrome/LibreOffice xuất.
   Còn sót: PDF LibreOffice + font Noto Sans (WinAnsi) mất dấu nặng chữ "ụ" (pdf.js nào cũng vậy, poppler đọc đúng).
   CHƯA: .doc. Trang test cục bộ ở `../ai-playground` (ngoài repo).
@@ -157,8 +157,8 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   `AI_COURSE_GENERATION_STRUCTURE.md` §4.4: dàn bài chương → bài học (chỉ STANDARD, chưa EXAM) → kế hoạch bài tập `{type, topic}`.
   BE cho giáo viên sửa dàn bài rồi gọi `/activities/generate` từng mục (topic = plan.topic, objective = lesson.objective).
   2 bước gọi model (khung rồi kế hoạch theo lượt ≤ 40 mục, 5 lượt song song) vì 1 lượt cho dàn bài lớn bị thiếu chương.
-  Trần: 30/30/30 theo PlatformSettings, mỗi lần soạn ≤ 60 bài học và ≤ 500 bài tập (200 tới 22/12; `COURSE_OUTLINE_TOO_LARGE`); hạn
-  `COURSE_OUTLINE_DEADLINE_MS` 90s (BE phải chờ lâu hơn). Live 4 cỡ: 8–24 giây, 3,7–26đ/dàn bài. Chưa có golden eval riêng.
+  Trần: 30/30/30 theo PlatformSettings, mỗi lần soạn ≤ 100 bài học và ≤ 600 bài tập (60/500 tới 24/12; `COURSE_OUTLINE_TOO_LARGE`); hạn
+  `COURSE_OUTLINE_DEADLINE_MS` 180s (BE phải chờ lâu hơn). Live 4 cỡ: 8–24 giây, 3,7–26đ/dàn bài. Chưa có golden eval riêng.
   **2026-12-03:** quy mô từng chương: request nhận `module_sizes: [{lessons, activities_per_lesson}]` thay ba số đều
   (ba số cũ vẫn nhận; moov-app chỉ gửi `module_sizes` khi các chương khác cỡ). Kiểm đúng số bài học từng chương, số bài tập từng bài học.
   **2026-11-26 — gợi ý từng bước (nhánh `feat/moov-app-hint`)**: `POST /api/moov-app/activities/hint` (`src/evaluation/hint.ts`,
@@ -286,7 +286,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   model thấy "=== Document k/N: tên (blocks a-b) ===". `cleanBlocks`: bài vắt hai file → kẹp; khối lệch thứ tự (mọi nguồn) → lỗi mềm nhưng lượt cuối GIỮ đoạn model chọn (điền lại từ bài kề thì tên bài lệch nội dung, review 23/12); luật chương ↔ file chỉ báo (file 1 khối không bị đòi bài);
   bài không có khối hợp lệ được ĐIỀN bằng các khối nằm giữa hai bài kề (`fillBlocks`, cả nguồn 1 file; không lấy khối của bài kề) nên có nguồn thì bài nào cũng có `source_range`. `callJson`: lượt làm lại hỏng nặng thì trả bản lượt đầu nếu nó chỉ có lỗi mềm. Bước kế hoạch KHÔNG thấy cả nguồn: mỗi bài một lượt, chỉ thấy `source` =
   đoạn của mình (thấy cả nguồn thì bài học thứ n lấy chủ đề "BÀI n" của giáo trình → C13 chặn 30/45; chung lượt vẫn 3/45). Đừng gộp lại các bài có nguồn vào một lượt.
-  60 bài học (nguồn 53k): 58 giây, ≈ 1.400đ; bước khung ~20 giây mỗi lượt nên lượt khung đầu xong sau 30 giây (`SKELETON_SOFT_RETRY_MS`) thì lỗi mềm khỏi làm lại, kẻo quá hạn 90 giây.
+  60 bài học (nguồn 53k): 58 giây, ≈ 1.400đ; bước khung ~20 giây mỗi lượt nên lượt khung đầu xong sau 30 giây (`SKELETON_SOFT_RETRY_MS`) thì lỗi mềm khỏi làm lại, kẻo quá hạn (90 giây lúc đo, 180 giây từ 24/12).
   **2026-12-16 — việc nhỏ BE 16/12**: ~~`POST /api/moov-app/blocks/line`~~ (gỡ 21/12: moov-app không gọi, BE câu 12) trả dòng tên khối khi giáo viên sửa rubric, theo `content_language`
   (nhận cả `instruction_language`), id lạ vào `unknown_ids`; `control_start_as_clone` là khối mũ (`STAGE_EVENTS`; model để nhầm trong `requiredOpcodes` thì chuyển sang
   `requiredEvents` khi đề nói tới bản sao; 22/12: rubric gửi BE thì nó nằm trong `requiredOpcodes` vì Stage.Rubric chỉ nhận `event_when…` ở `requiredEvents`, ActivityScorer chấm hai danh sách như nhau); C13: có tài liệu mà chủ đề không có trong đó → 422 `SOURCE_NO_CONTENT` (activity-generate-v22). 22/12: tiếng Anh prompt không giữ được → `checkTopicInSource` (prompt `topic-coverage.system.md`) chạy song song với lượt sinh bài, "absent" huỷ lượt sinh bài; khỏi hỏi khi chữ chủ đề nằm nguyên trong tài liệu/mô tả ảnh; nhớ kết quả theo chủ đề + tài liệu; lỗi lượt kiểm → cho qua. Đừng thêm luật C13 vào prompt sinh bài nữa.

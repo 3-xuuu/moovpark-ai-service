@@ -108,10 +108,10 @@ describe("POST /api/moov-app/sources/extract", () => {
     });
 
     it("chữ dài hơn trần source.text → cắt và báo truncated", async () => {
-        const r = await upload("a".repeat(100_005), "dai.txt", "text/plain");
+        const r = await upload("a".repeat(200_005), "dai.txt", "text/plain");
         expect(r.status).toBe(200);
-        expect(r.body).toMatchObject({ file_kind: "text", total_chars: 100_005, truncated: true });
-        expect(r.body.text).toHaveLength(100_000);
+        expect(r.body).toMatchObject({ file_kind: "text", total_chars: 200_005, truncated: true });
+        expect(r.body.text).toHaveLength(200_000);
     });
 
     it("file > 30MB → 413", async () => {
