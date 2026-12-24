@@ -2991,7 +2991,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             logger.warn({ disputes }, "PASSAGE TFNG answers still disputed after retry, questions dropped");
             activity = dropped;
         }
-        // Lượt thêm chỉ để cứu bài khỏi 422: bài còn lỗi mềm (vd model xoá câu lệch → thiếu câu) thì vẫn 422 như khi chưa có lượt thêm (luật BE L2, review 25/12).
+        // Lượt thêm chỉ để cứu bài khỏi 422: bài còn lỗi contentProblem (vd model xoá câu lệch → thiếu câu, thiếu NOT_GIVEN) thì vẫn 422 như khi chưa có lượt thêm (luật BE L2, review 25/12).
         if (disputeRetried) {
             const problem = contentProblem(input, activity.type, activity.title, activity.content);
             if (problem) {
