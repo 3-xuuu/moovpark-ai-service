@@ -87,6 +87,13 @@ describe("T7: gắn ảnh tài liệu vào bài", () => {
         expect((pairs.content.pairs as { leftImageMediaId: string | null }[]).map((p) => p.leftImageMediaId)).toEqual([A, B]);
     });
 
+    it("MATCH hai cặp trùng vế phải (Stage 1 24/12 bài 13.4): bỏ cặp sau, ảnh vẫn đúng cặp; còn 1 cặp thì vẫn báo lỗi", () => {
+        const match = (pairs: object[]) => toActivity(of({ requested_type: "MATCH" }), { title: "Nối", explanation: "Mỗi khối một việc.", pairs });
+        const a = match([{ left: "di chuyển", right: "đi tới", left_image: "m1" }, { left: "bước", right: "Đi tới" }, { left: "nói", right: "hiện lời", left_image: "M2" }]);
+        expect((a.content.pairs as { id: string; left: string; leftImageMediaId: string | null }[]).map((p) => [p.id, p.left, p.leftImageMediaId])).toEqual([["p1", "di chuyển", A], ["p2", "nói", B]]);
+        expect(() => match([{ left: "di chuyển", right: "đi tới" }, { left: "bước", right: "đi tới" }])).toThrow(/pairs right must not repeat/);
+    });
+
     it("mô tả ảnh viết theo ngôn ngữ tài liệu: dấu [ẢNH img-k] không làm tài liệu tiếng Anh thành tiếng Việt", () => {
         expect(docLang("[ẢNH img-1]\n\nThe Moon orbits the Earth.\n\n[ẢNH img-2]\n\nWe see different phases of the Moon.")).toBe("en");
         expect(docLang("[ẢNH img-1]\n\nMặt Trăng quay quanh Trái Đất.")).toBe("vi");

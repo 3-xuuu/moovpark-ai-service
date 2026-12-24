@@ -621,14 +621,14 @@ function list(v: unknown, field: string, min: number, max: number): unknown[] {
     return v;
 }
 
+// NFKC như moov-app (ActivityCodec): "x²" và "x2", chữ full-width là trùng.
+const choiceKey = (s: string, caseSensitive = false) => (caseSensitive ? s : s.toLowerCase()).normalize("NFKC").replace(/\s+/g, " ");
 /**
  * Mặc định không phân biệt hoa/thường ("Yellow"/"yellow" là cùng một lựa chọn với người học).
  * ORDER thì phân biệt: xếp câu "The cat … the sofa" cần cả "The" lẫn "the" (eval live 2026-11-23).
  */
 export function unique(values: string[], field: string, caseSensitive = false): void {
-    // NFKC như moov-app (ActivityCodec): "x²" và "x2", chữ full-width là trùng.
-    const key = (s: string) => (caseSensitive ? s : s.toLowerCase()).normalize("NFKC").replace(/\s+/g, " ");
-    if (new Set(values.map(key)).size !== values.length) throw new Error(`${field} must not repeat`);
+    if (new Set(values.map((v) => choiceKey(v, caseSensitive))).size !== values.length) throw new Error(`${field} must not repeat`);
 }
 
 function shuffle<T>(xs: T[], rng: () => number): T[] {
@@ -1640,6 +1640,16 @@ const BUILDERS: Record<SupportedType, Builder> = {
                 }
             }
         });
+        // Một ô đặt hai lần ("… lùi về {{1}}. Vậy dừng ở số {{1}}." = cùng đáp án ở hai chỗ; Stage 1 24/12 bài 15.3: 2/2 lượt) mà ô nào cũng có mặt:
+        // đánh số lại theo thứ tự trong câu (moov-app liệt kê đáp án theo số ô), chỗ lặp chép đáp án, khỏi làm lại cả bài.
+        // Thiếu ô, có số lạ, hay ô lặp trong cùng một câu ("{{1}} + {{1}} = 16": tách ra thì "7 + 9" cũng đúng mà máy chấm sai) → để lỗi bên dưới báo model.
+        const all = placeholders();
+        const spots = [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => `${m[1]}@${sentenceAround(text, m.index ?? 0)[0]}`);
+        if (all.length > blanks.length && all.length <= 20 && all.every((n) => n >= 1 && n <= blanks.length) && blanks.every((_, i) => all.includes(i + 1)) && new Set(spots).size === spots.length) {
+            let k = 0;
+            text = text.replace(/\{\{\d+\}\}/g, () => `{{${++k}}}`);
+            blanks.splice(0, blanks.length, ...all.map((n) => ({ ...blanks[n - 1]!, answers: [...blanks[n - 1]!.answers] })));
+        }
         const used = placeholders();
         const expected = blanks.map((_, i) => i + 1);
         if (used.length !== expected.length || expected.some((n) => !used.includes(n))) {
@@ -1664,11 +1674,30 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const shown = reduplication ? text : dropEchoes(text, blanks, letters);
         return { text: letters ? blankInitials(shown, blanks, lessonInitials(input, title)) : shown, blanks, explanation: str(explanation, "explanation", 1000) };
     },
-    MATCH(o) {
-        const pairs = list(o.pairs, "pairs", 2, 10).map((x, i) => {
+    MATCH(o, _rng, input) {
+        let pairs = list(o.pairs, "pairs", 2, 10).map((x, i) => {
             const p = obj(x, `pairs[${i}]`);
             return { left: str(p.left, `pairs[${i}].left`, 300), right: str(p.right, `pairs[${i}].right`, 300) };
         });
+        // Một cặp trùng vế với cặp trước (Stage 1 24/12 bài 13.4: hai phép trừ cùng nối "11") → bỏ cặp sau khi còn ≥ 2 cặp, khỏi làm lại cả bài.
+        // Không sửa khi trùng từ hai cặp (nối theo nhóm: model hiểu sai dạng bài) hay cặp giữ lại tính sai ("18 − 6 → 11" giữ thì sai đáp án) → để lỗi bên dưới báo model.
+        // Bỏ cả trong o.pairs: attachMedia đọc ảnh "left_image" theo vị trí cặp trong output model.
+        const seen = new Set<string>();
+        const keep = pairs.map((p) => {
+            const keys = [`L${choiceKey(p.left)}`, `R${choiceKey(p.right)}`];
+            if (keys.some((k) => seen.has(k))) return false;
+            keys.forEach((k) => seen.add(k));
+            return true;
+        });
+        const vi = input.content_language === "vi";
+        const miscalculated = (p: { left: string; right: string }) => {
+            const [l, r] = [mathValue(p.left, vi), mathValue(p.right, vi)];
+            return l !== null && r !== null && Math.abs(l - r) > 1e-9;
+        };
+        if (keep.filter((k) => !k).length === 1 && pairs.length >= 3 && !pairs.some((p, i) => keep[i] && miscalculated(p))) {
+            o.pairs = (o.pairs as unknown[]).filter((_, i) => keep[i]);
+            pairs = pairs.filter((_, i) => keep[i]);
+        }
         unique(pairs.map((p) => p.left), "pairs left");
         unique(pairs.map((p) => p.right), "pairs right");
         return {
@@ -2207,8 +2236,14 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         // Đáp án đầu tiên là đáp án app hiện cho học sinh: phải đúng chính tả như tài liệu ("khi cacbonic" khi tài liệu ghi "khí cacbonic").
         // Ô âm đầu "{{1}}âu" đáp án "tr": so cả chữ "trâu" với tài liệu (review 21/12).
         // Khớp đáp án hoặc cả chữ ("15 {{1}}cm" đáp án "15" vẫn so "15"; review 21/12).
-        const missing = (c.blanks as { answers: string[] }[]).flatMap((b, i) => (src.includes(words(b.answers[0] ?? "")) || src.includes(words(blankWord(c as { text: string; blanks: { answers: string[] }[] }, i))) ? [] : [i + 1]));
-        if (missing.length && missing.length * 2 < (c.blanks as unknown[]).length) {
+        // Ô không khớp tài liệu mà khớp chữ của chủ đề/mục tiêu thì tha (đoạn cuối nguồn bị cắt ghi "lùi (backward)", chủ đề dàn bài ghi "lùi lại"; Stage 1 24/12 bài 30.4: 2/2 lượt),
+        // trừ đáp án tiếng Việt không dấu (giáo viên gõ chủ đề không dấu, model hay chép theo). Có kiểm hay không vẫn chỉ đếm theo tài liệu (review 24/12).
+        const fill = c as { text: string; blanks: { answers: string[] }[] };
+        const brief = words(`${input.topic ?? ""} ${input.objective ?? ""}`);
+        const inBrief = (a: string) => (input.content_language !== "vi" || noMarks(a) !== a) && brief.includes(words(a));
+        const off = fill.blanks.flatMap((b, i) => (src.includes(words(b.answers[0] ?? "")) || src.includes(words(blankWord(fill, i))) ? [] : [i]));
+        const missing = off.filter((i) => !inBrief(fill.blanks[i]!.answers[0] ?? "") && !inBrief(blankWord(fill, i))).map((i) => i + 1);
+        if (missing.length && off.length * 2 < fill.blanks.length) {
             return { message: `the first answer of blank ${missing.join(", ")} does not appear in source_text; the first answer of every blank must be copied exactly from the source (same spelling and tone marks), other spellings may follow it. Keep the same number of blanks and change only those answers`, soft: false };
         }
     }

@@ -509,6 +509,53 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(a.content.text).toBe("Quang hợp diễn ra chủ yếu ở {{1}}. Trong tế bào, sắc tố {{2}} giúp hấp thụ năng lượng ánh sáng.");
     });
 
+    it("FILL_BLANK: một ô đặt hai lần (Stage 1 24/12 bài 15.3) → chỗ lặp thành ô mới cùng đáp án; có số ô lạ thì vẫn báo lỗi", () => {
+        const fill = (text: string) => toActivity(ofType("FILL_BLANK", { content_language: "vi", instructions: null, source: null }), {
+            title: "Hướng di chuyển", explanation: "Mỗi lệnh làm rô-bốt đi một hướng.", text, blanks: [{ answers: ["tiến lên"] }, { answers: ["lùi lại"] }],
+        });
+        const a = fill("Lệnh A làm rô-bốt {{1}} hai bước. Lệnh B làm rô-bốt {{2}} một bước. Chạy lệnh A lần nữa, rô-bốt lại {{1}} hai bước.");
+        expect(a.content.text).toBe("Lệnh A làm rô-bốt {{1}} hai bước. Lệnh B làm rô-bốt {{2}} một bước. Chạy lệnh A lần nữa, rô-bốt lại {{3}} hai bước.");
+        expect((a.content.blanks as { answers: string[] }[]).map((b) => b.answers[0])).toEqual(["tiến lên", "lùi lại", "tiến lên"]);
+        // Ô lặp đứng trước ô khác: đánh số theo thứ tự trong câu (moov-app liệt kê đáp án theo số ô; review 24/12).
+        const early = fill("Lệnh A: rô-bốt {{1}}. Chạy lại lệnh A: rô-bốt {{1}}. Lệnh B: rô-bốt {{2}}.");
+        expect(early.content.text).toBe("Lệnh A: rô-bốt {{1}}. Chạy lại lệnh A: rô-bốt {{2}}. Lệnh B: rô-bốt {{3}}.");
+        expect((early.content.blanks as { answers: string[] }[]).map((b) => b.answers[0])).toEqual(["tiến lên", "tiến lên", "lùi lại"]);
+        expect(() => fill("Lệnh A: rô-bốt {{1}}. Lệnh B: rô-bốt {{2}}. Lệnh C: rô-bốt {{3}}. Lệnh A lần nữa: rô-bốt {{1}}.")).toThrow(/placeholders \[1, 2, 3, 1\] but blanks has 2/);
+        // Ô lặp trong cùng một câu ("{{1}} + {{1}} = 16"): tách ra thì mọi cặp cộng ra 16 đều đúng mà máy chỉ nhận một → để model làm lại.
+        expect(() => fill("Rô-bốt {{1}} rồi lại {{1}}, sau đó {{2}}.")).toThrow(/placeholders \[1, 1, 2\] but blanks has 2/);
+    });
+
+    it("MATCH trùng một vế (Stage 1 24/12 bài 13.4): bỏ cặp trùng; cặp giữ lại tính sai hay trùng theo nhóm thì vẫn báo lỗi", () => {
+        const match = (pairs: [string, string][]) => () => toActivity(ofType("MATCH", { subject: "Toán", content_language: "vi", instructions: null, source: null }), {
+            title: "Ghép phép tính", explanation: "Tính từng phép tính rồi nối với kết quả.", pairs: pairs.map(([left, right]) => ({ left, right })),
+        });
+        const lefts = (pairs: [string, string][]) => (match(pairs)().content.pairs as { left: string }[]).map((p) => p.left);
+        expect(lefts([["14 - 3", "11"], ["16 - 5", "11"], ["12 - 4", "8"]])).toEqual(["14 - 3", "12 - 4"]);
+        expect(lefts([["Con mèo", "kêu meo meo"], ["con mèo", "bắt chuột"], ["Con chó", "sủa gâu gâu"]])).toEqual(["Con mèo", "Con chó"]);
+        // Giữ "18 − 6 → 11" là sai đáp án; nối theo nhóm là hiểu sai dạng bài (review 24/12).
+        expect(match([["18 − 6", "11"], ["15 − 4", "11"], ["12 − 5", "7"]])).toThrow(/pairs right must not repeat/);
+        expect(match([["Cá voi", "Động vật có vú"], ["Con dơi", "Động vật có vú"], ["Đại bàng", "Chim"], ["Chim sẻ", "Chim"]])).toThrow(/pairs right must not repeat/);
+    });
+
+    it("FILL_BLANK: đáp án lấy đúng chữ của chủ đề khi đoạn nguồn bị cắt (Stage 1 24/12 bài 30.4); đáp án không dấu vẫn phải có trong tài liệu", () => {
+        const fill = (topic: string, answer: string) => () => toActivity(ofType("FILL_BLANK", {
+            content_language: "vi", instructions: null, topic, objective: null,
+            source: { kind: "TEXT", text: "Rô-bốt có thể tiến (forward), lùi (backward), quay trái hoặc quay phải." },
+        }), {
+            title: "Hướng di chuyển", explanation: "Mỗi lệnh làm rô-bốt đi một hướng.",
+            text: "Lệnh A làm rô-bốt {{1}}. Lệnh B làm rô-bốt {{2}}. Lệnh C làm rô-bốt {{3}}.",
+            blanks: [{ answers: ["tiến"] }, { answers: [answer] }, { answers: ["quay trái"] }],
+        });
+        expect(fill("Điền từ chỉ hướng di chuyển: tiến lên, lùi lại, quay trái", "lùi lại")).not.toThrow();
+        expect(fill("Hướng di chuyển của rô-bốt", "lùi lại")).toThrow(/blank 2 does not appear in source_text/);
+        expect(fill("Dien tu chi huong: tien len, lui lai, quay trai", "lui lai")).toThrow(/blank 2 does not appear in source_text/);
+        // Tài liệu tiếng Anh, khoá tiếng Việt: không ô nào khớp tài liệu nên vẫn không kiểm, dù mục tiêu có liệt kê từ (review 24/12).
+        expect(() => toActivity(ofType("FILL_BLANK", {
+            content_language: "vi", instructions: null, topic: "Cây cần gì để lớn", objective: "Học sinh nhớ các từ: nước, ánh sáng, không khí",
+            source: { kind: "TEXT", text: "Plants need water, sunlight and air to grow." },
+        }), { title: "Cây cần gì", explanation: "Cây cần đủ bốn thứ để lớn.", text: "Cây cần {{1}}, {{2}}, {{3}} và {{4}} để lớn.", blanks: [{ answers: ["nước"] }, { answers: ["ánh sáng"] }, { answers: ["không khí"] }, { answers: ["đất"] }] })).not.toThrow();
+    });
+
     it("FILL_BLANK: ô so sánh nhận cả từ cùng nghĩa (prod 22/12: gợi ý nói 'nhỏ hơn' mà chỉ nhận 'bé hơn')", () => {
         const fill = (lang: "vi" | "en", text: string, answers: string[]) =>
             (toActivity(ofType("FILL_BLANK", { content_language: lang, instruction_language: lang, instructions: null, source: null }), {
