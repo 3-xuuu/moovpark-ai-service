@@ -22,6 +22,7 @@ import {
     mathValue,
     optionNumber,
     strayNumber,
+    offSkill,
     readable,
     sameQuestion,
     sameIdea,
@@ -482,6 +483,36 @@ describe("friendly emoji and display math", () => {
     it("counts repeated emoji quantities as numbers in strayNumber", () => {
         const question = "🍎🍎🍎🍎🍎 - 🍎🍎🍎 = ?";
         expect(strayNumber({ prompt: [{ markdown: question }], answer_expression: "5 - 3" }, null, true)).toBeNull();
+    });
+
+    it("flags a calculation that drops the skill the topic names, at any lesson kind (offSkill)", () => {
+        const off = (topic: string, answer_expression: string | null, question = "", vi = true) => offSkill({ answer_expression, prompt: [{ type: "TEXT", markdown: question }] }, topic, vi);
+        expect(off("Nhân với số có ba chữ số", "123 * 4")).toContain("123 × 4 multiplies by a 1-digit number");
+        expect(off("Nhân với số có ba chữ số", "125 * 40")).not.toBeNull();
+        expect(off("Nhân với số có ba chữ số", "123 * 112")).toBeNull();
+        expect(off("Nhân với số có ba chữ số", "123 × 112 = 13776")).toBeNull();
+        expect(off("Nhân với số có hai chữ số", "4 * 12")).not.toBeNull();
+        expect(off("Nhân với số có hai chữ số", "12 * 14")).toBeNull();
+        expect(off("Nhân với số có hai chữ số", "(45 * 12) - 30")).toBeNull();
+        expect(off("Nhân với số có hai chữ số", "5 * 123 * 12")).toBeNull();
+        expect(off("Chia cho số có hai chữ số", "168 / 24")).toBeNull();
+        expect(off("Chia cho số có hai chữ số", "168 / 4")).toContain("divides by a 1-digit number");
+        // Giờ, ngày trong đề không phải phép chia đúng kỹ năng.
+        expect(off("Chia cho số có hai chữ số", "168 / 4", "Lúc 7:45 ngày 26/12, cô chia đều 168 quyển vở cho 4 tổ.")).not.toBeNull();
+        expect(off("Multiplying by a two-digit number", "23 * 5", "", false)).not.toBeNull();
+        // Bài tiếng Việt chép số nghìn "1.163" của đề vào phép tính (review 26/12: đọc thành 1 × 125).
+        expect(off("Nhân với số có ba chữ số", "1.163 * 125")).toBeNull();
+        expect(off("Nhân với số có hai chữ số", "8.500 * 24")).toBeNull();
+        // Câu hỏi tích riêng: đề có phép nhân đúng kỹ năng, phép tính đáp án là một bước của nó.
+        expect(off("Nhân với số có ba chữ số", "164 * 3", "Trong phép nhân $$164 \\times 123$$, tích riêng thứ nhất là bao nhiêu?")).toBeNull();
+        // Chủ đề nêu hai kỹ năng: đúng một là đủ; kỹ năng không có cặp số thì bỏ qua.
+        expect(off("Luyện tập chung: nhân với số có hai chữ số, nhân với số có ba chữ số", "123 * 125")).toBeNull();
+        expect(off("Ôn tập: chia cho số có hai chữ số và nhân với số có ba chữ số", "123 * 4")).toContain("123 × 4");
+        // Tên bài SGK không phải "nhân/chia với số có N ≥ 2 chữ số": không soát.
+        for (const topic of ["Nhân số có ba chữ số với số có một chữ số", "Nhân với số có một chữ số", "Chia cho số có một chữ số", "Nhân số thập phân với số tự nhiên"]) expect(off(topic, "123 * 4")).toBeNull();
+        // Không có cặp số để xét, không có phép tính: không đoán.
+        expect(off("Nhân với số có hai chữ số", "25 * (10 + 3)")).toBeNull();
+        expect(off("Nhân với số có hai chữ số", null)).toBeNull();
     });
 
     it("shows plain-text fields without Markdown or LaTeX (moov-app renders only TEXT/STEP blocks as Markdown)", () => {
