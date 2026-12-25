@@ -14,7 +14,7 @@ let url = "";
 let upstream: Server;
 let upstreamUrl = "";
 let next: { status: number; body: unknown; delayMs?: number } = { status: 200, body: {} };
-let seen: { path?: string; headers: IncomingMessage["headers"]; body: { text?: string; audio_b64?: string } } | undefined;
+let seen: { path?: string; headers: IncomingMessage["headers"]; body: { text?: string; audio_b64?: string; phone_caps?: unknown } } | undefined;
 const KEY = { "X-AI-Service-Key": process.env.AI_SERVICE_KEY ?? "" };
 
 const RESULT = {
@@ -95,7 +95,8 @@ describe("POST /api/moov-app/speaking/pronunciation", () => {
         expect(r.status).toBe(200);
         expect(r.body).toEqual(RESULT);
         expect(seen?.headers["x-pronun-key"]).toBe("svc-key");
-        expect(seen?.body).toEqual({ text: "I like apples", audio_b64: Buffer.from([1, 2, 3, 4]).toString("base64") });
+        // phone_caps: mức chấm chặt âm user chốt 25/12 (máy chấm kẹp điểm âm đọc thành âm khác)
+        expect(seen?.body).toEqual({ text: "I like apples", audio_b64: Buffer.from([1, 2, 3, 4]).toString("base64"), phone_caps: [[-3, 70], [-5, 55]] });
     });
 
     it("gate key; kiểm đầu vào trước khi gọi máy chấm", async () => {
