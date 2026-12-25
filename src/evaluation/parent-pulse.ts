@@ -166,10 +166,11 @@ const VI_NAME = /(?<!\p{L})[Cc]on[ \t]+(\p{Lu}\p{Ll}*)/gu;
 const EN_NAME = /\b[Yy]our child,?[ \t]+([A-Z][a-z]*)/g;
 // So với chính con ("so với các bài trước") là được (live 16/12: 2/4 lượt bị chặn nhầm); chỉ bắt so với bạn khác, lớp, điểm trung bình.
 const COMPARE = { vi: /so với\s+(?:(?:các|những|mọi)\s+)?(?:bạn|lớp|học sinh|trung bình)|(?:điểm|mức)\s+trung bình|(?:hơn|vượt)\s+trung bình|trung bình\s+(?:của\s+)?lớp|xếp hạng|đứng đầu|nhất lớp|cả lớp|các bạn (?:khác|cùng lớp)/iu, en: /\b(?:other (?:children|kids|students|learners)|classmates?|peers?|average|rank(?:ed|ing|s)?|top of)\b/i };
-// "nắm chắc chắn", "để đảm bảo con hiểu bài" không phải hứa: chỉ bắt khi nói kết quả sẽ tới.
-const PROMISE = { vi: /chắc chắn\s+(?:con\s+)?sẽ|đảm bảo\s+(?:rằng\s+)?con\s+sẽ|cam kết|nhất định sẽ/iu, en: /\b(?:guarantee[sd]?|definitely|certainly|surely|will (?:pass|ace|succeed))\b/i };
+// "nắm chắc chắn", "để đảm bảo con hiểu bài", "sự cam kết với lộ trình" (lời khen) không phải hứa: chỉ bắt khi nói kết quả sẽ tới.
+const PROMISE = { vi: /chắc chắn\s+(?:con\s+)?sẽ|đảm bảo\s+(?:rằng\s+)?con\s+sẽ|(?<!(?:sự|tinh thần)\s+)cam kết\s*:?\s+(?:với\s+(?:ba mẹ|phụ huynh|gia đình)\s+)?(?:(?:rằng|là)\s+)?(?:con\s+)?(?:sẽ|giúp|đạt|đỗ|đậu|mang lại|hỗ trợ|đầu ra)|nhất định sẽ/iu, en: /\b(?:guarantee[sd]?|definitely|certainly|surely|will (?:pass|ace|succeed))\b/i };
+// Thuật ngữ Toán/đời sống không phải lời chê: "tiền tệ", "9 giờ kém 15", "hơn kém nhau" (đêm 25/12: "tiền tệ" làm cả hai lượt hỏng → 422).
 const BLAME = {
-    vi: /(?<!\p{L})(?:lười|kém|cẩu thả|ham chơi|bất cẩn|thất bại|tệ)(?!\p{L})/iu,
+    vi: /(?<!\p{L})(?:lười|(?<!(?:giờ|hơn)\s+)kém(?!\s+nhau)|cẩu thả|ham chơi|bất cẩn|thất bại|(?<!tiền\s+)tệ)(?!\p{L})/iu,
     en: /\b(?:lazy|careless|poor(?:ly)?|weak(?:ness|nesses)?|fail(?:s|ed|ing|ure|ures)?|bad(?:ly)?)\b/i,
 };
 // Dữ liệu không nói em đỗ hay trượt, có chứng chỉ hay chưa.
@@ -222,8 +223,11 @@ export function parentPulseProblem(out: ParentPulse, input: ParentPulseRequestT)
         .find((w) => w && !titleWords.has(w) && !GENERIC_TITLE_WORDS.has(w));
     if (named) return `do not give the child a name; write ${lang === "vi" ? '"con"' : '"your child"'}`;
     if (COMPARE[lang].test(words)) return "never compare the child with other children, the class or an average";
-    if (PROMISE[lang].test(words)) return "do not promise results";
-    if (BLAME[lang].test(words)) return "do not blame or label the child; present a low score or an unpassed lesson as the next thing to practise";
+    // Nêu đúng chữ bị bắt: chỉ nói "đừng chê" thì model không biết chữ nào sai, lượt làm lại viết y như cũ ("tiền tệ" hỏng cả hai lượt).
+    const promise = PROMISE[lang].exec(words)?.[0];
+    if (promise) return `do not promise results (you wrote "${promise}")`;
+    const blame = BLAME[lang].exec(words)?.[0];
+    if (blame) return `do not blame or label the child (you wrote "${blame}"); present a low score or an unpassed lesson as the next thing to practise`;
     if (MEDICAL_LABEL.test(words)) return "do not use medical, psychological or personality labels";
     if (RESULT_CLAIM[lang].test(words)) return "the data does not say whether the child passed an exam or received a certificate; do not claim either";
     // Mọi số phải có trong dữ liệu đã gửi model (điểm, lượt, gợi ý, điểm phần thi, % tính sẵn, số đếm, số trong tên bài).
