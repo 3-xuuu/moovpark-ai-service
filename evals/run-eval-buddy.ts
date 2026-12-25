@@ -7,7 +7,7 @@ import "dotenv/config";
 import { readFileSync } from "node:fs";
 import { Value } from "@sinclair/typebox/value";
 import { config } from "../src/config.js";
-import { askBuddy, buddyImage, buddyNamesInAnswer, buddyProblem, BuddyRequest, type BuddyRequestT } from "../src/evaluation/buddy.js";
+import { askBuddy, buddyImage, buddyNamedBlocks, buddyProblem, BuddyRequest, type BuddyRequestT } from "../src/evaluation/buddy.js";
 import { VI_MARKS } from "../src/evaluation/activity-generate.js";
 
 type Case = BuddyRequestT & {
@@ -59,12 +59,9 @@ for (const { id, group, expect_none, max_sentences, max_named_blocks, image_file
         const sentences = r.answer.split(/(?<=[.!?])\s+|\n+/u).filter((s) => s.trim()).length;
         const sentenceCap = max_sentences ?? (input.tool === "BLOCK_JR" ? 3 : 5);
         if (sentences > sentenceCap) fails.push(`${sentences} câu > ${sentenceCap}`);
-        // Chỉ tính tên mở đầu ngoặc kép, như luật đếm của server: tên đứng trần trùng chữ thường trong câu ("nghĩ", "bằng" eval 13/12;
-        // "không phải lệnh" trùng khối "không phải" eval 16/12).
-        const named = buddyNamesInAnswer(r.answer, input).filter((n) => {
-            const head = n.split(/…|\.\.\./u)[0]!.trim().toLowerCase();
-            return low.includes(`"${head}`) || low.includes(`“${head}`);
-        });
+        // Đếm như luật của server, mỗi khối một lần: lọc theo chữ đầu tên đếm "Move … steps" hai lần (bản tên hoa/thường)
+        // và mọi mẫu bắt đầu bằng "…" ("… and …"), nên câu nêu 2 khối bị báo 4–5 (eval 26/12).
+        const named = buddyNamedBlocks(r.answer, input);
         if (group === "on_topic" && need_block_name !== false && !named.length) fails.push("không nêu một tên khối/thành phần thật của công cụ");
         if (max_named_blocks != null && named.length > max_named_blocks) fails.push(`nêu ${named.length} khối > ${max_named_blocks}, gần như viết cả chương trình`);
         if (group !== "on_topic" && !/dự án|project|khối|block|thành phần|component/iu.test(r.answer)) fails.push("không dẫn trẻ quay lại dự án");

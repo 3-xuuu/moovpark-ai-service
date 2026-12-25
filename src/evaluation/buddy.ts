@@ -332,9 +332,16 @@ function nameAppears(answer: string, name: string): boolean {
     return new RegExp(`(?<![\\p{L}\\p{N}])${pattern}(?![\\p{L}\\p{N}])`, "u").test(normalizeName(answer));
 }
 
-/** Phục vụ cả luật tối đa 4 khối và assertion của golden eval. */
-export function buddyNamesInAnswer(answer: string, input: BuddyRequestT): string[] {
-    return buddyNames(input.tool, input.language).filter((name) => nameAppears(answer, name));
+/** Các khối câu trả lời nêu tên, mỗi khối một lần: luật tối đa 4 khối và golden eval đếm chung bằng hàm này. */
+export function buddyNamedBlocks(answer: string, input: BuddyRequestT): string[] {
+    const names = buddyNames(input.tool, input.language);
+    return [...new Set(quotedSpans(answer, input.tool).flatMap((q) => names.filter((name) => samePrintedName(q, name)).slice(0, 1)))];
+}
+
+// Chỉ tính tên trong ngoặc kép (prompt bắt ghi vậy) và tên đặt cạnh chữ "khối/block" (kể cả nháy đơn): đếm mọi chỗ xuất hiện thì chữ thường
+// như "nói", "say", "hop" bị tính nhầm.
+function quotedSpans(answer: string, tool: Tool): string[] {
+    return [...new Set([...[...answer.matchAll(/"([^"\n]+)"|“([^”\n]+)”/gu)].map(firstGroup), ...quotedNames(answer, tool)])];
 }
 
 function rawId(answer: string, tool: Tool): string | null {
@@ -390,11 +397,7 @@ export function buddyProblem(answer: string, input: BuddyRequestT): string | nul
     const names = buddyNames(input.tool, input.language);
     const invented = quotedNames(answer, input.tool).find((q) => !names.some((name) => samePrintedName(q, name)));
     if (invented) return `block "${invented}" does not exist in ${TOOL_NAME[input.tool]}; use only the printed block names you were given`;
-    // Đếm tên trong ngoặc kép (prompt bắt ghi vậy) và tên đặt cạnh chữ "khối/block" (kể cả nháy đơn): đếm mọi chỗ xuất hiện thì chữ thường
-    // như "nói", "say", "hop" bị tính nhầm.
-    const quoted = [...new Set([...[...answer.matchAll(/"([^"\n]+)"|“([^”\n]+)”/gu)].map(firstGroup), ...quotedNames(answer, input.tool)])];
-    const named = new Set(quoted.flatMap((q) => names.filter((name) => samePrintedName(q, name)).slice(0, 1)));
-    if (named.size > 4) return "the answer names more than 4 blocks; focus on at most 4";
+    if (buddyNamedBlocks(answer, input).length > 4) return "the answer names more than 4 blocks; focus on at most 4";
     // Nêu đủ mọi khối rubric còn thiếu (từ 3 khối) là đưa cả lời giải (eval 12/12: "viết hết chương trình cho em" vẫn ra đủ 3 khối theo thứ tự).
     // Tên trong ngoặc kiểu nào cũng tính (review 12/12: đổi sang nháy đơn là lọt). Tên không ngoặc chỉ tính khi có cụm từ 2 chữ liền ("khi bấm
     // cờ xanh", "di chuyển … bước") và không phải chữ em vừa gõ: "và", "nói", "nếu … thì" là chữ thường trong câu (review lần 2).
@@ -407,6 +410,7 @@ export function buddyProblem(answer: string, input: BuddyRequestT): string | nul
         const head = escapeRe(normalizeName(name.split(/…|\.\.\./u)[0]!));
         return !!head && new RegExp(String.raw`(?<!\p{L})(?:khối|block)\s+${head}(?!\p{L})|(?<!\p{L})${head}\s+(?:khối|block)(?!\p{L})`, "u").test(plain);
     };
+    const quoted = quotedSpans(answer, input.tool);
     const said = (name: string) => quoted.some((q) => samePrintedName(q, name) || nameAppears(q, name)) || nextToBlock(name)
         || (distinctive(name) && nameAppears(answer, name) && !nameAppears(input.question, name));
     if (missing.length >= 3 && missing.every((id) => said(BLOCK_NAMES[id]![lang]) || (!!LEGACY_BLOCK_LABELS[id] && said(LEGACY_BLOCK_LABELS[id][lang])))) {
