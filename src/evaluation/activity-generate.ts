@@ -1815,6 +1815,37 @@ const BUILDERS: Record<SupportedType, Builder> = {
                 }
             }
         });
+        // Câu phép tính lặp một ô mà mọi ô trong câu đã được hỏi ở câu khác với cùng đáp án → bỏ câu đó, nó chỉ hỏi lại số đã hỏi
+        // (prod 25/12 bài 28.5, 3/4 lượt 422: "Mỗi bạn nhận được {{1}} chiếc. Kiểm tra: {{1}} + {{1}} + {{1}} + {{1}} = 12.").
+        const places = [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => ({ n: Number(m[1]), span: sentenceAround(text, m.index ?? 0) }));
+        const groups = [...new Set(places.map((p) => p.span[0]))].map((start) => places.filter((p) => p.span[0] === start));
+        const checks = groups.filter((g) => new Set(g.map((p) => p.n)).size < g.length);
+        const outside = places.filter((p) => !checks.some((g) => g.includes(p))).map((p) => blanks[p.n - 1]?.answers[0]);
+        // Chỉ câu phép tính trọn vẹn: có "=", bắt đầu sau một câu kết thúc thật và không dừng ở "..": "..." hay xuống dòng giữa phép tính làm sentenceAround
+        // cắt đôi câu, dòng "Kiểm tra:" đứng riêng thì bỏ câu sau sẽ sót dòng đó (review 25/12).
+        const redundant = checks.filter((g) => {
+            const [start, end] = g[0]!.span;
+            return text.slice(start, end).includes("=") && !text.startsWith("..", end) && /(?:^|[^.][.!?]["”’'»)]*)\s*$/.test(text.slice(0, start))
+                && g.every((p) => outside.includes(blanks[p.n - 1]?.answers[0]));
+        });
+        let rest = text;
+        for (const [start, stop] of redundant.map((g) => g[0]!.span).sort((x, y) => y[0] - x[0])) {
+            let end = stop;
+            while (/^[.!?…"”’'»)]$/.test(rest[end + 1] ?? "")) end++;
+            rest = rest.slice(0, start) + rest.slice(end + 1);
+        }
+        // Số của câu bỏ đi phải còn ở phần giữ lại ("= 12" ↔ "Có 12 chiếc"), kẻo câu đó là chỗ duy nhất cho biết đáp án ("Lan có {{1}} kẹo. Biết {{1}} + {{1}} = 12.").
+        const digits = (s: string) => s.replace(/\{\{\d+\}\}/g, " ").match(/\d+/g) ?? [];
+        const keptDigits = new Set(digits(rest));
+        // Còn câu lặp ô không bỏ được thì bài vẫn hỏng: để nguyên chữ model viết cho lời nhắn làm lại khớp.
+        if (redundant.length && redundant.length === checks.length && places.every((p) => p.n >= 1 && p.n <= blanks.length) && blanks.every((_, i) => places.some((p) => p.n === i + 1))
+            && redundant.every((g) => digits(text.slice(...g[0]!.span)).every((d) => keptDigits.has(d)))) {
+            text = rest.replace(/[ \t]{2,}/g, " ").replace(/\n{3,}/g, "\n\n").trim();
+            const keep = [...new Set(placeholders())];
+            const kept = keep.map((n) => blanks[n - 1]!);
+            text = text.replace(/\{\{(\d+)\}\}/g, (_, k: string) => `{{${keep.indexOf(Number(k)) + 1}}}`);
+            blanks.splice(0, blanks.length, ...kept);
+        }
         // Một ô đặt hai lần ("… lùi về {{1}}. Vậy dừng ở số {{1}}." = cùng đáp án ở hai chỗ; Stage 1 24/12 bài 15.3: 2/2 lượt) mà ô nào cũng có mặt:
         // đánh số lại theo thứ tự trong câu (moov-app liệt kê đáp án theo số ô), chỗ lặp chép đáp án, khỏi làm lại cả bài.
         // Thiếu ô, có số lạ, hay ô lặp trong cùng một câu ("{{1}} + {{1}} = 16": tách ra thì "7 + 9" cũng đúng mà máy chấm sai) → để lỗi bên dưới báo model.
