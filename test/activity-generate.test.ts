@@ -611,6 +611,38 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(() => fill("Rô-bốt {{1}} rồi lại {{1}}, sau đó {{2}}.")).toThrow(/placeholders \[1, 1, 2\] but blanks has 2/);
     });
 
+    it("FILL_BLANK: câu kiểm tra lặp ô đã hỏi ở câu khác (prod 25/12 bài 28.5) → bỏ câu đó; câu là chỗ duy nhất cho biết đáp án thì vẫn báo lỗi", () => {
+        const fill = (text: string, answers: string[]) => toActivity(ofType("FILL_BLANK", { subject: "Toán", content_language: "vi", instructions: null, source: null }), {
+            title: "Chia đều", explanation: "Chia 12 cho 4 được 3.", text, blanks: answers.map((a) => ({ answers: [a] })),
+        });
+        const blanksOf = (a: ReturnType<typeof fill>) => (a.content.blanks as { answers: string[] }[]).map((b) => b.answers[0]);
+        const base = "Có 12 chiếc bánh quy chia đều cho 4 bạn. Mỗi bạn nhận được {{1}} chiếc.";
+        const same = fill(`${base}\n\nKiểm tra: {{1}} + {{1}} + {{1}} + {{1}} = 12.`, ["3"]);
+        expect(same.content.text).toBe(base);
+        expect(blanksOf(same)).toEqual(["3"]);
+        // Câu kiểm tra dùng số ô khác cùng đáp án ([1, 2, 2, 2] ở lượt thật).
+        const other = fill(`${base} Kiểm tra: {{2}} + {{2}} + {{2}} + {{2}} = 12. Đúng rồi!`, ["3", "3"]);
+        expect(other.content.text).toBe(`${base} Đúng rồi!`);
+        expect(blanksOf(other)).toEqual(["3"]);
+        // Dấu câu sau dấu chấm ("…= 12.)") đi cùng câu bỏ đi, không sót ")".
+        expect(fill(`${base} (Kiểm tra: {{1}} + {{1}} + {{1}} + {{1}} = 12.) Đúng rồi!`, ["3"]).content.text).toBe(`${base} Đúng rồi!`);
+        // Không có câu nào khác hỏi ô đó, hay câu kiểm tra là chỗ duy nhất có số 12 → giữ nguyên để model làm lại.
+        expect(() => fill("{{1}} + {{1}} = 16.", ["8"])).toThrow(/placeholders \[1, 1\] but blanks has 1/);
+        expect(() => fill("Có 16 cái kẹo chia đều cho 2 bạn. {{1}} + {{1}} = 16.", ["8"])).toThrow(/placeholders \[1, 1\] but blanks has 1/);
+        expect(() => fill("{{1}} + {{1}} = 16. {{2}} + 5 = 9.", ["8", "4"])).toThrow(/placeholders \[1, 1, 2\] but blanks has 2/);
+        expect(() => fill("Lan có {{1}} cái kẹo. Biết {{1}} + {{1}} = 12.", ["6"])).toThrow(/placeholders \[1, 1, 1\] but blanks has 1/);
+        expect(() => fill("Lan có {{1}} cái kẹo. Biết rằng {{1}} + {{1}} bằng mười hai.", ["6"])).toThrow(/placeholders \[1, 1, 1\] but blanks has 1/);
+        // "..." làm câu bị cắt đôi, dòng "Kiểm tra:" đứng riêng (review 25/12): bỏ thì sót mảnh câu → giữ nguyên.
+        const thirty = "Có 30 cái kẹo chia đều cho 10 bạn. Mỗi bạn nhận được {{1}} cái. Kiểm tra: ";
+        expect(() => fill(`${thirty}{{1}} + {{1}} + ... + {{1}} = 30.`, ["3"])).toThrow(/placeholders \[1, 1, 1, 1\] but blanks has 1/);
+        expect(() => fill(`${thirty}30 = {{1}} + {{1}} + ... + {{1}}.`, ["3"])).toThrow(/placeholders \[1, 1, 1, 1\] but blanks has 1/);
+        expect(() => fill(`${thirty}{{1}} + ... + {{1}} + {{1}} = 30.`, ["3"])).toThrow(/placeholders \[1, 1, 1, 1\] but blanks has 1/);
+        expect(() => fill(`${base} Kiểm tra: {{1}} +\n{{1}} + {{1}} + {{1}} = 12.`, ["3"])).toThrow(/placeholders \[1, 1, 1, 1, 1\] but blanks has 1/);
+        expect(() => fill(`${base}\n\nKiểm tra:\n{{1}} + {{1}} + {{1}} + {{1}} = 12`, ["3"])).toThrow(/placeholders \[1, 1, 1, 1, 1\] but blanks has 1/);
+        // Một câu bỏ được, một câu không: bài vẫn hỏng → lời nhắn nói đúng chữ model viết (không bỏ câu nào).
+        expect(() => fill(`${base} Kiểm tra: {{2}} + {{2}} + {{2}} + {{2}} = 12. Có 16 kẹo: {{3}} + {{3}} = 16.`, ["3", "3", "8"])).toThrow(/placeholders \[1, 2, 2, 2, 2, 3, 3\] but blanks has 3/);
+    });
+
     it("MATCH trùng vế (Stage 1 24/12 bài 13.4): bỏ cặp trùng làm bài dự phòng (lỗi mềm nêu giá trị trùng); cặp tính sai hay trùng theo nhóm thì vẫn báo lỗi", () => {
         const match = (pairs: [string, string][], instructions: string | null = null) => () => toActivity(ofType("MATCH", { subject: "Toán", content_language: "vi", instructions, source: null }), {
             title: "Ghép phép tính", explanation: "Tính từng phép tính rồi nối với kết quả.", pairs: pairs.map(([left, right]) => ({ left, right })),
