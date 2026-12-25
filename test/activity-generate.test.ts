@@ -199,9 +199,57 @@ describe("friendly emoji and display math", () => {
         // Review 21/12: những bài đúng không được báo lỗi.
         expect(countingRowProblem("Cùng đếm nhé!\n\n**1** 🍎\n\n**2** 🍎🍎\n\n**3** 🍎🍎🍎")).toBeNull();
         expect(countingRowProblem("Có 3 quả táo, thêm 2 quả.\n\n🍎🍎🍎 + 🍎🍎 = 🍎🍎🍎🍎🍎")).toBeNull();
+        // Prod 25/12: kết quả vẽ sau "=" cũng phải khớp (tổng 16 viên bi vẽ 10).
+        expect(countingRowProblem("Có tất cả 16 viên bi. 9 viên ở ngoài túi.\n\n🔵🔵🔵🔵🔵🔵🔵🔵🔵 + {{1}} = 🔵🔵🔵🔵🔵🔵🔵🔵🔵🔵", true, ["7"])).toMatch(/has 10 emoji/);
+        // Review 25/12: kết quả vẽ sẵn đúng phép tính hình thì qua, sai thì bắt; đáp án chỉ cứu vế khi hình ra đúng số của bài.
+        expect(countingRowProblem("Có 3 đĩa, mỗi đĩa 2 quả.\n\n🍎🍎 🍎🍎 🍎🍎 = 🍎🍎🍎🍎🍎🍎")).toBeNull();
+        expect(countingRowProblem("Có 3 quả, thêm 2 quả.\n\n🍎🍎🍎 + 🍎🍎 = 🍎🍎🍎🍎🍎🍎")).toMatch(/has 6 emoji/);
+        expect(countingRowProblem("Có 5 quả, ăn 2 quả. Còn lại {{1}} quả.\n\n🍎🍎🍎 − 🍎🍎 = ?", true, ["3"])).toMatch(/has 3 emoji/);
+        expect(countingRowProblem("Có 3 quả, thêm 2 quả. Có tất cả {{1}} quả.\n\n🍎🍎🍎🍎🍎 + 🍎🍎 = ?", true, ["5"])).toMatch(/has 5 emoji/);
+        expect(countingRowProblem("Có 9 viên bi. Thêm {{1}} viên thì có tất cả {{2}} viên.\n\n🔵🔵🔵🔵🔵🔵🔵🔵🔵 + {{1}} = 🔵🔵🔵🔵🔵🔵🔵🔵🔵🔵 🔵🔵🔵🔵🔵🔵", true, ["7", "16"])).toBeNull();
+        // Review vòng 2: kết quả hai màu đúng tổng thì qua; hình ra số đề cho mà vế sai vẫn bắt; một ô trống giải ra đáp án thì qua (prod 25/12 "⭐×8 + {{1}} = 15").
+        expect(countingRowProblem("Có 3 bi đỏ và 2 bi xanh. Có tất cả 5 viên bi.\n\n🔴🔴🔴 + 🔵🔵 = 🔴🔴🔴🔵🔵")).toBeNull();
+        expect(emojiProblem("MCQ", { prompt: [{ markdown: "Có 5 quả, ăn 2 quả. Phép tính nào đúng?\n\n🍎🍎🍎🍎🍎 − 🍎🍎🍎 = ?" }], options: [{ text: "Phép trừ", correct: true }, { text: "Phép cộng", correct: false }] })).toMatch(/has 3 emoji/);
+        expect(countingRowProblem("Có 3 quả, thêm 2 quả. Có tất cả {{1}} quả.\n\n🍎🍎🍎🍎 + 🍎 = ?", true, ["5"])).toMatch(/has 4 emoji/);
+        expect(countingRowProblem("Có tất cả 15 ngôi sao. Một phần bị che đi.\n\n⭐⭐⭐⭐⭐⭐⭐⭐ + {{1}} = 15\n\nCó {{2}} ngôi sao bị che.", true, ["7", "7"])).toBeNull();
+        expect(countingRowProblem("Có tất cả 15 ngôi sao. Một phần bị che đi.\n\n⭐⭐⭐⭐⭐⭐⭐⭐ + {{1}} = 15\n\nCó {{2}} ngôi sao bị che.", true, ["6", "6"])).toMatch(/has 8 emoji/);
+        expect(countingRowProblem("Đếm số kẹo trong hộp. Lan ăn {{1}} viên thì còn 7 viên.\n\n🍬🍬🍬🍬🍬🍬🍬🍬🍬🍬🍬🍬🍬🍬🍬 − {{1}} = 7", true, ["8"])).toBeNull();
+        // Review vòng 3: số giải ra so với đáp án, không phải số bất kỳ của đề (hình sai giải ra 3 = số "còn 3 viên").
+        expect(countingRowProblem("Có 9 viên bi, cho 2 viên, rồi cho thêm. Còn 3 viên.\n\n🔵🔵🔵🔵🔵🔵🔵🔵 − 🔵🔵 − {{1}} = 3", true, ["4"])).toMatch(/has 8 emoji/);
+        expect(countingRowProblem("Có tất cả 15 ngôi sao. Một phần bị che đi.\n\n⭐⭐⭐⭐⭐⭐⭐⭐ + {{1}} = 15.", true, ["7"])).toBeNull();
+        expect(countingRowProblem("Có tất cả 15 ngôi sao, 7 ngôi sao bị che.\n\n⭐⭐⭐⭐⭐⭐⭐⭐ + ? = 15")).toBeNull();
+        // "Bài/Câu/Phần N" chỉ bỏ ở đầu dòng: "mỗi phần 5 chiếc" giữa câu vẫn là số đề cho.
+        expect(countingRowProblem("Chia bánh thành 2 phần, mỗi phần 5 chiếc bánh.\n\n🍪🍪🍪🍪🍪 🍪🍪🍪🍪🍪")).toBeNull();
+        expect(countingRowProblem("Each child has an apple. How many apples do 3 children have?\n\n🍎 + 🍎 + 🍎 = ?", true, ["3"])).toBeNull();
+        expect(countingRowProblem("Bài 3: Tính\n\n🐶 + 🐶 = ?", true, ["2"])).toBeNull();
+        expect(countingRowProblem("Hàng nào có 5 quả táo?\n\n🍎🍎🍎🍎🍎\n\n🍎🍎🍎")).toBeNull();
+        expect(countingRowProblem("Bài 1: Hàng nào nhiều hơn?\n\n🍎🍎🍎🍎🍎\n🍐🍐🍐")).toBeNull();
+        expect(countingRowProblem("Tháp đỏ có 11 khối. Tháp xanh có 6 khối.\n\n🟥🟥🟥🟥🟥 🟥🟥🟥🟥🟥\n🟦🟦🟦🟦🟦🟦\n\nTháp đỏ cao hơn {{1}} khối.", true, ["5"])).toMatch(/has 10 emoji of 🟥/);
+        expect(emojiProblem("NUMERIC", { prompt: [{ markdown: "Có 2 hộp bút như hình. Có tất cả bao nhiêu bút?\n\n✏️✏️✏️✏️ ✏️✏️✏️✏️" }], answer: 8 })).toBeNull();
+        expect(emojiProblem("NUMERIC", { prompt: [{ markdown: "Có 3 quả, thêm 2 quả.\n\n🍎🍎🍎 + 🍎🍎 = ?\n\n🍎🍎🍎🍎🍎" }], answer: 5 })).toBeNull();
         expect(countingRowProblem("Bài 1: Tính\n\n🍎🍎🍎 (3) + 🍎🍎 (2) = ?")).toBeNull();
         expect(countingRowProblem("Mỗi đĩa có 2 quả, có 3 đĩa.\n\n🍎🍎 × 3 = ?")).toBeNull();
         expect(countingRowProblem("Có năm quả táo, ăn hai quả.\n\n🍎🍎🍎🍎🍎 - 🍎🍎 = ?".normalize("NFD"))).toBeNull();
+        // Prod 25/12: hình không phép tính lệch số đề (tháp 11 khối vẽ 10), một icon thay số lớn trong phép tính hình.
+        expect(countingRowProblem("Tháp đỏ có 11 khối vuông. Tháp xanh có 7 khối vuông.\n\n🟥🟥🟥🟥🟥 🟥🟥🟥🟥🟥\n🟦🟦🟦🟦🟦🟦🟦\n\nTháp đỏ cao hơn tháp xanh {{1}} khối.", true, ["4"])).toMatch(/has 10 emoji of 🟥/);
+        expect(countingRowProblem("Tháp đỏ có 11 khối vuông.\n\n🟥🟥🟥🟥🟥 🟥🟥🟥🟥🟥\n🟥")).toBeNull();
+        expect(countingRowProblem("Mẹ nướng 13 chiếc bánh. Hộp đựng 20 chiếc.\n\n🧁 + {{1}} = 🧁\n\nVậy: 13 + {{2}} = 20.", true, ["7", "7"])).toMatch(/has 1 emoji/);
+        expect(countingRowProblem("Có 1 quả táo, thêm 1 quả.\n\n🍎 + 🍎 = ?")).toBeNull();
+        expect(countingRowProblem("Mẹ có 13 chiếc bánh. Hộp đựng 20 chiếc.\n\n🧁🧁🧁🧁🧁🧁🧁🧁🧁🧁 🧁🧁🧁 + ? = 🧁🧁🧁🧁🧁🧁🧁🧁🧁🧁 🧁🧁🧁🧁🧁🧁🧁🧁🧁🧁")).toBeNull();
+        expect(countingRowProblem("Có 3 đĩa, mỗi đĩa 2 quả.\n\n🍎🍎 🍎🍎 🍎🍎 = ?")).toBeNull();
+        expect(countingRowProblem("Mẹ có 13 chiếc bánh. Hộp đựng 20 chiếc.\n\n🧁🧁🧁🧁🧁🧁🧁🧁🧁🧁 🧁🧁 + ? = 🧁")).toMatch(/has 12 emoji/);
+        expect(countingRowProblem("Có 3 bạn, mỗi bạn 2 quả.\n\n🍎🍎 🍎🍎 🍎🍎")).toBeNull();
+        expect(countingRowProblem("Có 12 chiếc bánh.\n\n🍪🍪🍪🍪🍪🍪🍪🍪🍪🍪\n🍪🍪")).toBeNull();
+        expect(countingRowProblem("Có 2 bông hoa đỏ.\n\n🌹🌹 🌼")).toBeNull();
+        // Dấu ô "{{1}}" không phải số đề cho; hình đúng bằng đáp án thì được (bài đếm).
+        expect(countingRowProblem("Nhìn và đếm.\n\n🍎🍎🍎🍎🍎\nHow many apples? There are {{1}}.", true, ["5"])).toBeNull();
+        expect(countingRowProblem("Nhìn và đếm.\n\n🍎🍎🍎🍎🍎\nCó {{1}} quả.")).toBeNull();
+        expect(countingRowProblem("Có 6 quả táo trong giỏ.\n\n🍎🍎🍎🍎🍎\nCó {{1}} quả.", true, ["6"])).toMatch(/has 5 emoji/);
+        expect(countingRowProblem("Có tất cả {{1}} viên bi, 9 viên ở ngoài.\n\n🔵🔵🔵🔵🔵🔵🔵🔵🔵 + ⚪⚪⚪⚪⚪⚪⚪ = ?", true, ["16", "7"])).toBeNull();
+        // Giới hạn đã biết: hình khớp đáp án thì cho qua dù đề ghi số khác (đáp án sai do luật khác lo).
+        expect(emojiProblem("FILL_BLANK", { text: "Có 6 quả táo.\n\n🍎🍎🍎🍎🍎\nCó {{1}} quả.", blanks: [{ answers: ["5"] }] })).toBeNull();
+        expect(emojiProblem("MCQ", { prompt: [{ markdown: "Có 1 giỏ táo.\n\n🍎🍎🍎🍎🍎🍎" }], options: [{ text: "6", correct: true }, { text: "5", correct: false }] })).toBeNull();
+        expect(emojiProblem("MCQ", { prompt: [{ markdown: "Có 1 giỏ táo.\n\n🍎🍎🍎🍎🍎🍎" }], options: [{ text: "6", correct: false }, { text: "5", correct: true }] })).toMatch(/has 6 emoji/);
         expect(emojiProblem("FLASHCARD", { cards: [{ front: "cat", back: "I have two cats 🐱🐱." }] })).toBeNull();
         expect(emojiProblem("CONTENT", { blocks: [{ markdown: "Có 3 quả, thêm 2 quả.\n\n🍎🍎🍎 + 🍎🍎 = 🍎🍎🍎🍎🍎🍎" }] })).toBeNull();
         // Có dòng hình riêng: server xoá icon đếm lặp trong câu, giữ icon khác và dòng hình.
@@ -211,6 +259,20 @@ describe("friendly emoji and display math", () => {
         expect(dropSentenceCounters("Có 5 quả, ăn 2 quả.\n\n🍎🍎🍎🍎🍎 - 🍎🍎 = ?")).toBe("Có 5 quả, ăn 2 quả.\n\n🍎🍎🍎🍎🍎 − 🍎🍎 = ?");
         expect(dropSentenceCounters("Tính 5 - 2.\n\n⭐️⭐️⭐️⭐️⭐️-⭐️⭐️ = ?")).toBe("Tính 5 - 2.\n\n⭐️⭐️⭐️⭐️⭐️ − ⭐️⭐️ = ?");
         expect(dropSentenceCounters("Có 3 bạn, 1 bạn đi.\n\n👧🏽👧🏽👧🏽 - 👧🏽 = ?")).toBe("Có 3 bạn, 1 bạn đi.\n\n👧🏽👧🏽👧🏽 − 👧🏽 = ?");
+        // Prod 25/12: hàng hình > 10 icon liền → nhóm 10; icon thay tên vật ngay sau số ("12 chiếc 🍪") vẫn xoá nhưng được ghi lại để báo lỗi mềm.
+        expect(dropSentenceCounters("Có 11 khối.\n\n🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥\n🟦🟦🟦🟦🟦🟦🟦🟦🟦🟦")).toBe("Có 11 khối.\n\n🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥 🟥\n🟦🟦🟦🟦🟦🟦🟦🟦🟦🟦");
+        const nouns: string[] = [];
+        expect(dropSentenceCounters("Có 12 chiếc 🍪. Chia đều cho 4 bạn.\n\n🍪🍪🍪🍪🍪🍪🍪🍪🍪🍪\n🍪🍪", nouns)).toBe("Có 12 chiếc. Chia đều cho 4 bạn.\n\n🍪🍪🍪🍪🍪🍪🍪🍪🍪🍪\n🍪🍪");
+        expect(dropSentenceCounters("There are 3 🍎.\n\n🍎🍎🍎", nouns)).toBe("There are 3.\n\n🍎🍎🍎");
+        expect(dropSentenceCounters("Có 3 quả táo 🍎. Có 2 con 🐱🐱 ở đây.\n\n🍎🍎🍎", nouns)).toBe("Có 3 quả táo. Có 2 con 🐱🐱 ở đây.\n\n🍎🍎🍎");
+        expect(dropSentenceCounters("There are 3 apples 🍎.\n\n🍎🍎🍎", nouns)).toBe("There are 3 apples.\n\n🍎🍎🍎");
+        expect(dropSentenceCounters("There are 5 fish 🐟. Có 4 bạn 👧.\n\n🐟🐟🐟🐟🐟\n👧👧👧👧", nouns)).toBe("There are 5 fish. Có 4 bạn.\n\n🐟🐟🐟🐟🐟\n👧👧👧👧");
+        expect(dropSentenceCounters("Có {{1}} chiếc 🍪.\n\n🍪🍪🍪", nouns)).toBe("Có {{1}} chiếc.\n\n🍪🍪🍪");
+        expect(dropSentenceCounters("Có **4** chiếc 🍪.\n\n🍪🍪🍪🍪", nouns)).toBe("Có **4** chiếc.\n\n🍪🍪🍪🍪");
+        expect(nouns).toEqual(["12 chiếc 🍪", "3 🍎", "{{1}} chiếc 🍪", "4 chiếc 🍪"]);
+        const fillNoun = (text: string) => () => toActivity(ofType("FILL_BLANK", { content_language: "vi", instructions: null, source: null }), { title: "Chia đều", explanation: "Chia 12 chiếc bánh cho 4 bạn, mỗi bạn được 3 chiếc.", text, blanks: [{ answers: ["3"] }] });
+        expect(fillNoun("Có 12 chiếc 🍪. Chia đều cho 4 bạn.\n\n🍪🍪🍪🍪🍪🍪🍪🍪🍪🍪\n🍪🍪\n\nMỗi bạn được {{1}} chiếc.")).toThrow(/name the thing in words after the number \(found "12 chiếc 🍪"\)/);
+        expect(fillNoun("Có 12 chiếc bánh quy 🍪. Chia đều cho 4 bạn.\n\n🍪🍪🍪🍪🍪🍪🍪🍪🍪🍪\n🍪🍪\n\nMỗi bạn được {{1}} chiếc.")).not.toThrow();
         // Dòng hình 1 icon, icon thay danh từ, dấu ":" phép chia: giữ nguyên (review 21/12).
         expect(dropSentenceCounters("Hàng nào ít táo hơn?\n\n🍎🍎🍎\n\n🍎")).toBe("Hàng nào ít táo hơn?\n\n🍎🍎🍎\n\n🍎");
         expect(dropSentenceCounters("How many 🍎 are there?\n\n🍎🍎🍎")).toBe("How many 🍎 are there?\n\n🍎🍎🍎");
