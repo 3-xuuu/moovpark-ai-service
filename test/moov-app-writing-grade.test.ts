@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { APIError, BadRequestError } from "openai";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildWritingMessages, combine, copiedShare, countWords, ieltsLevel, locate, placeCorrections, totalOf, writingGradeIssue, WRITING_RUBRICS, type Read, type WritingGradeRequestT } from "../src/evaluation/writing-grade.js";
+import { buildWritingMessages, combine, copiedShare, countWords, gradeWriting, ieltsLevel, locate, placeCorrections, totalOf, writingGradeIssue, WRITING_RUBRICS, type Read, type WritingGradeRequestT } from "../src/evaluation/writing-grade.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 import { runFree } from "../src/http/run-free.js";
 import { logger } from "../src/logger.js";
@@ -338,18 +338,55 @@ describe("writing/grade: IELTS (W2)", () => {
         expect((await ok({ ...ielts, task_type: "IELTS_TASK_1" })).criteria[0]!.code).toBe("TASK_ACHIEVEMENT");
     });
 
-    it("từ 20 từ trở xuống → band 1 cả bốn tiêu chí do code, không gọi model, trích dẫn là cả bài; 21 từ thì model chấm", async () => {
+    it("từ 20 từ trở xuống, viết tiếng Anh → band 1 cả bốn tiêu chí do code (model chỉ được hỏi bài viết bằng gì), trích dẫn là cả bài; 21 từ thì model chấm", async () => {
         const short = "I think children should learn to cook because it is useful and they can help their parents at home too.";
         expect(countWords(short)).toBe(20);
+        const spy = vi.spyOn(await import("../src/llm/gateway.js"), "streamChat");
         const b = await ok({ ...ielts, answer_text: short });
         expect(b.criteria.map((c) => [c.code, c.status, c.score])).toEqual([["TASK_RESPONSE", "ASSESSED", 1], ["COHERENCE_COHESION", "ASSESSED", 1], ["LEXICAL_RESOURCE", "ASSESSED", 1], ["GRAMMAR", "ASSESSED", 1]]);
-        expect([b.status, b.total, b.cefr, b.flags, b.confidence, b.meta.model, b.meta.prompt_tokens]).toEqual(["GRADED", { score: 1, max: 9, scale: "IELTS_TASK_MEAN" }, null, ["UNDER_LENGTH"], "HIGH", null, 0]);
+        expect([b.status, b.total, b.cefr, b.flags, b.confidence, b.meta.model !== null, b.meta.prompt_tokens > 0]).toEqual(["GRADED", { score: 1, max: 9, scale: "IELTS_TASK_MEAN" }, null, ["UNDER_LENGTH"], "HIGH", true, true]);
+        // Đúng một lượt: lượt hỏi ngôn ngữ (không phải lượt chấm), dữ liệu là bài đã che SĐT/email.
+        expect(spy.mock.calls.map(([p]) => [p.purpose, p.maxTokens, String(p.messages[1]?.content).startsWith('<data type="short_answer">')])).toEqual([["writing-grade", 30, true]]);
         expect(b.criteria[0]!.evidence).toEqual([{ quote: short, response_id: null }]);
         expect(b.feedback.next_steps).toEqual(["Em viết ít nhất 250 từ để trả lời đủ các ý của đề nhé."]);
         assertGrounded(b, short);
         // min_words giáo viên đặt nhỏ: câu dặn không được ít hơn 21 từ (bài 20 từ vẫn band 1).
         expect((await ok({ ...ielts, min_words: 10, answer_text: short })).feedback.next_steps).toEqual(["Em viết ít nhất 21 từ để trả lời đủ các ý của đề nhé."]);
-        expect((await ok({ ...ielts, answer_text: `${short} Yes.` })).meta.model).not.toBeNull();
+        spy.mockClear();
+        const long = await ok({ ...ielts, answer_text: `${short} Yes. [wg-short-other]` });
+        expect([long.status, long.criteria[0]!.score]).toEqual(["GRADED", 8]);
+        expect(spy.mock.calls.some(([p]) => String(p.messages[1]?.content).startsWith('<data type="short_answer">'))).toBe(false);
+    });
+
+    it("≤ 20 từ mà không phải tiếng Anh (BE chốt 25/12): tiếng Việt không dấu → WRONG_LANGUAGE, chữ vô nghĩa → NO_CONTENT; lượt hỏi lỗi/output hỏng → band 1 như cũ", async () => {
+        const other = await ok({ ...ielts, answer_text: "toi nghi tre em nen hoc nau an vi no co ich [wg-short-other]" });
+        expect([other.status, other.not_rateable_reason, other.criteria, other.total, other.cefr, other.confidence, other.meta.model !== null, other.feedback.summary]).toEqual(["NOT_RATEABLE", "WRONG_LANGUAGE", [], null, null, "MEDIUM", true, "Bài này cần viết bằng tiếng Anh nên chưa chấm được."]);
+        const junk = await ok({ ...ielts, answer_text: "asdf jkl qwer [wg-short-nonsense]" });
+        expect([junk.status, junk.not_rateable_reason, junk.criteria, junk.total, junk.feedback.summary]).toEqual(["NOT_RATEABLE", "NO_CONTENT", [], null, "Bài chưa có nội dung để chấm."]);
+        // Không chắc được: giữ band 1 (luật này không được biến bài tiếng Anh thật thành "không chấm"). Lỗi chỉ log tên, không log chữ của bài.
+        const warn = vi.spyOn(logger, "warn");
+        for (const mark of ["[wg-short-broken]", "[wg-short-fail]"]) {
+            const b = await ok({ ...ielts, answer_text: `I like cooking zebra-42 ${mark}` });
+            expect([b.status, b.total?.score]).toEqual(["GRADED", 1]);
+            if (mark === "[wg-short-fail]") expect([b.meta.model, b.meta.prompt_tokens]).toEqual([null, 0]);
+        }
+        expect(warn).toHaveBeenCalledTimes(2);
+        expect(JSON.stringify(warn.mock.calls)).not.toContain("zebra-42");
+        // Bộ lọc chặn lượt hỏi: vẫn band 1, gắn cờ SENSITIVE_CONTENT như đường chấm cả bài.
+        const blocked = await ok({ ...ielts, answer_text: "I feel very sad today [wg-short-blocked]" });
+        expect([blocked.status, blocked.total?.score, blocked.flags]).toEqual(["GRADED", 1, ["UNDER_LENGTH", "SENSITIVE_CONTENT"]]);
+        // Hết giờ/huỷ (signal đã huỷ trước khi gọi): band 1, không 502, không "không chấm".
+        const aborted = await gradeWriting({ ...ielts, answer_text: "toi khong biet [wg-short-other]" } as WritingGradeRequestT, AbortSignal.abort());
+        expect([aborted.result.status, aborted.result.total?.score, aborted.model]).toEqual(["GRADED", 1, null]);
+        // SĐT trong bài che trước khi tới model (bất biến PII).
+        const spy = vi.spyOn(await import("../src/llm/gateway.js"), "streamChat");
+        await ok({ ...ielts, answer_text: "Call me on 0912 345 678 please." });
+        expect(String(spy.mock.calls[0]![0].messages[1]!.content)).not.toContain("0912 345 678");
+        expect(String(spy.mock.calls[0]![0].messages[1]!.content)).toContain("Call me on [phone] please.");
+        spy.mockClear();
+        // Cambridge (model chấm cả bài, tự trả NOT_RATEABLE được) không qua lượt hỏi này.
+        await ok({ ...base, answer_text: "toi khong biet [wg-short-other]" });
+        expect(spy.mock.calls.some(([p]) => String(p.messages[1]?.content).startsWith('<data type="short_answer">'))).toBe(false);
     });
 
     it("lạc đề hoàn toàn: mọi tiêu chí tối đa 1 (IELTS: bài không liên quan đề là band 1), độ tin cậy LOW", async () => {

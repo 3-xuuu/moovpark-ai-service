@@ -85,6 +85,8 @@ export const PARENT_PULSE_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(pa
 const writingGradeRaw = load("writing-grade.system.md");
 export const WRITING_GRADE_PROMPT = stripComments(writingGradeRaw);
 export const WRITING_GRADE_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(writingGradeRaw)?.[1] ?? "writing-grade-unknown";
+/** Bài IELTS ≤ 20 từ: viết bằng tiếng Anh, tiếng khác hay chữ vô nghĩa (BE chốt 25/12). */
+export const WRITING_SHORT_PROMPT = stripComments(load("writing-short-language.system.md"));
 /** Moov App: học sinh bôi đen chữ ở trang học → tra từ hoặc dịch (22/12). */
 const lookupRaw = load("lookup.system.md");
 export const LOOKUP_PROMPT = stripComments(lookupRaw);

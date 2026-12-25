@@ -2,7 +2,7 @@ import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
-import { WRITING_GRADE_PROMPT } from "../prompt/builder.js";
+import { WRITING_GRADE_PROMPT, WRITING_SHORT_PROMPT } from "../prompt/builder.js";
 import { parseJson, scrub, VI_MARKS, type ApiError } from "./activity-generate.js";
 
 /**
@@ -97,8 +97,9 @@ export const WRITING_RUBRICS: Record<string, Rubric> = {
         },
     },
 };
-/** IELTS: bài từ 20 từ trở xuống là band 1 ở cả bốn tiêu chí, code áp, không hỏi model (hợp đồng 3.1). */
+/** IELTS: bài tiếng Anh từ 20 từ trở xuống là band 1 ở cả bốn tiêu chí do code (hợp đồng 3.1); model chỉ được hỏi bài viết bằng gì (`shortAnswerKind`). */
 const IELTS_SHORT_WORDS = 20;
+const SHORT_CHECK_MS = 8_000;
 
 // Trường có thể null nhận cả vắng lẫn null (Java bỏ trường null khi serialize). Trần độ dài kiểm ở `writingGradeIssue`: maxLength trong Union chỉ báo "Expected union value".
 const Nullable = <T extends TSchema>(t: T) => Type.Optional(Type.Union([t, Type.Null()]));
@@ -534,6 +535,39 @@ export function combine(reads: Read[]): Read & { spread: number } {
     return { ...near, criteria, flags, spread };
 }
 
+/**
+ * Bài IELTS ≤ 20 từ viết bằng gì: một lượt model ngắn. Lỗi, hết giờ hay output lạ → ENGLISH (band 1 như trước 25/12):
+ * luật này chỉ được bớt band 1 oan, không được biến bài tiếng Anh thật thành "không chấm".
+ */
+async function shortAnswerKind(answer: string, usage: Usage, signal?: AbortSignal): Promise<{ kind: "ENGLISH" | "OTHER_LANGUAGE" | "NONSENSE"; model: string | null; blocked?: boolean }> {
+    // Trần riêng 8 s, không model dự phòng: trước 25/12 nhánh này trả ngay, giờ không được kéo tới sát hạn 45 s của moov-app.
+    const limit = AbortSignal.timeout(SHORT_CHECK_MS);
+    try {
+        const result = await streamChat({
+            purpose: "writing-grade",
+            messages: [
+                { role: "system", content: WRITING_SHORT_PROMPT },
+                { role: "user", content: `<data type="short_answer">${JSON.stringify({ answer: scrub(answer) ?? "" }).replace(/</g, "\\u003c")}</data>` },
+            ],
+            thinking: false,
+            temperature: 0,
+            maxTokens: 30,
+            jsonMode: true,
+            fallback: false,
+            signal: signal ? AbortSignal.any([signal, limit]) : limit,
+        });
+        usage.promptTokens += result.usage.promptTokens;
+        usage.completionTokens += result.usage.completionTokens;
+        const kind = (parseJson(result.content) as { kind?: unknown } | null)?.kind;
+        return { kind: kind === "OTHER_LANGUAGE" || kind === "NONSENSE" ? kind : "ENGLISH", model: result.model };
+    } catch (error) {
+        // Chỉ tên lỗi: không log chữ của bài.
+        logger.warn({ error: (error as Error)?.name ?? "Error" }, "writing grade: short-answer language check failed, keeping band 1");
+        // Bộ lọc nội dung chặn bài: vẫn band 1 nhưng gắn cờ như đường chấm cả bài.
+        return { kind: "ENGLISH", model: null, blocked: contentBlocked(error) };
+    }
+}
+
 export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSignal): Promise<{ result: WritingGradeResult; model: string | null; usage: { promptTokens: number; completionTokens: number } }> {
     const rubric = WRITING_RUBRICS[input.rubric]!;
     const rule = rubric.tasks[input.task_type]!;
@@ -572,11 +606,19 @@ export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSi
     }
     if (TO_MARKER.some((re) => re.test(answer))) codeFlags.push("INSTRUCTION_IN_ANSWER");
     if (rubric.scale === "IELTS_TASK_MEAN" && wordCount <= IELTS_SHORT_WORDS) {
+        // BE chốt 25/12 (hộp thư #4): chỉ bài tiếng Anh mới band 1; tiếng Việt không dấu (có dấu đã bắt ở trên) hay chữ vô nghĩa thì không chấm.
+        const short = await shortAnswerKind(answer, usage, signal);
+        if (short.blocked) codeFlags.push("SENSITIVE_CONTENT");
+        if (short.kind !== "ENGLISH") {
+            // Model quyết, không phải code: MEDIUM để giáo viên còn xem lại.
+            const r = notRateable(short.kind === "OTHER_LANGUAGE" ? "WRONG_LANGUAGE" : "NO_CONTENT");
+            return { ...r, result: { ...r.result, confidence: "MEDIUM" as const }, model: short.model };
+        }
         // Trích dẫn = cả bài (≤ 20 từ): điểm trên mức thấp nhất của thang vẫn có trích dẫn thật (hợp đồng 3.3).
         const quote = clip(answer.trim(), 200);
         const reason = input.feedback_language === "vi" ? `Bài từ ${IELTS_SHORT_WORDS} từ trở xuống: band 1 theo luật IELTS.` : `${IELTS_SHORT_WORDS} words or fewer: band 1 under the IELTS rule.`;
         const criteria = rule.criteria.map(([code, max]): CriterionOut => ({ code, status: "ASSESSED", score: 1, max, evidence: [{ quote, response_id: null }], reason }));
-        return { result: { status: "GRADED", not_rateable_reason: null, ...base, criteria, ...totalOf(criteria, rubric), confidence: "HIGH", flags: codeFlags, feedback: canned(input, rubric, "TOO_SHORT", Math.max(minWords ?? 0, IELTS_SHORT_WORDS + 1)) }, model: null, usage };
+        return { result: { status: "GRADED", not_rateable_reason: null, ...base, criteria, ...totalOf(criteria, rubric), confidence: "HIGH", flags: codeFlags, feedback: canned(input, rubric, "TOO_SHORT", Math.max(minWords ?? 0, IELTS_SHORT_WORDS + 1)) }, model: short.model, usage };
     }
 
     const ctx: Ctx = { input, rule, answer };
