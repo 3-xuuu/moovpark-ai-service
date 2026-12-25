@@ -507,6 +507,21 @@ const BOTH_VIEWS = /\bboth\s+(?:(?:of\s+)?these\s+|the\s+)?(?:views|opinions|sid
 /** Câu nêu độ dài theo khuôn từng đề; model quên thì server thêm (đo thật 24/12: làm lại vẫn quên). */
 const lengthLine = (rubric: string, words: number) =>
     rubric === "CAMBRIDGE_A2_KEY" ? `Write ${words} words or more.` : rubric === "CAMBRIDGE_B1_PRELIMINARY" ? `Write about ${words} words.` : `Write at least ${words} words.`;
+// Thư TOEIC (đề thật ETS): chỉ dẫn chỉ ghi loại + số việc ("ask TWO questions"), không ghi hỏi gì. Model tự viết thì liệt kê việc cụ thể (prod 25/12: 4/4; dặn prompt + lỗi mềm
+// làm lại vẫn 3–8/16), có đề bảo trả lời người thứ ba → server chọn tổ hợp việc theo đề (cùng đề thì cùng tổ hợp ở mọi lượt), model chỉ viết thư, server dựng chỉ dẫn (`toeicRequestTask`).
+export const TOEIC_REPLY_TASKS = [
+    ["ask TWO questions", "make ONE suggestion"],
+    ["ask TWO questions", "give ONE piece of information"],
+    ["give TWO pieces of information", "ask ONE question"],
+    ["make TWO suggestions", "ask ONE question"],
+    ["give ONE piece of information", "make ONE request", "ask ONE question"],
+] as const;
+export const toeicReplyTasks = (input: ActivityGenerateRequestT): readonly string[] =>
+    TOEIC_REPLY_TASKS[createHash("sha256").update(JSON.stringify([input.topic, input.objective, input.instructions])).digest()[0]! % TOEIC_REPLY_TASKS.length]!;
+const toeicRequestTask = (email: Record<string, string>, name: string, points: readonly string[]) => {
+    const tasks = points.length > 1 ? `${points.slice(0, -1).join(", ")} and ${points.at(-1)}` : points[0];
+    return `Directions: Read the e-mail below.\n\n**From:** ${email.from}\n**To:** ${email.to}\n**Subject:** ${email.subject}\n\n${email.body}\n\nDirections: Respond to the e-mail as if you are ${name}. In your e-mail, ${tasks}.\n\nYou have 10 minutes to read and answer the e-mail.`;
+};
 /** IELTS Task 2: server chọn kiểu câu hỏi (model tự chọn thì 7/8 đề "agree or disagree", có đề nêu hai quan điểm mà vẫn hỏi agree). */
 export const IELTS_QUESTIONS = ["agree or disagree", "discuss both views and give your own opinion", "advantages and disadvantages", "causes and solutions"] as const;
 /** Luật input không diễn được bằng schema. Chặn trước khi gọi LLM để khỏi tốn tiền. */
@@ -644,6 +659,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
                   task_type: input.writing_guide.task_type,
                   length_words: WRITING_TASKS[writingTaskKey(input.writing_guide)],
                   question: input.writing_guide.task_type === "IELTS_TASK_2" ? IELTS_QUESTIONS[Math.floor(Math.random() * IELTS_QUESTIONS.length)] : undefined,
+                  reply_tasks: input.writing_guide.task_type === "TOEIC_W_WRITTEN_REQUEST" ? toeicReplyTasks(input) : undefined,
               }
             : undefined,
     };
@@ -1231,6 +1247,70 @@ export function missingPicture(question: string, explanation: string, options: s
     const counting = !/\d/.test(q) && new RegExp(String.raw`(?:how many|bao nhiêu|bao nhieu|(?<!\p{L})mấy)[ \t]*${ICON}`, "iu").test(q);
     if (!counting && !PICTURE_REF.test(`${q}\n${explanation.normalize("NFC")}`)) return null;
     return "the question or explanation talks about a picture the child must look at, but no picture is drawn: put the emoji the child must count on their own line under the question (at most 10, for example 🍎🍎🍎🍎🍎), or give the numbers in words and never mention a picture";
+}
+
+// Đề viết bảo nhìn tranh mà bài không có hình (moovAI 25/12, tranh Starters Part 5 không gửi kèm: "Look at the kitchen scene", "Look at a picture of a park").
+// Đề bảo em vẽ/chụp ("Draw a picture of your family… in the picture", "tranh em vẽ") thì tranh là của em: không tính. Chỉ đúng các cụm này: "take a look", "tranh vẽ" là nhìn tranh có sẵn (review 25/12).
+const LOOK_AT_PICTURE = /\blook(?: carefully| closely)? at (?:the|a|this|these|that) (?:[\p{L}'-]+ ){0,2}(?:picture|image|photo|scene|drawing)s?\b/iu;
+const OWN_PICTURE = /\b(?:draw|drew|drawn)\b|\b(?:take|took) (?:a |some )?(?:photo|picture)s?\b|\bphotos? you took\b|(?<!\p{L})(?:em|bạn) (?:tự )?vẽ(?!\p{L})|(?<!\p{L})vẽ (?:một )?(?:bức )?tranh(?!\p{L})/iu;
+export const writingPicture = (task: string) => {
+    const t = task.normalize("NFC");
+    return !OWN_PICTURE.test(t) && (PICTURE_REF.test(t) || LOOK_AT_PICTURE.test(t));
+};
+
+// Nhãn câu mẫu phải rõ là ví dụ: "Example ideas (you can choose):", "Example (format):" là gợi ý ý/khuôn, không phải câu để chép (review 25/12).
+const EXAMPLE_LABEL = /^(?:examples?(?:\s+(?:sentences?|answers?|starts?|openings?|ideas?))?|for example|e\.g\.|ví dụ(?:\s+câu)?|câu mẫu)(?:\s*\((?:do not|don't|không) [^)]*\))?\s*:\s*(.*)$/iu;
+// Câu dặn em làm gì ("Tell Sam where you went.", "Kể một việc em làm.") hay ý dạng câu hỏi ("How many rooms it has.") không bao giờ là câu mẫu.
+// Ý tiếng Việt hỏi bằng từ để hỏi ở cuối câu ("Gia đình em có mấy người.", "Bố mẹ em làm nghề gì.").
+const VI_QUESTION = /(?<!\p{L})(?:gì|nào|đâu|mấy|bao nhiêu|ai)(?!\p{L})/iu;
+const INSTRUCTION = /^(?:tell|say|ask|write|describe|use|give|explain|include|invite|suggest|thank|remember|try|start|begin|end|add|answer|talk|draw|think|check|make|list|name|show|choose|put|don't|do not|you (?:can|could|should|must|may)|where|who|what|how|why|when|which|kể|nêu|viết|giới thiệu|tả|miêu tả|dùng|sử dụng|hãy|em hãy|trả lời|nói|cho biết|chọn|thêm|em (?:có thể|nên|cần)|vì sao|tại sao|ở đâu|như thế nào|bao nhiêu|mấy|ai)(?!\p{L})/iu;
+
+/**
+ * Xoá câu mẫu em chép được khỏi đề viết ("Example: *The mum is on a chair.*", "Example start: *My kitchen is big.*", "Example ideas (do not copy):" rồi các câu; moovAI 25/12): chép lại là đủ điểm.
+ * Lỗi mềm thì lượt làm lại sửa được tranh mà còn câu mẫu → server trả bản lượt đầu (đo 25/12: 4/10 còn lỗi), nên code tự xoá.
+ * Chỉ xét chữ sau nhãn `EXAMPLE_LABEL` và mục danh sách/dòng in nghiêng dưới nhãn đó (tới dòng chữ thường hay dòng trống sau mục đầu; chữ đậm là dòng thường). Giữ: danh sách từ, câu bỏ lửng, câu dặn/câu hỏi (`INSTRUCTION`, `VI_QUESTION`).
+ * Đã thử xoá cả câu trong danh sách từ gợi ý ("Use these words:"): 2 lượt review đều bắt xoá nhầm ý em phải viết ("Use some words from the box and write about:") → bỏ; dòng prompt đã chặn kiểu đó (0/22 đề chạy thật).
+ */
+export function dropSampleSentences(task: string): string {
+    const sentence = (s: string) => {
+        const t = s.replace(/["“”‘’]/g, "").trim();
+        const parts = t.split(",");
+        const wordList = parts.length >= 3 && parts.every((p) => p.trim().split(/\s+/).length <= 2);
+        // "I can see …" bỏ lửng là câu mở đầu cho em viết tiếp, được.
+        return /[.!]$/.test(t) && !/(?:\.\.|…)$/.test(t) && t.split(/\s+/).length >= 3 && !wordList && !INSTRUCTION.test(t) && !VI_QUESTION.test(t);
+    };
+    const ITEM = /^\s*(?:[-*•+]|\d+[.)])\s+/;
+    const out: string[] = [];
+    let cue = -1, kept = 0, dropped = 0, fresh = false;
+    const closeCue = () => {
+        if (cue >= 0 && dropped && !kept) out.splice(cue, 1);
+        cue = -1;
+    };
+    for (const raw of task.split("\n")) {
+        const plain = raw.normalize("NFC").replace(ITEM, "").replace(/[*_]/g, "").trim();
+        const label = EXAMPLE_LABEL.exec(plain);
+        // "Example:" xuống dòng rồi câu mẫu chữ thường (chạy thật 25/12: 2/6 đề): chỉ dòng ngay dưới nhãn trống tính là ví dụ, kẻo xoá câu dặn đứng sau.
+        const afterLabel = fresh && !/^\s*[*_]{2}/.test(raw);
+        fresh = false;
+        if (label) {
+            closeCue();
+            if (sentence(label[1]!)) continue;
+            [cue, kept, dropped, fresh] = [out.length, 0, 0, !label[1]!.trim()];
+            out.push(raw);
+        } else if (plain && cue >= 0 && (ITEM.test(raw) || /^\s*[*_](?![*_])\S.*[^*_][*_]\s*$/.test(raw) || afterLabel)) {
+            if (sentence(plain)) dropped++;
+            else {
+                kept++;
+                out.push(raw);
+            }
+        } else {
+            // Dòng trống sau mục đầu kết thúc phần ví dụ: danh sách ý phải viết hay đứng sau một dòng trống (review 25/12 lượt 3).
+            if (plain || kept + dropped) closeCue();
+            out.push(raw);
+        }
+    }
+    closeCue();
+    return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /**
@@ -2007,8 +2087,34 @@ const BUILDERS: Record<SupportedType, Builder> = {
             throw new Error("maxWords must be an integer 1-2000 or null");
         }
         // Các câu server thêm (độ dài/thời gian ≤ 52 ký tự + mục tiêu giáo viên ≤ 27) vẫn phải dưới trần 4000 ký tự của khối chữ moov-app.
-        let task = str(o.task, "task", guide ? 3900 : 4000);
+        const toeicRequest = guide?.task_type === "TOEIC_W_WRITTEN_REQUEST";
+        let task = toeicRequest ? "" : str(o.task, "task", guide ? 3900 : 4000);
+        // Đề luyện thi có câu phải giữ (câu mở đầu truyện B1, thư bạn gửi): chỉ xoá câu mẫu ở đề thường.
+        if (!guide) {
+            task = dropSampleSentences(task);
+            if (!/\p{L}/u.test(task)) throw new Error('"task" must say what to write, not only an example');
+        }
         const words = guide ? WRITING_TASKS[writingTaskKey(guide)] : null;
+        // Ý bắt buộc gửi lại cho writing/grade (moov-app WritingGuide: ≤ 6 ý, ≤ 300 ký tự).
+        // Truyện B1 thật không có ý bắt buộc, chỉ câu mở đầu; ý model tự thêm ("tả nhân vật phản ứng ra sao") làm máy chấm trừ điểm oan → bỏ.
+        const story = guide?.task_type === "STORY";
+        const cut = (!guide || story || toeicRequest ? [] : list(o.content_points ?? [], "content_points", 1, 6))
+            .map((x, i) => str(x, `content_points[${i}]`, 300).replace(EXAMPLE_CLAUSE, "").replace(/\s+/g, " ").replace(/\s+([.,;:!?])/g, "$1").replace(/[,;:]+$/, "").trim())
+            .filter((x) => /\p{L}/u.test(x));
+        // moov-app tách ý theo dòng: mỗi ý một dòng, không trùng (cắt ví dụ có thể làm hai ý thành một).
+        let points: string[] = [...new Map(cut.map((x) => [choiceKey(x), x])).values()];
+        if (guide && !points.length && !story && !toeicRequest) throw new Error("content_points must restate what the task asks the learner to do, not only examples");
+        if (toeicRequest) {
+            const e = o.email && typeof o.email === "object" ? (o.email as Record<string, unknown>) : null;
+            if (!e) throw new Error('for TOEIC_W_WRITTEN_REQUEST return "email": {"from", "to", "subject", "body"} instead of "task"; the server writes the directions');
+            const email = Object.fromEntries((["from", "to", "subject", "body"] as const).map((k) => [k, str(e[k], `email.${k}`, k === "body" ? 3000 : 120)]));
+            // Ý chấm = đúng các việc trong chỉ dẫn.
+            points = [...toeicReplyTasks(input)];
+            // Chỉ dẫn gọi tên người trả lời: phải có tên trước dấu phẩy (", Office Manager" ra "as if you are .").
+            const name = /^([^,]*\p{L}[^,]*),\s*\S/u.exec(email.to!)?.[1]!.trim();
+            if (!name) throw new Error('"email.to" must be "name, job title" of the person who answers the e-mail');
+            task = toeicRequestTask(email, name, points);
+        }
         if (guide) {
             // "Name <a@b.com>" trong thư TOEIC thành link mailto bấm được ở trang làm bài (người thật xem 24/12): chỉ giữ tên.
             task = task.replace(/\s*<[^\s<>@]+@[^\s<>]+>/g, "");
@@ -2027,15 +2133,6 @@ const BUILDERS: Record<SupportedType, Builder> = {
         }
         const content: C = { prompt: [{ type: "TEXT", markdown: task }], maxWords };
         if (guide) {
-            // Ý bắt buộc gửi lại cho writing/grade (moov-app WritingGuide: ≤ 6 ý, ≤ 300 ký tự).
-            // Truyện B1 thật không có ý bắt buộc, chỉ câu mở đầu; ý model tự thêm ("tả nhân vật phản ứng ra sao") làm máy chấm trừ điểm oan → bỏ.
-            const story = guide.task_type === "STORY";
-            const cut = (story ? [] : list(o.content_points ?? [], "content_points", 1, 6))
-                .map((x, i) => str(x, `content_points[${i}]`, 300).replace(EXAMPLE_CLAUSE, "").replace(/\s+/g, " ").replace(/\s+([.,;:!?])/g, "$1").replace(/[,;:]+$/, "").trim())
-                .filter((x) => /\p{L}/u.test(x));
-            // moov-app tách ý theo dòng: mỗi ý một dòng, không trùng (cắt ví dụ có thể làm hai ý thành một).
-            const points = [...new Map(cut.map((x) => [choiceKey(x), x])).values()];
-            if (!points.length && !story) throw new Error("content_points must restate what the task asks the learner to do, not only examples");
             content.aiGuide = { rubric: guide.rubric, taskType: guide.task_type, ...(points.length ? { contentPoints: points } : {}) };
         }
         return content;
@@ -2581,6 +2678,13 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const options = Array.isArray(c.options) ? (c.options as { text?: unknown }[]).map((o) => String(o?.text ?? "")) : [];
         const missing = missingPicture(question, String(c.explanation ?? ""), options, blocks.some((b) => b.type === "IMAGE") || hasMediaMark(question));
         if (missing) return soft(missing);
+    }
+    if (type === "WRITING") {
+        const blocks = (Array.isArray(c.prompt) ? c.prompt : []) as { type?: string; markdown?: string }[];
+        const task = blocks.map((b) => b.markdown ?? "").join("\n");
+        if (!blocks.some((b) => b.type === "IMAGE") && !hasMediaMark(task) && writingPicture(task)) {
+            return soft('the task asks the learner to look at a picture, but no picture comes with it: never mention a picture, scene or photo; ask the learner to write about their own or an imagined place, people or things instead (for example "Imagine your kitchen at home.")');
+        }
     }
     // Trình bày (emoji) xếp cuối cùng: lỗi nhẹ nhất, không được che các lỗi mềm ở trên.
     const emoji = emojiProblem(type, c);
