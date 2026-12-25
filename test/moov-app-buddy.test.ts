@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { askBuddy, blockListing, buddyImage, BUDDY_IMAGE_MAX_BYTES, BUDDY_INVALID, buddyProblem, buildBuddyMessages, type BuddyRequestT } from "../src/evaluation/buddy.js";
+import { askBuddy, blockListing, buddyImage, BUDDY_IMAGE_MAX_BYTES, BUDDY_INVALID, buddyNamedBlocks, buddyProblem, buildBuddyMessages, type BuddyRequestT } from "../src/evaluation/buddy.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 import { logger } from "../src/logger.js";
 
@@ -162,6 +162,14 @@ describe("POST /api/moov-app/code/buddy", () => {
         expect(buddyProblem("Tap the cat so it will say hi, hop, wait, then show and hide again. Try it!", jr)).toBeNull();
         expect(buddyProblem('Use "say", "hop", "wait", "show" and "hide" blocks.', jr)).toMatch(/more than 4 blocks/);
         expect(buddyProblem('Em dùng khối "nói" rồi gõ "Xin chào" vào ô nhé.', base)).toBeNull();
+    });
+
+    it("eval 26/12: buddyNamedBlocks đếm mỗi khối một lần (eval từng đếm 2 khối thành 4–5)", () => {
+        const en = { ...base, language: "en" };
+        expect(buddyNamedBlocks('Instead of many "Move … steps" blocks, try the "Repeat … times" block. Put one "Move … steps" inside it.', en))
+            .toEqual(["Move … steps", "Repeat … times"]);
+        expect(buddyNamedBlocks('Em kéo khối "Di chuyển … bước" và gắn vào dưới khối "khi bấm cờ xanh" nhé.', base)).toHaveLength(2);
+        expect(buddyNamedBlocks('Use "say", "hop", "wait", "show" and "hide" blocks.', { ...base, tool: "BLOCK_JR" as const, language: "en" })).toHaveLength(5);
     });
 
     it("review 12/12: kiểm lộ lời giải không phụ thuộc kiểu ngoặc; nháy đơn cũng tính vào trần 4 khối", () => {
