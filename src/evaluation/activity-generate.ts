@@ -754,6 +754,36 @@ function shuffle<T>(xs: T[], rng: () => number): T[] {
 
 const optionalStr = (v: unknown, field: string, max: number) => (v == null || (typeof v === "string" && !v.trim()) ? null : str(v, field, max));
 
+/**
+ * Đề in đậm lộ đáp án đúng thì bỏ dấu đậm, giữ chữ. Lộ = cụm in đậm không nằm trong lựa chọn sai nào và
+ * (a) nằm trong đáp án mà câu chứa cụm đó có đủ đáp án ("Mẹ **nấu** cơm.", "His name's **Pat**.", "🌸 Bông hoa rất **thơm**."), hoặc
+ * (b) chứa trọn đáp án mà vẫn chừa ra ngoài một lựa chọn sai ("Mẹ đang **nấu cơm**.", đáp án "nấu", lựa chọn "Mẹ", "đang"…).
+ * Giữ: chữ nhấn mạnh ở câu khác câu đáp án ("Câu nào **không** đúng?", "Gấu **không** kêu"), cụm bao cả câu chứa mọi lựa chọn,
+ * đề in đậm cả chữ của lựa chọn sai ("**7** hay **5**").
+ */
+function unboldAnswer(question: string, options: { text: string; correct: boolean }[]): string {
+    // Đề hỏi chính chữ in đậm/gạch chân ("Từ in đậm là từ gì?") thì bỏ in đậm làm đề vô nghĩa: giữ nguyên.
+    if (/in đậm|gạch chân|\bbold|underlin/iu.test(question.normalize("NFC"))) return question;
+    const words = (s: string) => ` ${s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, " ").trim()} `;
+    const right = options.filter((x) => x.correct).map((x) => words(x.text)).filter((o) => o.trim());
+    const wrong = options.filter((x) => !x.correct).map((x) => words(x.text)).filter((o) => o.trim());
+    // Câu chứa cụm in đậm [at, end): tới dấu . ? ! : ; … hay xuống dòng gần nhất hai bên ("Câu nào **không** đúng: Chim không có cánh." là hai câu).
+    const sentence = (at: number, end: number) => {
+        const start = Math.max(...[".", "?", "!", ":", ";", "…", "\n"].map((c) => question.lastIndexOf(c, at - 1))) + 1;
+        const stop = question.slice(end).search(/[.?!:;…\n]/u);
+        return words(question.slice(start, stop < 0 ? undefined : end + stop).replace(/\*\*/g, ""));
+    };
+    const inWrong = (b: string) => b.trim() !== "" && wrong.some((o) => o.includes(b));
+    const inRight = (b: string, at: number, end: number) => b.trim() !== "" &&
+        right.some((o) => (o.includes(b) && sentence(at, end).includes(o)) || (b.includes(o) && wrong.some((w) => !b.includes(w))));
+    // Nhãn người nói ("**Pat:**", "**Pat**:") giữ in đậm như các nhãn khác và không tính là in đậm lựa chọn sai.
+    const label = (inner: string, end: number) => inner.trim().endsWith(":") || /^[ \t]*:/u.test(question.slice(end, end + 4));
+    const spans = [...question.matchAll(/\*\*(.+?)\*\*/gu)].map((m) => ({ inner: m[1]!, b: words(m[1]!), at: m.index!, end: m.index! + m[0].length }));
+    if (spans.some((x) => !label(x.inner, x.end) && inWrong(x.b) && !inRight(x.b, x.at, x.end))) return question;
+    return question.replace(/\*\*(.+?)\*\*/gu, (m, inner: string, at: number) =>
+        (!label(inner, at + m.length) && inRight(words(inner), at, at + m.length) && !inWrong(words(inner)) ? inner : m));
+}
+
 /** Lựa chọn của MCQ, lượt STUDENT trong DIALOGUE, câu MCQ trong PASSAGE: kiểm luật đáp án đúng, xáo, đánh ID a, b, c… */
 function choices(v: unknown, field: string, min: number, max: number, multiple: boolean, rng: () => number) {
     const options = list(v, field, min, max).map((x, i) => {
@@ -1093,6 +1123,21 @@ function layoutProblem(type: SupportedType, content: C): string | null {
     for (const field of stringFields({ ...content, explanation: null })) {
         const problem = countingRowProblem(field, type !== "CONTENT", answers);
         if (problem) return problem;
+    }
+    // Đề MCQ có hàng hình rời, mỗi lựa chọn một hình ("🏃‍♂️ 📚 🐶" cho "sách / đi / mèo"): hình không gắn với chữ nên hay sai vật (prod 26/12: 7/7 câu "Từ chỉ hoạt động", 4/7 sai vật).
+    // Chỉ tính emoji dùng đúng một lần trong đề, đứng liền nhau (chỉ cách bởi khoảng trắng, dấu phân cách "|", ",", "/", "-", "•", ngoặc): hình đếm lặp lại không tính, emoji đứng đầu từng câu ("🌸 Bông hoa rất đẹp.") cũng không.
+    // Xét sau hàng đếm để không che lỗi đếm sai số. shortcut: chuỗi mũi tên khác hướng ("➡️ ⬆️ ⬅️") cũng bị bắt (lỗi mềm), gặp ở bài lập trình thì bỏ mũi tên khỏi luật.
+    if (type === "MCQ") {
+        const question = (Array.isArray(content.prompt) ? content.prompt as { markdown?: unknown }[] : []).map((b) => String(b?.markdown ?? "")).join("\n");
+        const tokens = [...question.matchAll(EMOJI_TOKEN)].map((m) => ({ kind: sameEmoji(m[0]), start: m.index!, end: m.index! + m[0].length }));
+        const uses = new Map<string, number>();
+        for (const t of tokens) uses.set(t.kind, (uses.get(t.kind) ?? 0) + 1);
+        let row = 0;
+        for (const [i, t] of tokens.entries()) {
+            const joined = i > 0 && /^[\s|,;/•·()*-]*$/u.test(question.slice(tokens[i - 1]!.end, t.start));
+            row = uses.get(t.kind) === 1 ? (joined ? row : 0) + 1 : joined ? row : 0;
+            if (row > 2) return "never put a row of different emoji in the question, one for each option: the options are shown under it as words; use at most 1-2 emoji, each next to the word it shows";
+        }
     }
     return null;
 }
@@ -1917,9 +1962,10 @@ type Builder = (o: Record<string, unknown>, rng: () => number, input: ActivityGe
 const BUILDERS: Record<SupportedType, Builder> = {
     MCQ(o, rng) {
         const multiple = o.multiple === true;
+        const options = choices(o.options, "options", 2, 8, multiple, rng);
         return {
-            prompt: [{ type: "TEXT", markdown: str(o.question, "question", 4000) }],
-            options: choices(o.options, "options", 2, 8, multiple, rng),
+            prompt: [{ type: "TEXT", markdown: unboldAnswer(str(o.question, "question", 4000), options) }],
+            options,
             multiple,
             explanation: str(o.explanation, "explanation", 1000),
             // Chỉ để contentProblem kiểm đáp số (không bắt buộc); toActivity xoá trước khi trả BE.

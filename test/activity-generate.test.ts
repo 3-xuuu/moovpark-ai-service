@@ -406,6 +406,60 @@ describe("friendly emoji and display math", () => {
         })).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("use fewer emoji") }));
     });
 
+    it("MCQ: đề vẽ mỗi lựa chọn một emoji → làm lại (prod 26/12: 🐶 cho mèo, 🏃 cho đọc)", () => {
+        const mcq = (markdown: string) => ({ prompt: [{ type: "TEXT", markdown }], options: [{ text: "sách", correct: false }, { text: "đi", correct: true }, { text: "mèo", correct: false }] });
+        expect(emojiProblem("MCQ", mcq("Trong các từ sau, từ nào **chỉ hoạt động**? 🏃‍♂️ 📚 🐶 | sách | đi | mèo"))).toMatch(/row of different emoji/);
+        // Hàng đếm hai loại và một emoji minh hoạ vẫn qua; luật chỉ xét đề MCQ.
+        expect(emojiProblem("MCQ", { ...mcq("Có 3 quả táo và 2 quả chuối. Có tất cả mấy quả?\n\n🍎🍎🍎 + 🍌🍌 = ?"), options: [{ text: "5", correct: true }, { text: "4", correct: false }] })).toBeNull();
+        expect(emojiProblem("MCQ", mcq("Từ nào **chỉ hoạt động**? 🏃‍♂️"))).toBeNull();
+        expect(emojiProblem("MCQ", mcq("Con nào bay được?\n\n🐞\n\n🔴⚫"))).toMatch(/row of different emoji/);
+        expect(emojiProblem("MCQ", mcq("Từ nào chỉ hoạt động?\n\n- 🏃‍♂️\n- 📚\n- 🐶"))).toMatch(/row of different emoji/);
+        // Emoji đứng đầu từng câu (gắn với chữ của nó) không phải hàng hình rời.
+        expect(emojiProblem("MCQ", mcq("Câu nào có **từ chỉ đặc điểm**?\n\n🌸 Bông hoa rất đẹp.\n🛒 Mẹ đi chợ.\n🍚 Em đang ăn cơm."))).toBeNull();
+        // Hình đếm ba loại (cộng ba số, so sánh ba hàng) không phải trang trí; hình đếm sai số vẫn báo lỗi đếm, không bị luật emoji che (review 26/12).
+        const sum = (row: string) => ({ ...mcq(`Lan có 3 quả táo, 2 quả chuối và 1 quả cam. Lan có tất cả mấy quả?\n\n${row}`), options: [{ text: "6", correct: true }, { text: "5", correct: false }] });
+        expect(emojiProblem("MCQ", sum("🍎🍎🍎 + 🍌🍌 + 🍊 = ?"))).toBeNull();
+        expect(emojiProblem("MCQ", sum("🍎🍎🍎🍎 + 🍌🍌 + 🍊 = ?"))).toMatch(/has 4 emoji/);
+        expect(emojiProblem("MCQ", { ...mcq("Có 3 quả táo, 2 quả chuối, 4 quả nho. Hàng nào có nhiều quả nhất?\n\n🍎🍎🍎\n🍌🍌\n🍇🍇🍇🍇"), options: [{ text: "Nho", correct: true }, { text: "Táo", correct: false }] })).toBeNull();
+        expect(emojiProblem("FILL_BLANK", { text: "🐱 The cat {{1}}. 🐶 The dog runs. 🐟 The fish swims.", blanks: [{ answers: ["sleeps"] }] })).toBeNull();
+        expect(() => toActivity(ofType("MCQ", { content_language: "vi", source: null }), {
+            title: "Từ chỉ hoạt động", question: "Từ nào **chỉ hoạt động**? 🍎 🏃‍♂️ 💤", answer_expression: null, multiple: false, explanation: "Ăn là hoạt động.",
+            options: [{ text: "quả táo", correct: false }, { text: "ăn", correct: true }, { text: "cái bàn", correct: false }],
+        })).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("one for each option") }));
+    });
+
+    it("MCQ: đề in đậm đúng đáp án → bỏ in đậm (lộ đáp án); in đậm cả lựa chọn sai thì giữ", () => {
+        const question = (q: string, options: { text: string; correct: boolean }[]) =>
+            (toActivity(ofType("MCQ", { content_language: "vi", source: null }), { title: "Từ loại", question: q, answer_expression: null, multiple: false, explanation: "Vì vậy.", options })
+                .content.prompt as { markdown: string }[])[0]!.markdown;
+        const words = [{ text: "cơm", correct: false }, { text: "Mẹ", correct: false }, { text: "nấu", correct: true }];
+        expect(question('Trong câu sau, **từ nào** chỉ hoạt động? "Mẹ **nấu** cơm."', words)).toBe('Trong câu sau, **từ nào** chỉ hoạt động? "Mẹ nấu cơm."');
+        expect(question('Trong câu "**Mẹ** mua **quả cam**", từ nào chỉ sự vật?', [{ text: "Mua", correct: false }, { text: "Quả cam.", correct: true }])).toBe('Trong câu "**Mẹ** mua quả cam", từ nào chỉ sự vật?');
+        expect(question("Số nào lớn hơn: **7** hay **5**?", [{ text: "7", correct: true }, { text: "5", correct: false }])).toBe("Số nào lớn hơn: **7** hay **5**?");
+        expect(question('Trong câu sau, từ nào chỉ hoạt động? "Mẹ đang **nấu cơm**."', words)).toBe('Trong câu sau, từ nào chỉ hoạt động? "Mẹ đang nấu cơm."');
+        expect(question("Câu nào có **từ chỉ đặc điểm**? 🐶 Con chó đang chạy. 🌸 Bông hoa rất **thơm**.", [{ text: "Bông hoa rất thơm.", correct: true }, { text: "Con chó đang chạy.", correct: false }]))
+            .toBe("Câu nào có **từ chỉ đặc điểm**? 🐶 Con chó đang chạy. 🌸 Bông hoa rất thơm.");
+        // Chữ nhấn mạnh ở câu hỏi (không phải câu đáp án) giữ in đậm dù câu đáp án có cùng chữ; cụm bao cả câu chứa mọi lựa chọn cũng giữ (review 26/12).
+        const notTrue = [{ text: "Cá sống dưới nước.", correct: false }, { text: "Chim không có cánh.", correct: true }, { text: "Mèo có bốn chân.", correct: false }];
+        expect(question("Câu nào **không** đúng?\n\n🐟 Cá sống dưới nước.\n🐦 Chim không có cánh.\n🐱 Mèo có bốn chân.", notTrue)).toBe("Câu nào **không** đúng?\n\n🐟 Cá sống dưới nước.\n🐦 Chim không có cánh.\n🐱 Mèo có bốn chân.");
+        expect(question("Câu nào **không** đúng: Chim không có cánh. Cá sống dưới nước. Mèo có bốn chân.", notTrue)).toBe("Câu nào **không** đúng: Chim không có cánh. Cá sống dưới nước. Mèo có bốn chân.");
+        // Nhãn người nói trùng chữ lựa chọn sai ("**Con**:" / "một con rắn") không chặn bỏ in đậm chỗ lộ đáp án.
+        expect(question("**Con**: Alex có một **con thằn lằn**.\n\nAlex có con gì?", [{ text: "một con thằn lằn", correct: true }, { text: "một con rắn", correct: false }])).toBe("**Con**: Alex có một con thằn lằn.\n\nAlex có con gì?");
+        expect(question('Trong câu "**Bé Lan rất xinh xắn**", từ nào chỉ đặc điểm?', [{ text: "Lan", correct: false }, { text: "xinh xắn", correct: true }, { text: "rất", correct: false }]))
+            .toBe('Trong câu "**Bé Lan rất xinh xắn**", từ nào chỉ đặc điểm?');
+        // Một phần của câu đúng; chữ có cả ở lựa chọn sai ("is") hay chỉ là một phần chữ ("7" trong "17") thì không phải lộ.
+        expect(question("Câu nào có **từ chỉ đặc điểm**? 🌸 Hoa hồng **đỏ thắm**. 🐶 Con chó chạy.", [{ text: "Hoa hồng đỏ thắm.", correct: true }, { text: "Con chó chạy.", correct: false }]))
+            .toBe("Câu nào có **từ chỉ đặc điểm**? 🌸 Hoa hồng đỏ thắm. 🐶 Con chó chạy.");
+        expect(question("Which sentence uses **is** correctly?", [{ text: "She is happy.", correct: true }, { text: "They is happy.", correct: false }])).toBe("Which sentence uses **is** correctly?");
+        expect(question("Số nào chia hết cho **7**?", [{ text: "17", correct: false }, { text: "21", correct: true }])).toBe("Số nào chia hết cho **7**?");
+        expect(question("Bé chạm Gấu nhưng Gấu **không** kêu. Dải của Gấu sai ở đâu?", [{ text: "Khối đầu dải phải là bàn tay, không phải cờ xanh", correct: true }, { text: "Thiếu khối kêu", correct: false }]))
+            .toBe("Bé chạm Gấu nhưng Gấu **không** kêu. Dải của Gấu sai ở đâu?");
+        // Đề hỏi chính chữ in đậm, nhãn người nói: giữ in đậm.
+        expect(question('Từ in đậm trong câu "Mẹ **nấu** cơm." chỉ gì?', [{ text: "nấu", correct: true }, { text: "cơm", correct: false }])).toBe('Từ in đậm trong câu "Mẹ **nấu** cơm." chỉ gì?');
+        expect(question("**Pat:** Hello!\n**Sam:** Hi, **Pat**.\n\nWho says hello?", [{ text: "Pat", correct: true }, { text: "Tom", correct: false }])).toBe("**Pat:** Hello!\n**Sam:** Hi, Pat.\n\nWho says hello?");
+        expect(question("**Pat**: Hello!\n**Sam**: Hi, **Pat**.\n\nWho says hello?", [{ text: "Pat", correct: true }, { text: "Tom", correct: false }])).toBe("**Pat**: Hello!\n**Sam**: Hi, Pat.\n\nWho says hello?");
+    });
+
     it("MCQ: đề tự liệt kê lại lựa chọn (A) Apple…) → làm lại, vì app xáo nút lựa chọn (live 18/12)", () => {
         const options = ["Apple", "Banana", "Orange", "Grape"].map((text, i) => ({ text, correct: i === 1 }));
         const q = (markdown: string) => ({ prompt: [{ type: "TEXT", markdown }], options });
