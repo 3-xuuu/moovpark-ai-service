@@ -310,9 +310,10 @@ function readFeedback(v: unknown): Feedback {
 // "band" phải kèm số/"score": "age bands" trong biểu đồ, "my favourite band" là chữ thường.
 const SCORE_TALK = /\bbands?\s*(?:\d|scores?\b)|điểm\s+(?:tối\s+đa|tuyệt\s+đối)|\bfull\s+marks\b|\bmaximum\s+(?:score|marks)\b/iu;
 /** Nhận xét sai ngôn ngữ (model hay viết tiếng Anh khi bài tiếng Anh) hoặc nêu điểm. */
+const WRITE_VI = "write reason, explanation and all feedback in Vietnamese";
 function feedbackProblem(f: Feedback, lang: "vi" | "en"): string | null {
     const vi = VI_MARKS.test(f.summary);
-    if (lang === "vi" && !vi) return "write reason, explanation and all feedback in Vietnamese";
+    if (lang === "vi" && !vi) return WRITE_VI;
     if (lang === "en" && vi) return "write reason, explanation and all feedback in English";
     if ([...f.strengths, ...f.next_steps, f.summary].some((s) => SCORE_TALK.test(s))) return "the feedback must not mention scores, bands or levels";
     return null;
@@ -326,6 +327,11 @@ const writtenInVietnamese = (s: string) => {
     const marked = words.filter((w) => /^\P{L}*\p{Ll}/u.test(w) && VI_MARKS.test(w)).length;
     return marked >= 5 && marked * 2 >= words.length;
 };
+/**
+ * Nhận xét tiếng Việt mà "reason" (giáo viên đọc) viết tiếng Anh: mọi thang ~1/3 lượt tới writing-grade-5 dù system đã dặn; câu nhắc ngôn ngữ cuối lượt user
+ * (writing-grade-6) đưa về 0/73 lượt, kiểm này là lưới an toàn. Chỉ chiều vi: reason tiếng Anh có thể trích tên riêng tiếng Việt.
+ */
+const englishReason = (criteria: CriterionOut[], lang: "vi" | "en") => lang === "vi" && criteria.some((c) => c.reason && !VI_MARKS.test(c.reason));
 const integer = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v) : v);
 
 /** Output model → kết quả đã kiểm. Sai khuôn → throw (lý do gửi lại model, không chứa chữ của bài). */
@@ -350,6 +356,8 @@ export function readGrade(raw: unknown, ctx: Ctx): Read {
         if (typeof score === "number" && score > 0 && !quotes.length) soft.push(`the evidence for ${code} is not copied exactly from the answer; quote 1 to 3 pieces of the answer character for character`);
         return { code, status: score === null ? "NOT_ASSESSED" : "ASSESSED", score: score as number | null, max, evidence: quotes.map((quote) => ({ quote, response_id: null })), reason: clip(text(c.reason), 300) };
     });
+    // Lời nhắc ngôn ngữ của nhận xét đã gồm "reason": không nhắc hai lần (fewerSoft đếm số lỗi mềm).
+    if (englishReason(criteria, ctx.input.feedback_language) && !soft.includes(WRITE_VI)) soft.push('write every "reason" in Vietnamese');
     return { status: "GRADED", reason: null, criteria, corrections: placeCorrections(ctx.answer, o.corrections), flags, confidence, feedback, soft };
 }
 
@@ -413,7 +421,7 @@ export function buildWritingMessages(input: WritingGradeRequestT): LlmMessage[] 
     };
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${RUBRIC_PROMPTS.get(rubric.prompt ?? input.rubric) ?? ""}` },
-        { role: "user", content: `<data type="writing_task">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nGrade the answer on the ${input.rubric} scale. Return only the JSON object.` },
+        { role: "user", content: `<data type="writing_task">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nGrade the answer on the ${input.rubric} scale. Write every "reason", every "explanation" and all of "feedback" in ${data.feedback_language}. Return only the JSON object.` },
     ];
 }
 
@@ -523,8 +531,10 @@ export function combine(reads: Read[]): Read & { spread: number } {
         const pick = a.soft.length !== b.soft.length ? fewerSoft(a, b) : total(b) < total(a) ? b : a;
         return { ...pick, flags, spread };
     }
+    // Cùng điểm thì lượt ít lỗi mềm đứng trước (sort ổn định): lý do lấy từ lượt sạch, không từ lượt còn viết sai ngôn ngữ.
+    const cleanFirst = [...pool].sort((a, b) => a.soft.length - b.soft.length);
     const criteria = pool[0]!.criteria.map((_, i) => {
-        const sorted = pool.map((r) => r.criteria[i]!).sort((a, b) => score(a) - score(b));
+        const sorted = cleanFirst.map((r) => r.criteria[i]!).sort((a, b) => score(a) - score(b));
         const mid = sorted[(sorted.length - 1) >> 1]!;
         // Cùng điểm trung vị thì lấy lượt có trích dẫn (lượt không trích dẫn sẽ thành NOT_ASSESSED).
         return { ...(sorted.find((c) => score(c) === score(mid) && c.evidence.length) ?? mid) };
@@ -655,7 +665,8 @@ export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSi
     for (const c of read.criteria) if (c.score !== null && c.score > 0 && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
     // Các lượt chấm lệch nhau từ 3 điểm (tổng hay một tiêu chí; TOEIC thang 0–3/4/5: từ 2 điểm): AI không chắc, giáo viên nên xem.
     // Thiếu lượt, các lượt không cùng trạng thái, hay bản được chọn còn lỗi mềm: không được HIGH.
-    const shaky = reads.length < SAMPLES || reads.some((r) => r.status !== read.status) || read.soft.length > 0;
+    // Lý do ghép từ nhiều lượt: lượt cho điểm trung vị có thể còn lý do tiếng Anh dù lượt gần trung vị (read.soft) sạch.
+    const shaky = reads.length < SAMPLES || reads.some((r) => r.status !== read.status) || read.soft.length > 0 || englishReason(read.criteria, input.feedback_language);
     const confidence: Confidence = capped || unquoted || read.spread >= (rubric.scale === "TOEIC_ITEM" ? 2 : 3) ? "LOW" : shaky && read.confidence === "HIGH" ? "MEDIUM" : read.confidence;
     const graded = read.status === "GRADED";
     return {
