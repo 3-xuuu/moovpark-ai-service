@@ -563,16 +563,13 @@ function projectLeak(hint: string, p: PreparedHint): string | null {
     return null;
 }
 
-/**
- * Ô so sánh số: server nhận thêm chữ cùng nhóm ("nhỏ hơn", "ít hơn"… sau đáp án đầu, 22/12). Model cần chính các chữ đó để hỏi ("Số nào nhiều hơn?"):
- * chặn hết thì live 9/12 gợi ý ra 422. Vẫn chặn đáp án đầu như trước khi có chữ thêm.
- */
-const compareExtra = (answers: string[], ans: string, i: number) =>
-    i > 0 && !!compareGroup(answers)?.some((w) => /\p{L}/u.test(w) && noMarks(w) === noMarks(ans.trim().toLowerCase()));
-
 const COMPARE_ALT = COMPARE_WORDS_ALL.filter((w) => /\p{L}/u.test(w)).sort((a, b) => b.length - a.length).map((w) => w.replace(/ /g, "\\s+")).join("|");
-/** Câu hỏi để em tự so sánh ("Nhóm nào ít hơn?", "ít hơn hay nhiều hơn", "which is less than") không lộ đáp án: bỏ khỏi gợi ý trước khi kiểm (prod 22/12: 2/15 lượt 422). */
-const COMPARE_QUESTION = new RegExp(String.raw`(?<!\p{L})(?:nào|which(?:\s+\p{L}+){0,2}?\s+(?:is|are|has|have))\s+(?:${COMPARE_ALT})(?!\p{L})|(?<!\p{L})(?:${COMPARE_ALT})\s+(?:hay|or)\s+(?:${COMPARE_ALT})(?!\p{L})`, "giu");
+/**
+ * Câu hỏi để em tự so sánh ("Nhóm nào ít hơn?", "ít hơn hay nhiều hơn", "which is less than") không lộ đáp án: bỏ khỏi gợi ý trước khi kiểm (prod 22/12: 2/15 lượt 422).
+ * Câu khẳng định dùng chữ cùng nhóm ("Vì 3 nhỏ hơn 5, em chọn từ nào?") vẫn là lộ, kể cả chữ server nhận thêm; hỏng 2 lần thì ra câu mẫu (#81), không 422.
+ */
+// "nào" cách chữ so sánh ≤ 3 chữ ("con vật nào có số lượng ít hơn"; chữ số chặn chuỗi nên "nào … 3 nhỏ hơn 5" vẫn là lộ); "A hay B" cho một số chen giữa ("nhỏ hơn 5 hay lớn hơn 5"). Dấu câu chặn: "Từ nào? Vì 3 nhỏ hơn 5" vẫn là lộ.
+const COMPARE_QUESTION = new RegExp(String.raw`(?<!\p{L})(?:nào(?:\s+\p{L}+){0,3}?|which(?:\s+\p{L}+){0,2}?\s+(?:is|are|has|have))\s+(?:${COMPARE_ALT})(?!\p{L})|(?<!\p{L})(?:${COMPARE_ALT})(?:\s+\p{N}+)?\s+(?:hay|or)\s+(?:${COMPARE_ALT})(?!\p{L})`, "giu");
 
 export function findLeak(hint: string, v: View, g: Grade, language = "", p?: PreparedHint): string | null {
     switch (v.type) {
@@ -589,7 +586,7 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
             for (const n of g.wrongBlanks) {
                 const b = v.blanks[n - 1];
                 const asked = b && compareGroup(b.answers) ? hint.normalize("NFC").replace(COMPARE_QUESTION, " ") : hint;
-                const given = b?.answers.find((ans, i) => !compareExtra(b.answers, ans, i) && mentions(asked, ans, visible, b.caseSensitive, 0, language));
+                const given = b?.answers.find((ans) => mentions(asked, ans, visible, b.caseSensitive, 0, language));
                 if (given) return `the hint writes the answer of blank ${n}; remove that word and point at the slip without writing the word`;
                 // Ô âm đầu "{{1}}ợ" đáp án "ch": viết cả chữ "chợ" là lộ âm đầu (live 21/12: "Em thử đọc to từ "chợ"").
                 const [, head = "", tail = ""] = v.sentence.match(new RegExp(String.raw`(\p{L}*)\{\{${n}\}\}(\p{L}*)`, "u")) ?? [];
