@@ -1970,6 +1970,39 @@ describe("activity output validation", () => {
         const mixedVerdict = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "given" }, { n: 2, verdict: "open" }, { n: 3, verdict: "open" }, { n: 4, verdict: "ok" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
         spy.mockReset().mockResolvedValueOnce(mixed).mockResolvedValueOnce(mixedVerdict).mockResolvedValueOnce(verdict([], 2)).mockResolvedValueOnce(mixed).mockResolvedValueOnce(mixedVerdict).mockResolvedValueOnce(verdict([], 2));
         expect((await generateActivity({ ...input, topic: "Ôn tập số thập phân" })).activity.content.text).toBe("Bao gạo 12,5 kg. 5 × 4 là lấy số {{1}} bốn lần. Bao ngô nhẹ hơn 0,5 kg, nặng {{2}} kg.");
+        // Ô chữ "open" (giới từ không có tranh, prod 26/12): lời nhắn đòi manh mối, không đòi số liệu; điền sẵn ô kia không cứu được ô cuối
+        // ("The cat is in the box. The ball is on the table. The mouse is {{1}} the chair" vẫn mơ hồ) nên điền sẵn hết các ô mơ hồ, trừ khi bài không còn ô nào
+        // (khi đó giữ ô chữ cuối như cũ: bản dự phòng một ô mơ hồ, lượt kiểm lại thấy nó).
+        const en = { ...input, content_language: "en" as const, subject: "Tiếng Anh", topic: "Prepositions of place" };
+        const prep = (text: string, answers: string[]) => ({ content: JSON.stringify({ title: "Where is it?", explanation: "Each word tells where the thing is.", text, blanks: answers.map((a) => ({ answers: [a] })) }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const vagueDraft = prep("The cat is {{1}} the box. The ball is {{2}} the table. The mouse is {{3}} the chair.", ["in", "on", "under"]);
+        const openVerdict = (open: number[]) => ({ content: JSON.stringify({ blanks: [1, 2, 3].map((n) => ({ n, verdict: open.includes(n) ? "open" : "ok", why: "in, on and under all fit" })) }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" }) as never;
+        const clued = prep("The fish swims {{1}} the bowl. The plates are {{2}} the table for dinner. The cat hides {{3}} the bed.", ["in", "on", "under"]);
+        spy.mockReset().mockResolvedValueOnce(vagueDraft).mockResolvedValueOnce(openVerdict([1, 2, 3])).mockResolvedValueOnce(verdict([], 1)).mockResolvedValueOnce(clued).mockResolvedValueOnce(openVerdict([]));
+        expect((await generateActivity(en)).activity.content.text).toBe("The fish swims {{1}} the bowl. The plates are {{2}} the table for dinner. The cat hides {{3}} the bed.");
+        expect(spy).toHaveBeenCalledTimes(5);
+        expect(JSON.stringify(spy.mock.calls[2]![0].messages[1])).toContain("The cat is in the box. The ball is on the table. The mouse is [1] the chair.");
+        expect(JSON.stringify(spy.mock.calls[3]![0].messages.at(-1))).toContain("blank 1, 2, 3 could be several different words");
+        expect(JSON.stringify(spy.mock.calls[3]![0].messages.at(-1))).not.toContain("write every number");
+        spy.mockReset().mockResolvedValueOnce(vagueDraft).mockResolvedValueOnce(openVerdict([2, 3])).mockResolvedValueOnce(verdict([], 1))
+            .mockResolvedValueOnce(vagueDraft).mockResolvedValueOnce(openVerdict([2, 3])).mockResolvedValueOnce(verdict([], 1));
+        // (Ô 1 cũng mơ hồ như ô 2, 3: lượt kiểm thật đôi khi chỉ báo một phần các ô cùng kiểu.)
+        const filled = await generateActivity({ ...en, topic: "Prepositions: in, on, under" });
+        expect(filled.activity.content.text).toBe("The cat is {{1}} the box. The ball is on the table. The mouse is under the chair.");
+        expect((filled.activity.content.blanks as { answers: string[] }[]).map((b) => b.answers[0])).toEqual(["in"]);
+        // Ô "given" + ô chữ mơ hồ phủ hết bài (review 26/12): ô given vẫn được điền, giữ ô chữ; lời nhắn có cả hai vế.
+        const apples = prep("Tom has {{1}} apples. The apples are {{2}}.", ["5", "red"]);
+        const givenOpen = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "given", why: "not stated" }, { n: 2, verdict: "open", why: "any colour fits" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
+        spy.mockReset().mockResolvedValueOnce(apples).mockResolvedValueOnce(givenOpen).mockResolvedValueOnce(verdict([], 1)).mockResolvedValueOnce(apples).mockResolvedValueOnce(givenOpen).mockResolvedValueOnce(verdict([], 1));
+        expect((await generateActivity({ ...en, topic: "Colours and numbers" })).activity.content.text).toBe("Tom has 5 apples. The apples are {{1}}.");
+        expect(JSON.stringify(spy.mock.calls[3]![0].messages.at(-1))).toMatch(/cannot work out blank 1 \(1: given, not stated\).*; also blank 2 could be several different words/);
+        // Nguồn có lời băng: lời nhắn ô chữ cũng dặn giữ dòng nói/đánh vần đáp án (bản sửa băng nghe v34).
+        const tape = "Trừ số thập phân\nR One.\nFch Hello.\nM Hi.\nFch My name is Kim.\nM Good.\nFch Bye.\nPAUSE 00'03\"";
+        const kim = fill("Bạn ấy tên là Kim. Áo của Kim màu {{1}}.", ["đỏ"]);
+        const kimOpen = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "open", why: "màu nào cũng được" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
+        spy.mockReset().mockResolvedValueOnce(kim).mockResolvedValueOnce(kimOpen).mockResolvedValueOnce(good).mockResolvedValueOnce(verdict([], 1));
+        await generateActivity({ ...input, source: { kind: "TEXT", text: tape } });
+        expect(JSON.stringify(spy.mock.calls[2]![0].messages.at(-1))).toMatch(/blank 1 could be several different words.*in a dialogue keep the line that says or spells/);
         // Ô 1 giấu số bắt đầu (given), ô 2 tính theo ô 1 (open) mà sai: điền sẵn ô 1 rồi kiểm lại mới thấy (review 24/12, bài 15.3 kiểu "bắt đầu từ 18").
         const start = fill("Roberto đứng ở vạch số {{1}}. Bạn ấy nhảy lùi 2 bước và dừng ở vạch số {{2}}.", ["12", "9"]);
         const startVerdict = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "given", why: "không có trong đề" }, { n: 2, verdict: "open", why: "tuỳ ô 1" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
