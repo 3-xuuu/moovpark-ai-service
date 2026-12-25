@@ -72,7 +72,7 @@ describe("writing/grade: chấm đủ khuôn hợp đồng", () => {
         assertGrounded(b, SAMPLE);
         expect(b.feedback.strengths).toHaveLength(3);
         expect(b.flags).toEqual([]);
-        expect(b.meta).toMatchObject({ rubric_version: "3", prompt_version: "writing-grade-5" });
+        expect(b.meta).toMatchObject({ rubric_version: "3", prompt_version: "writing-grade-6" });
         expect(b.meta.prompt_tokens).toBeGreaterThan(0);
     });
 
@@ -169,6 +169,9 @@ describe("writing/grade: code tự xử lý, không cần hỏi model", () => {
         expect(String(system?.content)).toContain("## CAMBRIDGE_A2_KEY");
         expect(String(system?.content)).not.toContain("## CAMBRIDGE_B1_PRELIMINARY");
         expect(String(buildWritingMessages({ ...base, rubric: "CAMBRIDGE_A2_FLYERS", task_type: "PICTURE_STORY", visual_facts: "x" })[0]?.content)).toContain("HOLISTIC (0–5)");
+        // Nhắc ngôn ngữ ở cuối lượt user (chỉ dặn trong system thì ~1/3 lượt lý do ra tiếng Anh).
+        expect(String(user?.content)).toMatch(/"reason".*in Vietnamese\. Return only/);
+        expect(String(buildWritingMessages({ ...base, feedback_language: "en" })[1]?.content)).toMatch(/"reason".*in English\. Return only/);
     });
 });
 
@@ -215,6 +218,40 @@ describe("writing/grade: output model sai thì sửa hoặc làm lại", () => {
         spy.mockClear();
         const ages = await ok({ ...base, answer_text: `${SAMPLE} [wg-age-bands]` });
         expect([ages.feedback.summary, spy.mock.calls.length]).toEqual(["Em so sánh rõ các age bands trong biểu đồ.", 3]);
+    });
+
+    it("nhận xét tiếng Việt mà \"reason\" tiếng Anh: lỗi mềm → làm lại, lý do ra tiếng Việt; nhận xét tiếng Anh thì lý do tiếng Anh không làm lại", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const spy = vi.spyOn(gateway, "streamChat");
+        const b = await ok({ ...base, answer_text: `${SAMPLE} [wg-english-reason]` });
+        expect([b.criteria.map((c) => c.reason), spy.mock.calls.length]).toEqual([Array(3).fill("Bài đủ ý, còn vài lỗi nhỏ."), 6]);
+        spy.mockClear();
+        const en = await ok({ ...base, answer_text: `${SAMPLE} [wg-english-reason]`, feedback_language: "en" });
+        expect([en.criteria[0]!.reason, spy.mock.calls.length]).toEqual(["Covers the task with a few small errors.", 3]);
+        // Nhận xét cũng tiếng Anh: lời nhắc ngôn ngữ của nhận xét đã gồm "reason", không nhắc thêm lần nữa.
+        spy.mockClear();
+        await ok({ ...base, answer_text: `${SAMPLE} [wg-english-feedback]` });
+        const asks = spy.mock.calls.map(([p]) => String(p.messages.at(-1)!.content)).filter((c) => c.startsWith("That output is invalid"));
+        expect([asks.length, asks.filter((c) => c.includes('every "reason"')).length]).toEqual([3, 0]);
+    });
+
+    it("lượt seed 1 làm lại vẫn viết lý do tiếng Anh: cùng điểm thì lấy lý do lượt sạch; lý do tiếng Anh là điểm trung vị thì không HIGH", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const real = gateway.streamChat;
+        const run = (scores: Record<number, number[]>) => vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
+            const r = await real(p);
+            const o = JSON.parse(r.content) as { criteria: { score: number; reason: string }[] };
+            o.criteria.forEach((c, i) => { c.score = scores[p.seed!]?.[i] ?? c.score; if (p.seed === 1) c.reason = "Covers the task."; });
+            return { ...r, content: JSON.stringify(o) };
+        });
+        run({});
+        const tie = await ok(base);
+        expect([tie.criteria.map((c) => c.reason), tie.confidence]).toEqual([Array(3).fill("Bài đủ ý, còn vài lỗi nhỏ."), "HIGH"]);
+        vi.restoreAllMocks();
+        // CONTENT trung vị 3 chỉ lượt seed 1 cho; lượt gần trung vị nhất (seed 3) sạch.
+        run({ 1: [3, 1, 1], 2: [2, 2, 2], 3: [4, 2, 1] });
+        const mixed = await ok(base);
+        expect([mixed.criteria.map((c) => [c.score, c.reason]), mixed.confidence]).toEqual([[[3, "Covers the task."], [2, "Bài đủ ý, còn vài lỗi nhỏ."], [1, "Bài đủ ý, còn vài lỗi nhỏ."]], "MEDIUM"]);
     });
 
     it("lượt làm lại lỗi (hết giờ) mà lượt đầu chỉ có lỗi mềm → vẫn chấm bằng lượt đầu, không 502", async () => {
