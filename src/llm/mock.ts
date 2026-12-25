@@ -249,12 +249,15 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         // Lượt kiểm ô trống: mặc định mọi ô "ok"; ô có "[given]" ngay sau trong chữ → "given" (để test nhánh làm lại/điền sẵn).
         const blankCheck = /<data type="blank_check_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
         const raw = /<data type="activity_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
-        const input = JSON.parse(raw) as { requested_type?: string; instructions?: string | null; source_text?: string | null; writing_guide?: { length_words: number | null } };
+        const input = JSON.parse(raw) as { requested_type?: string; instructions?: string | null; source_text?: string | null; writing_guide?: { length_words: number | null; task_type?: string } };
         // "[invalid]" trong instructions → output luôn hỏng, để test nhánh 422; "[unsuitable]"/"[no_content]" trong tài liệu → model từ chối.
         const unusable = /\[(unsuitable|no_content)\]/.exec(input.source_text ?? "")?.[1];
         // writing_guide (G1): đề kèm content_points, nêu số từ trừ khi instructions có "[no-length]".
         const guide = input.requested_type === "WRITING" ? input.writing_guide : undefined;
-        const activity = guide
+        // Thư TOEIC: model chỉ viết thư + ý chấm loại/số việc, server dựng chỉ dẫn.
+        const activity = guide?.task_type === "TOEIC_W_WRITTEN_REQUEST"
+            ? { title: "Reply to Sarah", email: { from: "Sarah Jenkins, Office Manager", to: "Alex Chen, Event Coordinator", subject: "Staff party", body: "Hi Alex,\nWe are planning the staff party next month. Can you help?\nThanks,\nSarah" }, content_points: [] }
+            : guide
             ? { title: "Email to Sam", task: `Write an email to Sam.\n- say where to meet\n- say what to do\n- say what to bring${guide.length_words && !input.instructions?.includes("[no-length]") ? `\n\nWrite ${guide.length_words} words or more.` : ""}`, maxWords: 50, content_points: ["say where to meet", "say what to do", "say what to bring"] }
             : (MOCK_ACTIVITIES[input.requested_type ?? ""] ?? {});
         // "[tfng-dispute]" trong instructions → câu TFNG thứ 2 thành câu bài đọc không nói tới; bước kiểm trả NOT_GIVEN cho câu có "[ng]".

@@ -48,6 +48,8 @@ import {
     countingRowProblem,
     dropSentenceCounters,
     missingPicture,
+    writingPicture,
+    dropSampleSentences,
     iconLines,
     iconEquationHolds,
     letterLesson,
@@ -60,6 +62,8 @@ import {
     dropSentences,
     listedBlanks,
     type ActivityGenerateRequestT,
+    toeicReplyTasks,
+    TOEIC_REPLY_TASKS,
 } from "../src/evaluation/activity-generate.js";
 import { BLOCK_NAMES, blockList, blockNamesPrompt, blocksOf, checkJrRubric, checkStageRubric, JR_BLOCKS, nameBlocks, STAGE_BLOCKS, STAGE_EVENTS, withoutBlockList } from "../src/evaluation/block-projects.js";
 import { config } from "../src/config.js";
@@ -2367,6 +2371,92 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(toActivity(ofType("WRITING", { ...exam, instructions: "Viết đoạn văn về gia đình" }), raw).content.maxWords).toBe(100);
     });
 
+    it("WRITING: bảo nhìn tranh mà không có hình là lỗi mềm, câu mẫu sau nhãn ví dụ thì code xoá (moovAI 25/12, tranh Starters Part 5)", () => {
+        for (const task of [
+            "Look at the kitchen scene. There are people, a chair, and some animals.\n\nWrite **2 or 3 simple sentences**.",
+            "Look at a picture of a park in your mind. Write 3 sentences.",
+            "Look at the picture of the kitchen. Write 2 sentences about what you can see.",
+            // "take a look", "tranh vẽ" vẫn là nhìn tranh có sẵn (review 25/12 lượt 2).
+            "Take a look at the picture of the kitchen. Write 3 sentences.",
+            "Look at the picture below. Write 3 sentences. Take your time.",
+            "Nhìn tranh vẽ dưới đây và viết 3 câu.",
+            "Quan sát bức tranh vẽ cảnh nhà bếp rồi viết 3 câu.",
+        ]) expect(writingPicture(task)).toBe(true);
+        for (const task of [
+            "Imagine your kitchen at home. Write 2 or 3 sentences.",
+            "Draw a picture of your family and write 3 sentences about it.",
+            "Look at the words below and write 3 sentences.",
+            // Tranh em tự vẽ/chụp (review 25/12).
+            "Draw a picture of your family. Then write 3 sentences about the people in the picture.",
+            "Vẽ một bức tranh về trường em, rồi viết 3 câu về những gì có trong tranh.",
+            "Look at the photos you took on holiday and write about one of them.",
+            "Viết 3 câu về những gì có trong tranh em vẽ.",
+        ]) {
+            expect(writingPicture(task)).toBe(false);
+        }
+        // Câu sau nhãn ví dụ → xoá; nhãn không còn gì bên dưới thì xoá theo; dòng trống giữa các câu mẫu không cắt ngang.
+        expect(dropSampleSentences("Write 2 sentences.\n\nExample: *The children are in the kitchen.*")).toBe("Write 2 sentences.");
+        expect(dropSampleSentences("Write 2 sentences.\n\nExample sentences:\n\n- I like cats.\n- My cat is very black.")).toBe("Write 2 sentences.");
+        expect(dropSampleSentences("Write 2 sentences.\n\n**Example:**\n\n*The mum is on a chair.*\n*There is a spider on her shoe.*\n\nGood luck!")).toBe("Write 2 sentences.\n\nGood luck!");
+        expect(dropSampleSentences("Imagine your kitchen.\n\nYou can use these words:\n- table\n- chair\n\nExample start: *My kitchen is big.*")).toBe("Imagine your kitchen.\n\nYou can use these words:\n- table\n- chair");
+        for (const ok of [
+            "Use simple words like: *kitchen, mum, chair, spider, shoe, children*.",
+            "You can use words like:\n- **kitchen**\n- **mum**\n- **chair**",
+            "Words to help: kitchen, mum, chair.",
+            "Example starts:\n- I can see ...\n- My kitchen has …",
+            "Example start: *In my kitchen, I see...*",
+            "You can say:\n- Who is in your family?\n- Say what you like to do together.",
+            'Use the **Past Simple** tense. You can use these words to help you:\n*   went, visited, played, watched, ate, drank\n*   happy, tired, fun, interesting\n\nStart with: "Last weekend, I..."',
+            // Câu dặn sau danh sách từ không phải câu mẫu.
+            "Use these words:\n- dog\n- cat\n\nWrite about your pet and what it eats.",
+            // Review 25/12: câu dặn độ dài/ý phải viết kết thúc bằng ":" không phải danh sách từ gợi ý; mục là câu dặn thì giữ; dòng trống sau mục kết thúc danh sách.
+            "Write an email to your friend Sam.\n\nWrite 25 words or more:\n- Tell Sam where you went.\n- Say what you ate.\n- Ask Sam about his weekend.",
+            "Viết đoạn văn từ 3 đến 5 câu kể về ngày Tết, theo gợi ý sau:\n- Tết đến vào mùa nào?\n- Kể một việc em làm cùng gia đình.\n- Nêu cảm xúc của em.",
+            "Viết đoạn văn (khoảng 50 từ) giới thiệu bản thân:\n- Tên, tuổi, lớp của em.\n- Sở thích của em là gì.\n- Ước mơ của em sau này.",
+            "Write about 50 words:\n1. Say where you went.\n2. Say who you went with.",
+            "Key words:\n- Use the past tense.\n- Write in full sentences.",
+            "In your answer, use at least 50 words:\n- Describe your room.\n- Say what you like about it.",
+            "Word bank:\n- **park**\n- **ball**\n\n- Write where you go.\n- My friends play there.",
+            "Example topics:\n- My favourite food.\n- My best friend.\n- My school.",
+            "Useful words:\n- You can talk about your dog.",
+            // Review lượt 2: dòng vừa nhắc "words"/"từ" vừa dẫn ý phải viết; gợi ý ý/khuôn sau "Example …" không phải câu để chép. Danh sách từ không còn bị xét (chỉ nhãn ví dụ).
+            "Write about your last holiday. Use new words from this unit and include these points:\n- Where you went.\n- Who you went with.\n- The weather on your trip.",
+            "Write an email to your cousin. Use some words from the box and write about:\n- The place you visited.\n- What you did there.",
+            "Viết đoạn văn ngắn tả con vật em yêu thích, sử dụng các từ đã học, theo gợi ý:\n- Tên con vật em thích.\n- Hình dáng, màu lông của nó.\n- Vì sao em thích con vật đó.",
+            "Dùng từ vựng về gia đình để viết đoạn văn theo gợi ý sau:\n- Gia đình em có mấy người.\n- Mỗi người làm nghề gì.",
+            "Example ideas (you can choose):\n- How many rooms it has.\n- Where it is.\n- Who lives there with you.",
+            "Example ideas:\n- How many rooms it has.\n- Where it is.\n- Vì sao em thích căn phòng đó.",
+            // Review lượt 3: chữ đậm không phải câu mẫu in nghiêng; ý tiếng Việt có từ hỏi cuối câu.
+            "Ví dụ:\n- Gia đình em có mấy người.\n- Bố mẹ em làm nghề gì.",
+            "Example (format):\n- Greeting.\n- Two or three sentences about your news.\n- Closing.",
+            "Use these words to help you:\n- Mum is standing on a **chair**.\n- The spider is on Mum's **shoe**.",
+        ]) expect(dropSampleSentences(ok)).toBe(ok);
+        // Chạy thật 25/12: model tự ghi "(do not copy)" mà vẫn cho câu mẫu.
+        expect(dropSampleSentences("Write 2 sentences.\n\nExample ideas (do not copy):\n- The cat is on the chair.\n- I have got an apple on the table.")).toBe("Write 2 sentences.");
+        expect(dropSampleSentences("Viết 3 câu về gia đình em.\n\nCác từ gợi ý:\n- bố, mẹ, em bé\n\nVí dụ: *Nhà em có bốn người.*")).toBe("Viết 3 câu về gia đình em.\n\nCác từ gợi ý:\n- bố, mẹ, em bé");
+        expect(dropSampleSentences("Write a story about a day at the park.\n\nExample start: *One day, I went to the park...*\n\n**Your story must have at least 50 words.**")).toBe("Write a story about a day at the park.\n\nExample start: *One day, I went to the park...*\n\n**Your story must have at least 50 words.**");
+        expect(dropSampleSentences("Write about your pet.\n\nExample sentences:\n- I have a cat.\n- My cat is white.\n\n**Now write about your pet:**\n- Its name and colour.\n- The food it likes.")).toBe("Write about your pet.\n\n**Now write about your pet:**\n- Its name and colour.\n- The food it likes.");
+        // Chạy thật 25/12: "Example:" xuống dòng rồi câu chữ thường; chỉ dòng ngay dưới nhãn, câu sau đó (kể cả không phải câu dặn) giữ.
+        expect(dropSampleSentences("Imagine your kitchen at home.\n\nExample:\nThere is a big table in my kitchen.")).toBe("Imagine your kitchen at home.");
+        expect(dropSampleSentences("Write about your pet.\n\nExample:\nMy dog is brown.\nYour text needs 30 words or more.")).toBe("Write about your pet.\n\nYour text needs 30 words or more.");
+        expect(dropSampleSentences("Write about your pet.\n\nExample:\n\nYour text needs 30 words or more.")).toBe("Write about your pet.\n\nExample:\n\nYour text needs 30 words or more.");
+        // Dòng trống sau câu mẫu kết thúc phần ví dụ: danh sách ý phía sau giữ nguyên.
+        expect(dropSampleSentences("Write about your pet.\n\nExample sentences:\n- My dog is brown.\n\n- Your pet's name and its colour.\n- The food it likes best.")).toBe("Write about your pet.\n\n- Your pet's name and its colour.\n- The food it likes best.");
+        expect(dropSampleSentences("Viết 3 câu.\n\nCâu mẫu:\n- Nhà em có bốn người.\n- Em hãy kể thêm về bố mẹ.")).toBe("Viết 3 câu.\n\nCâu mẫu:\n- Em hãy kể thêm về bố mẹ.");
+        const en = (extra: Partial<ActivityGenerateRequestT> = {}) => ofType("WRITING", { content_language: "en", instructions: null, ...extra });
+        const raw = (task: string) => ({ title: "My kitchen", task, maxWords: 50 });
+        const md = (a: { content: { prompt: unknown } }) => (a.content.prompt as { markdown: string }[])[0]!.markdown;
+        expect(() => toActivity(en(), raw("Look at the kitchen scene. Write 2 sentences."))).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("no picture comes with it") }));
+        expect(md(toActivity(en(), raw("Write 2 sentences about your kitchen.\n\nExample: *My mum is in the kitchen.*")))).toBe("Write 2 sentences about your kitchen.");
+        expect(() => toActivity(en(), raw("Example: *My mum is in the kitchen.*"))).toThrow(/not only an example/);
+        // Có ảnh tài liệu gắn vào đề thì được bảo nhìn tranh.
+        const media = { source: { kind: "TEXT" as const, text: "Look and write. [ẢNH img-1]" }, available_media: [{ mediaId: "0b6f8f2e-3c1a-4d2b-9a7e-1f2d3c4b5a69", kind: "IMAGE" as const, description: "A kitchen", source_ref: "img-1" }] };
+        expect(toActivity(en(media), raw("Look at the picture.\n\n[IMAGE m1]\n\nWrite 2 sentences.")).content.prompt).toContainEqual(expect.objectContaining({ type: "IMAGE" }));
+        // Đề luyện thi giữ câu của đề (câu mở đầu truyện B1): không xoá.
+        const story = 'Your story must begin with this sentence:\n\n"I opened the door and saw a big box."\n\nWrite about 100 words.\n\nExample: *Then I saw my friend.*';
+        expect(md(toActivity(en({ writing_guide: { rubric: "CAMBRIDGE_B1_PRELIMINARY", task_type: "STORY" } }), { ...raw(story), content_points: [] }))).toContain("Then I saw my friend.");
+    });
+
     it("G1: writing_guide chỉ đi với WRITING, đúng dạng đề AI soạn được, đề tiếng Anh; WRITING giờ dùng được ở bài học thường", () => {
         expect(validateActivityInput(ofType("WRITING"))).toBeNull();
         const check = (rubric: string, task_type: string, extra: Partial<ActivityGenerateRequestT> = {}) => validateActivityInput(ofType("WRITING", { content_language: "en", writing_guide: { rubric, task_type }, ...extra }));
@@ -2451,15 +2541,37 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(toActivity(story, storyTask).content.aiGuide).toEqual({ rubric: "CAMBRIDGE_B1_PRELIMINARY", taskType: "STORY" });
         // Truyện B1 thật không có ý bắt buộc: ý model tự thêm bị bỏ (máy chấm sẽ trừ điểm oan).
         expect(toActivity(story, { ...storyTask, content_points: ["describe how the characters react"] }).content.aiGuide).toEqual({ rubric: "CAMBRIDGE_B1_PRELIMINARY", taskType: "STORY" });
-        // Thư TOEIC không có số từ: thêm thời gian của đề thật (đã có "minutes" thì thôi); địa chỉ email thành link bấm được nên bỏ.
-        const toeic = ofType("WRITING", { content_language: "en", writing_guide: { rubric: "TOEIC_SW", task_type: "TOEIC_W_WRITTEN_REQUEST" } });
-        const reply = { title: "Reply to a customer", task: "**From:** Sarah Jenkins <s.jenkins@company.com>\n**To:** Office Manager <office.manager@company.com>\n\nRespond to the e-mail as if you are the office manager. In your e-mail, ask TWO questions and make ONE suggestion.", content_points: ["ask two questions", "make one suggestion"] };
+        // Thư TOEIC: server chọn tổ hợp việc kiểu đề thật theo đề (cùng đề cùng tổ hợp), model chỉ viết thư; server dựng chỉ dẫn (trả lời như người nhận thư, số việc viết hoa), thời gian; bỏ địa chỉ email (thành link bấm được); ý chấm = các việc đó.
+        const toeic = ofType("WRITING", { content_language: "en", topic: "a new printer", writing_guide: { rubric: "TOEIC_SW", task_type: "TOEIC_W_WRITTEN_REQUEST" } });
+        const reply = {
+            title: "Reply to Sarah",
+            email: { from: "Sarah Jenkins <s.jenkins@company.com>, Sales Manager", to: "Alex Chen, Office Manager", subject: "New printer", body: "Hi Alex,\nOur new printer arrives on Monday. Could you help us get ready?\nSarah" },
+            content_points: ["CONFIRM that you will set up the printer by Monday"],
+        };
+        const tasks = toeicReplyTasks(toeic);
+        const joined = tasks.length > 2 ? `${tasks[0]}, ${tasks[1]} and ${tasks[2]}` : `${tasks[0]} and ${tasks[1]}`;
+        expect(TOEIC_REPLY_TASKS).toContainEqual(tasks);
         expect([markdown(toActivity(toeic, reply)), toActivity(toeic, reply).content.aiGuide]).toEqual([
-            "**From:** Sarah Jenkins\n**To:** Office Manager\n\nRespond to the e-mail as if you are the office manager. In your e-mail, ask TWO questions and make ONE suggestion.\n\nYou have 10 minutes to read and answer the e-mail.",
-            { rubric: "TOEIC_SW", taskType: "TOEIC_W_WRITTEN_REQUEST", contentPoints: reply.content_points },
+            `Directions: Read the e-mail below.\n\n**From:** Sarah Jenkins, Sales Manager\n**To:** Alex Chen, Office Manager\n**Subject:** New printer\n\nHi Alex,\nOur new printer arrives on Monday. Could you help us get ready?\nSarah\n\nDirections: Respond to the e-mail as if you are Alex Chen. In your e-mail, ${joined}.\n\nYou have 10 minutes to read and answer the e-mail.`,
+            { rubric: "TOEIC_SW", taskType: "TOEIC_W_WRITTEN_REQUEST", contentPoints: [...tasks] },
         ]);
-        expect(markdown(toActivity(toeic, { ...reply, task: "Reply in 10 minutes. Ask TWO questions." }))).toBe("Reply in 10 minutes. Ask TWO questions.");
-        expect(markdown(toActivity({ ...toeic, instructions: "dùng 2 từ nối" }, { ...reply, task: "Reply in 10 minutes." }))).toBe("Reply in 10 minutes.");
+        // Model thấy đúng tổ hợp việc đó; đề khác có thể ra tổ hợp khác, và 5 tổ hợp đều dùng được.
+        const sent = JSON.parse(/<data type="activity_input">(.*)<\/data>/s.exec(String(buildActivityMessages(toeic)[1]?.content))![1]!).writing_guide;
+        expect(sent.reply_tasks).toEqual(tasks);
+        expect(new Set(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"].map((t) => toeicReplyTasks({ ...toeic, topic: t }).join()))).toHaveProperty("size", TOEIC_REPLY_TASKS.length);
+        // Thân thư nhắc "minutes" vẫn có câu thời gian; giáo viên dặn "2 từ nối" không phải độ dài.
+        expect(markdown(toActivity({ ...toeic, instructions: "dùng 2 từ nối" }, { ...reply, email: { ...reply.email, body: "The meeting took 30 minutes." } }))).toMatch(/30 minutes\.[\s\S]*You have 10 minutes to read and answer the e-mail\.$/);
+        // Model viết "task" như dạng khác → lỗi cứng (làm lại).
+        expect(() => toActivity(toeic, { title: "x", task: "Reply in 10 minutes." })).toThrow(/return "email"/);
+        // "To" phải là "tên, chức danh": thiếu tên thì chỉ dẫn ra "as if you are ." → lỗi cứng.
+        for (const to of [", Office Manager", "All staff", "123, Manager"]) expect(() => toActivity(toeic, { ...reply, email: { ...reply.email, to } })).toThrow(/"email.to" must be "name, job title"/);
+    });
+
+    it("G1: thư TOEIC đi trọn đường sinh bài (model giả trả email, server dựng chỉ dẫn)", async () => {
+        const toeic = ofType("WRITING", { content_language: "en", topic: "staff party", writing_guide: { rubric: "TOEIC_SW", task_type: "TOEIC_W_WRITTEN_REQUEST" } });
+        const { activity } = await generateActivity(toeic);
+        expect((activity.content.prompt as { markdown: string }[])[0]!.markdown).toMatch(/^Directions: Read the e-mail below\.[\s\S]*as if you are Alex Chen\. In your e-mail, [\s\S]*You have 10 minutes to read and answer the e-mail\.$/);
+        expect(activity.content.aiGuide).toEqual({ rubric: "TOEIC_SW", taskType: "TOEIC_W_WRITTEN_REQUEST", contentPoints: [...toeicReplyTasks(toeic)] });
     });
 
     it("G1: IELTS Task 2 nêu hai phe mà câu hỏi không phải bàn hai phe → lỗi mềm (người học không biết viết theo hướng nào)", () => {
