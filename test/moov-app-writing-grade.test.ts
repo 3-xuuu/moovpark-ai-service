@@ -72,7 +72,7 @@ describe("writing/grade: chấm đủ khuôn hợp đồng", () => {
         assertGrounded(b, SAMPLE);
         expect(b.feedback.strengths).toHaveLength(3);
         expect(b.flags).toEqual([]);
-        expect(b.meta).toMatchObject({ rubric_version: "3", prompt_version: "writing-grade-4" });
+        expect(b.meta).toMatchObject({ rubric_version: "3", prompt_version: "writing-grade-5" });
         expect(b.meta.prompt_tokens).toBeGreaterThan(0);
     });
 
