@@ -468,6 +468,111 @@ function fillBlocks(modules: SkeletonModule[], docs: SourceDoc[]) {
     }
 }
 
+// Ký tự nguồn tối thiểu cho mỗi bài tập khi nhiều bài học dùng chung y hệt một đoạn. Live 25/12 (BE issue 1, job Stage 1 nguồn bị cắt ở trần 100.000):
+// mục lục đầu file còn tên các chương bị cắt → 10 bài học tên lấy từ mục lục chen chung khối cuối 647 ký tự của một file → bài tập báo SOURCE_NO_CONTENT.
+// Nhắc model (luật prompt, lỗi mềm, dòng đánh dấu chỗ cắt) đo được 8/25/14 bài dồn trên 80 (gốc 26), lúc được lúc không → code sửa.
+// 200 thì nguồn đủ (165k, không cắt) cũng đổi 1–3 bài/80 có thật trong đoạn (2–3 bài chung 1.500–2.000 ký tự); đoạn bị dồn thật chỉ 645–697 ký tự.
+const MIN_CHARS_PER_ACTIVITY = 100;
+const REVIEW_PREFIX: Record<string, string> = {
+    vi: "Ôn tập: ", en: "Review: ", zh: "复习：", ja: "復習：", ko: "복습: ", th: "ทบทวน: ", id: "Latihan ulang: ", ms: "Ulang kaji: ", fr: "Révision : ", es: "Repaso: ",
+};
+// shortcut: tách chữ theo khoảng trắng/dấu, giữ chữ ≥ 3 ký tự: tiếng Trung/Nhật/Thái (không cách chữ) thành một chữ nên điểm luôn 0 (giữ bài đứng đầu nhóm);
+// tiếng Việt bỏ "lá", "rễ" mà giữ "các", "của". Cần chính xác hơn thì so theo cụm ký tự.
+const wordsOf = (s: string) => new Set(s.toLowerCase().normalize("NFKC").split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 3));
+const titleKey = (s: string) => s.toLowerCase().normalize("NFKC").replace(/\s+/g, " ");
+const spanKey = (b: [number, number]) => b.join("-");
+/** Cắt theo đơn vị UTF-16 như `str(…, 200)` và `substring` của moov-app, không tách cặp surrogate. */
+const cutUnits = (s: string, n: number) => (s.length <= n ? s : s.slice(0, (s.charCodeAt(n - 1) & 0xfc00) === 0xd800 ? n - 1 : n));
+
+/**
+ * Nhóm bài học dùng chung y hệt một đoạn quá ngắn cho tổng số bài tập của nhóm: giữ các bài vừa đoạn (ưu tiên tên có nhiều chữ nằm trong đoạn; bài đứng đầu
+ * luôn giữ), bài còn lại thành bài ôn tập một bài khác: khối + mục tiêu của bài đó, tên "Ôn tập: <tên bài đó>" theo ngôn ngữ khoá. Bài được ôn phải ở đoạn khác,
+ * đoạn đó còn đủ chữ cho mọi bài đang dùng nó cộng bài ôn tập; trong số đó ưu tiên bài đứng trước (đã học), rồi cùng tài liệu, rồi ít lần được ôn, rồi gần nhất.
+ * Không bài nào đủ thì để nguyên (bài ôn tập cũng thiếu chữ mà lại mất chủ đề). Nguồn cả khoá dưới mức tối thiểu thì buộc phải chung: không sửa.
+ * shortcut: chỉ nhóm các bài trùng y hệt khối (số liệu BE 25/12 chỉ có kiểu này); bài chồng một phần ([n-1, n] cạnh [n, n]) chưa xét.
+ * Sửa `skeleton` tại chỗ, trả số bài đã đổi.
+ */
+export function reviewThinLessons(input: CourseOutlineRequestT, skeleton: Pick<Skeleton, "modules">): number {
+    const text = input.source?.text ?? "";
+    const blocks = sourceBlocks(text);
+    const sizes = moduleSizes(input);
+    const lessons = skeleton.modules.flatMap((m, i) => m.lessons.map((l) => ({ l, acts: sizes[i]!.activities }))).map((x, at) => ({ ...x, at }));
+    if (!blocks.length || text.length < MIN_CHARS_PER_ACTIVITY * lessons.reduce((sum, x) => sum + x.acts, 0)) return 0;
+    type Item = (typeof lessons)[number];
+    const chars = (span: [number, number]) => {
+        const r = sourceRange(blocks, span);
+        return r.end - r.start;
+    };
+    const groups = new Map<string, Item[]>();
+    for (const x of lessons) {
+        if (!x.l.blocks) continue;
+        const group = groups.get(spanKey(x.l.blocks));
+        if (group) group.push(x);
+        else groups.set(spanKey(x.l.blocks), [x]);
+    }
+    const moved = new Set<Item>();
+    for (const group of groups.values()) {
+        const r = sourceRange(blocks, group[0]!.l.blocks!);
+        const have = r.end - r.start;
+        if (have >= MIN_CHARS_PER_ACTIVITY * group.reduce((sum, x) => sum + x.acts, 0)) continue;
+        const inSpan = wordsOf(text.slice(r.start, r.end));
+        const score = (title: string) => [...wordsOf(title)].filter((w) => inSpan.has(w)).length;
+        let used = 0;
+        // sort ổn định: điểm bằng nhau thì bài đứng trước giữ đoạn. Bài đầu luôn giữ nên một bài một mình không bao giờ bị đổi.
+        [...group].sort((a, b) => score(b.l.title) - score(a.l.title)).forEach((x, k) => {
+            if (k > 0 && (used + x.acts) * MIN_CHARS_PER_ACTIVITY > have) moved.add(x);
+            else used += x.acts;
+        });
+    }
+    if (!moved.size) return 0;
+    const docs = sourceDocs(text);
+    const docOf = (block: number) => docs.findIndex((d) => block <= d.last);
+    // Số bài tập đang dùng mỗi đoạn (bài giữ đoạn + bài ôn tập đã gán).
+    const load = new Map<string, number>();
+    for (const x of lessons) if (x.l.blocks && !moved.has(x)) load.set(spanKey(x.l.blocks), (load.get(spanKey(x.l.blocks)) ?? 0) + x.acts);
+    const uses = new Map<Item, number>();
+    const prefix = REVIEW_PREFIX[input.content_language.slice(0, 2).toLowerCase()] ?? REVIEW_PREFIX.en!;
+    // "Review: X", "Reviewing term 1", "Ôn tập chương 1" đã là bài ôn tập: không thêm tiền tố lần nữa.
+    const prefixWord = titleKey(prefix).replace(/[\s:：]+$/u, "");
+    const better = (a: number[], b: number[]) => {
+        const k = a.findIndex((v, j) => v !== b[j]);
+        return k >= 0 && a[k]! < b[k]!;
+    };
+    // Lượt 1: chọn bài được ôn cho từng bài bị đổi (theo thứ tự khoá); không bài nào đủ chữ thì để nguyên, bài đó vẫn chiếm chỗ trên đoạn của nó.
+    const picks = new Map<Item, Item>();
+    for (const x of lessons) {
+        if (!moved.has(x)) continue;
+        // Đoạn đang bị dồn không bao giờ `fits` (bài bị đổi là vì đoạn hết chỗ) nên không cần loại riêng.
+        const fits = (d: Item) => chars(d.l.blocks!) >= MIN_CHARS_PER_ACTIVITY * ((load.get(spanKey(d.l.blocks!)) ?? 0) + x.acts);
+        const pool = lessons.filter((d) => d.l.blocks && !moved.has(d) && fits(d));
+        if (!pool.length) {
+            load.set(spanKey(x.l.blocks!), (load.get(spanKey(x.l.blocks!)) ?? 0) + x.acts);
+            continue;
+        }
+        const doc = docOf(x.l.blocks![0]);
+        const rank = (d: Item) => [d.at < x.at ? 0 : 1, docOf(d.l.blocks![0]) === doc ? 0 : 1, uses.get(d) ?? 0, Math.abs(x.at - d.at)];
+        const pick = pool.reduce((best, d) => (better(rank(d), rank(best)) ? d : best));
+        picks.set(x, pick);
+        uses.set(pick, (uses.get(pick) ?? 0) + 1);
+        load.set(spanKey(pick.l.blocks!), (load.get(spanKey(pick.l.blocks!)) ?? 0) + x.acts);
+    }
+    // Lượt 2: đặt tên. Tên đã dùng = mọi bài không đổi (kể cả bài để nguyên), nên tên mới không trùng tên nào còn lại trong khoá.
+    const titles = new Set(lessons.filter((x) => !picks.has(x)).map((x) => titleKey(x.l.title)));
+    const changes: { from: string; to: string; chars: number }[] = [];
+    for (const [x, pick] of picks) {
+        const base = titleKey(pick.l.title).startsWith(prefixWord) ? pick.l.title : prefix + pick.l.title;
+        let title = cutUnits(base, 200);
+        for (let k = 2; titles.has(titleKey(title)); k++) title = `${cutUnits(base, 200 - ` (${k})`.length)} (${k})`;
+        titles.add(titleKey(title));
+        changes.push({ from: x.l.title, to: title, chars: chars(x.l.blocks!) });
+        Object.assign(x.l, { title, objective: pick.l.objective, blocks: [...pick.l.blocks!] });
+    }
+    // Tên bài là chữ giáo trình của giáo viên: chỉ in ở mức debug. `kept` > 0: các bài đó vẫn dồn, bài tập dễ báo SOURCE_NO_CONTENT.
+    logger.debug({ changes }, "course outline review lessons");
+    logger.warn({ moved: changes.length, kept: moved.size - changes.length }, "course outline: lessons crowded on a short source span became review lessons");
+    return changes.length;
+}
+
 /** Bước 1: output model → khung khóa đúng số chương/bài học. Sai luật → throw kèm lý do (gửi lại model ở lượt thử lại). */
 export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton {
     const o = obj(raw, "output");
@@ -497,7 +602,7 @@ export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton
     const seenLessons = new Map<string, number>();
     duplicate: for (const [moduleIndex, mod] of modules.entries()) {
         for (const lesson of mod.lessons) {
-            const key = lesson.title.toLowerCase().normalize("NFKC").replace(/\s+/g, " ");
+            const key = titleKey(lesson.title);
             const previous = seenLessons.get(key);
             if (previous !== undefined && previous !== moduleIndex) {
                 problems.push(`lesson titles must be unique across the whole course: "${lesson.title}" is used in modules ${previous + 1} and ${moduleIndex + 1}; rename lessons so each title says what that lesson teaches`);
@@ -700,6 +805,8 @@ export async function generateOutline(input: CourseOutlineRequestT, signal?: Abo
     const counts = lessonActivities(input);
     // maxTokens chỉ là trần (model dừng khi xong), đặt rộng theo cỡ output (+15 mỗi bài học cho "blocks").
     const skeleton = await callJson(buildOutlineMessages(input), 600 + counts.length * 135, (raw) => toSkeleton(input, raw), meter, signal, started + SKELETON_SOFT_RETRY_MS);
+    // Sau khung, trước kế hoạch: bước kế hoạch lấy chủ đề theo tên + đoạn mới của bài ôn tập.
+    reviewThinLessons(input, skeleton);
 
     // Có nguồn: mỗi bài học một lượt, chỉ thấy đoạn nguồn của nó. Live 23/12: chung lượt thì bài k vẫn lấy 5 bài tập "BÀI k" của giáo trình nằm trong
     // đoạn của bài khác (mỗi BÀI 5 bài tập ↔ mỗi bài học 5 mục). Tốn hơn lượt gộp cũ không nhiều (lượt cũ gửi lại cả nguồn mỗi lượt): 60 bài học ≈ 1.400đ.

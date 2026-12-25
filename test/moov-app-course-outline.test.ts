@@ -8,6 +8,7 @@ import {
     OUTLINE_TYPES,
     planChunks,
     readSpan,
+    reviewThinLessons,
     sourceBlocks,
     sourceDocs,
     sourceRange,
@@ -718,5 +719,123 @@ describe("nguồn nhiều file (BE 23/12): bài học không trộn nội dung h
             warn.mockRestore();
             await app.close();
         }
+    });
+});
+
+describe("bài học dồn vào một đoạn quá ngắn → bài ôn tập (BE issue 1, 25/12: nguồn bị cắt, mục lục còn tên chương bị cắt)", () => {
+    const body = (n = 600) => "Cây xanh dùng ánh sáng để tạo chất hữu cơ. ".repeat(Math.ceil(n / 43)).trim();
+    const joined = (bodies: string[]) => bodies.map((b, i) => `--- Term ${i + 1}.pdf ---\n${b}`).join("\n\n");
+    const input = (text: string, scale: Partial<CourseOutlineRequestT> = {}): CourseOutlineRequestT => ({ ...base, source: { kind: "TEXT", text }, modules: 1, lessons_per_module: 5, activities_per_lesson: 2, ...scale });
+    const skel = (lessons: [string, [number, number]][]) => ({ modules: [{ lessons: lessons.map(([title, blocks]) => ({ title, objective: `Mục tiêu ${title}.`, blocks })) }] });
+    const view = (s: ReturnType<typeof skel>) => s.modules[0]!.lessons.map((l) => [l.title, l.blocks, l.objective]);
+
+    it("giữ bài có tên khớp chữ trong đoạn, bài còn lại ôn tập bài đủ nguồn đã học: ít lần ôn nhất, rồi gần nhất; khối + mục tiêu của bài đó", () => {
+        const text = joined([`Bài 1. Lá cây\n${body()}`, `Bài 2. Rễ cây\n${body()}`, "Bài 9. Mục lục: Tháng trong năm, Biểu đồ tranh"]);
+        expect(sourceBlocks(text)).toHaveLength(3);
+        const s = skel([["Lá cây", [1, 1]], ["Rễ cây", [2, 2]], ["Biểu đồ tranh", [3, 3]], ["Tháng trong năm", [3, 3]], ["Bài ôn cuối khoá", [3, 3]]]);
+        expect(reviewThinLessons(input(text), s)).toBe(2);
+        expect(view(s)).toEqual([
+            ["Lá cây", [1, 1], "Mục tiêu Lá cây."],
+            ["Rễ cây", [2, 2], "Mục tiêu Rễ cây."],
+            ["Ôn tập: Rễ cây", [2, 2], "Mục tiêu Rễ cây."],
+            ["Tháng trong năm", [3, 3], "Mục tiêu Tháng trong năm."],
+            ["Ôn tập: Lá cây", [1, 1], "Mục tiêu Lá cây."],
+        ]);
+    });
+
+    it("bài được ôn phải đủ chữ cho thêm bài ôn tập (bài gần hơn mà thiếu chữ thì bỏ qua) và đứng trước (không lấy bài học sau)", () => {
+        const text = joined([`Bài 1. Lá cây\n${body()}`, `Bài 2. Rễ\n${body(330)}`, "Bài 9. Mục lục", `Bài 4. Hoa\n${body()}`]);
+        const s = skel([["Lá cây", [1, 1]], ["Rễ", [2, 2]], ["Mục lục", [3, 3]], ["Tháng", [3, 3]], ["Hoa", [4, 4]]]);
+        expect(reviewThinLessons(input(text), s)).toBe(1);
+        expect(view(s)[3]).toEqual(["Ôn tập: Lá cây", [1, 1], "Mục tiêu Lá cây."]);
+    });
+
+    it("đủ chữ tính cả các bài khác đang dùng chung đoạn của bài được ôn", () => {
+        const text = joined([`Bài 1. Rễ cây\n${body()}`, `Bài 2. Lá\n${body(450)}`, "Bài 9. Mục lục"]);
+        const s = skel([["Rễ cây", [1, 1]], ["Lá", [2, 2]], ["Lá non", [2, 2]], ["Mục lục", [3, 3]], ["Tháng", [3, 3]]]);
+        expect(reviewThinLessons(input(text), s)).toBe(1);
+        expect(view(s)[4]).toEqual(["Ôn tập: Rễ cây", [1, 1], "Mục tiêu Rễ cây."]);
+    });
+
+    it("không bài nào còn đủ chữ (kể cả đoạn đang bị dồn) → để nguyên, không đổi sang bài ôn tập cũng thiếu chữ", () => {
+        const text = joined(["Bài 9. Mục lục: Tháng trong năm, Biểu đồ tranh, Hình học, Đo lường, Thời gian, Tiền, Dữ liệu, Vị trí, Phép chia, Phép nhân và các bài khác", `Bài 2. Rễ cây\n${body(400)}`, `Bài 3. Thân cây\n${body(400)}`]);
+        const s = skel([["Mục lục", [1, 1]], ["Tháng", [1, 1]], ...["R1", "R2", "R3", "R4"].map((t) => [t, [2, 2]] as [string, [number, number]]), ...["T1", "T2", "T3", "T4"].map((t) => [t, [3, 3]] as [string, [number, number]])]);
+        expect(reviewThinLessons(input(text, { lessons_per_module: 10, activities_per_lesson: 1 }), s)).toBe(0);
+        expect(view(s)[1]).toEqual(["Tháng", [1, 1], "Mục tiêu Tháng."]);
+    });
+
+    it("bài để nguyên giữ tên cũ, bài ôn tập không lấy trùng tên đó (review 25/12: trùng tên trong một chương)", () => {
+        const toc = "Bài 9. Mục lục học kỳ: Tháng trong năm; Thời gian trong ngày; Tiền Việt Nam; Đo độ dài bằng gang tay; Sắp xếp đồ vật; Chia đều cho các bạn; Số chẵn số lẻ";
+        expect(toc.length).toBeLessThan(200);
+        const text = joined([`Bài 1. Lá cây\n${body(200)}`, `Bài 2. Rễ cây\n${body(200)}`, toc]);
+        const s = skel([["Lá cây", [1, 1]], ["Rễ cây", [2, 2]], ["Tháng trong năm", [3, 3]], ["Biểu đồ", [3, 3]], ["Hình khối", [3, 3]], ["Ôn tập: Rễ cây", [3, 3]]]);
+        expect(reviewThinLessons(input(text, { lessons_per_module: 6, activities_per_lesson: 1 }), s)).toBe(2);
+        expect(view(s).slice(3)).toEqual([
+            ["Ôn tập: Rễ cây (2)", [2, 2], "Mục tiêu Rễ cây."],
+            ["Ôn tập: Lá cây", [1, 1], "Mục tiêu Lá cây."],
+            ["Ôn tập: Rễ cây", [3, 3], "Mục tiêu Ôn tập: Rễ cây."],
+        ]);
+    });
+
+    it("ưu tiên bài cùng tài liệu; không có bài đứng trước thì lấy bài sau gần nhất", () => {
+        const text = joined([`Bài 1. Lá cây\n${body()}`, `Bài 2. Rễ cây\n${body()}\n\nBài 3. Thân cây\n${body()}\n\nBài 9. Mục lục\nTháng trong năm`]);
+        expect(sourceBlocks(text).map((b) => b.end - b.start)[3]).toBeLessThan(100);
+        const s = skel([["Thân cây", [3, 3]], ["Lá cây", [1, 1]], ["Mục lục", [4, 4]], ["Tháng", [4, 4]], ["Rễ cây", [2, 2]]]);
+        expect(reviewThinLessons(input(text), s)).toBe(1);
+        expect(view(s)[3]).toEqual(["Ôn tập: Thân cây", [3, 3], "Mục tiêu Thân cây."]);
+        const first = skel([["Mục lục", [4, 4]], ["Tháng", [4, 4]], ["Lá cây", [1, 1]], ["Rễ cây", [2, 2]], ["Thân cây", [3, 3]]]);
+        expect(reviewThinLessons(input(text), first)).toBe(1);
+        expect(view(first)[1]).toEqual(["Ôn tập: Rễ cây", [2, 2], "Mục tiêu Rễ cây."]);
+    });
+
+    it("tên dài cắt ở 200 đơn vị UTF-16 (như moov-app) không tách cặp surrogate; tên cũ của bài được đổi không làm tên mới bị đánh số", () => {
+        const text = joined([`Bài 1. Lá cây\n${body()}`, `Bài 2. Rễ cây\n${body()}`, "Bài 9. Mục lục: Tháng trong năm, Biểu đồ tranh"]);
+        const long = `a${"🌱".repeat(97)}`;
+        expect(long.length).toBe(195);
+        const s = skel([["Lá cây", [1, 1]], [long, [2, 2]], ["Ôn tập: Lá cây", [3, 3]], ["Tháng trong năm", [3, 3]], ["Bài ôn cuối khoá", [3, 3]]]);
+        expect(reviewThinLessons(input(text), s)).toBe(2);
+        const titles = s.modules[0]!.lessons.map((l) => l.title);
+        expect(titles[2]!.length).toBe(199);
+        expect(titles[2]).toBe(`Ôn tập: a${"🌱".repeat(95)}`);
+        expect(titles[4]).toBe("Ôn tập: Lá cây");
+    });
+
+    it("tiền tố theo ngôn ngữ khoá; bài được chọn đã là bài ôn tập thì không thêm tiền tố lần nữa, tên trùng thì đánh số", () => {
+        const text = joined([`Lesson 1. Leaves\n${body()}`, `Lesson 2. Roots\n${body()}`, "Contents: Months of the Year, Picture graphs"]);
+        const s = skel([["Review: Leaves", [1, 1]], ["Roots", [2, 2]], ["Months of the Year", [3, 3]], ["Picture graphs", [3, 3]], ["Course review", [3, 3]]]);
+        expect(reviewThinLessons(input(text, { content_language: "en" }), s)).toBe(2);
+        expect(s.modules[0]!.lessons.map((l) => l.title)).toEqual(["Review: Leaves", "Roots", "Months of the Year", "Review: Roots", "Review: Leaves (2)"]);
+        const fr = skel([["Feuilles", [1, 1]], ["Racines", [2, 2]], ["Mois", [3, 3]], ["Saisons", [3, 3]], ["Fin", [3, 3]]]);
+        reviewThinLessons(input(text, { content_language: "fr" }), fr);
+        expect(fr.modules[0]!.lessons.map((l) => l.title).filter((t) => t.includes(":"))).toEqual(["Révision : Racines", "Révision : Feuilles"]);
+    });
+
+    it("không đổi: đoạn đủ chữ cho cả nhóm, một bài một mình, cả nguồn quá ngắn cho số bài tập, không có nguồn", () => {
+        const text = joined([`Bài 1. Lá cây\n${body()}`, `Bài 2. Rễ cây\n${body()}`, `Bài 3. Thân cây\n${body(700)}`]);
+        const fits = skel([["A", [1, 1]], ["B", [2, 2]], ["C", [3, 3]], ["D", [3, 3]], ["E", [3, 3]]]);
+        expect(reviewThinLessons(input(text), fits)).toBe(0);
+        const tiny = joined([`Bài 1. Lá cây\n${body()}`, `Bài 2. Rễ cây\n${body()}`, "Bài 9. Mục lục"]);
+        const alone = skel([["A", [1, 1]], ["B", [1, 1]], ["C", [2, 2]], ["D", [2, 2]], ["E", [3, 3]]]);
+        expect(reviewThinLessons(input(tiny), alone)).toBe(0);
+        const crowded = () => skel([["A", [1, 1]], ["B", [2, 2]], ["C", [3, 3]], ["D", [3, 3]], ["E", [3, 3]]]);
+        expect(reviewThinLessons(input(tiny, { activities_per_lesson: 30 }), crowded())).toBe(0);
+        expect(reviewThinLessons({ ...input(tiny), source: null }, crowded())).toBe(0);
+        expect(view(alone).map((x) => x[0])).toEqual(["A", "B", "C", "D", "E"]);
+    });
+
+    it("route: bài dồn vào file cuối quá ngắn ra bài ôn tập, source_range là đoạn của bài được ôn", async () => {
+        const app = Fastify();
+        registerMoovAppRoutes(app);
+        const bodies = [`Bài 1. Lá cây\n${body()}`, `Bài 2. Rễ cây\n${body()}`, "Bài 9. Mục lục: Tháng trong năm"];
+        const text = joined(bodies);
+        const payload = { ...input(text), instructions: "[blocks 1-1 2-2 3-3 3-3 3-3]" };
+        const r = await app.inject({ method: "POST", url: "/api/moov-app/courses/outline", headers: { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" }, payload });
+        expect(r.statusCode).toBe(200);
+        const lessons = r.json().outline.modules[0].lessons as { title: string; source_range: { start: number; end: number }; plan: object[] }[];
+        expect(lessons.map((l) => [l.title, text.slice(l.source_range.start, l.source_range.end)])).toEqual([
+            ["Bài học 1.1", bodies[0]], ["Bài học 1.2", bodies[1]], ["Bài học 1.3", bodies[2]], ["Ôn tập: Bài học 1.2", bodies[1]], ["Ôn tập: Bài học 1.1", bodies[0]],
+        ]);
+        expect(lessons.every((l) => l.plan.length === 2)).toBe(true);
+        await app.close();
     });
 });
