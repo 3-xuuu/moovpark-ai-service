@@ -23,7 +23,15 @@ import {
     type PronunciationFeedbackRequestT,
     type PronunciationWarrantRequestT,
 } from "../evaluation/pronunciation.js";
-import { PRONUN_MAX_AUDIO_BYTES, PRONUN_MAX_TEXT, scorePronunciation } from "../evaluation/pronunciation-score.js";
+import {
+    checkPronunciationText,
+    PRONUN_MAX_AUDIO_BYTES,
+    PRONUN_MAX_TEXT,
+    PronunciationCheckRequest,
+    scorePronunciation,
+    textNotSupported,
+    type PronunciationCheckRequestT,
+} from "../evaluation/pronunciation-score.js";
 import { cachedTranslation, translateActivity, TranslateRequest, type TranslateRequestT } from "../evaluation/translate.js";
 import { translateTexts, TranslateTextsRequest, validateTextsInput, type TranslateTextsRequestT } from "../evaluation/translate-texts.js";
 import { config } from "../config.js";
@@ -37,6 +45,8 @@ import { logger } from "../logger.js";
  * không root_id/partner_id, không qua runCharged. Lỗi theo dạng hợp đồng `{ error: { code, message } }`, riêng 502 là
  * `{ error: "..." }`.
  */
+
+const TOO_LONG = "Câu dài hơn 200 ký tự.";
 
 // shortcut: cờ trong tiến trình, chỉ đúng khi chạy 1 instance ai-service; nhiều instance thì cần khoá chung (Redis/DB).
 let imageJobBusy = false;
@@ -315,12 +325,29 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         if (tooBig) return fail(400, "INVALID_REQUEST", "Bản ghi lớn hơn 1 MB.");
         const text = (fields.text ?? "").trim();
         if (!text) return fail(400, "INVALID_REQUEST", "Thiếu text (câu học sinh phải đọc).");
-        if ([...text].length > PRONUN_MAX_TEXT) return fail(400, "INVALID_REQUEST", "text dài hơn 200 ký tự.");
+        if ([...text].length > PRONUN_MAX_TEXT) return reply.code(400).send(textNotSupported(TOO_LONG));
         if ((fields.language ?? "en").trim().toLowerCase() !== "en") return fail(400, "INVALID_REQUEST", "Hiện chỉ chấm tiếng Anh (language = en).");
         if (!audio?.length) return fail(400, "INVALID_REQUEST", "Thiếu file audio.");
         if (!config.pronun.url || !config.pronun.key) return fail(503, "NOT_CONFIGURED", "Chấm phát âm chưa được bật trên máy chủ AI.");
         const left = Math.max(1_000, startedAt + config.pronun.deadlineMs - Date.now());
         return runFree(reply, left, (signal) => scorePronunciation(text, audio, signal), { privateInput: true });
+    });
+
+    /**
+     * POST /api/moov-app/speaking/pronunciation/check — giáo viên soạn câu đọc to: máy chấm có chấm được câu này không (chữ số, từ máy chưa biết đọc, quá dài),
+     * trước khi học sinh đọc (BE 25/12, hộp thư #7). JSON `{text, language?}` → `{supported, message, unsupported_words}`; không chạy model, trả trong vài chục ms.
+     */
+    app.post<{ Body: unknown }>("/api/moov-app/speaking/pronunciation/check", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        if (!Value.Check(PronunciationCheckRequest, req.body)) return invalidBody(reply, PronunciationCheckRequest, req.body);
+        const input = req.body as PronunciationCheckRequestT;
+        const fail = (status: number, code: string, message: string) => reply.code(status).send({ error: { code, message } });
+        const text = input.text.trim();
+        if (!text) return fail(400, "INVALID_REQUEST", "Thiếu text (câu học sinh phải đọc).");
+        if ((input.language ?? "en").trim().toLowerCase() !== "en") return fail(400, "INVALID_REQUEST", "Hiện chỉ chấm tiếng Anh (language = en).");
+        if ([...text].length > PRONUN_MAX_TEXT) return { supported: false, message: TOO_LONG, unsupported_words: [] };
+        if (!config.pronun.url || !config.pronun.key) return fail(503, "NOT_CONFIGURED", "Chấm phát âm chưa được bật trên máy chủ AI.");
+        return runFree(reply, config.pronun.deadlineMs, (signal) => checkPronunciationText(text, signal), { privateInput: true });
     });
 
     /**

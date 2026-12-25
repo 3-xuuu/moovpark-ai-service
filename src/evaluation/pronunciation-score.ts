@@ -1,4 +1,4 @@
-import { Type, type Static } from "@sinclair/typebox";
+import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { Value } from "@sinclair/typebox/value";
 import { AiActionError } from "../billing/charged.js";
 import { config } from "../config.js";
@@ -37,21 +37,43 @@ export const PronunciationScore = Type.Object({
 });
 export type PronunciationScoreT = Static<typeof PronunciationScore>;
 
+/** Kiểm câu lúc giáo viên soạn: chữ ≤ 2.000 ký tự (dài hơn 200 thì trả "không chấm được" ngay, không gọi máy chấm). */
+export const PronunciationCheckRequest = Type.Object({ text: Type.String({ maxLength: 2000 }), language: Type.Optional(Type.String({ maxLength: 10 })) });
+export type PronunciationCheckRequestT = Static<typeof PronunciationCheckRequest>;
+
+/** Kết quả kiểm câu lúc giáo viên soạn (máy chấm POST /check): câu chấm được không, từ nào không chấm được. */
+export const PronunciationTextCheck = Type.Object({
+    supported: Type.Boolean(),
+    message: Type.Union([Str, Type.Null()]),
+    unsupported_words: Type.Array(Type.String({ maxLength: 50 }), { maxItems: 20 }),
+});
+export type PronunciationTextCheckT = Static<typeof PronunciationTextCheck>;
+
 /**
  * Mã lỗi máy chấm được chuyển nguyên cho moov-app (kèm câu báo của máy chấm); mọi lỗi khác → 502 AI_FAILED.
- * OFF_SCRIPT (đọc câu khác / sót quá nhiều từ) chưa có trong hợp đồng 4.2, đã đề xuất ở hộp thư issue #7: cùng 422 "học sinh làm lại" như NO_SPEECH.
+ * TEXT_NOT_SUPPORTED (câu có chữ số, từ máy chưa biết đọc, quá dài; BE đề xuất 25/12): kèm `unsupported_words` để app báo giáo viên.
  */
-const PASS: Record<number, string[]> = { 400: ["INVALID_REQUEST"], 422: ["AUDIO_UNREADABLE", "NO_SPEECH", "OFF_SCRIPT"], 429: ["BUSY"] };
+const PASS: Record<number, string[]> = { 400: ["INVALID_REQUEST", "TEXT_NOT_SUPPORTED"], 422: ["AUDIO_UNREADABLE", "NO_SPEECH", "OFF_SCRIPT"], 429: ["BUSY"] };
 
-const fail = (status: number, code: string, message: string) => new AiActionError(status, { error: { code, message } }, code);
+const fail = (status: number, code: string, message: string, extra: object = {}) => new AiActionError(status, { error: { code, message, ...extra } }, code);
 
-export async function scorePronunciation(text: string, audio: Buffer, signal: AbortSignal): Promise<PronunciationScoreT> {
+/** Câu chưa chấm được (giáo viên phải sửa câu, không phải em ghi lại): cùng khuôn với lỗi máy chấm trả. */
+export const textNotSupported = (message: string, words: string[] = []) => ({ error: { code: "TEXT_NOT_SUPPORTED", message, unsupported_words: words } });
+
+/** Chuỗi cắt theo đơn vị UTF-16 như maxLength của TypeBox (máy chấm cắt theo ký tự: emoji tính 2), không để sót nửa cặp surrogate. */
+const clip = (s: string, n: number) => s.slice(0, n).replace(/[\uD800-\uDBFF]$/, "");
+/** Từ máy chấm không chấm được: chỉ chuỗi, ≤ 50 ký tự, ≤ 20 từ; thiếu → []. */
+const wordList = (w: unknown) => (Array.isArray(w) ? w.filter((x): x is string => typeof x === "string").map((x) => clip(x, 50)).slice(0, 20) : []);
+
+type Upstream = { status: number; body: { error?: { code?: unknown; message?: unknown; unsupported_words?: unknown } } | null };
+
+async function post(path: string, payload: object, signal: AbortSignal): Promise<Upstream> {
     let res: Response;
     try {
-        res = await fetch(`${config.pronun.url.replace(/\/+$/, "")}/score`, {
+        res = await fetch(`${config.pronun.url.replace(/\/+$/, "")}${path}`, {
             method: "POST",
             headers: { "content-type": "application/json", "x-pronun-key": config.pronun.key },
-            body: JSON.stringify({ text, audio_b64: audio.toString("base64") }),
+            body: JSON.stringify(payload),
             signal,
         });
     } catch (e) {
@@ -63,20 +85,39 @@ export async function scorePronunciation(text: string, audio: Buffer, signal: Ab
     const body = (await res.json().catch((e: unknown) => {
         if (signal.aborted) throw e; // hết giờ giữa lúc đọc body: đừng ghi nhầm thành "kết quả sai khuôn"
         return null;
-    })) as { error?: { code?: unknown; message?: unknown } } | null;
-    if (res.status === 200) {
-        // Bỏ trường thừa để moov-app chỉ thấy đúng khuôn hợp đồng.
-        if (Value.Check(PronunciationScore, body)) return Value.Clean(PronunciationScore, body) as PronunciationScoreT;
-        const first = [...Value.Errors(PronunciationScore, body)][0];
+    })) as Upstream["body"];
+    return { status: res.status, body };
+}
+
+/** 200 đúng khuôn → bỏ trường thừa; lỗi có trong PASS → chuyển nguyên; còn lại ném lỗi (runFree → 502 AI_FAILED). */
+function unwrap<T extends TSchema>(schema: T, { status, body }: Upstream): Static<T> {
+    if (status === 200) {
+        if (Value.Check(schema, body)) return Value.Clean(schema, body) as Static<T>;
+        const first = [...Value.Errors(schema, body)][0];
         logger.error({ path: first?.path }, "pronun result off contract");
         throw new Error("pronun result off contract");
     }
     const code = typeof body?.error?.code === "string" ? body.error.code : "";
-    logger.warn({ status: res.status, code }, "pronun refused");
-    if (PASS[res.status]?.includes(code)) {
-        const message = typeof body?.error?.message === "string" && body.error.message ? body.error.message.slice(0, 200) : "Không chấm được bản ghi.";
-        throw fail(res.status, code, message);
+    logger.warn({ status, code }, "pronun refused");
+    if (PASS[status]?.includes(code)) {
+        const message = typeof body?.error?.message === "string" && body.error.message ? clip(body.error.message, 200) : "Không chấm được bản ghi.";
+        const extra = code === "TEXT_NOT_SUPPORTED" ? { unsupported_words: wordList(body?.error?.unsupported_words) } : {};
+        throw fail(status, code, message, extra);
     }
-    throw new Error(`pronun upstream ${res.status}`);
+    throw new Error(`pronun upstream ${status}`);
 }
 
+export async function scorePronunciation(text: string, audio: Buffer, signal: AbortSignal): Promise<PronunciationScoreT> {
+    return unwrap(PronunciationScore, await post("/score", { text, audio_b64: audio.toString("base64") }, signal));
+}
+
+export async function checkPronunciationText(text: string, signal: AbortSignal): Promise<PronunciationTextCheckT> {
+    const up = await post("/check", { text }, signal);
+    const b = up.body as Record<string, unknown> | null;
+    if (up.status === 200 && b) {
+        // cắt như đường lỗi, kẻo một từ có emoji vượt trần → 502 thay vì báo giáo viên câu chưa chấm được
+        if (Array.isArray(b.unsupported_words)) b.unsupported_words = wordList(b.unsupported_words);
+        if (typeof b.message === "string") b.message = clip(b.message, 200);
+    }
+    return unwrap(PronunciationTextCheck, up);
+}
