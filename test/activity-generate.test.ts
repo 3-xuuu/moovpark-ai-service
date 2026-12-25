@@ -5,6 +5,8 @@ import {
     listedOptions,
     blankInMath,
     buildActivityMessages,
+    listeningScriptRule,
+    lostPicturesRule,
     evalArithmetic,
     parseJson,
     requestedCount,
@@ -1221,6 +1223,35 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(() => toActivity(base, { title: "Đọc hiểu", question: "Where does Lan live? [personal]", multiple: false, explanation: "Giải thích.", options: [{ text: "Hanoi", correct: true }, { text: "Hue", correct: false }] })).toThrow(/removed contact/);
     });
 
+    it("nguồn có lời băng nghe (đề Starters) → nhắc ở lượt user kèm lời thoại vào câu hỏi; câu vật lý F = ma thì không", () => {
+        const script = "R What animal has Alex got?\nFch Mum, Alex has got an animal.\nF What is it? A fish?\nFch No, a lizard.\nM: What's your name?\nFch Kim.\nPAUSE 00'03\"";
+        const user = (text: string) => String(buildActivityMessages(ofType("MCQ", { content_language: "en", source: { kind: "TEXT", text } }))[1]?.content);
+        expect(user(script)).toContain("source_text contains a listening script");
+        expect(listeningScriptRule(script.split("\n").slice(0, 5).join("\n"))).toBeNull(); // < 6 dòng
+        expect(listeningScriptRule("Fch a\nFch b\nFch c\nFch d\nFch e\nFch f")).toBeNull(); // một nhãn
+        expect(user("F = m × a\nM = 5 kg\nF = 10 N\nM: 2 kg\nF = 3 N\nR = 4 Ω")).not.toContain("listening script");
+        // Tên điểm/đại lượng một chữ ở đầu dòng (review 25/12): không có nhãn Fch/Mch/Fad/Mad hay dòng PAUSE thì không phải lời băng.
+        expect(listeningScriptRule("M là trung điểm AB\nM thuộc đoạn thẳng\nR là bán kính\nF là tiêu điểm\nM nằm giữa A và B\nR bằng 5 cm")).toBeNull();
+        expect(listeningScriptRule("  M Hello.\n  F Hi.\n  M How are you?\n  F Fine.\n  M Good.\n  F Bye.\nPAUSE 00'05\"")).not.toBeNull(); // thụt lề (pdftotext -layout)
+    });
+
+    it("nguồn nhắc tranh mà không có ảnh → nhắc tranh đã mất; có ảnh hoặc nhắc một lần thì không", () => {
+        const src = "Part 3\nLook and read. Write yes or no.\nThe man has got black hair.\nPart 4\nListen and colour. There is one example.";
+        expect(lostPicturesRule(src, false)).toMatch(/pictures the learner cannot see/);
+        expect(lostPicturesRule(src, true)).toMatch(/only the pictures listed in available_images survive/);
+        expect(lostPicturesRule("Quan sát hình dạng của lá.\nNhìn tranh luận.", false)).toBeNull();
+        expect(lostPicturesRule("Look and\nread.\nQuan sa\u0301t tranh.", false)).not.toBeNull(); // xuống dòng giữa cụm, chữ tổ hợp
+        expect(lostPicturesRule("Quan sát hình 1.2 và cho biết.\nNhìn vào các bức tranh.", false)).not.toBeNull(); // số hình, "vào các bức"
+        expect(lostPicturesRule("Look at the picture and talk.", false)).toBeNull();
+        expect(lostPicturesRule(null, false)).toBeNull();
+        expect(lostPicturesRule("Quan sát tranh và trả lời.\nNhìn hình rồi kể lại.", false)).not.toBeNull();
+        const user = String(buildActivityMessages(ofType("MCQ", { content_language: "en", source: { kind: "TEXT", text: src } }))[1]?.content);
+        expect(user).toContain("pictures the learner cannot see");
+        expect(user).not.toContain("listening script");
+        const withImage = String(buildActivityMessages(ofType("MCQ", { content_language: "en", source: { kind: "TEXT", text: `${src}\n[ẢNH img-1]` }, available_media: [{ mediaId: "0b6f8f2e-3c1a-4d2b-9a7e-1f2d3c4b5a69", kind: "IMAGE", description: "A cover picture", source_ref: "img-1" }] }))[1]?.content);
+        expect(withImage).toContain("only the pictures listed in available_images survive");
+    });
+
     it("ORDER nhận cả dạng [{text}] model hay trả", () => {
         const a = toActivity(ofType("ORDER", { instructions: "2 buoc" }), { title: "Tiêu đề", items: [{ text: "The" }, { text: "sky" }], explanation: "Giải thích." });
         expect(a.content.items).toEqual([{ id: "w1", text: "The" }, { id: "w2", text: "sky" }]);
@@ -1878,6 +1909,7 @@ describe("activity output validation", () => {
         expect(spy).toHaveBeenCalledTimes(5);
         expect(ok.activity.content.text).toBe("Một bao gạo nặng 12,5 kg. Bao đường nhẹ hơn 0,5 kg, nặng {{1}} kg.");
         expect(JSON.stringify(spy.mock.calls[3]![0].messages.at(-1))).toContain("cannot work out blank 1");
+        expect(JSON.stringify(spy.mock.calls[3]![0].messages.at(-1))).not.toContain("in a dialogue keep the line");
         expect(JSON.stringify(spy.mock.calls[1]![0].messages[1])).toContain("Một bao gạo nặng [1] kg");
         // Lượt kiểm thấy tên bài (học sinh thấy tên bài, không thấy topic), lượt kiểm lại thấy bản đã điền sẵn ô 1.
         expect(JSON.stringify(spy.mock.calls[1]![0].messages[1])).toContain('\\"title\\":\\"Số thập phân\\"');
@@ -1887,6 +1919,11 @@ describe("activity output validation", () => {
         const fixed = await generateActivity({ ...input, topic: "Trừ số thập phân lớp 5" });
         expect(fixed.activity.content.text).toBe("Một bao gạo nặng 12,5 kg. Bao đường nhẹ hơn 0,5 kg, nặng {{1}} kg.");
         expect((fixed.activity.content.blanks as { answers: string[] }[]).map((b) => b.answers[0])).toEqual(["12"]);
+        // Nguồn có lời băng (đề Starters 25/12: "Kim: It's {{1}}." bỏ dòng đánh vần): lời nhắn làm lại dặn giữ dòng nói/đánh vần đáp án.
+        const script = "Trừ số thập phân\nR One.\nFch Hello.\nM Hi.\nFch My name is Kim.\nM Good.\nFch Bye.\nPAUSE 00'03\"";
+        spy.mockReset().mockResolvedValueOnce(loose).mockResolvedValueOnce(verdict([1], 2)).mockResolvedValueOnce(verdict([], 1)).mockResolvedValueOnce(good).mockResolvedValueOnce(verdict([], 1));
+        await generateActivity({ ...input, source: { kind: "TEXT", text: script } });
+        expect(JSON.stringify(spy.mock.calls[3]![0].messages.at(-1))).toContain("in a dialogue keep the line that says or spells");
         // Đáp án tính sai (đo 09/12: 12,5 + 8,75 + 5,2 ghi 17,95) → làm lại kèm số đúng; không điền số sai vào đề.
         const sum = (answer: string) => fill("Bao gạo 12,5 kg, bao ngô 8,75 kg, bao đậu 5,2 kg. Cả ba bao nặng {{1}} kg.", [answer]);
         const wrongKey = { content: JSON.stringify({ blanks: [{ n: 1, answer: "26,45", verdict: "wrong", why: "12,5 + 8,75 + 5,2 = 26,45" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
