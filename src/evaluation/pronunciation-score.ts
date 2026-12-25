@@ -12,6 +12,13 @@ import { logger } from "../logger.js";
 
 export const PRONUN_MAX_AUDIO_BYTES = 1_000_000;
 export const PRONUN_MAX_TEXT = 200;
+/**
+ * Chấm chặt âm (máy chấm `phone_caps`, cài 25/12): âm máy nghe rõ ra âm khác (đối thủ hơn cách đọc chuẩn ≥ 3 / ≥ 5 đơn vị
+ * log) mà là lỗi quen của người Việt (θ→t, v→b, ʃ→s, mất âm cuối…) bị kẹp điểm xuống 70 ("tạm") / 55 ("chưa tốt").
+ * Mô hình âm học theo chuyên gia speechocean762 dễ tính với các lỗi này. Đo 25/12 (giọng Google đọc sai có chủ đích, 66 âm):
+ * âm sai dưới 60 điểm 18% → 52%, dưới 80 điểm 42% → 74%; câu đọc đúng báo nhầm 0,3%. User chốt bật 25/12.
+ */
+export const PRONUN_PHONE_CAPS = [[-3, 70], [-5, 55]];
 
 const Score = Type.Number({ minimum: 0, maximum: 100 });
 const Str = Type.String({ maxLength: 200 });
@@ -108,7 +115,7 @@ function unwrap<T extends TSchema>(schema: T, { status, body }: Upstream): Stati
 }
 
 export async function scorePronunciation(text: string, audio: Buffer, signal: AbortSignal): Promise<PronunciationScoreT> {
-    return unwrap(PronunciationScore, await post("/score", { text, audio_b64: audio.toString("base64") }, signal));
+    return unwrap(PronunciationScore, await post("/score", { text, audio_b64: audio.toString("base64"), phone_caps: PRONUN_PHONE_CAPS }, signal));
 }
 
 export async function checkPronunciationText(text: string, signal: AbortSignal): Promise<PronunciationTextCheckT> {
