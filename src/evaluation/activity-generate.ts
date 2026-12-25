@@ -1034,14 +1034,14 @@ const TRAILING_ICONS = new RegExp(String.raw`(?<!(?:how many|bao nhiêu|bao nhie
  * Icon xoá đi mà đứng thay tên vật ngay sau số ("Có 12 chiếc 🍪." → "Có 12 chiếc.", prod 25/12) thì ghi vào `nouns` để báo lỗi mềm.
  */
 export function dropSentenceCounters(text: string, nouns: string[] = []): string {
-    const lines = text.split("\n");
+    // Hàng > 10 icon giống nhau (đề "11 khối", model vẽ liền 11) → nhóm 10, cả ở dòng có chữ ("🍒×20 chia đều vào 2 đĩa", prod 25/12).
+    const lines = text.split("\n").map((line) => line.replace(new RegExp(String.raw`(${ICON})\1{10,}`, "gu"), (run) => run.match(new RegExp(String.raw`(?:${ICON}){1,10}`, "gu"))!.join(" ")));
     const picture = lines.map(pictureLine);
     const counting = new Set(lines.filter((_, i) => picture[i]).flatMap((line) => rowRuns(line).map((run) => sameEmoji(run.emoji))));
-    if (!counting.size) return text;
+    if (!counting.size) return lines.join("\n");
     return lines.map((line, i) => picture[i]
-        // Gạch nối "-" giữa hai hàng hình nhỏ quá, bé dễ đếm gộp (tester 21/12) → dấu trừ "−". Hàng > 10 icon (đề "11 khối", model vẽ liền 11) → nhóm 10.
+        // Gạch nối "-" giữa hai hàng hình nhỏ quá, bé dễ đếm gộp (tester 21/12) → dấu trừ "−".
         ? line.replace(new RegExp(String.raw`(?<=${ICON})[ \t]*-[ \t]*(?=\p{Extended_Pictographic})`, "gu"), " − ")
-            .replace(new RegExp(String.raw`(${ICON})\1{10,}`, "gu"), (run) => run.match(new RegExp(String.raw`(?:${ICON}){1,10}`, "gu"))!.join(" "))
         : inlineCounters(line, counting).replace(TRAILING_ICONS, (m, icons: string, at: number, whole: string) => {
             if (!(icons.match(EMOJI_TOKEN) ?? []).every((e) => counting.has(sameEmoji(e)))) return m;
             const before = /(?:\d+|\{\{\d+\}\})\**(?:[ \t]+(\p{L}+))?[ \t]*$/u.exec(whole.slice(0, at));

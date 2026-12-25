@@ -320,7 +320,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   (nhóm bằng nhau thì số nhóm cũng phải có; các dòng khác số nhau thì một dòng khớp là đủ) — đề "11 khối" vẽ 10 → lỗi mềm. Phép tính hình (cả icon lẻ "🧁 + {{1}} = 🧁" cho 13 + 7 = 20): vế trái vẽ đủ thì kết quả vẽ sau "=" phải đúng phép tính hình,
   hình ra số đề cho/đáp án và từng vế cũng vậy (hay là icon lẻ) thì qua, không thì từng vế phải là số đề ghi (kết quả hai màu so theo tổng); một ô trống, các vế kia là hình một loại hay chữ số (chỉ + −): giải ra số ô trống, ra số đề cho/đáp án thì qua ("⭐×8 + {{1}} = 15", 8 là số bé đếm);
   còn lại vế trái có ô trống thì mọi vế và kết quả vẽ phải là số đề cho hay đáp án (tổng 16 viên bi vẽ 10 → lỗi mềm). Số đề cho bỏ dấu ô `{{n}}` và "Bài/Câu N" đầu dòng;
-  đáp án đúng (FILL_BLANK, MCQ, NUMERIC) tính là số đề cho vì hình đếm thường chính là đáp án. Code tự chia hàng hình > 10 icon thành nhóm 10 (`dropSentenceCounters`); icon thay tên vật ngay sau số + từ chỉ loại
+  đáp án đúng (FILL_BLANK, MCQ, NUMERIC) tính là số đề cho vì hình đếm thường chính là đáp án. Code tự chia hàng > 10 icon giống nhau thành nhóm 10 ở mọi dòng, cả dòng có chữ (`dropSentenceCounters`); icon thay tên vật ngay sau số + từ chỉ loại
   ("Có 12 chiếc 🍪.") vẫn bị xoá khỏi câu nhưng thêm lỗi mềm nhắc viết tên vật. Đo: 170 bài đã lưu bắt đúng 2 bài lỗi, hết 5 lần báo nhầm, 0 báo nhầm mới; 60 bài chạy thật chỉ bắt đúng 1 bài lệch, 0 báo nhầm; prod 2/20 bài hình lệch số → lượt chạy thật cuối 0/20 (20/21 đạt, bài hỏng do đổi "năm" → "nắm", PR riêng).
 
   **2026-12-16 — sinh cả khoá (việc giao `docs/GIAO-VIEC-DEV-AI-2026-12-16.md`, bước 1)**: `src/course-build/` (thư viện, CHƯA có route/DB: chờ chốt với BE ai nhập
