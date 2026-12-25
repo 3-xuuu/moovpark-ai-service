@@ -450,6 +450,13 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             : null;
         visible = JSON.stringify(bad ?? good);
         meta = {};
+    } else if (p.purpose === "writing-grade" && p.messages.some((m) => typeof m.content === "string" && m.content.includes('<data type="short_answer">'))) {
+        // Bài IELTS ≤ 20 từ viết bằng gì: mặc định ENGLISH; [wg-short-other] tiếng khác, [wg-short-nonsense] vô nghĩa, [wg-short-broken] output hỏng, [wg-short-fail] lỗi gọi, [wg-short-blocked] bộ lọc chặn.
+        const all = p.messages.map((m) => (typeof m.content === "string" ? m.content : "")).join("\n");
+        if (all.includes("[wg-short-fail]")) throw new Error("upstream failed");
+        if (all.includes("[wg-short-blocked]")) throw new BadRequestError(400, { code: "data_inspection_failed", message: "Input text data may contain inappropriate content.", type: "data_inspection_failed" }, undefined, new Headers());
+        visible = all.includes("[wg-short-broken]") ? "not json" : JSON.stringify({ kind: all.includes("[wg-short-other]") ? "OTHER_LANGUAGE" : all.includes("[wg-short-nonsense]") ? "NONSENSE" : "ENGLISH" });
+        meta = {};
     } else if (p.purpose === "writing-grade") {
         // Chấm viết: điểm = max−1 (Movers: 1), trích dẫn = 4 từ đầu bài, lỗi "buyed"/"want play" nếu có. Dấu trong bài dựng tình huống:
         // [wg-not-english] NOT_RATEABLE; [wg-broken] JSON hỏng mọi lượt; [wg-bad-quote] trích dẫn bịa mọi lượt, [wg-bad-quote-once] chỉ lượt đầu;
