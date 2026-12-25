@@ -631,6 +631,30 @@ function toneWords(input: ActivityGenerateRequestT): Record<string, string[]> | 
     }));
 }
 
+// Dòng lời băng nghe kiểu đề Cambridge: nhãn người nói ở đầu dòng ("Fch No, a lizard.", "M: What's your name?"); chữ cái sau nhãn nên "F = ma" không tính.
+const SCRIPT_LINE = /^[ \t]*(?:M|F|Mch|Fch|Mad|Fad|R):?[ \t]+\p{L}/gmu;
+// M/F/R một chữ còn là tên điểm, đại lượng ("M là trung điểm AB", "R: điện trở"): phải có nhãn trẻ em/người lớn của Cambridge hoặc dòng "PAUSE".
+const SCRIPT_MARK = /^[ \t]*(?:Mch|Fch|Mad|Fad):?[ \t]+\p{L}|^[ \t]*PAUSE\b/mu;
+/** Nguồn có lời băng nghe (≥ 6 dòng, ≥ 2 nhãn): luật trong system chỉ ăn một phần (đề Starters 25/12: 14/15 → 9/15 câu hỏi
+ *  về băng không kèm lời thoại) nên nhắc thêm ở lượt user, như câu nhắc ngôn ngữ của chấm viết. */
+export function listeningScriptRule(source: string | null | undefined): string | null {
+    const text = source ?? "";
+    const labels = [...text.matchAll(SCRIPT_LINE)].map((m) => /[A-Za-z]+/.exec(m[0])![0]);
+    if (labels.length < 6 || new Set(labels).size < 2 || !SCRIPT_MARK.test(text)) return null;
+    return 'source_text contains a listening script (lines starting with "M", "F", "Fch", "Mch", "R"…) and may contain the test\'s own questions and answer key. The learner never hears the audio or sees the key: if the activity asks about what someone in the script says, has, likes or does (a name, number, colour, animal…), put the script lines with the answer inside the question or text (say "Read": there is no audio), each line starting with a name or role the learner understands ("Kim:", "Mum:", "Boy:", "Man:"), never a script label ("Fch", "Mch", "M", "F", "R"); otherwise practise the words and sentence patterns used there.';
+}
+
+// Lời dặn của đề thi/sách có tranh ("Look and read", "Listen and colour", "Quan sát tranh"): tranh vẽ vector (đề Cambridge) không thành ảnh tài liệu.
+const PICTURE_TASK = /\b(?:look\s+at\s+the\s+(?:picture|pictures|photo|photos)|look\s+and\s+(?:read|write|tick|answer)|listen\s+and\s+(?:look|draw|colour|color|tick)|draw\s+lines|colour\s+the|color\s+the)\b|(?<!\p{L})(?:quan sát|nhìn)\s+(?:vào\s+)?(?:các\s+)?(?:bức\s+)?(?:tranh|hình)(?=\s*(?:[.,!?:;]|$)|\s+\d|\s+(?:vẽ|bên|dưới|trên|này|sau|em|có|ta|thấy|và|rồi|trả|kể|nói|viết|điền|chọn)(?!\p{L}))/gimu;
+/** Nguồn nhắc ≥ 2 lần việc nhìn tranh: luật "tranh đã mất" trong system không giữ được (đề Starters 25/12: "Look at the man in the living room.
+ *  Does he have black hair and glasses?", "The cat is sleeping under an {{1}}" lấy từ phiếu đáp án) nên nhắc ở lượt user. Có ảnh tài liệu thì chỉ
+ *  ảnh được liệt kê còn (đề Cambridge ?images=1 chỉ ra ảnh raster trang 23–24; một ảnh bìa không được tắt câu nhắc). */
+export function lostPicturesRule(source: string | null | undefined, hasImages: boolean): string | null {
+    if (((source ?? "").normalize("NFC").match(PICTURE_TASK)?.length ?? 0) < 2) return null;
+    const lost = hasImages ? "only the pictures listed in available_images survive, the others were lost when the file became text" : "they were lost when the file became text";
+    return `source_text comes from pages with pictures the learner cannot see (${lost}). Never ask what a lost picture shows (who is doing what, where something is, its colour, yes/no about the picture) and never use answer-key lines about a picture as facts; use only facts the words of the source state, or practise the words and sentence patterns.`;
+}
+
 export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWritten: string[] = []): LlmMessage[] {
     const labels = mediaLabels(input.available_media, input.source?.text);
     // writing_guide chỉ có dạng đề không hình; máy chấm chỉ đọc chữ của đề.
@@ -664,11 +688,12 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
             : undefined,
     };
     const languages = languageLine(input.requested_type, languageName(input.content_language));
+    const notes = [listeningScriptRule(data.source_text), lostPicturesRule(data.source_text, !!images)].filter(Boolean).join("\n");
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
             role: "user",
-            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\n${images ? `${images.rule}\n` : ""}Write one ${input.requested_type} activity: ${languages}. Return only the JSON object.`,
+            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\n${images ? `${images.rule}\n` : ""}${notes ? `${notes}\n` : ""}Write one ${input.requested_type} activity: ${languages}. Return only the JSON object.`,
         },
     ];
 }
@@ -3132,7 +3157,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                     const count = (activity.content.blanks as unknown[]).length;
                     const blanks = activity.content.blanks as { answers: string[] }[];
                     lastError = [
-                        unclear.length ? `the learner cannot work out blank ${unclear.map((b) => b.n).join(", ")} (${unclear.map((b) => `${b.n}: ${b.verdict}, ${b.why}`).join("; ")}); write every number and fact the problem gives in the text, and keep ${count} blanks by blanking only results the learner works out from them (a sum, a difference, a product, a word from the lesson)` : "",
+                        unclear.length ? `the learner cannot work out blank ${unclear.map((b) => b.n).join(", ")} (${unclear.map((b) => `${b.n}: ${b.verdict}, ${b.why}`).join("; ")}); write every number and fact the problem gives in the text, and keep ${count} blanks by blanking only results the learner works out from them (a sum, a difference, a product, a word from the lesson)${listeningScriptRule(input.source?.text) ? "; in a dialogue keep the line that says or spells each name, number or fact, and put its blank in another sentence that asks for it again" : ""}` : "",
                         swapped.length ? `blank ${swapped.map((v) => `${v.n} and the next blank`).join(", ")} are items of one list, so the learner may write them in either order and be marked wrong; blank only one item of each list, or give each blank a clue that fits only its answer, and keep ${count} blanks` : "",
                         wrong.length ? `the answer of blank ${wrong.map((b) => `${b.n} is "${blanks[b.n - 1]?.answers[0]}" but the text gives ${b.answer || "another value"} (${b.why})`).join("; ")}; recompute it and make the answers and the explanation agree` : "",
                         after.length ? `once the blanks the learner cannot work out are written in, ${after.map((b) => `the answer "${(repaired!.blanks as { answers: string[] }[])[b.n - 1]?.answers[0]}" is wrong: the text gives ${b.answer || "another value"} (${b.why})`).join("; ")}; recompute it` : "",

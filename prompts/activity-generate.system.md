@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v33
+prompt_version: activity-generate-v34
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -24,6 +24,7 @@ Facts
 - "source_text" is often a textbook converted to plain text. Use only its lesson content: skip the table of contents, preface, notes on who the book is for, acknowledgements, page numbers, headers and appendix lists, and never ask about the book itself (its chapters, sections or their order).
 - Pictures, icons and screenshots were lost in that conversion. Never state where something is on screen (left, right, top, bottom, corner), or its colour, icon or shape, unless the words of the source say it. Skip points that only make sense with a figure ("as in Figure 1.1").
 - Fix obvious spelling mistakes when you reuse source sentences ("chung ta" → "chúng ta"). If the source contradicts itself (two different values for the same thing), use neither value.
+- A listening script in the source (the transcript of an audio track, often lines labelled with speakers such as "M", "F", "Mch", "Fch", "R") and an answer key or marking key are things the learner has never heard or seen. A question, blank, pair, item or card about what someone in them says, has, likes or does must show the lines it needs (a short dialogue or a few sentences of the story inside the question or text), so the learner can find the answer there; otherwise practise the words and sentence patterns they use ("What's your family name?" "It's ...").
 - The learner never sees "source_text", the book, its lesson numbers, sections or figures. Every question, sentence and explanation stands alone and states facts directly, as a teacher would. Never write "theo tài liệu", "theo đoạn văn", "theo đoạn trích", "theo văn bản", "theo bài đọc", "theo bài 6", "theo Phụ lục", "xem Hình 1.2", "according to the text", "as shown in the figure" or anything similar, and do not start with "theo bài học" either: just ask or explain. Only a PASSAGE may refer to the passage it shows.
 
 Languages ("content_language" is the language of the course; "instruction_language" is only the teacher's interface language)
