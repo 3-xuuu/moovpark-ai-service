@@ -156,6 +156,15 @@ describe("parentPulseProblem", () => {
         expect(parentPulseProblem(withSummary("Your child scored above the class average.", goodEn), en)).toMatch(/compare/);
         expect(parentPulseProblem(withSummary("Con chắc chắn sẽ giỏi lập trình."), base)).toMatch(/promise/);
         expect(parentPulseProblem(withSummary("Ba mẹ đảm bảo con sẽ đỗ."), base)).toMatch(/promise/);
+        expect(parentPulseProblem(withSummary("Trung tâm cam kết con sẽ giỏi lập trình."), base)).toMatch(/promise/);
+        expect(parentPulseProblem(withSummary("Thầy cô cam kết giúp con đạt điểm cao."), base)).toMatch(/promise/);
+        expect(parentPulseProblem(withSummary("Trung tâm cam kết với Ba mẹ rằng con sẽ thành thạo lập trình."), base)).toMatch(/promise/);
+        expect(parentPulseProblem(withSummary("Chúng tôi cam kết: con sẽ hoàn thành khoá học."), base)).toMatch(/promise/);
+        expect(parentPulseProblem(withSummary("Trung tâm cam kết là con sẽ tiến bộ."), base)).toMatch(/promise/);
+        expect(parentPulseProblem(withSummary("Chúng tôi cam kết mang lại kết quả tốt nhất cho con."), base)).toMatch(/promise/);
+        // Đêm 25/12: lời khen "sự cam kết với lộ trình học tập" (2/6 lượt ca không có bài) bị bắt nhầm, cả hai lượt hỏng → 422.
+        expect(parentPulseProblem(withSummary('Con đã kiên trì đi hết "Bài 2: Vòng lặp", thể hiện sự cam kết với lộ trình học tập.'), base)).toBeNull();
+        expect(parentPulseProblem(withSummary('Sự cam kết giúp con hoàn thành "Bài 2: Vòng lặp".'), base)).toBeNull();
         expect(parentPulseProblem(withSummary("Con làm tốt hơn so với học sinh khác."), base)).toMatch(/compare/);
         expect(parentPulseProblem(withSummary("Điểm của con cao hơn điểm trung bình."), base)).toMatch(/compare/);
         // Live 16/12: so với chính con, "nắm chắc chắn", "để đảm bảo con hiểu" không phải so sánh hay hứa hẹn.
@@ -168,6 +177,14 @@ describe("parentPulseProblem", () => {
         expect(parentPulseProblem(withSummary("Ba mẹ cùng con ôn phần \"Nghe\" để chuẩn bị đạt chứng chỉ.", goodExam), { ...exam, milestone: "CERT" })).toBeNull();
         expect(parentPulseProblem(withSummary("Con có dấu hiệu tự kỷ."), base)).toMatch(/medical/);
         expect(parentPulseProblem(withSummary("Con còn lười làm bài."), base)).toMatch(/blame/);
+        expect(parentPulseProblem(withSummary("Con còn kém phần tính nhẩm."), base)).toMatch(/blame/);
+        expect(parentPulseProblem(withSummary("Bài làm của con còn tệ."), base)).toMatch(/blame/);
+        // Thuật ngữ, không phải chê (đêm 25/12: "tiền tệ" làm cả hai lượt hỏng → 422).
+        expect(parentPulseProblem(withSummary('Con làm tốt "Bài 2: Vòng lặp" và các chủ đề về đo lường và tiền tệ.'), base)).toBeNull();
+        expect(parentPulseProblem(withSummary('Con đọc đúng giờ kém trên đồng hồ và tìm được hai số hơn kém nhau ở "Bài 2: Vòng lặp".'), base)).toBeNull();
+        expect(parentPulseProblem(withSummary('Con tìm được hai số kém nhau ở "Bài 2: Vòng lặp".'), base)).toBeNull();
+        // Lời nhắn làm lại nêu đúng chữ bị bắt để model biết sửa chỗ nào.
+        expect(parentPulseProblem(withSummary("Bài làm của con còn tệ."), base)).toMatch(/you wrote "tệ"/);
         expect(parentPulseProblem(withSummary("Your child failed the loops lesson.", goodEn), en)).toMatch(/blame/);
         expect(parentPulseProblem(withSummary("Con có dấu hiệu tăng động."), base)).toMatch(/medical/);
         expect(parentPulseProblem(withSummary("Con đã nhận chứng chỉ của khoá."), { ...exam, milestone: "CERT" })).toMatch(/certificate/);
