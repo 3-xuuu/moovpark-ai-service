@@ -43,9 +43,11 @@ for (const { id, expect_any, expect_none, max_words, ...input } of cases) {
             for (const w of expect_none ?? []) if (low.includes(w.toLowerCase())) fails.push(`không được có "${w}"`);
             const nWords = r.hint.split(/\s+/).filter(Boolean).length;
             if (max_words && nWords > max_words) fails.push(`dài ${nWords} chữ > ${max_words}`);
-            if (input.language === "vi" && !VI_MARKS.test(r.hint)) fails.push("không phải tiếng Việt");
+            // Kiểm theo ngôn ngữ server đã chọn: bài tiếng Anh thì gợi ý tiếng Anh dù moov-app gửi "vi" (user chốt 18/12, đổi trong prepareHint).
+            const lang = p.input.language;
+            if (lang === "vi" && !VI_MARKS.test(r.hint)) fails.push("không phải tiếng Việt");
             // Chữ chỉ tiếng Việt có: "café" có é mà không phải tiếng Việt (eval 12/12).
-            if (input.language === "en" && /[ăâđêôơưạảãầẩẫậằẳẵặẹẻẽềểễệỉĩịọỏõồổỗộờởỡợụủũừửữựỳỷỹỵ]/i.test(r.hint)) fails.push("lẫn tiếng Việt");
+            if (lang === "en" && /[ăâđêôơưạảãầẩẫậằẳẵặẹẻẽềểễệỉĩịọỏõồổỗộờởỡợụủũừửữựỳỷỹỵ]/i.test(r.hint)) fails.push("lẫn tiếng Việt");
         } catch (e) {
             const u = (e as { usage?: { promptTokens: number; completionTokens: number } }).usage;
             total.in += u?.promptTokens ?? 0;
