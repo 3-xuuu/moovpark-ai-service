@@ -984,6 +984,41 @@ export function strayNumber(c: C, source: string | null | undefined, vi: boolean
     const given = [...COMMON_NUMBERS, ...numbersIn(text, vi), ...emojiNumbers, ...(text.toLowerCase().match(/\p{L}+/gu) ?? []).flatMap((w) => NUMBER_WORDS[w] ?? [])];
     return used.find((readings) => !readings.some((n) => given.some((g) => sameNumber(n, g))))?.[0] ?? null;
 }
+// Chủ đề "Nhân với số có ba chữ số" mà câu EASY ra 123 × 4 (prod 26/12: 5/5 lượt; dặn prompt 2 lần vẫn chập chờn).
+const SKILL_TOPIC = /(nhân với|chia cho|multiply(?:ing)? by|divid(?:e|ing) by)\s+(?:một\s+|a\s+)?(?:số\s+có\s+)?(hai|ba|bốn|two|three|four|[234])(?:\s+chữ\s+số|-digit)/giu;
+const SKILL_DIGITS: Record<string, number> = { hai: 2, ba: 3, bốn: 4, two: 2, three: 3, four: 4, "2": 2, "3": 3, "4": 4 };
+// Số bên phải đọc bằng lookahead để "123 × 4 × 5" có đủ hai cặp; chỉ tính phần nguyên.
+const MUL_PAIR = /(?<![\d.,])(\d+)(?:[.,]\d+)?\s*[×x*·]\s*(?=(\d+))/g;
+const DIV_PAIR = /(?<![\d.,])(\d+)(?:[.,]\d+)?\s*[:÷/]\s*(?=(\d+))/g;
+/** Chủ đề nêu "nhân với/chia cho số có N chữ số" mà phép tính có cặp số nhưng không cặp nào đúng kỹ năng đó: trả câu nhắc (lỗi mềm), không thì null. */
+export function offSkill(c: C, topic: string | null | undefined, vi: boolean): string | null {
+    if (typeof c.answer_expression !== "string") return null;
+    // Bài tiếng Việt: model chép "1.163" (nghìn) của đề vào phép tính; đề viết "\times".
+    const plain = (text: string) => (vi ? text.replace(/(\d)\.(?=\d{3}(?!\d))/g, "$1") : text).replace(/\\times|\\cdot/g, "×").replace(/\\div/g, "÷");
+    const question = plain(((c.prompt ?? []) as { markdown: string }[]).map((b) => b.markdown).join(" "));
+    const expression = plain(c.answer_expression);
+    const size = (d: string) => d.replace(/^0+(?=\d)/, "").length;
+    let miss: string | null = null;
+    // Chủ đề nêu nhiều kỹ năng ("Luyện tập chung: nhân với số có hai chữ số, nhân với số có ba chữ số"): đúng một kỹ năng là đủ.
+    for (const m of topic?.normalize("NFC").matchAll(SKILL_TOPIC) ?? []) {
+        const n = SKILL_DIGITS[m[2]!.toLowerCase()]!;
+        const times = /^(nhân|multiply)/iu.test(m[1]!);
+        const pairs = (text: string) => [...text.matchAll(times ? MUL_PAIR : DIV_PAIR)];
+        // Nhân: thừa số nhỏ hơn phải có đúng N chữ số (4 × 12 vẫn là nhân với số một chữ số); chia: số chia có đúng N chữ số.
+        const fits = ([, a, b]: RegExpExecArray) => (times ? Math.min(size(a!), size(b!)) : size(b!)) === n;
+        const used = pairs(expression);
+        // Không có cặp nào (25 × (10 + 3)) thì không đoán.
+        if (!used.length) continue;
+        // Câu hỏi tích riêng: đề ghi 164 × 123, phép tính là 164 × 3. Bài chia không cần (một bước chia vẫn giữ số chia), mà ":" "/" trong đề còn là giờ, ngày.
+        if (used.some(fits) || (times && pairs(question).some(fits))) return null;
+        // Nêu đúng cặp số model viết: câu nhắc chung chung ("không có phép nhân với số 3 chữ số") lượt làm lại vẫn ra 145 × 2.
+        const [, a, b] = used[0]!;
+        miss ??= times
+            ? `the topic is "${m[0]}", but ${a} × ${b} multiplies by a ${Math.min(size(a!), size(b!))}-digit number: in this skill both numbers you multiply have at least ${n} digits and one has exactly ${n}, at every difficulty (for EASY, small ${n}-digit numbers). Change the numbers, then make the options and the explanation agree`
+            : `the topic is "${m[0]}", but ${a} : ${b} divides by a ${size(b!)}-digit number: in this skill the divisor has exactly ${n} digits, at every difficulty (for EASY, a small ${n}-digit divisor). Change the numbers, then make the options and the explanation agree`;
+    }
+    return miss;
+}
 // Bài tiếng Việt: "1.200" là 1200, "2,5" là 2,5; tiếng Anh: "1,200" là 1200.
 const numbersIn = (text: string, vi: boolean) =>
     (text.match(/\d+(?:[.,]\d+)*/g) ?? []).map((n) => Number(vi ? n.replace(/\.(?=\d{3}(?!\d))/g, "").replace(",", ".") : n.replace(/,(?=\d{3}(?!\d))/g, "")));
@@ -2659,6 +2694,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const stray = type === "MCQ" || type === "NUMERIC" ? strayNumber(c, input.source?.text, input.content_language === "vi") : null;
     // Không bảo model "bỏ số đó": số đúng mà đề quên ghi (hình lập phương 6 mặt) thì sửa phép tính là làm sai đáp án (review 12/12).
     if (stray !== null) return soft(`answer_expression uses ${stray}, a number the question does not give: make the question and the calculation use the same numbers (write ${stray} into the question if the calculation needs it, otherwise fix the calculation), then make the answer and the explanation agree`);
+    const skill = type === "MCQ" || type === "NUMERIC" ? offSkill(c, input.topic, input.content_language === "vi") : null;
+    if (skill) return soft(skill);
     const aloud = typeof c.explanation === "string" ? c.explanation.match(THINKING_ALOUD)?.[0] : undefined;
     if (aloud) return soft(`write the explanation as a clean final solution for the learner, without thinking aloud or correcting yourself (found "${aloud.trim()}")`);
     if (type === "FILL_BLANK" && letterLesson(input, title)) {
