@@ -182,7 +182,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   lạ. Đọc file thêm .pptx/.xlsx/.html (Studio cho chọn cả 3; zip tự đọc bằng node:zlib, không thêm thư viện); file nhị phân đổi đuôi →
   FILE_UNREADABLE; deck toàn hình → FILE_NO_TEXT. Sinh bài/dàn bài: luật ngôn ngữ kiểm bằng code (lỗi "mềm": làm lại 1 lần rồi vẫn trả
   bài), 422 SOURCE_UNSUITABLE / SOURCE_NO_CONTENT, bỏ dòng giấy tờ cá nhân khỏi nguồn (`scrubSource`), đáp án điền từ khớp chính tả tài
-  liệu, số lượng gõ tắt kiểm bằng code. CHANGELOG activity-generate-v4. Prod qua BE: BE TỰ ĐỌC FILE (pptx chạy dù AI service prod chưa
+  liệu (`fixBlankSpelling`; 25/12: chỉ chữ gõ không dấu lấy dấu tài liệu, chữ có dấu phải cùng bộ dấu, kẻo "năm" thành "nắm"; "Hà Nôi" thiếu một dấu không còn tự sửa), số lượng gõ tắt kiểm bằng code. CHANGELOG activity-generate-v4. Prod qua BE: BE TỰ ĐỌC FILE (pptx chạy dù AI service prod chưa
   đọc pptx); BE giới hạn bấm AI (429 RATE_LIMITED sau 2 lượt liền). Còn: tin bạo lực dạng bản tin model không tự chặn.
   **2026-12-01 — hợp đồng V2 đợt 2 (nhánh `feat/activity-types-v2`)**: `moov-app-ai-input-output-v2.pdf` (14 loại). Sinh được 11 loại:
   thêm CONTENT, NUMERIC, DIALOGUE, WRITING (chỉ EXAM), SPEAKING, PASSAGE + FLASHCARD `phonetic`/`example` (id để moov-app tự suy).

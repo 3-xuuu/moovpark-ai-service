@@ -2201,6 +2201,9 @@ export function fixMulOrder(type: string, c: C, source?: string | null): boolean
     return true;
 }
 
+// Bộ dấu của một chữ (cả "đ"), không kể vị trí: "hòa" và "hoà" cùng bộ dấu, "năm" và "nắm" khác.
+const marks = (w: string) => [...w.normalize("NFD")].filter((ch) => /\p{M}|đ/u.test(ch)).sort().join("");
+
 /**
  * Đáp án đầu tiên chỉ khác tài liệu ở dấu ("khi cacbonic" khi tài liệu ghi "khí cacbonic") → lấy đúng chữ trong tài liệu.
  * Model hay chép theo cách giáo viên gõ không dấu; bắt làm lại thì có lần 2 lượt liền vẫn sai (eval 2026-11-30).
@@ -2213,10 +2216,13 @@ function fixBlankSpelling(c: C, source: string, unmarked: boolean) {
     for (const b of c.blanks as { answers: string[] }[]) {
         const first = b.answers[0] ?? "";
         if (src.includes(words(first))) continue;
-        const target = noMarks(first.normalize("NFC").toLowerCase()).match(/[\p{L}\p{N}]+/gu) ?? [];
+        const typed = first.normalize("NFC").toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+        const target = typed.map(noMarks);
         if (!target.length) continue;
         for (let i = 0; i + target.length <= bare.length; i++) {
-            if (target.every((t, k) => bare[i + k] === t)) {
+            // Chữ gõ không dấu lấy dấu của tài liệu; chữ có dấu phải cùng bộ dấu (prod 25/12: "năm" bị đổi thành "nắm" vì tài liệu có "Nắm vững").
+            // Cùng bộ dấu mà dấu đặt khác chỗ ("hòa" / "hoà") vẫn lấy chữ tài liệu.
+            if (target.every((t, k) => bare[i + k] === t && (typed[k] === t || marks(srcWords[i + k]!.toLowerCase()) === marks(typed[k]!)))) {
                 const found = srcWords.slice(i, i + target.length).join(" ");
                 const fixed = first === first.toLowerCase() ? found.toLowerCase() : found;
                 b.answers = [...new Set([fixed, ...(unmarked ? [noMarks(fixed)] : []), ...b.answers.slice(1).filter((a) => words(a) !== words(fixed))])].slice(0, 10);
