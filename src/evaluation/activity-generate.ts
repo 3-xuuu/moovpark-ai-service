@@ -1012,8 +1012,10 @@ function layoutProblem(type: SupportedType, content: C): string | null {
     if (options.reduce((sum, text) => sum + emojiStats(text).count, 0) > 4) return "use at most 1-2 emoji in the whole option list";
     // Thẻ (câu ví dụ "two cats 🐱🐱"), bài code và lời giải (vẽ cả kết quả) không xét hàng icon đếm.
     if (["FLASHCARD", "CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"].includes(type)) return null;
+    // Đáp án đúng cũng là số đề cho: hình đếm thường chính là đáp án ("🍎🍎🍎🍎🍎 How many apples? {{1}}").
+    const answers = [...typed(content), ...options.filter((_, i) => (content.options as { correct?: unknown }[])[i]?.correct === true), ...(typeof content.answer === "number" ? [String(content.answer)] : [])];
     for (const field of stringFields({ ...content, explanation: null })) {
-        const problem = countingRowProblem(field, type !== "CONTENT");
+        const problem = countingRowProblem(field, type !== "CONTENT", answers);
         if (problem) return problem;
     }
     return null;
@@ -1027,16 +1029,25 @@ const rowRuns = (line: string) => emojiStats(line).runs.filter((run) => run.coun
 const pictureLine = (line: string) => emojiStats(line).count > 0 && !/\p{L}/u.test(stripEmoji(line).replace(/^[^:.?!\n]{0,24}:/u, ""));
 // Icon đứng cuối vế câu ("… quả cam 🍊🍊🍊."); icon thay danh từ ("How many 🍎 are there?", "Có bao nhiêu 🍎?") không tính.
 const TRAILING_ICONS = new RegExp(String.raw`(?<!(?:how many|bao nhiêu|bao nhieu|mấy|may)[ \t]*|${ICON}[ \t]*)[ \t]*((?:(?:${EMOJI_TOKEN.source})[ \t]*)+)(?=[.,!?;]|$)`, "giu");
-/** Đã có dòng hình thì icon đếm lặp lại cuối câu là thừa (tester 21/12: bé đếm 10 + 1 ngôi sao): xoá khỏi câu, giữ dòng hình. */
-export function dropSentenceCounters(text: string): string {
+/**
+ * Đã có dòng hình thì icon đếm lặp lại cuối câu là thừa (tester 21/12: bé đếm 10 + 1 ngôi sao): xoá khỏi câu, giữ dòng hình.
+ * Icon xoá đi mà đứng thay tên vật ngay sau số ("Có 12 chiếc 🍪." → "Có 12 chiếc.", prod 25/12) thì ghi vào `nouns` để báo lỗi mềm.
+ */
+export function dropSentenceCounters(text: string, nouns: string[] = []): string {
     const lines = text.split("\n");
     const picture = lines.map(pictureLine);
     const counting = new Set(lines.filter((_, i) => picture[i]).flatMap((line) => rowRuns(line).map((run) => sameEmoji(run.emoji))));
     if (!counting.size) return text;
     return lines.map((line, i) => picture[i]
-        // Gạch nối "-" giữa hai hàng hình nhỏ quá, bé dễ đếm gộp (tester 21/12) → dấu trừ "−".
+        // Gạch nối "-" giữa hai hàng hình nhỏ quá, bé dễ đếm gộp (tester 21/12) → dấu trừ "−". Hàng > 10 icon (đề "11 khối", model vẽ liền 11) → nhóm 10.
         ? line.replace(new RegExp(String.raw`(?<=${ICON})[ \t]*-[ \t]*(?=\p{Extended_Pictographic})`, "gu"), " − ")
-        : inlineCounters(line, counting).replace(TRAILING_ICONS, (m, icons: string) => ((icons.match(EMOJI_TOKEN) ?? []).every((e) => counting.has(sameEmoji(e))) ? "" : m))).join("\n");
+            .replace(new RegExp(String.raw`(${ICON})\1{10,}`, "gu"), (run) => run.match(new RegExp(String.raw`(?:${ICON}){1,10}`, "gu"))!.join(" "))
+        : inlineCounters(line, counting).replace(TRAILING_ICONS, (m, icons: string, at: number, whole: string) => {
+            if (!(icons.match(EMOJI_TOKEN) ?? []).every((e) => counting.has(sameEmoji(e)))) return m;
+            const before = /(?:\d+|\{\{\d+\}\})\**(?:[ \t]+(\p{L}+))?[ \t]*$/u.exec(whole.slice(0, at));
+            if (before && (!before[1] || CLASSIFIERS.has(before[1].toLowerCase()))) nouns.push(`${before[0].replace(/\*/g, "").trim()} ${icons.trim()}`);
+            return "";
+        })).join("\n");
 }
 /**
  * Hàng icon đứng thay con số giữa câu khi đề đã có dòng hình riêng (prod 22/12: "Có 🍎🍎🍎🍎🍎 quả táo, bạn ăn mất 🍎🍎 quả." → "Có 5 quả táo, bạn ăn mất 2 quả."):
@@ -1064,6 +1075,8 @@ function inlineCounters(line: string, counting: Set<string>): string {
 const ASKS_COUNT = /(?:how many|bao nhiêu|bao nhieu|(?<!\p{L})mấy|(?<!\p{L})may)[ \t]*$/iu;
 /** Từ chỉ loại tiếng Việt và số nhiều bất quy tắc tiếng Anh đứng sau con số. */
 const COUNT_WORDS = new Set("quả trái con cái chiếc bông cây bạn viên cuốn quyển hộp gói lá ngôi cục tờ đôi chú cô người bức củ hạt giỏ túi miếng cành children people mice sheep fish geese feet teeth".split(" "));
+/** Từ chỉ loại cần danh từ đi sau ("12 chiếc" chưa nói chiếc gì); "4 bạn", "5 fish" đã là tên vật. */
+const CLASSIFIERS = new Set("quả trái con cái chiếc bông viên cuốn quyển ngôi cục tờ đôi chú bức miếng".split(" "));
 const NOT_PLURAL = new Set("this is was has does goes always sometimes perhaps yes plus minus less across".split(" "));
 // Chữ/dấu phép giữa hai nhóm icon ("và thêm 1 quả" → +, "bay đi 2 con" → −, "gộp lại ta được" → =). "-" chỉ là dấu trừ khi có khoảng trắng hai bên.
 const ICON_OP = new RegExp(
@@ -1224,7 +1237,7 @@ export function missingPicture(question: string, explanation: string, options: s
  * Hàng icon đếm đặt sai (tester "con người" 21/12): chen giữa câu ("There are 10 🍎🍎… apples"), viết tắt "🍎×10", icon đếm lặp lại trong câu
  * (bé đếm cả icon đó), nhóm icon trong phép tính lệch số đề ghi. `counts` = so số icon với số trong đề (trang lý thuyết vẽ cả kết quả thì không so).
  */
-export function countingRowProblem(raw: string, counts = true): string | null {
+export function countingRowProblem(raw: string, counts = true, answers: string[] = []): string | null {
     const text = raw.normalize("NFC");
     // Chỉ icon đứng một mình trước "× số": hình nhân thật ("🍎🍎 × 3") không tính.
     if (new RegExp(String.raw`(?<!${ICON}[ \t]*)${ICON}[ \t]*[×xX][ \t]*\d`, "u").test(text)) return 'draw each quantity as that many emoji in a row, never as a shorthand like "🍎×10"';
@@ -1232,27 +1245,93 @@ export function countingRowProblem(raw: string, counts = true): string | null {
     if (new RegExp(String.raw`\d\**[ \t]*${ICON}[ \t]+\p{L}`, "u").test(text)) return "do not put an emoji between a number and its word (\"10 🍎 apples\"); draw the quantity as a row of that many emoji on its own line, or leave the emoji out";
     const lines = text.split("\n");
     const rows = lines.filter((line) => rowRuns(line).length);
-    if (!rows.length) return null;
+    const sum = (line: string) => /[+\-−×=]/u.test(stripEmoji(line));
+    // Phép tính hình chỉ có icon lẻ mà một loại lặp lại (prod 25/12: "🧁 + {{1}} = 🧁" cho 13 + 7 = 20, một cái bánh thay số 13).
+    const repeated = (line: string) => [...new Set(emojiStats(line).runs.map((run) => sameEmoji(run.emoji)))].filter((e) => emojiStats(line).runs.filter((run) => sameEmoji(run.emoji) === e).length >= 2);
+    const sums = lines.filter((line) => !rowRuns(line).length && pictureLine(line) && sum(line));
+    if (!rows.length && !sums.length) return null;
     if (rows.some((line) => !pictureLine(line))) {
         return "put each row of counting emoji on its own line with only the emoji and + - = ? (never inside a sentence, never words like minus or plus); keep the numbers in the sentence above it";
     }
     const counting = new Set(rows.flatMap((line) => rowRuns(line).map((run) => sameEmoji(run.emoji))));
-    const words = lines.filter((line) => !pictureLine(line)).join("\n");
+    // Dấu ô "{{1}}" không phải số đề cho.
+    const words = lines.filter((line) => !pictureLine(line)).join("\n").replace(/\{\{\d+\}\}/g, " ");
     // Icon trang trí ở tiêu đề ("## 🍎 Cộng là gì?", prod 21/12) không phải thứ bé đếm.
     const sentences = lines.filter((line) => !pictureLine(line) && !/^\s*#/.test(line)).join("\n");
     if (emojiStats(sentences).runs.some((run) => counting.has(sameEmoji(run.emoji)))) return "use the counting emoji only in the counting row, not also in the sentence: the child counts every picture";
-    const stated = [...numbersIn(words, true), ...numbersIn(words, false), ...(words.toLowerCase().match(/\p{L}+/gu) ?? []).flatMap((w) => NUMBER_WORDS[w] ?? [])];
+    const numbers = (s: string) => [...numbersIn(s, true), ...numbersIn(s, false), ...(s.toLowerCase().match(/\p{L}+/gu) ?? []).flatMap((w) => NUMBER_WORDS[w] ?? [])];
+    // Số thứ tự bài ("Bài 1: Hàng nào nhiều hơn?") không phải số đề cho.
+    const stated = numbers(words.replace(/^[ \t#*>-]*(?:bài|câu|phần|ví dụ|question|exercise|part|task)[ \t]*\d+/gimu, " "));
     // Ô nối, lựa chọn chỉ có hình: không có số để so.
     if (!counts || !stated.length) return null;
-    const given = [...stated, ...rows.flatMap((line) => numbersIn(stripEmoji(line), false))];
-    // Nhóm sau dấu "=" cuối là kết quả vẽ sẵn, không phải số đề cho.
-    const groups = rows.filter((line) => /[+\-−×=]/u.test(stripEmoji(line)))
-        .flatMap((line) => emojiStats(line.includes("=") ? line.slice(0, line.lastIndexOf("=")) : line).runs.filter((run) => counting.has(sameEmoji(run.emoji))).map((run) => run.count));
-    // Chỉ một hàng hình, không phép tính, một loại icon (hr5 21/12: đề "9 quả táo", hình 10 quả). Khung mười nhiều hàng thì không so.
-    const single = rows.length === 1 && groups.length === 0 ? emojiStats(rows[0]!).runs : [];
-    if (single.length === 1) groups.push(single[0]!.count);
-    const wrong = groups.find((n) => !given.includes(n));
-    return wrong === undefined ? null : `a group in the picture sum has ${wrong} emoji but the question never says ${wrong}: each group must have exactly as many emoji as the number it shows`;
+    const pictures = lines.filter(pictureLine);
+    const strict = [...stated, ...pictures.flatMap((line) => numbersIn(stripEmoji(line).replace(/\{\{\d+\}\}/g, " "), false))];
+    // Đáp án đúng cũng là số đề cho (hình đếm thường chính là đáp án), nhưng chỉ khi hình khớp bài: xem `consistent` dưới.
+    const loose = [...strict, ...numbers(answers.join("\n"))];
+    const total = (runs: number[]) => runs.reduce((a, b) => a + b, 0);
+    // Nhiều nhóm/dòng: mỗi số có trong `pool`; các nhóm bằng nhau (5 + 5) thì số nhóm cũng phải có (đề "3 đĩa"), kẻo đáp án 5 che hình 10 cho đề 11.
+    const fits = (list: number[], pool: number[]) => list.every((n) => pool.includes(n)) && (list.length < 2 || new Set(list).size > 1 || pool.includes(list.length));
+    const matches = (runs: number[], pool: number[]) => pool.includes(total(runs)) || fits(runs, pool);
+    const counted = new Set([...counting, ...sums.flatMap(repeated)]);
+    // Một vế vẽ thành nhiều nhóm ("🧁×10 🧁×3 + ?", hàng dài đã chia): mỗi loại icon trong vế là một danh sách nhóm.
+    const drawn = (part: string) => [...counted].map((kind) => emojiStats(part).runs.filter((run) => sameEmoji(run.emoji) === kind).map((run) => run.count)).filter((runs) => runs.length);
+    const groupMessage = (n: number) => `a group in the picture sum has ${n} emoji but the question never says ${n}: each group must have exactly as many emoji as the number it shows (one emoji never stands for a bigger number; above 10, leave the picture out and write the numbers)`;
+    for (const line of [...rows, ...sums].filter(sum)) {
+        const eq = line.lastIndexOf("=");
+        const left = eq >= 0 ? line.slice(0, eq) : line;
+        const parts = left.split(/[+\-−×]/u);
+        const ops = (left.match(/[+\-−×]/gu) ?? []).map((op) => (op === "-" ? "−" : op));
+        const operands = parts.flatMap(drawn);
+        const result = eq >= 0 ? drawn(line.slice(eq + 1)) : [];
+        const blank = /\{\{\d+\}\}|\?/.test(left);
+        // Vế trái vẽ đủ, chỉ + −: tính được giá trị hình.
+        const values = parts.map(drawn);
+        if (!blank && !ops.includes("×") && values.every((v, i) => v.length === 1 && !/\d/.test(stripEmoji(parts[i]!)))) {
+            const value = values.slice(1).reduce((v, groups, i) => (ops[i] === "+" ? v + total(groups[0]!) : v - total(groups[0]!)), total(values[0]![0]!));
+            // Kết quả vẽ sẵn phải đúng phép tính hình.
+            if (result.length && total(result.flat()) !== value) return groupMessage(total(result.flat()));
+            // Hình ra đúng số đề cho hay đáp án (9 + 7 = 16, 7 là ô bé điền) và mỗi vế là số đề cho/đáp án (hay một icon: "an apple" × 3): khớp bài.
+            // Không thì từng vế phải là số đề ghi ("🍎×3 − 🍎×2" cho đề 5 − 2). Giới hạn: "🍎×5 − 🍎×3" cho đề 5 − 2 mà đáp án là 3 vẫn lọt (số giống hệt bài đúng).
+            if (value >= 0 && loose.includes(value) && operands.every((runs) => runs.every((n) => n === 1) || matches(runs, loose))) continue;
+            const bad = operands.find((runs) => !matches(runs, strict));
+            if (bad) return groupMessage(total(bad));
+            continue;
+        }
+        // Một ô trống, các vế khác là hình một loại hay số viết: giải ra số ô trống; ra số đề cho/đáp án thì hình khớp bài (prod 25/12: "⭐×8 + {{1}} = 15", 8 là số bé đếm trong hình).
+        if (blank && !ops.includes("×")) {
+            const valueOf = (part: string) => {
+                const groups = drawn(part);
+                const rest = stripEmoji(part).replace(/[\s*]/g, "").replace(/[.,;!]+$/, "");
+                return groups.length === 1 && !rest ? total(groups[0]!) : groups.length ? undefined : /^\d+$/.test(rest) ? Number(rest) : /^(?:\{\{\d+\}\}|\?)$/.test(rest) ? null : undefined;
+            };
+            const known = parts.map(valueOf);
+            const right = eq >= 0 ? valueOf(line.slice(eq + 1)) : undefined;
+            const at = known.indexOf(null);
+            if (typeof right === "number" && known.filter((v) => v === null).length === 1 && known.every((v) => v !== undefined)) {
+                const sign = (i: number) => (i === 0 || ops[i - 1] === "+" ? 1 : -1);
+                const x = sign(at) * (right - known.reduce<number>((sum, v, i) => (i === at ? sum : sum + sign(i) * v!), 0));
+                // So với đáp án (đề nhiều số thì hình sai hay giải ra một số khác của đề); bài không có đáp án số mới so với số đề cho.
+                const target = numbers(answers.join("\n"));
+                if (x >= 0 && (target.length ? target : loose).includes(x)) continue;
+            }
+        }
+        // Vế trái có ô trống ("🔵×9 + {{1}} = 🔵×10" cho tổng 16): vế vẽ và kết quả vẽ phải là số đề cho hay đáp án. Phép nhân ("🍎🍎 × 3"): chỉ xét vế trái theo số đề ghi.
+        const bad = blank ? [...operands, ...result].find((runs) => !matches(runs, loose)) : operands.find((runs) => !matches(runs, strict));
+        if (bad) return groupMessage(total(bad));
+    }
+    // Hình không phép tính (prod 25/12: đề "Tháp đỏ có 11 khối", hình "🟥🟥🟥🟥🟥 🟥🟥🟥🟥🟥"): mỗi loại icon đếm phải khớp một số đề cho, theo tổng các dòng,
+    // từng dòng hoặc từng nhóm; các dòng khác số nhau ("Hàng nào có 5 quả?") thì một dòng khớp là đủ. Loại nằm chung dòng với icon khác (khung mười "🔴🔴⚪⚪⚪") thì không so.
+    const plain = pictures.filter((line) => !sum(line));
+    for (const kind of counting) {
+        const holding = plain.filter((line) => emojiStats(line).runs.some((run) => sameEmoji(run.emoji) === kind));
+        if (!holding.length || holding.some((line) => emojiStats(line).runs.some((run) => sameEmoji(run.emoji) !== kind))) continue;
+        const perLine = holding.map((line) => total(emojiStats(line).runs.map((run) => run.count)));
+        const runs = holding.flatMap((line) => emojiStats(line).runs.map((run) => run.count));
+        if (!matches(perLine, loose) && !fits(runs, loose) && !(new Set(perLine).size > 1 && perLine.some((n) => loose.includes(n)))) {
+            return `the picture has ${total(perLine)} emoji of ${kind} but the question never says ${total(perLine)}: draw exactly as many emoji as the number in the question (more than 10: groups of at most 10 separated by a space), or leave the picture out`;
+        }
+    }
+    return null;
 }
 
 const SINGLE_DOLLAR_MATH = /(?<!\$)\$(?!\$)([^$\r\n]{1,200})\$(?!\$)/g;
@@ -2495,8 +2574,9 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
         }
         if (type === "FILL_BLANK" && typeof content.text === "string") content.text = stripLeadRef(content.text);
     }
-    if (type === "FILL_BLANK" && typeof content.text === "string") content.text = dropSentenceCounters(content.text);
-    if (type === "MCQ" || type === "NUMERIC") for (const block of content.prompt as { markdown: string }[]) block.markdown = dropSentenceCounters(block.markdown);
+    const nouns: string[] = [];
+    if (type === "FILL_BLANK" && typeof content.text === "string") content.text = dropSentenceCounters(content.text, nouns);
+    if (type === "MCQ" || type === "NUMERIC") for (const block of content.prompt as { markdown: string }[]) block.markdown = dropSentenceCounters(block.markdown, nouns);
     if (type === "CONTENT") for (const block of content.blocks as { markdown?: unknown }[]) if (typeof block.markdown === "string") block.markdown = iconLines(dropSentenceCounters(block.markdown));
     if (!["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"].includes(type)) {
         if (typeof content.explanation === "string") content.explanation = readable(content.explanation);
@@ -2519,8 +2599,10 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     const media = mediaProblem(type, content, labels);
     const found = contentProblem(input, type, title, content as C) ?? (media ? { message: media, soft: true } : null);
     const repaired = repairedPairs.get(content)?.note;
+    // Bài dự phòng vẫn là bản đã xoá icon ("Có 12 chiếc."): câu cụt nhẹ hơn để bé đếm cả icon trong câu.
+    const noun = nouns.length ? `name the thing in words after the number (found "${nouns[0]}"): emoji in a sentence are removed because the picture row already shows them, so write for example "12 chiếc bánh quy"` : undefined;
     // Đã bỏ cặp trùng: báo cặp trùng kèm lỗi mềm khác để lượt làm lại sửa hết (review 24/12: chỉ báo cặp trùng thì tên bài tiếng Anh ở lại); lỗi cứng vẫn đứng trước.
-    const problem = repaired && found?.soft !== false ? { message: [repaired, found?.message].filter(Boolean).join("; also "), soft: true } : found;
+    const problem = (repaired || noun) && found?.soft !== false ? { message: [repaired, noun, found?.message].filter(Boolean).join("; also "), soft: true } : found;
     delete content.answer_expression;
     // Sau mọi bước xử lý chữ: dấu "[IMAGE mN]" → khối IMAGE / trường ảnh (T7); dấu sót luôn bị xoá.
     attachMedia(type, o, content, labels);
