@@ -2985,12 +2985,22 @@ export function listedBlanks(text: string, blanks: { answers: string[] }[]): Ver
 }
 /**
  * Sửa bài điền theo kết quả kiểm: điền sẵn mọi ô "số liệu đề cho" và nhóm ô "số nào cũng đúng" trừ ô cuối (ô cuối tự suy ra được khi các
- * ô kia đã có số). Có ô đáp án sai, hay chỉ một ô "số nào cũng đúng" → không sửa được (null).
+ * ô kia đã có số). Ô "open" đáp án là chữ (vị trí, màu… khi không có tranh) mơ hồ riêng từng ô: điền các ô kia không giúp ô cuối ("The cat is
+ * in the box. The ball is on the table. The mouse is {{1}} the chair", prod 26/12) → điền sẵn hết, trừ khi không còn ô nào: khi đó giữ ô chữ cuối
+ * (một ô mơ hồ còn hơn cả bài mơ hồ, và ô "given" vẫn được điền; review 26/12). Có ô đáp án sai, hay không còn ô nào → null.
  */
 function repairBlanks(c: Record<string, unknown>, loose: Verdict[]): Record<string, unknown> | null {
     if (loose.some((v) => v.verdict === "wrong")) return null;
     const open = loose.filter((v) => v.verdict === "open").map((v) => v.n);
-    return fillInBlanks(c, [...new Set([...loose.filter((v) => v.verdict === "given" || v.verdict === "swap").map((v) => v.n), ...open.slice(0, -1)])]);
+    const numeric = open.filter((n) => isNumberBlank(c, n));
+    const words = open.filter((n) => !numeric.includes(n));
+    const ns = new Set([...loose.filter((v) => v.verdict === "given" || v.verdict === "swap").map((v) => v.n), ...numeric.slice(0, -1), ...words]);
+    if (words.length && ns.size >= (c.blanks as unknown[]).length) ns.delete(words.at(-1)!);
+    return fillInBlanks(c, [...ns]);
+}
+// shortcut: "có chữ số" thay cho "nhóm ô phụ thuộc nhau": giờ "6:30"/"7:15" đi đường ô số, số viết bằng chữ ("five", "hai") đi đường ô chữ; gặp bài lỗi kiểu đó thì cho bước kiểm trả nhóm ô.
+function isNumberBlank(c: Record<string, unknown>, n: number) {
+    return /\p{Nd}/u.test((c.blanks as { answers: string[] }[])[n - 1]?.answers[0] ?? "");
 }
 
 /**
@@ -3189,12 +3199,16 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 if (fixed) checkedBlanks.add(fixed);
                 const wrong = loose.filter((v) => v.verdict === "wrong");
                 if (activity !== fallback && attempt < last) {
-                    const unclear = loose.filter((v) => v.verdict === "given" || v.verdict === "open");
+                    // Ô chữ "open" (vị trí, màu… không có tranh) cần manh mối trong câu, không phải thêm số liệu như ô số.
+                    const vague = loose.filter((v) => v.verdict === "open" && !isNumberBlank(activity.content, v.n));
+                    const unclear = loose.filter((v) => (v.verdict === "given" || v.verdict === "open") && !vague.includes(v));
+                    const dialogue = listeningScriptRule(input.source?.text) ? "; in a dialogue keep the line that says or spells each name, number or fact, and put its blank in another sentence that asks for it again" : "";
                     const swapped = loose.filter((v) => v.verdict === "swap");
                     const count = (activity.content.blanks as unknown[]).length;
                     const blanks = activity.content.blanks as { answers: string[] }[];
                     lastError = [
-                        unclear.length ? `the learner cannot work out blank ${unclear.map((b) => b.n).join(", ")} (${unclear.map((b) => `${b.n}: ${b.verdict}, ${b.why}`).join("; ")}); write every number and fact the problem gives in the text, and keep ${count} blanks by blanking only results the learner works out from them (a sum, a difference, a product, a word from the lesson)${listeningScriptRule(input.source?.text) ? "; in a dialogue keep the line that says or spells each name, number or fact, and put its blank in another sentence that asks for it again" : ""}` : "",
+                        unclear.length ? `the learner cannot work out blank ${unclear.map((b) => b.n).join(", ")} (${unclear.map((b) => `${b.n}: ${b.verdict}, ${b.why}`).join("; ")}); write every number and fact the problem gives in the text, and keep ${count} blanks by blanking only results the learner works out from them (a sum, a difference, a product, a word from the lesson)${dialogue}` : "",
+                        vague.length ? `blank ${vague.map((b) => b.n).join(", ")} could be several different words (${vague.map((b) => `${b.n}: ${b.why}`).join("; ")}); give each of these sentences a clue that only its answer fits, such as what the thing is doing or what it is for, never the answer in other words (no "inside", "on top" or "below" for a place), and keep ${count} blanks${dialogue}` : "",
                         swapped.length ? `blank ${swapped.map((v) => `${v.n} and the next blank`).join(", ")} are items of one list, so the learner may write them in either order and be marked wrong; blank only one item of each list, or give each blank a clue that fits only its answer, and keep ${count} blanks` : "",
                         wrong.length ? `the answer of blank ${wrong.map((b) => `${b.n} is "${blanks[b.n - 1]?.answers[0]}" but the text gives ${b.answer || "another value"} (${b.why})`).join("; ")}; recompute it and make the answers and the explanation agree` : "",
                         after.length ? `once the blanks the learner cannot work out are written in, ${after.map((b) => `the answer "${(repaired!.blanks as { answers: string[] }[])[b.n - 1]?.answers[0]}" is wrong: the text gives ${b.answer || "another value"} (${b.why})`).join("; ")}; recompute it` : "",
