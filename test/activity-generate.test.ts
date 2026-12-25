@@ -261,6 +261,9 @@ describe("friendly emoji and display math", () => {
         expect(dropSentenceCounters("Có 3 bạn, 1 bạn đi.\n\n👧🏽👧🏽👧🏽 - 👧🏽 = ?")).toBe("Có 3 bạn, 1 bạn đi.\n\n👧🏽👧🏽👧🏽 − 👧🏽 = ?");
         // Prod 25/12: hàng hình > 10 icon liền → nhóm 10; icon thay tên vật ngay sau số ("12 chiếc 🍪") vẫn xoá nhưng được ghi lại để báo lỗi mềm.
         expect(dropSentenceCounters("Có 11 khối.\n\n🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥\n🟦🟦🟦🟦🟦🟦🟦🟦🟦🟦")).toBe("Có 11 khối.\n\n🟥🟥🟥🟥🟥🟥🟥🟥🟥🟥 🟥\n🟦🟦🟦🟦🟦🟦🟦🟦🟦🟦");
+        // Prod 25/12: hàng dài trên dòng có chữ (không có dòng hình riêng, hay dòng hình kèm nhãn) cũng chia nhóm 10.
+        expect(dropSentenceCounters("Half of 20 là {{1}}.\n\n🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒 chia đều vào 2 đĩa.")).toBe("Half of 20 là {{1}}.\n\n🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒 🍒🍒🍒🍒🍒🍒🍒🍒🍒🍒 chia đều vào 2 đĩa.");
+        expect(dropSentenceCounters("🔵🔵🔵🔵🔵🔵🔵🔵🔵 (ngoài) + {{1}} (trong) = 🔵🔵🔵🔵🔵🔵🔵🔵🔵🔵🔵🔵🔵🔵🔵🔵 (tất cả)")).toBe("🔵🔵🔵🔵🔵🔵🔵🔵🔵 (ngoài) + {{1}} (trong) = 🔵🔵🔵🔵🔵🔵🔵🔵🔵🔵 🔵🔵🔵🔵🔵🔵 (tất cả)");
         const nouns: string[] = [];
         expect(dropSentenceCounters("Có 12 chiếc 🍪. Chia đều cho 4 bạn.\n\n🍪🍪🍪🍪🍪🍪🍪🍪🍪🍪\n🍪🍪", nouns)).toBe("Có 12 chiếc. Chia đều cho 4 bạn.\n\n🍪🍪🍪🍪🍪🍪🍪🍪🍪🍪\n🍪🍪");
         expect(dropSentenceCounters("There are 3 🍎.\n\n🍎🍎🍎", nouns)).toBe("There are 3.\n\n🍎🍎🍎");
