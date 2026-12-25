@@ -1040,6 +1040,13 @@ describe("activity contract shape (trang 3–6)", () => {
         expect((a.content.blanks as { answers: string[] }[]).map((x) => x.answers)).toEqual([["khí cacbonic", "khi cacbonic"], ["khí khổng", "khi khong"], ["lục lạp", "luc lap"]]);
         const spelling = toActivity({ ...vi, topic: "Chính tả" }, { title: "Điền từ", explanation: "Giải thích.", text: "{{1}} đi vào lá.", blanks: [{ answers: ["khi cacbonic"] }] });
         expect((spelling.content.blanks as { answers: string[] }[])[0]!.answers).toEqual(["khí cacbonic"]);
+        // Prod 25/12: chữ đã có dấu không bị đổi sang chữ khác dấu của tài liệu ("năm" ≠ "nắm"); chữ không dấu trong cụm vẫn lấy dấu tài liệu.
+        const count = ofType("FILL_BLANK", { content_language: "vi", source: { kind: "TEXT", text: "Nắm vững quy tắc đếm. Thủ đô là Hà Nội." } });
+        const five = toActivity(count, { title: "Đếm", explanation: "Số cuối cùng là năm.", text: "Bạn đếm: một, hai, ba, bốn, {{1}}. Thủ đô là {{2}}.", blanks: [{ answers: ["năm", "5"] }, { answers: ["Ha Nội"] }] });
+        expect((five.content.blanks as { answers: string[] }[]).map((x) => x.answers[0])).toEqual(["năm", "Hà Nội"]);
+        // Dấu đặt khác chỗ ("hòa" / "hoà" của sách) vẫn lấy chữ tài liệu.
+        const peace = toActivity(ofType("FILL_BLANK", { content_language: "vi", source: { kind: "TEXT", text: "Hoà bình là mong ước. Thuỷ triều lên xuống. Cây xanh tốt." } }), { title: "Điền từ", explanation: "Hoà bình và thuỷ triều là từ ghép.", text: "{{1}} là mong ước. {{2}} lên xuống. Cây {{3}} tốt.", blanks: [{ answers: ["hòa bình"] }, { answers: ["thủy triều"] }, { answers: ["xanh"] }] });
+        expect((peace.content.blanks as { answers: string[] }[]).map((x) => x.answers[0])).toEqual(["hoà bình", "thuỷ triều", "xanh"]);
     });
 
     it("đọc số lượng giáo viên gõ tắt; vượt trần thì lấy trần", () => {
