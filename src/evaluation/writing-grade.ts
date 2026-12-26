@@ -38,9 +38,12 @@ interface Rubric {
 const cambridge = (pass: Level, below: Level) => (mean: number): Level => (mean >= 3 ? pass : below);
 /**
  * IELTS → CEFR theo hình "CEFR to IELTS band score comparison chart" của ielts.org (đọc 24/12): 8,5 trở lên C2, C1 từ 7 (ielts.org: ngưỡng C1 nằm giữa 6,5 và 7, chọn 7 cho chắc),
- * B2 5,5–6,5, B1 4–5 (band 5 sát ranh B2). Dưới 4 hình không xếp cấp nào → null. So trên trung bình chưa làm tròn.
+ * B2 5,5–6,5, B1 4–5 (band 5 sát ranh B2). Dưới 4 hình không xếp cấp nào → null. So trên band làm tròn tới 0,5 (.25/.75 lên) như IELTS và như app hiện: trước đó 6,75 hiện "7.0" mà kèm B2.
  */
-export const ieltsLevel = (band: number): Level | null => (band >= 8.5 ? "C2" : band >= 7 ? "C1" : band >= 5.5 ? "B2" : band >= 4 ? "B1" : null);
+export const ieltsLevel = (mean: number): Level | null => {
+    const band = Math.round(mean * 2) / 2;
+    return band >= 8.5 ? "C2" : band >= 7 ? "C1" : band >= 5.5 ? "B2" : band >= 4 ? "B1" : null;
+};
 
 const KEY: TaskRule["criteria"] = [["CONTENT", 5], ["ORGANISATION", 5], ["LANGUAGE", 5]];
 const PET: TaskRule["criteria"] = [["CONTENT", 5], ["COMMUNICATIVE_ACHIEVEMENT", 5], ["ORGANISATION", 5], ["LANGUAGE", 5]];
@@ -744,6 +747,11 @@ export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSi
     // Hợp đồng 3.3: điểm trên mức thấp nhất phải có trích dẫn thật trong bài; lượt làm lại vẫn không có thì NOT_ASSESSED, không đoán.
     let unquoted = false;
     for (const c of read.criteria) if (c.score !== null && c.score > 0 && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
+    // Không tiêu chí nào có điểm là AI chấm hỏng: GRADED thì app trừ Kim cương mà chỉ hiện "Chưa chấm"; 502 thì app hoàn và cho chấm lại (moov-app 41cf4f7).
+    if (read.status === "GRADED" && read.criteria.every((c) => c.score === null)) {
+        logger.warn({ rubric: input.rubric, task_type: input.task_type, words: wordCount, unquoted, usage }, "writing grade: no criterion could be scored");
+        throw Object.assign(new AiActionError(502, { error: WRITING_AI_FAILED }, "no criterion could be scored"), { usage });
+    }
     // Các lượt chấm lệch nhau từ 3 điểm (tổng hay một tiêu chí; TOEIC thang 0–3/4/5: từ 2 điểm): AI không chắc, giáo viên nên xem.
     // Thiếu lượt, các lượt không cùng trạng thái, hay bản được chọn còn lỗi mềm: không được HIGH.
     // Lý do ghép từ nhiều lượt: lượt cho điểm trung vị có thể còn lý do tiếng Anh dù lượt gần trung vị (read.soft) sạch.

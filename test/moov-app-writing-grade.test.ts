@@ -301,8 +301,11 @@ describe("writing/grade: output model sai thì sửa hoặc làm lại", () => {
     it("trích dẫn không có trong bài: làm lại; lượt cuối vẫn sai thì tiêu chí NOT_ASSESSED (hợp đồng 3.3), tổng null, độ tin cậy LOW", async () => {
         const once = await ok({ ...base, answer_text: `${SAMPLE} [wg-bad-quote-once]` });
         expect([once.confidence, once.criteria.every((c) => c.evidence.length === 1)]).toEqual(["HIGH", true]);
-        const always = await ok({ ...base, answer_text: `${SAMPLE} [wg-bad-quote]` });
-        expect([always.confidence, always.criteria.map((c) => [c.status, c.score, c.evidence]), always.total, always.cefr]).toEqual(["LOW", [["NOT_ASSESSED", null, []], ["NOT_ASSESSED", null, []], ["NOT_ASSESSED", null, []]], null, null]);
+        const always = await ok({ ...base, answer_text: `${SAMPLE} [wg-one-noquote]` });
+        expect([always.confidence, always.criteria.map((c) => [c.status, c.score, c.evidence]), always.total, always.cefr]).toEqual(["LOW", [["NOT_ASSESSED", null, []], ["ASSESSED", 4, [expect.anything()]], ["ASSESSED", 4, [expect.anything()]]], null, null]);
+        // Không tiêu chí nào có điểm: 502 để app hoàn Kim cương, không trả bài "đã chấm" trống điểm.
+        const none = await grade({ ...base, answer_text: `${SAMPLE} [wg-bad-quote]` });
+        expect([none.statusCode, none.json()]).toEqual([502, { error: { code: "AI_FAILED", message: "AI chưa chấm được bài, thử lại sau." } }]);
     });
 
     it("thiếu tiêu chí ở lượt đầu → làm lại; điểm dạng chuỗi nhận, cờ lạ bỏ; nhận xét sai ngôn ngữ lượt cuối vẫn trả", async () => {
@@ -516,7 +519,7 @@ describe("writing/grade: IELTS (W2)", () => {
         const low = await ok({ ...near, rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_1", visual_facts: "Bar chart.", answer_text: `${ESSAY} [wg-no-overview]`, min_words: words + 7 });
         expect([low.criteria[0]!.score, low.criteria[0]!.reason]).toEqual([5, "Bài đủ ý, còn vài lỗi nhỏ."]);
         // Không trích được bài thì không chấm: không ghi "trừ 1 band". Câu tiếng Việt server thêm không che lý do tiếng Anh.
-        const unquoted = await ok({ ...near, answer_text: `${ESSAY} [wg-bad-quote]` });
+        const unquoted = await ok({ ...near, answer_text: `${ESSAY} [wg-one-noquote]` });
         expect([unquoted.criteria[0]!.status, unquoted.criteria[0]!.reason, unquoted.feedback.next_steps.length]).toEqual(["NOT_ASSESSED", "Bài đủ ý, còn vài lỗi nhỏ.", 2]);
         const llm = await import("../src/llm/gateway.js");
         const real = llm.streamChat;
@@ -532,11 +535,12 @@ describe("writing/grade: IELTS (W2)", () => {
         expect([english.criteria[0]!.reason, english.confidence]).toEqual([expect.stringMatching(/^Covers the task\. Trừ 1 band/), "MEDIUM"]);
     });
 
-    it("ieltsLevel theo hình ielts.org; totalOf giữ trung bình không làm tròn", () => {
-        expect([9, 8.5, 8.25, 7, 6.75, 5.5, 5.25, 4, 3.75].map(ieltsLevel)).toEqual(["C2", "C2", "C1", "C1", "B2", "B2", "B1", "B1", null]);
+    it("ieltsLevel theo hình ielts.org, so trên band làm tròn tới 0,5 như app hiện; totalOf giữ trung bình không làm tròn", () => {
+        expect([9, 8.25, 8, 6.75, 6.5, 5.25, 5, 3.75, 3.5].map(ieltsLevel)).toEqual(["C2", "C2", "C1", "C1", "B2", "B2", "B1", "B1", null]);
         const c = (score: number) => ({ code: "X", status: "ASSESSED" as const, score, max: 9, evidence: [], reason: "" });
         expect(totalOf([c(6), c(6), c(7), c(6)], WRITING_RUBRICS.IELTS_ACADEMIC!)).toEqual({ total: { score: 6.25, max: 9, scale: "IELTS_TASK_MEAN" }, cefr: { level: "B2", is_estimate: true } });
-        expect(totalOf([c(3), c(4), c(4), c(4)], WRITING_RUBRICS.IELTS_GENERAL!).cefr).toBeNull();
+        expect(totalOf([c(6), c(7), c(7), c(7)], WRITING_RUBRICS.IELTS_GENERAL!)).toMatchObject({ total: { score: 6.75 }, cefr: { level: "C1" } });
+        expect(totalOf([c(3), c(3), c(4), c(4)], WRITING_RUBRICS.IELTS_GENERAL!).cefr).toBeNull();
     });
 });
 
