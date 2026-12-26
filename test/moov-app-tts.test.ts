@@ -147,7 +147,18 @@ describe("POST /api/moov-app/tts", () => {
         await app.close();
     });
 
-    it("bài nghe `lines`: một dòng đọc bằng máy dự phòng (khác định dạng) → 503, dòng Google đã đọc vẫn trong cache", async () => {
+    it("bài nghe `lines`: hết hạn giữa chừng → lỗi đúng khuôn hợp đồng (502 TTS_UNAVAILABLE), không đọc dòng nào", async () => {
+        const { app, speak } = await setup();
+        speak.mockClear();
+        const { prepareLines, synthesizeLines } = await import("../src/evaluation/tts.js");
+        const p = prepareLines({ language: "en", lines: [{ text: "Hello there." }, { text: "Bye now." }] });
+        if ("error" in p) throw new Error(p.error.message);
+        await expect(synthesizeLines(p, AbortSignal.abort())).rejects.toMatchObject({ status: 502, body: { error: { code: "TTS_UNAVAILABLE" } } });
+        expect(speak).not.toHaveBeenCalled();
+        await app.close();
+    });
+
+    it("bài nghe `lines` (phòng hờ): một dòng trả bản dự phòng (khác định dạng) → 503, dòng Google đã đọc vẫn trong cache", async () => {
         const { app, speak, post } = await setup();
         const google = Buffer.concat([Buffer.from([0xff, 0xf3, 0x44, 0xc4]), Buffer.alloc(92)]);
         speak.mockClear().mockImplementation(async (input) =>
@@ -309,6 +320,12 @@ describe("gọi Google Chirp 3 HD, dự phòng Alibaba (BE 16/12)", () => {
             await expect(speak({ ...input, text: "x".repeat(20) }, undefined, { fallback: false })).rejects.toMatchObject({ status: 503, body: { error: { code: "TTS_UNAVAILABLE" } } });
             expect(fetchSpy).not.toHaveBeenCalled();
         }, { cap: 12 }));
+
+    it("bài nghe (fallback: false), chưa có key → 503, không gọi Alibaba", () =>
+        live(async (speak, fetchSpy) => {
+            await expect(speak(input, undefined, { fallback: false })).rejects.toMatchObject({ status: 503, body: { error: { code: "TTS_UNAVAILABLE" } } });
+            expect(fetchSpy).not.toHaveBeenCalled();
+        }, { apiKey: "" }));
 
     it("trần 0 → không bao giờ gọi Google", () =>
         live(async (speak, fetchSpy, used) => {
