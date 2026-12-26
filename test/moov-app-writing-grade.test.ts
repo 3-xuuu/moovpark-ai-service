@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { APIError, BadRequestError } from "openai";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildWritingMessages, combine, copiedShare, countWords, gradeWriting, ieltsLevel, locate, placeCorrections, totalOf, writingGradeIssue, WRITING_RUBRICS, type Read, type WritingGradeRequestT } from "../src/evaluation/writing-grade.js";
+import { buildWritingMessages, combine, copiedShare, countWords, givenWordsFound, gradeWriting, ieltsLevel, locate, placeCorrections, readGrade, slightlyShort, totalOf, writingGradeIssue, WRITING_RUBRICS, type Read, type WritingGradeRequestT } from "../src/evaluation/writing-grade.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 import { runFree } from "../src/http/run-free.js";
 import { logger } from "../src/logger.js";
@@ -72,7 +72,7 @@ describe("writing/grade: chấm đủ khuôn hợp đồng", () => {
         assertGrounded(b, SAMPLE);
         expect(b.feedback.strengths).toHaveLength(3);
         expect(b.flags).toEqual([]);
-        expect(b.meta).toMatchObject({ rubric_version: "3", prompt_version: "writing-grade-8" });
+        expect(b.meta).toMatchObject({ rubric_version: "3", prompt_version: "writing-grade-9" });
         expect(b.meta.prompt_tokens).toBeGreaterThan(0);
     });
 
@@ -466,6 +466,43 @@ describe("writing/grade: IELTS (W2)", () => {
         expect(String(buildWritingMessages(base)[0]?.content)).not.toContain("## IELTS");
     });
 
+    it("Academic Task 1 không có câu tổng quan mà điểm cao: làm lại, code giữ trần 5; có câu tổng quan, thư General và Task 2 thì không", async () => {
+        const spy = vi.spyOn(await import("../src/llm/gateway.js"), "streamChat");
+        const academic = { ...ielts, rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_1", visual_facts: "Bar chart: trips to school (millions), car 6 → 11, walking 13 → 6." };
+        const b = await ok({ ...academic, answer_text: `${ESSAY} [wg-no-overview]` });
+        expect([b.criteria.map((c) => c.score), spy.mock.calls.length]).toEqual([[5, 8, 8, 8], 6]);
+        expect(b.confidence).not.toBe("HIGH");
+        expect(String(spy.mock.calls.at(-1)![0].messages.at(-1)!.content)).toMatch(/no overview/);
+        expect(String(spy.mock.calls[0]![0].messages[1]!.content)).toContain('Write "opening", "opening_says" and "overview" just before "criteria".');
+        for (const body of [academic, { ...ielts, task_type: "IELTS_TASK_1", answer_text: `${ESSAY} [wg-no-overview]` }, { ...ielts, rubric: "IELTS_ACADEMIC", answer_text: `${ESSAY} [wg-no-overview]` }]) {
+            spy.mockClear();
+            expect([(await ok(body)).criteria[0]!.score, spy.mock.calls.length]).toEqual([8, 3]);
+        }
+        expect(String(spy.mock.calls[0]![0].messages[1]!.content)).not.toContain("opening_says");
+    });
+
+    it("thiếu ít từ (từ 4/5 số tối thiểu): model không thấy số từ, code trừ 1 band kèm lý do và lời dặn, hụt trong 5% chỉ dặn; đủ từ, thiếu nhiều, bài đã ≤ 5, thang khác thì không", async () => {
+        const sent = (body: WritingGradeRequestT) => JSON.parse(/<data type="writing_task">(.*)<\/data>/s.exec(String(buildWritingMessages(body)[1]?.content))![1]!) as { word_count: number | null; min_words: number | null };
+        const words = countWords(ESSAY);
+        const near = { ...ielts, min_words: words + 6 };
+        expect([sent(near).word_count, sent(near).min_words]).toEqual([null, null]);
+        const b = await ok(near);
+        expect([b.criteria.map((c) => c.score), b.total?.score, b.word_count, b.flags]).toEqual([[7, 8, 8, 8], 7.75, words, ["UNDER_LENGTH"]]);
+        expect(b.criteria[0]!.reason).toContain(`Trừ 1 band vì bài có ${words} từ, đề cần ít nhất ${words + 6} từ.`);
+        expect(b.feedback.next_steps.at(-1)).toBe(`Em viết thêm để bài đủ ít nhất ${words + 6} từ nhé.`);
+        const en = await ok({ ...near, feedback_language: "en" });
+        expect([en.criteria[0]!.reason, en.feedback.next_steps.at(-1)]).toEqual([expect.stringContaining("One band off"), expect.stringContaining(`at least ${words + 6} words`)]);
+        const close = await ok({ ...ielts, min_words: words + 4 });
+        expect([close.criteria[0]!.score, close.criteria[0]!.reason, close.feedback.next_steps.at(-1)]).toEqual([8, "Bài đủ ý, còn vài lỗi nhỏ.", `Em viết thêm để bài đủ ít nhất ${words + 4} từ nhé.`]);
+        // Biên: đúng 4/5 còn tính là thiếu ít, dưới 4/5 và đủ từ thì không; thang Cambridge/TOEIC giữ cách cũ.
+        const at = (min_words: number, extra = {}) => slightlyShort({ ...ielts, min_words, ...extra } as WritingGradeRequestT);
+        expect([at(words), at(words / 0.8), at(words / 0.8 + 1), at(words + 6, { rubric: "TOEIC_SW", task_type: "TOEIC_W_OPINION_ESSAY" }), at(words + 6, { rubric: "CAMBRIDGE_B1_PRELIMINARY", task_type: "ARTICLE" })]).toEqual([null, words / 0.8, null, null, null]);
+        const far = { ...ielts, min_words: words * 2 };
+        expect([sent(far).word_count, (await ok(far)).criteria[0]!.score]).toEqual([words, 8]);
+        const low = await ok({ ...near, rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_1", visual_facts: "Bar chart.", answer_text: `${ESSAY} [wg-no-overview]`, min_words: words + 7 });
+        expect([low.criteria[0]!.score, low.criteria[0]!.reason]).toEqual([5, "Bài đủ ý, còn vài lỗi nhỏ."]);
+    });
+
     it("ieltsLevel theo hình ielts.org; totalOf giữ trung bình không làm tròn", () => {
         expect([9, 8.5, 8.25, 7, 6.75, 5.5, 5.25, 4, 3.75].map(ieltsLevel)).toEqual(["C2", "C2", "C1", "C1", "B2", "B2", "B1", "B1", null]);
         const c = (score: number) => ({ code: "X", status: "ASSESSED" as const, score, max: 9, evidence: [], reason: "" });
@@ -552,6 +589,58 @@ describe("writing/grade: TOEIC (W3)", () => {
 });
 
 describe("writing-grade: hàm nhỏ", () => {
+    // Một lượt model → readGrade, đổi vài trường của output mẫu.
+    const read = (over: object, answer = SAMPLE, input: Partial<WritingGradeRequestT> = {}) => {
+        const body = { ...base, answer_text: answer, ...input };
+        const rule = WRITING_RUBRICS[body.rubric]!.tasks[body.task_type]!;
+        const criteria = rule.criteria.map(([code]) => ({ code, evidence: ["Yesterday I buyed a new racket."], reason: "Bài đủ ý.", score: 4 }));
+        return readGrade({ status: "GRADED", corrections: [], criteria, flags: [], confidence: "HIGH", feedback: { strengths: ["Em viết rõ."], next_steps: ["Em ôn động từ."], summary: "Em viết tốt." }, ...over }, { input: body, rule, answer });
+    };
+
+    it("givenWordsFound: từ cho sẵn đổi dạng theo quy tắc vẫn là có trong bài; từ khác nghĩa trông giống thì không", () => {
+        expect(givenWordsFound(["point", "chart"], "The woman is pointing at a chart on the whiteboard.")).toEqual({ point: "pointing", chart: "chart" });
+        expect(givenWordsFound(["passengers", "in front of", "so that"], "A passenger stands In Front of the desk.")).toEqual({ passengers: "passenger", "in front of": "in front of" });
+        expect(givenWordsFound(["carry", "stop", "arrange", "watch"], "He carries bags, stopped, is arranging and watches.")).toEqual({ carry: "carries", stop: "stopped", arrange: "arranging", watch: "watches" });
+        expect(givenWordsFound(["car", "star", "write", "as"], "She cares, is staring, wrote a class.")).toEqual({});
+        expect(givenWordsFound([], "Any sentence.")).toEqual({});
+    });
+
+    it("trích dẫn ghép bằng \"...\": tách từng khúc có thật, trọn từ; khúc bịa thì bỏ, bịa hết vẫn là lỗi mềm", () => {
+        const quotes = (evidence: string[]) => {
+            const got = read({ criteria: ["CONTENT", "ORGANISATION", "LANGUAGE"].map((code) => ({ code, evidence, reason: "Bài đủ ý.", score: 4 })) });
+            return [got.criteria[0]!.evidence.map((e) => e.quote), got.soft.length];
+        };
+        expect(quotes(["Hi Sam,... Yesterday... See you"])).toEqual([["Hi Sam", "Yesterday", "See you"], 0]);
+        expect(quotes(["On Saturday… because it is fun, …"])).toEqual([["On Saturday", "because it is fun"], 0]);
+        // "ring" nằm trong "bring": không phải trọn từ.
+        expect(quotes(["ring... never written"])).toEqual([[], 3]);
+    });
+
+    it("nhận xét: ý nêu band bị bỏ khi còn ý khác; chữ Hán ở nhận xét, lý do hay giải thích lỗi → làm lại một lần", () => {
+        const good = { strengths: ["Em viết rõ."], next_steps: ["Em ôn động từ."], summary: "Em viết tốt." };
+        const band = read({ feedback: { ...good, next_steps: ["Để đạt Band 9, em thêm chi tiết.", "Em ôn động từ."] } });
+        expect([band.feedback.next_steps, band.soft]).toEqual([["Em ôn động từ."], []]);
+        expect(read({ feedback: { ...good, next_steps: ["Để đạt Band 9, em thêm chi tiết."] } }).soft).toHaveLength(1);
+        const chinese = [
+            { feedback: { ...good, next_steps: ["Em đáp ứng yêu cầu字数 nhé."] } },
+            { criteria: ["CONTENT", "ORGANISATION", "LANGUAGE"].map((code) => ({ code, evidence: ["Yesterday"], reason: "Bài đủ 内容 của đề.", score: 4 })) },
+            { corrections: [{ original: "buyed", suggestion: "bought", type: "VERB_TENSE", explanation: "Quá khứ 过去 của buy là bought." }] },
+        ];
+        for (const over of chinese) expect(read(over).soft).toEqual([expect.stringContaining("Chinese characters")]);
+        expect(read({}).soft).toEqual([]);
+    });
+
+    it("Academic Task 1: thiếu khoá overview → nhắc; câu mở bài đã nêu kết quả (RESULT) thì không bị trần", () => {
+        const task1 = { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_1", visual_facts: "Bar chart." } as const;
+        const criteria = ["TASK_ACHIEVEMENT", "COHERENCE_COHESION", "LEXICAL_RESOURCE", "GRAMMAR"].map((code) => ({ code, evidence: ["Yesterday"], reason: "Bài đủ ý.", score: 8 }));
+        const got = (over: object) => ((x) => [x.criteria[0]!.score, x.soft.length])(read({ criteria, ...over }, SAMPLE, task1));
+        expect(got({})).toEqual([8, 1]);
+        expect(got({ opening_says: "RESULT", overview: null })).toEqual([8, 0]);
+        expect(got({ opening_says: "TOPIC", overview: null })).toEqual([5, 1]);
+        expect(got({ opening_says: "TOPIC", overview: "Yesterday I buyed a new racket." })).toEqual([8, 0]);
+        expect(got({ opening_says: "TOPIC", overview: null, criteria: criteria.map((c) => ({ ...c, score: 4 })) })).toEqual([4, 0]);
+    });
+
     it("countWords theo hợp đồng: cụm có chữ hoặc số", () => {
         expect(countWords(SAMPLE)).toBe(40);
         expect([countWords(""), countWords(" — ... !! "), countWords("9 o'clock, 3.5km"), countWords("Xin chào bạn")]).toEqual([0, 0, 3, 3]);

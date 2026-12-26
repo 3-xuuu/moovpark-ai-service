@@ -479,7 +479,8 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         // [wg-missing] lượt đầu thiếu tiêu chí; [wg-english-feedback]/[wg-vietnamese-feedback] nhận xét sai ngôn ngữ mọi lượt; [wg-off-topic] cờ OFF_TOPIC mà điểm cao; [wg-flags] cờ lạ + điểm chuỗi;
         // [wg-null] tiêu chí đầu không chấm được (null); [wg-incomprehensible] Movers COMPREHENSIBLE 0 mà ACCURACY 1; [wg-broken-seed-1] chỉ lượt chấm seed 1 hỏng mọi lần;
         // [wg-off-topic-noquote] như [wg-off-topic] mà tiêu chí đầu không có trích dẫn; [wg-band-talk] lượt đầu nhận xét nhắc band; [wg-age-bands] nhận xét có chữ "bands" không phải điểm;
-        // [wg-seed-score] mọi tiêu chí = seed − 1 (lượt 1–3 cho 0, 1, 2: các lượt lệch nhau 2 điểm); [wg-english-reason] lượt đầu "reason" tiếng Anh dù nhận xét tiếng Việt.
+        // [wg-seed-score] mọi tiêu chí = seed − 1 (lượt 1–3 cho 0, 1, 2: các lượt lệch nhau 2 điểm); [wg-english-reason] lượt đầu "reason" tiếng Anh dù nhận xét tiếng Việt;
+        // [wg-no-overview] IELTS Academic Task 1 không có câu tổng quan mà điểm vẫn cao.
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const input = JSON.parse(/<data type="writing_task">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}") as { rubric?: string; task_type?: string; answer?: string; feedback_language?: string };
         const retry = p.messages.some((m) => m.role === "assistant");
@@ -511,7 +512,9 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             : JSON.stringify(answer.includes("[wg-not-english]")
                 ? { status: "NOT_RATEABLE", not_rateable_reason: "WRONG_LANGUAGE", corrections: [], criteria: [], flags: [], confidence: "HIGH", feedback: { strengths: [], next_steps: [vi ? "Em viết lại bằng tiếng Anh nhé." : "Write it again in English."], summary: vi ? "Bài cần viết bằng tiếng Anh nên chưa chấm được." : "The answer must be in English." } }
                 : {
-                    status: "GRADED", not_rateable_reason: null, corrections, criteria,
+                    status: "GRADED", not_rateable_reason: null, corrections,
+                    ...(input.rubric === "IELTS_ACADEMIC" && input.task_type === "IELTS_TASK_1" ? { opening: quote, opening_says: "TOPIC", overview: answer.includes("[wg-no-overview]") ? null : quote } : {}),
+                    criteria,
                     flags: offTopic ? ["OFF_TOPIC"] : answer.includes("[wg-flags]") ? ["SENSITIVE_CONTENT", "MADE_UP_FLAG"] : [],
                     confidence: "HIGH",
                     feedback: vi
