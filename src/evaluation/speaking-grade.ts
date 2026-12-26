@@ -574,8 +574,10 @@ type Graded = { result: SpeakingGradeResult; model: string | null; usage: Usage;
  * shortcut: mốc tự đặt theo số đo 26/12 (giọng Google đọc đúng 77–79, bỏ một câu 62, đọc 3/7 câu 35; người học đọc kém 38–54) và máy chưa chấm ngữ điệu; có bài giáo viên chấm thì chỉnh lại.
  */
 const READ_BANDS: [number, number][] = [[72, 3], [55, 2]];
-/** Máy chấm không nghe ra đoạn văn (OFF_SCRIPT) mà bản chữ có từ mức này số từ ≥ 4 chữ cái của đoạn: đọc đúng bài nhưng rất khó nghe (1 điểm), không phải đọc bài khác (0). */
+/** Máy chấm không khớp được đoạn văn mà từ mức này số từ dài máy nghe rõ là chữ của đoạn: em đọc đúng bài (thiếu nhiều hay rất khó nghe, 1 điểm), không phải nói/đọc bài khác (0). */
 const READ_OVERLAP = 0.5;
+/** Máy nghe chữ nghe rõ từ chừng này từ thì xét bản chữ thay vì tin lời "không nghe rõ" của máy chấm (đường bài dài báo NO_SPEECH cả khi em nói rõ mà khớp đoạn văn quá ít). */
+const MIN_CLEAR_WORDS = 5;
 /**
  * Hạn lượt nghe chữ (đi trước chấm âm): Whisper trên card đồ hoạ ~1 giây cho 45 giây, chờ lượt máy chấm ≤ 20 giây; card hỏng chạy CPU ~2 giây mỗi giây bản ghi (45 giây vẫn
  * qua bài ~20 giây). Chấm âm còn ≥ 50 giây, bài 60 giây tệ nhất ~33 giây.
@@ -584,11 +586,15 @@ const SPEECH_DEADLINE_S = 45;
 /** Bản ghi đọc to dài nhất máy chấm nhận (+ 0,5 giây lệch khung đầu/cuối của bộ giải mã). */
 const READ_MAX_MS = 60_500;
 
-/** Phần từ dài (≥ 4 chữ cái, không tính "the", "and"… mà bài nào cũng có) của đoạn văn có trong bản chữ máy nghe rõ. */
-function passageOverlap(passage: string, h: Heard): number {
-    const said = new Set(h.speech!.words.filter((w) => !w.unsure).map((w) => spokenWord(w.text)));
-    const want = [...new Set(passage.split(/\s+/).map(spokenWord).filter((w) => w.length >= 4))];
-    return want.length ? want.filter((w) => said.has(w)).length / want.length : 0;
+/**
+ * Phần lớn từ dài (≥ 4 chữ cái, không tính "the", "and"… bài nào cũng có) máy nghe rõ là chữ của đoạn văn: em đọc đúng bài, kể cả mới đọc một phần
+ * (tính trên lời em nói, không trên đoạn văn: đọc nửa bài vẫn là đọc đúng bài).
+ */
+function readsPassage(passage: string, h: Heard): boolean {
+    const want = new Set(passage.split(/\s+/).map(spokenWord).filter((w) => w.length >= 4));
+    const said = h.speech!.words.filter((w) => !w.unsure).map((w) => spokenWord(w.text)).filter((w) => w.length >= 4);
+    const hit = said.filter((w) => want.has(w)).length;
+    return hit >= 3 && hit >= READ_OVERLAP * said.length;
 }
 
 /** Trích dẫn (hợp đồng 3.3): cụm 5 từ của bản chữ quanh từ máy chấm thấp nhất (điểm < 3) hay cao nhất; không tìm thấy trong bản chữ thì từ rõ đầu tiên. */
@@ -612,8 +618,8 @@ function readAloudFeedback(input: SpeakingGradeRequestT, band: number, read: Pro
     const vi = input.feedback_language === "vi";
     const you = address(input) === "em" ? "Em" : "Bạn";
     if (!read) {
-        const summary = band ? (vi ? "Máy khó nghe ra đoạn văn trong bản ghi." : "The passage is hard to make out in the recording.") : vi ? "Máy chưa nghe ra đoạn văn của đề trong bản ghi." : "The machine could not find the passage in the recording.";
-        return { strengths: [], next_steps: [band ? (vi ? `${you} đọc chậm, rõ từng từ của đoạn văn nhé.` : "Read the passage slowly and say each word clearly.") : readOnScreen(input)], summary };
+        const summary = band ? (vi ? "Máy chỉ nghe ra một phần đoạn văn trong bản ghi." : "The machine could only make out part of the passage in the recording.") : vi ? "Máy chưa nghe ra đoạn văn của đề trong bản ghi." : "The machine could not find the passage in the recording.";
+        return { strengths: [], next_steps: [band ? (vi ? `${you} đọc hết đoạn văn, chậm và rõ từng từ nhé.` : "Read the whole passage slowly and say each word clearly.") : readOnScreen(input)], summary };
     }
     const words = read.words;
     const omitted = words.some((w) => w.error_type === "OMISSION");
@@ -621,7 +627,7 @@ function readAloudFeedback(input: SpeakingGradeRequestT, band: number, read: Pro
     const choppy = read.fluency < 75;
     const gaps = [
         hard.length > 0 && (vi ? "vài từ chưa rõ" : "a few unclear words"),
-        omitted && (vi ? "vài chỗ bị bỏ sót" : "some parts left out"),
+        omitted && (read.completeness < 75 ? (vi ? "nhiều đoạn chưa đọc" : "large parts not read") : vi ? "vài chỗ bị bỏ sót" : "some parts left out"),
         choppy && (vi ? "nhiều chỗ ngắt quãng" : "many breaks"),
     ].filter((x): x is string => !!x);
     const list = gaps.join(vi ? " và " : " and ");
@@ -668,12 +674,15 @@ async function gradeReadAloud(input: SpeakingGradeRequestT, audio: Map<string, B
     if (!speech) throw fail(422, "NO_SPEECH", NO_SPEECH);
     // bản ghi quá dài thì máy chấm đọc to cũng từ chối: báo ngay, khỏi giữ lượt bài đọc dài
     if (speech.duration_ms > READ_MAX_MS) throw fail(400, "INVALID_REQUEST", "Bản ghi đọc to dài hơn 60 giây.");
-    // Đoạn văn máy chưa đọc được (chữ số, từ lạ, > 1.000 ký tự/150 từ) → 400 TEXT_NOT_SUPPORTED; im lặng, bận, file hỏng: chuyển nguyên lỗi máy chấm.
-    const read = await scorePronunciation(r.prompt_text, buf, signal, endAt - Date.now()).catch((e: unknown) => {
-        if (!(e instanceof AiActionError) || (e.body as { error?: { code?: string } }).error?.code !== "OFF_SCRIPT") throw e;
-        return null; // máy chấm không nghe ra đoạn văn: đọc bài khác, hay đọc đúng bài mà rất khó nghe (xét bản chữ)
-    });
     const h = heardOf(r, speech);
+    const clear = speech.words.filter((w) => !w.unsure).length;
+    // Đoạn văn máy chưa đọc được (chữ số, từ lạ, > 1.000 ký tự/150 từ) → 400 TEXT_NOT_SUPPORTED; bận, file hỏng, bản ghi gần như không có lời: chuyển nguyên lỗi máy chấm.
+    const read = await scorePronunciation(r.prompt_text, buf, signal, endAt - Date.now()).catch((e: unknown) => {
+        const code = e instanceof AiActionError ? (e.body as { error?: { code?: string } }).error?.code : undefined;
+        // máy chấm không khớp được đoạn văn (prod 26/12: nói bài khác rõ ràng cũng ra NO_SPEECH "không nghe rõ tiếng đọc"): đọc bài khác, đọc thiếu nhiều hay rất khó nghe, xét bản chữ
+        if (code === "OFF_SCRIPT" || (code === "NO_SPEECH" && clear >= MIN_CLEAR_WORDS)) return null;
+        throw e;
+    });
     const engine = `${speech.meta.asr}+${(read ?? speech).meta.engine}/${(read ?? speech).meta.engine_version}`;
     const wordCount = countWords(h.text);
     const flags = speech.words.length >= 4 && speech.words.filter((w) => w.unsure).length >= LOW_ASR_SHARE * speech.words.length ? ["LOW_ASR_CONFIDENCE"] : [];
@@ -690,7 +699,7 @@ async function gradeReadAloud(input: SpeakingGradeRequestT, audio: Map<string, B
         };
         return { result, model: null, usage, engine };
     }
-    const close = !read && passageOverlap(r.prompt_text, h) >= READ_OVERLAP;
+    const close = !read && readsPassage(r.prompt_text, h);
     const score = read ? (READ_BANDS.find(([min]) => read.score >= min)?.[1] ?? 1) : close ? 1 : 0;
     const hard = read ? [...new Set(read.words.filter((w) => w.error_type === "MISPRONUNCIATION").sort((a, b) => a.score - b.score).map((w) => bareWord(w.text).toLowerCase()).filter(Boolean))].slice(0, 3) : [];
     const omitted = read?.words.filter((w) => w.error_type === "OMISSION").length ?? 0;
@@ -700,7 +709,7 @@ async function gradeReadAloud(input: SpeakingGradeRequestT, audio: Map<string, B
             ? `Máy chấm âm ước ${read.score}/100, đọc đủ ${read.completeness}% đoạn văn${omitted ? ` (sót ${omitted} từ)` : ""}.${quoted ? ` Từ khó nghe nhất: ${quoted}.` : ""} Máy chưa chấm ngữ điệu và trọng âm câu.`
             : `Machine estimate ${read.score}/100, ${read.completeness}% of the passage read${omitted ? ` (${omitted} words left out)` : ""}.${quoted ? ` Hardest words: ${quoted}.` : ""} Intonation and sentence stress are not machine-scored yet.`
         : close
-            ? lang === "vi" ? "Máy không nghe ra đoạn văn dù bản chữ có nhiều từ của đề: đọc đúng bài nhưng rất khó nghe." : "The machine could not follow the passage, although the transcript has many of its words: hard to understand."
+            ? lang === "vi" ? "Máy chấm không khớp được đoạn văn dù bản chữ phần lớn là chữ của đề: đọc thiếu nhiều hoặc rất khó nghe." : "The scorer could not match the passage, although most of the transcript comes from it: much was left out or hard to understand."
             : lang === "vi" ? "Máy không nghe ra đoạn văn của đề trong bản ghi." : "The machine could not find the passage in the recording.";
     const criteria: CriterionOut[] = [{ code: "HOLISTIC", status: "ASSESSED", score, max: TOEIC_MAX[r.task_type]!, evidence: score > 0 ? readEvidence(h, read?.words ?? [], score < 3) : [], reason: clip(reason, 300) }];
     const result: SpeakingGradeResult = {
