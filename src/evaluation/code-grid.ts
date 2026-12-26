@@ -347,14 +347,63 @@ export function toProgram(moves: readonly Move[], canRepeat: boolean): GridNode[
     return parts.map((p) => (typeof p === "string" ? node(p) : { id: `b${++n}`, type: "REPEAT", times: p.times, body: p.body.map(node) }));
 }
 
+/**
+ * Lời giải dạng "lặp n lần: nếu có vật cản thì nhảy (hay quay), không thì đi tới" cho bài dạy câu lệnh nếu; null khi lưới không đi được theo kiểu đó.
+ * BFS không bao giờ ra khối nếu, nên bài "câu lệnh nếu" có lời giải mẫu không hề dùng nó (prod 27/12).
+ */
+export function solveWithIf(rows: readonly string[]): GridNode[] | null {
+    const coins = coinsIn(rows);
+    const pick: GridNode[] = coins ? [{ id: "b5", type: "PICK" }] : [];
+    const loop = (times: number, body: GridNode[]): GridNode[] => [{ id: "b1", type: "REPEAT", times, body: [...body, ...pick] }];
+    const solved = (program: GridNode[]) => { const run = runGrid(rows, 0, program); return run.reached && run.coins === coins; };
+    // Đi thẳng là tới: khối nếu thừa.
+    for (let times = 1; times < MAX_WIDTH; times++) if (solved(loop(times, [{ id: "b4", type: "FORWARD" }]))) return null;
+    for (const then of ["JUMP", "TURN_RIGHT", "TURN_LEFT"] as const) {
+        for (let times = 2; times <= MAX_REPEAT; times++) {
+            const program = loop(times, [{ id: "b2", type: "IF_OBSTACLE", then: [{ id: "b3", type: then }], else: [{ id: "b4", type: "FORWARD" }] }]);
+            if (solved(program)) return program;
+        }
+    }
+    return null;
+}
+
+/** Lật lưới trên xuống dưới: đường rẽ phải thành rẽ trái. */
+export const flipRows = (rows: readonly string[]) => [...rows].reverse().map((r) => r.replace(/[\^v]/g, (c) => (c === "^" ? "v" : "^")));
+/** Bài dạy câu lệnh nếu: quay sẵn robot về hướng mà "lặp: nếu có vật cản thì nhảy, không thì đi tới" tới được đích; không có hướng nào thì giữ nguyên. */
+export function faceForIf(rows: readonly string[]): string[] {
+    for (const c of ["", ">", "v", "<", "^"]) {
+        const turned = rows.map((r) => (c ? r.replace(/[\^>v<]/, c) : r));
+        const found = solveWithIf(turned);
+        // Xoay robot vào tường trống để "nếu" có việc thì đề sai ("nhìn về lá cờ") và khối nếu vẫn thừa: chỉ xoay khi nhánh nếu là nhảy qua vật cản.
+        if (found && (!c || found[0]!.body![0]!.then![0]!.type === "JUMP")) return turned;
+    }
+    return [...rows];
+}
+
+// Tên khối đúng chữ trên màn hình học sinh (moov-app `student.learn.codeGrid.block`).
 const WORDS = {
-    vi: { FORWARD: "đi tới", TURN_LEFT: "quay trái", TURN_RIGHT: "quay phải", JUMP: "nhảy", PICK: "nhặt xu", WAIT: "chờ", repeat: (n: number, body: string) => `lặp ${n} lần (${body})`, head: (n: number) => `Lời giải mẫu (${n} khối): ` },
-    en: { FORWARD: "move forward", TURN_LEFT: "turn left", TURN_RIGHT: "turn right", JUMP: "jump", PICK: "pick up the coin", WAIT: "wait", repeat: (n: number, body: string) => `repeat ${n} times (${body})`, head: (n: number) => `Sample solution (${n} blocks): ` },
+    vi: { FORWARD: "đi tới", TURN_LEFT: "quay trái", TURN_RIGHT: "quay phải", JUMP: "nhảy qua", PICK: "nhặt xu", WAIT: "đợi", REPEAT: "lặp lại", IF_OBSTACLE: "nếu có vật cản phía trước", branch: (yes: string, no: string) => `nếu có vật cản phía trước thì ${yes}, nếu không ${no}`, repeat: (n: number, body: string) => `lặp ${n} lần (${body})`, head: (n: number) => `Lời giải mẫu (${n} khối): ` },
+    en: { FORWARD: "move forward", TURN_LEFT: "turn left", TURN_RIGHT: "turn right", JUMP: "jump over", PICK: "pick up coin", WAIT: "wait", REPEAT: "repeat", IF_OBSTACLE: "if there is an obstacle ahead", branch: (yes: string, no: string) => `if there is an obstacle ahead then ${yes}, otherwise ${no}`, repeat: (n: number, body: string) => `repeat ${n} times (${body})`, head: (n: number) => `Sample solution (${n} blocks): ` },
 };
 /** Lời giải bằng chữ theo ngôn ngữ của giáo viên (vi, còn lại tiếng Anh): đúng từng khối, không phải model đoán. */
 export function describeProgram(program: readonly GridNode[], language: string): string {
     const w = language === "vi" ? WORDS.vi : WORDS.en;
     const say = (nodes: readonly GridNode[]): string =>
-        nodes.map((n) => (n.type === "REPEAT" ? w.repeat(n.times ?? 0, say(n.body ?? [])) : w[n.type as keyof typeof w] as string)).join(", ");
+        nodes.map((n) => (n.type === "REPEAT" ? w.repeat(n.times ?? 0, say(n.body ?? [])) : n.type === "IF_OBSTACLE" ? w.branch(say(n.then ?? []), say(n.else ?? [])) : w[n.type as keyof typeof w] as string)).join(", ");
     return `${w.head(countBlocks(program))}${say(program)}.`;
+}
+/** Mã khối trong lời đề ("IF_OBSTACLE", "**REPEAT** (Lặp lại)", "Lặp lại (REPEAT)") → tên khối học sinh thấy trên màn hình, không lặp hai lần. */
+export function nameGridBlocks(text: string, language: string): string {
+    const w = language === "vi" ? WORDS.vi : WORDS.en;
+    const ids = "FORWARD|TURN_LEFT|TURN_RIGHT|JUMP|WAIT|PICK|REPEAT|IF_OBSTACLE";
+    const has = (a: string, id: BlockType) => a.toLowerCase().includes(w[id].slice(0, 6));
+    return text
+        .replace(new RegExp(`(.{0,40}?)(\\s{0,3})\\(["'\`*]*(${ids})["'\`*]*\\)`, "g"), (_all, before: string, gap: string, id: BlockType) => `${before}${has(before, id) ? "" : `${gap}(${w[id]})`}`)
+        // Tiếng Anh dùng mã khối làm động từ ("PICK up every coin", "move FORWARD twice"): chỉ hạ chữ thường, thay bằng tên khối thì lặp chữ.
+        .replace(new RegExp(language === "vi" ? "(?!)" : "(?<=\\b(?:[Mm]ov(?:e|es|ing)|[Gg]o(?:es|ing)?) [\"'`*]*)FORWARD\\b|\\b(?:JUMP|PICK|WAIT|REPEAT)(?=[\"'`*]* (?!blocks?\\b|commands?\\b|and\\b|or\\b|to\\b)[a-z0-9])", "g"), (verb) => verb.toLowerCase())
+        // Phần giải nghĩa trong ngoặc bắt đầu bằng chính tên khối thì gộp lại: "REPEAT (lặp lại 3 lần)" → "lặp lại 3 lần".
+        .replace(new RegExp(`\\b(${ids})\\b(["'\`*]*)(\\s{0,3}\\([^()]{1,60}\\))?`, "g"), (_all, id: BlockType, marks: string, gloss: string | undefined) => {
+            const inside = gloss?.trim().slice(1, -1).trim() ?? "";
+            return `${w[id]}${marks}${inside.toLowerCase().startsWith(w[id]) ? inside.slice(w[id].length) : (gloss ?? "")}`;
+        });
 }
