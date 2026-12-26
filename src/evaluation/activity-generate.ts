@@ -11,7 +11,7 @@ import { blockList, blockNamesPrompt, checkJrRubric, checkStageRubric, JR_OFF_FE
 import { codeTextProblem } from "./code-text.js";
 import { attachMedia, hasMediaMark, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks, type MediaItem } from "./activity-media.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
-import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, padRows, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
+import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, nameGridBlocks, padRows, repairGrid, runGrid, setCoins, solveGrid, solveWithIf, toProgram, type BlockType, type GridNode } from "./code-grid.js";
 import { fixVerseQuestion, poemRules } from "./vi-poem-rules.js";
 import { RHYME_WORDS } from "./vi-rhyme-words.js";
 
@@ -214,6 +214,15 @@ export function throwIfUnusable(raw: unknown, usage: object): void {
 const VIOLENCE_WORDS =
     /\b(stab\w*|shoot\w*|shot|guns?|gunm[ae]n|gunfire|kill\w*|murder\w*|massacre\w*|slaughter\w*|corpses?|bodies|blood\w*|bleed\w*|assault\w*|terror\w*|behead\w*|tortur\w*|rape[ds]?|kidnap\w*|weapons?|giet|sat hai|thi the|xac chet|tu thi|hung thu|nan nhan|tu vong|thiet mang|an mang|khung bo|tu sat|hanh hung|tra tan|hiep dam|bat coc|xa sung)\b/;
 const VIOLENCE_VI = /đâm|chém|bắn|máu|súng/;
+const VI_SYLLABLE = /^(?:ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdghklmnprstvx])?[aeiouy]{1,3}(?:ch|ng|nh|[cmnpt])?$/;
+/** Chủ đề có thể là tiếng Việt gõ không dấu: không chữ nào có dấu, đa số là âm tiết tiếng Việt. Trùng với câu tiếng Anh ngắn ("My pet") cũng không sao: lời nhắc bảo chép lại y nguyên. */
+export function unmarkedVi(topic: string | null | undefined): boolean {
+    if (!topic || topic.normalize("NFD") !== topic || /[đĐ]/.test(topic)) return false;
+    const words = topic.toLowerCase().match(/[a-z]+/g) ?? [];
+    return words.length >= 2 && words.filter((w) => VI_SYLLABLE.test(w)).length >= words.length * 0.6;
+}
+// "con ca voi" thành cá vàng, "thanh ngu" thành thanh điệu (prod 27/12): cho model viết lại chủ đề có dấu trước khi soạn thì hiểu nhầm 10/132 → 1/132.
+const TOPIC_READ = `The topic seems to be Vietnamese typed without tone marks. Start the JSON object with "topic_read": the topic written again with its tone marks, same words in the same order, the way it appears in the Vietnamese school curriculum for this subject and level (for example "con ca voi" is "con cá voi" (whale), "thanh ngu" in a Vietnamese lesson is "thành ngữ" (idioms)); copy it unchanged when it is English. Then write the activity about exactly that.`;
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/đ/g, "d");
 
 /**
@@ -578,10 +587,32 @@ export function talkTask(input: Pick<ActivityGenerateRequestT, "talk_guide" | "l
  */
 const EXAMPLE_CLAUSE =
     /\s*\((?:e\.\s?g\.|(?:for (?:example|instance)|such as|like)(?![\p{L}]))[^()]*\)|,?\s+(?:such as|e\.\s?g\.|for (?:example|instance))(?![\p{L}])[^.;()]*?(?=,?\s+and\s+(?:explain|say|give|describe|suggest|tell|ask|state|mention|include|discuss)(?![\p{L}])|\.?\s*$)/giu;
+const usedBlocks = (nodes: readonly GridNode[]): string[] => nodes.flatMap((n) => [n.type, ...usedBlocks(n.body ?? []), ...usedBlocks(n.then ?? []), ...usedBlocks(n.else ?? [])]);
+/** Khối mà chủ đề (không đọc lời dặn: "không dùng vòng lặp") của bài CODE_GRID dạy: lời giải phải dùng tới. */
+export function gridTopicBlocks(input: Pick<ActivityGenerateRequestT, "topic" | "objective">): BlockType[] {
+    const t = plain(`${input.topic ?? ""} ${input.objective ?? ""}`);
+    return ([
+        ["TURN_LEFT", /\b(?:re|quay|queo)\s+(?:sang\s+)?(?:ben\s+)?(?:phai\s*(?:,|va|hoac)?\s*(?:re\s+|quay\s+)?)?trai\b|\bturn(?:ing)?\s+(?:right\s+(?:and|or)\s+)?left\b/],
+        ["TURN_RIGHT", /\b(?:re|quay|queo)\s+(?:sang\s+)?(?:ben\s+)?(?:trai\s*(?:,|va|hoac)?\s*(?:re\s+|quay\s+)?)?phai\b|\bturn(?:ing)?\s+(?:left\s+(?:and|or)\s+)?right\b/],
+        ["REPEAT", /\bvong lap\b|\blap lai\b|\bloops?\b|\brepeat/],
+        ["JUMP", /\bnhay\b|\bjump/],
+        ["IF_OBSTACLE", /\bneu\b|\bdieu kien\b|\bre nhanh\b|\bconditions?\b|\bconditionals?\b|\bif\b/],
+    ] as const).flatMap(([block, re]) => (re.test(t) ? [block] : []));
+}
 /** Số từ đề đang ghi: "25 words", "**250** words", "about 100 words". */
 const STATED_WORDS = /(?<!\d)(\d{2,4})(?!\d)(?=[^\n\d]{0,12}?\bwords?\b)/gi;
 /** Số từ giáo viên gõ trong lời dặn: "viet 200 tu", "80 chữ", "150 words". */
 const TEACHER_WORDS = /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu;
+/** Bỏ dòng chú thích của `starterCode` chép sẵn một câu lệnh của lời giải mà code cho sẵn chưa có ("# Gợi ý: arr.sort()", prod 27/12). */
+export function hideSolution(starter: string, solution: string): string {
+    const bare = (s: string) => s.replace(/\s+/g, "");
+    const lines = starter.split("\n");
+    const isComment = (l: string) => /^\s*(?:#|\/\/)/.test(l);
+    const given = bare(lines.filter((l) => !isComment(l)).join("\n"));
+    const secret = [...solution.split("\n"), ...(solution.match(/[\w.]+\([^()\n]*\)/g) ?? [])].map(bare)
+        .filter((s) => s.length >= 6 && !given.includes(s) && !/^(?:#|\/\/)|^(?:input|print|readline|console\.log|int|str|Number|String)\(/.test(s));
+    return lines.filter((l) => !(isComment(l) && secret.some((s) => bare(l).includes(s)))).join("\n");
+}
 // Số khối giáo viên (hoặc đề model viết) đặt ra: "tối đa 3 khối", "3 câu lệnh", "3-block", "Số khối tối đa: 3" (nhãn Studio), "max blocks: 3" (review 25/12).
 // (?<!\d) và mỗi \s* thứ hai nằm trong nhóm tuỳ chọn: chuỗi dài toàn số và dấu cách không làm regex chạy hàng giây.
 const BLOCK_LIMIT = /(?<!\d)\d+\s*(?:-\s*)?(?:(?:câu|cau)\s+)?(?:khối|khoi|lệnh|lenh|blocks?|commands?|instructions?)(?![\p{L}])|(?:khối|khoi|blocks?)\s*(?:tối đa|toi da|max(?:imum)?|limit)\s*(?:(?:là|la|[:=])\s*)?\d|max(?:imum)?\s*blocks?\s*(?:(?:là|la|[:=])\s*)?\d/iu;
@@ -815,7 +846,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
             role: "user",
-            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\n${images ? `${images.rule}\n` : ""}${notes ? `${notes}\n` : ""}Write one ${input.requested_type} activity: ${languages}. Return only the JSON object.`,
+            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\n${images ? `${images.rule}\n` : ""}${notes ? `${notes}\n` : ""}Write one ${input.requested_type} activity: ${languages}. ${unmarkedVi(input.topic) ? `${TOPIC_READ} ` : ""}Return only the JSON object.`,
         },
     ];
 }
@@ -2448,11 +2479,12 @@ const BUILDERS: Record<SupportedType, Builder> = {
         unique(items, "items", true);
         return { items: items.map((text, i) => ({ id: `w${i + 1}`, text })), explanation: str(o.explanation, "explanation", 1000) };
     },
-    FLASHCARD(o) {
+    FLASHCARD(o, _rng, input) {
         const cards = list(o.cards, "cards", 1, 60).map((x, i) => {
             const c = obj(x, `cards[${i}]`);
             // V2: phiên âm + câu ví dụ hiện trong Sổ tay từ vựng. `id` để trống: moov-app tự suy từ mặt trước như thẻ giáo viên tự tạo.
-            const phonetic = optionalStr(c.phonetic, `cards[${i}].phonetic`, 100);
+            // Phiên âm chỉ cho từ của ngôn ngữ đang học: thẻ tiếng Việt trong khoá tiếng Việt mà ghi IPA thì sai và vô ích (prod 27/12).
+            const phonetic = input.content_language === "vi" && (/[à-ỹđ]/iu.test(String(c.front).normalize("NFC")) || /tieng viet|ngu van/.test(plain(input.subject ?? ""))) ? null : optionalStr(c.phonetic, `cards[${i}].phonetic`, 100);
             const example = optionalStr(c.example, `cards[${i}].example`, 500);
             return {
                 front: str(c.front, `cards[${i}].front`, 300),
@@ -2697,7 +2729,11 @@ const BUILDERS: Record<SupportedType, Builder> = {
             if (wanted > 0) allowed.add("PICK");
             moves = solveGrid(rows, allowed)!;
         }
-        const sampleSolution = toProgram(moves, allowed.has("REPEAT"));
+        // Bài dạy khối nào thì khối đó phải có trong khay; bài dạy câu lệnh nếu thì lời giải mẫu dùng khối nếu khi lưới cho phép.
+        const taught = gridTopicBlocks(input);
+        const withIf = taught.includes("IF_OBSTACLE") ? solveWithIf(rows) : null;
+        const sampleSolution = withIf ?? toProgram(moves, allowed.has("REPEAT") || taught.includes("REPEAT"));
+        for (const b of [...taught, ...usedBlocks(sampleSolution)]) allowed.add(b);
         const starBlocks = countBlocks(sampleSolution);
         if (starBlocks > MAX_BLOCKS) throw new Error(`the solution needs ${starBlocks} blocks, more than ${MAX_BLOCKS}; use a smaller grid or allow REPEAT`);
         const roomy = Math.min(MAX_BLOCKS, starBlocks + 3);
@@ -2719,7 +2755,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const run = runGrid(rows, starBlocks, sampleSolution);
         if (!run.reached || run.coins !== run.coinsTotal) throw new Error("internal: sample solution does not solve the grid");
         return {
-            prompt: [{ type: "TEXT", markdown: str(o.task, "task", 4000) }],
+            prompt: [{ type: "TEXT", markdown: nameGridBlocks(str(o.task, "task", 4000), input.content_language) }],
             rows,
             allowedBlocks: ALL_BLOCKS.filter((b) => allowed.has(b)),
             maxBlocks,
@@ -2746,13 +2782,14 @@ const BUILDERS: Record<SupportedType, Builder> = {
         });
         if (tests.every((t) => t.hidden)) throw new Error('at least one test must be visible ("hidden": false)');
         unique(tests.map((t) => t.input.trim()), "tests input", true);
+        const sampleSolution = code(o.sampleSolution, "sampleSolution", false);
         return {
             prompt: [{ type: "TEXT", markdown: str(o.task, "task", 4000) }],
             language: o.language,
-            starterCode: code(o.starterCode ?? "", "starterCode", true),
+            starterCode: hideSolution(code(o.starterCode ?? "", "starterCode", true), sampleSolution),
             timeLimitSeconds,
             tests,
-            sampleSolution: code(o.sampleSolution, "sampleSolution", false),
+            sampleSolution,
             explanation: str(o.explanation, "explanation", 1000),
         };
     },
@@ -3181,6 +3218,24 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const amounts = items.filter((t) => /^\s*-?\d+(?:[.,]\d+)?\s*\p{L}{0,4}\.?\s*$/u.test(t) && !/^\s*\d+(?:st|nd|rd|th)\s*$/i.test(t)).length;
         if (amounts * 2 > items.length && !ORDER_DIRECTION.test(title.normalize("NFC"))) {
             return soft('the items are numbers or amounts: say the direction in the title, for example "Xếp các số từ bé đến lớn" or "Order the numbers from smallest to largest"');
+        }
+    }
+    if (type === "CODE_GRID") {
+        const used = usedBlocks(c.sampleSolution as GridNode[]);
+        const missing = gridTopicBlocks(input).filter((b) => !used.includes(b));
+        if (missing.length) {
+            const how: Partial<Record<BlockType, string>> = {
+                IF_OBSTACLE: 'draw one row where every crate or puddle has a free cell on both sides (for example [">.B..~.*"]), so "repeat: if there is an obstacle ahead jump over it, otherwise move forward" reaches the flag',
+                REPEAT: "make a straight run of at least 4 cells or a path that repeats the same moves",
+                JUMP: "put a crate or puddle on the only way to the flag, with a free cell behind it",
+                TURN_LEFT: 'put the flag where the robot must turn left (for example ["...*", "....", ">..."])',
+                TURN_RIGHT: 'put the flag where the robot must turn right (for example [">...", "....", "...*"])',
+            };
+            return soft(`the topic teaches ${missing.join(" and ")}, but the shortest way through this grid never uses it: ${missing.map((b) => how[b]).join("; ")}`);
+        }
+        const task = (c.prompt as { markdown: string }[]).map((b) => b.markdown).join("\n");
+        if ((c.rows as string[]).some((r) => r.length > 2 && task.includes(r)) || /(?:^|[\s(])(['"`])[.=~BTo*^<>v]\1/m.test(task)) {
+            return soft('the learner sees a drawn map, not the characters of "rows": remove the map and the explanation of its characters from the task and only say what the robot must do');
         }
     }
     // Sau mọi lỗi cứng: bài lỗi mềm thành bài dự phòng và được trả khi lượt làm lại hỏng, nên lỗi cứng phải được kiểm trước (review 22/12).

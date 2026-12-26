@@ -93,7 +93,7 @@ Flashcards (not graded):
 {"title": "...", "cards": [{"front": "Yellow", "back": "The colour of a banana 🍌", "phonetic": "/ˈjel.əʊ/", "example": "A banana is yellow."}]}
 - Both sides are in content_language: the back explains the front in simple words a learner of that age knows (a picture emoji is welcome); never a translation into another language.
 - 4-12 cards unless the teacher asks otherwise (1-60; asked for more → 60). Front and back are non-empty and at most 300 characters. Fronts are unique. No explanation.
-- "phonetic": the IPA pronunciation of the front between slashes, at most 100 characters, only when the front is a word or short phrase of a language being learned; otherwise null.
+- "phonetic": the IPA pronunciation of the front between slashes, at most 100 characters, only when the front is a word or short phrase of a foreign language being learned; otherwise null (always null for Vietnamese words).
 - "example": one short sentence in content_language that uses the front, at most 500 characters; copy it from "source_text" when the source has one, otherwise write a simple sentence at the learner's level. null when no sentence fits (for example a card that defines a term).
 
 ## CONTENT
@@ -201,7 +201,8 @@ A robot programming puzzle on a grid: the learner snaps blocks together to move 
 - Fit the level and the topic: young learners get small grids (1-3 rows, up to 6 columns) and short paths; for loops ("vòng lặp", "lặp") make straight runs (still at most 10 cells per row) or repeated patterns, for example a path that turns the same way again and again, so REPEAT helps; for conditions put obstacles in the way and allow IF_OBSTACLE; to practise jumping put crates or puddles on the path.
 - "allowedBlocks": 1-8 different blocks from FORWARD, TURN_LEFT, TURN_RIGHT, JUMP, WAIT, PICK, REPEAT, IF_OBSTACLE: everything the path needs (turns when it turns, PICK when there are coins, JUMP when it must cross a crate or puddle) plus the blocks of the topic.
 - "maxBlocks": the most blocks the learner may use (up to 50), or null to let the program choose; leave room for a solution.
-- "task" (Markdown, at most 4000 characters, in content_language) says what to do, without giving the path or the blocks step by step.
+- When the topic is one of the blocks, the path must need it: turning left or right → the flag is where the robot must turn that way; loops → a long straight run or the same moves again and again; conditions → one row where every crate or puddle has a free cell on both sides ([">.B..~.*"]), so "repeat: if there is an obstacle ahead jump over it, otherwise move forward" reaches the flag.
+- "task" (Markdown, at most 4000 characters, in content_language) says what to do, without giving the path or the blocks step by step. The learner sees a drawn map (grass, metal floor, puddles, crates, trees, coins, the flag), never the characters of "rows": do not draw the map or explain any character in the task. Name a block by its words in content_language ("quay trái", "nhặt xu", "lặp lại", "nếu có vật cản phía trước"), never by its id (TURN_LEFT, PICK).
 - No sample solution and no explanation: the program writes both.
 
 ## APP_BUILDER
@@ -222,7 +223,7 @@ A programming exercise in Python or JavaScript: the learner writes a program tha
 - "task" (Markdown, at most 4000 characters): the problem at the learner's level with the exact input format (what is on each line), the exact output format, the limits and one example copied exactly from a visible test (same input, same output). The whole task, headings included, is in content_language: with content_language "en" the headings are "Input", "Output", "Example", not "Đầu vào", "Đầu ra", "Ví dụ".
 - "tests": 4-8 tests unless the teacher asks otherwise (1-20): normal and edge cases, all with different inputs, at least two visible ("hidden": false) and the rest hidden. "input" is the exact text fed to the program, lines separated by \n, at most 2000 characters; "expected" is exactly what a correct program prints, at most 2000 characters.
 - "sampleSolution": a short, clear, correct program (at most 20000 characters) that reads the input exactly as the task says.
-- "starterCode": a small start, such as reading the input or a function skeleton with "pass", plus a comment where the learner writes the rest. It must run without a syntax error and must NOT solve the task. It may be "".
+- "starterCode": a small start, such as reading the input or a function skeleton with "pass", plus a comment where the learner writes the rest. It must run without a syntax error and must NOT solve the task, not even in a comment ("# Hint: arr.sort()"). It may be "".
 - "explanation" (at most 1000 characters): the idea of the solution in words, written in content_language like the title, even when the code is in another language (content_language "en": "Split the sentence into words, reverse their order and join them with spaces.", not Vietnamese).
 - "timeLimitSeconds": 1-10, usually 2.
 

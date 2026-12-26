@@ -347,14 +347,42 @@ export function toProgram(moves: readonly Move[], canRepeat: boolean): GridNode[
     return parts.map((p) => (typeof p === "string" ? node(p) : { id: `b${++n}`, type: "REPEAT", times: p.times, body: p.body.map(node) }));
 }
 
+/**
+ * Lời giải dạng "lặp n lần: nếu có vật cản thì nhảy (hay quay), không thì đi tới" cho bài dạy câu lệnh nếu; null khi lưới không đi được theo kiểu đó.
+ * BFS không bao giờ ra khối nếu, nên bài "câu lệnh nếu" có lời giải mẫu không hề dùng nó (prod 27/12).
+ */
+export function solveWithIf(rows: readonly string[]): GridNode[] | null {
+    const coins = coinsIn(rows);
+    for (const then of ["JUMP", "TURN_RIGHT", "TURN_LEFT"] as const) {
+        for (let times = 2; times <= MAX_REPEAT; times++) {
+            const program: GridNode[] = [{ id: "b1", type: "REPEAT", times, body: [
+                { id: "b2", type: "IF_OBSTACLE", then: [{ id: "b3", type: then }], else: [{ id: "b4", type: "FORWARD" }] },
+                ...(coins ? [{ id: "b5", type: "PICK" }] : []),
+            ] }];
+            const run = runGrid(rows, 0, program);
+            // Không gặp vật cản nào thì khối nếu thừa.
+            if (run.reached && run.coins === coins && !runGrid(rows, 0, [{ ...program[0]!, body: [{ id: "b4", type: "FORWARD" }] }]).reached) return program;
+        }
+    }
+    return null;
+}
+
+// Tên khối đúng chữ trên màn hình học sinh (moov-app `student.learn.codeGrid.block`).
 const WORDS = {
-    vi: { FORWARD: "đi tới", TURN_LEFT: "quay trái", TURN_RIGHT: "quay phải", JUMP: "nhảy", PICK: "nhặt xu", WAIT: "chờ", repeat: (n: number, body: string) => `lặp ${n} lần (${body})`, head: (n: number) => `Lời giải mẫu (${n} khối): ` },
-    en: { FORWARD: "move forward", TURN_LEFT: "turn left", TURN_RIGHT: "turn right", JUMP: "jump", PICK: "pick up the coin", WAIT: "wait", repeat: (n: number, body: string) => `repeat ${n} times (${body})`, head: (n: number) => `Sample solution (${n} blocks): ` },
+    vi: { FORWARD: "đi tới", TURN_LEFT: "quay trái", TURN_RIGHT: "quay phải", JUMP: "nhảy qua", PICK: "nhặt xu", WAIT: "đợi", REPEAT: "lặp lại", IF_OBSTACLE: "nếu có vật cản phía trước", branch: (yes: string, no: string) => `nếu có vật cản phía trước thì ${yes}, nếu không ${no}`, repeat: (n: number, body: string) => `lặp ${n} lần (${body})`, head: (n: number) => `Lời giải mẫu (${n} khối): ` },
+    en: { FORWARD: "move forward", TURN_LEFT: "turn left", TURN_RIGHT: "turn right", JUMP: "jump over", PICK: "pick up coin", WAIT: "wait", REPEAT: "repeat", IF_OBSTACLE: "if there is an obstacle ahead", branch: (yes: string, no: string) => `if there is an obstacle ahead then ${yes}, otherwise ${no}`, repeat: (n: number, body: string) => `repeat ${n} times (${body})`, head: (n: number) => `Sample solution (${n} blocks): ` },
 };
 /** Lời giải bằng chữ theo ngôn ngữ của giáo viên (vi, còn lại tiếng Anh): đúng từng khối, không phải model đoán. */
 export function describeProgram(program: readonly GridNode[], language: string): string {
     const w = language === "vi" ? WORDS.vi : WORDS.en;
     const say = (nodes: readonly GridNode[]): string =>
-        nodes.map((n) => (n.type === "REPEAT" ? w.repeat(n.times ?? 0, say(n.body ?? [])) : w[n.type as keyof typeof w] as string)).join(", ");
+        nodes.map((n) => (n.type === "REPEAT" ? w.repeat(n.times ?? 0, say(n.body ?? [])) : n.type === "IF_OBSTACLE" ? w.branch(say(n.then ?? []), say(n.else ?? [])) : w[n.type as keyof typeof w] as string)).join(", ");
     return `${w.head(countBlocks(program))}${say(program)}.`;
+}
+/** Mã khối trong lời đề ("IF_OBSTACLE", "**REPEAT** (Lặp lại)") → tên khối học sinh thấy trên màn hình. */
+export function nameGridBlocks(text: string, language: string): string {
+    const w = language === "vi" ? WORDS.vi : WORDS.en;
+    return text.replace(/(?<![\w])(FORWARD|TURN_LEFT|TURN_RIGHT|JUMP|WAIT|PICK|REPEAT|IF_OBSTACLE)(?![\w])(['"`*]*)(\s*\(([^()]{1,60})\))?/g, (_all, id: BlockType, marks: string, gloss: string | undefined, inside: string | undefined) =>
+        // Đã chú tên ngay sau mã khối thì bỏ phần chú trùng.
+        `${w[id]}${marks}${gloss && inside!.toLowerCase().includes(w[id].slice(0, 6)) ? "" : gloss ?? ""}`);
 }
