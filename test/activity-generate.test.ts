@@ -3264,6 +3264,22 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         // "my pet", "ket ban" là chủ đề, không phải tên kỳ thi.
         expect(pick({ topic: "my pet", instructions: "ket ban", learner_age: 8 })).toBe("CAMBRIDGE_A1_MOVERS/ANSWER_QUESTION");
         expect(pick({ learner_age: 6 })).toBe("CAMBRIDGE_PRE_A1_STARTERS/ANSWER_QUESTION");
+        // Review 27/12: cách gõ của giáo viên, form Studio không gửi tuổi.
+        expect(pick({ level: "B1", instructions: "cho them sentence starters" })).toBe("CAMBRIDGE_B1_PRELIMINARY/DISCUSSION");
+        expect(pick({ topic: "Movers part 4: hobbies" })).toBe("CAMBRIDGE_A1_MOVERS/ANSWER_QUESTION");
+        expect(pick({ topic: "Flyers speaking" })).toBe("CAMBRIDGE_A2_FLYERS/ANSWER_QUESTION");
+        expect(pick({ topic: "đề Starters" })).toBe("CAMBRIDGE_PRE_A1_STARTERS/ANSWER_QUESTION");
+        expect(pick({ level: "B1", topic: "restaurant: starters and desserts" })).toBe("CAMBRIDGE_B1_PRELIMINARY/DISCUSSION");
+        expect(pick({ instructions: "toeic speaking cau 5-7" })).toBe("TOEIC_SW/TOEIC_S_RESPOND");
+        expect(pick({ topic: "toeic câu 8-10 lịch họp" })).toBe("TOEIC_SW/TOEIC_S_RESPOND_WITH_INFO");
+        expect(pick({ topic: "TOEIC part 4" })).toBe("TOEIC_SW/TOEIC_S_RESPOND_WITH_INFO");
+        expect(pick({ topic: "toeic question 11" })).toBe("TOEIC_SW/TOEIC_S_OPINION");
+        expect(pick({ topic: "toeic, cho 5 cau hoi" })).toBe("TOEIC_SW/TOEIC_S_OPINION");
+        expect(pick({ level: "Lớp 2" })).toBe("CAMBRIDGE_PRE_A1_STARTERS/ANSWER_QUESTION");
+        expect(pick({ level: "Grade 4" })).toBe("CAMBRIDGE_A1_MOVERS/ANSWER_QUESTION");
+        expect(pick({ level: "Lớp 11" })).toBe("CAMBRIDGE_B1_PRELIMINARY/DISCUSSION");
+        expect(pick({ instructions: "trình độ B1" })).toBe("CAMBRIDGE_B1_PRELIMINARY/DISCUSSION");
+        expect(pick({ instructions: "luyen thi PET" })).toBe("CAMBRIDGE_B1_PRELIMINARY/DISCUSSION");
         expect(pick({})).toBe("CAMBRIDGE_A2_KEY/DISCUSSION");
     });
 
@@ -3274,6 +3290,17 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(talkTimes("noi 5 phut")).toEqual({ talk: 180 });
         expect(talkTimes("noi 2s")).toEqual({ talk: 5 });
         for (const s of ["cho 5 cau hoi", "lop 3 phan 2", "Unit 3: sports", "band 5-6", null]) expect(talkTimes(s), String(s)).toEqual({});
+        // Review 27/12: gõ liền không dấu phẩy, số thập phân, "p2" là phần 2, giờ của chủ đề chứ không phải giờ nói.
+        const cases: [string, { prep?: number; talk?: number }][] = [
+            ["chuan bi 1 phut noi 2 phut", { prep: 60, talk: 120 }], ["noi 1 phut (chuan bi 30s)", { talk: 60, prep: 30 }], ["chuan bi 45s tra loi 15s", { prep: 45, talk: 15 }],
+            ["noi 2p chuan bi 1p", { talk: 120, prep: 60 }], ["chuan bi 30s sau do noi 1 phut", { prep: 30, talk: 60 }], ["30s chuan bi / 1 phut noi", { prep: 30, talk: 60 }],
+            ["1 phút và 30 giây", { talk: 90 }], ["noi 1 minute and 30 seconds", { talk: 90 }], ["nói 1,5 phút", { talk: 90 }], ["noi 1.5 phut", { talk: 90 }], ["1p30", { talk: 90 }],
+            ["noi 1 phut 5 cau hoi", { talk: 60 }], ["noi suy nghi cua minh trong 1 phut", { talk: 60 }], ["cho 1 phut suy nghi va 2 phut noi", { prep: 60, talk: 120 }], ["Chuẩn bị 30 giây. Nói 1 phút.", { prep: 30, talk: 60 }],
+            ["noi khoang 1-2 phut", { talk: 120 }], ["part 2, noi 1p30s", { talk: 90 }], ["5 phut noi", { talk: 180 }],
+            ["ielts 6.5 p2", {}], ["ielts band 6 p1", {}], ["unit 3 p2", {}], ["music in the 1990s", {}], ["fashion in the 80s", {}], ["su kien luc 2 p.m.", {}], ["tiet hoc 45 phut", {}],
+            ["noi ve viec tap the duc 30 phut moi ngay", {}],
+        ];
+        for (const [s, want] of cases) expect(talkTimes(s), s).toEqual(want);
     });
 
     it("TALK: đúng khuôn moov-app cho thẻ IELTS phần 2 và trang thông tin TOEIC", () => {
@@ -3290,7 +3317,11 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const paper = make("IELTS_ACADEMIC", "IELTS_PART_2", { question: `Describe a book you enjoyed.\n\n**You should say:**\n- ${cues.join("\n- ")}` }, { instructions: "noi 1 phut" });
         expect(paper.content).toEqual({ ...card.content, talkSeconds: 60 });
         expect(() => make("IELTS_ACADEMIC", "IELTS_PART_2", { question: "What book did you enjoy?", cues })).toThrow(/starting with "Describe"/);
-        expect(() => make("IELTS_ACADEMIC", "IELTS_PART_2", { question: "Describe a book." })).toThrow(/cues must have 3-5/);
+        expect(() => make("IELTS_ACADEMIC", "IELTS_PART_2", { question: "Describe a book." })).toThrow(/cues must have 3-6/);
+        // "You should say:" thừa ở cuối câu chủ đề: app tự in, không để hiện hai lần; chỉ có ý mà không có câu chủ đề thì không ra đề trống.
+        expect(make("IELTS_ACADEMIC", "IELTS_PART_2", { question: "Describe a book you enjoyed. You should say:", cues }).content).toEqual(card.content);
+        expect(() => make("IELTS_ACADEMIC", "IELTS_PART_2", { question: `You should say:\n- ${cues.join("\n- ")}` })).toThrow(/must ask something/);
+        expect(() => make("CAMBRIDGE_A2_KEY", "DISCUSSION", { question: "[IMAGE m1]" })).toThrow(/must ask something/);
 
         const info = { title: "Staff Day 2025", date: "Friday, October 20, 2025", place: "Room 5", rows: ["9:00 a.m. Opening talk", "- 10:30 a.m. Workshop", "12:00 p.m. Lunch"] };
         const question = "Hi, this is Dan. What time does the workshop start?";
@@ -3298,6 +3329,12 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(call.content).toMatchObject({ prepSeconds: 45, talkSeconds: 15, info: [{ type: "TEXT", markdown: "**Staff Day**\n\nDate: Friday, October 20\n\nPlace: Room 5\n\n- 9:00 a.m. Opening talk\n- 10:30 a.m. Workshop\n- 12:00 p.m. Lunch" }] });
         expect(call.content).not.toHaveProperty("cues");
         expect(() => make("TOEIC_SW", "TOEIC_S_RESPOND_WITH_INFO", { question, info, answers: [{ asks: "teacher", line: "Maria Lopez" }] })).toThrow(/is not on the page/);
+        // "Room 2024" là số phòng, không phải năm; dòng trả lời gộp hai chỗ của trang vẫn được, một chữ cái thì không.
+        const room = { ...info, rows: [...info.rows.slice(0, 2), "2:00 p.m. Quiz, Room 2024"] };
+        const at = (line: string) => make("TOEIC_SW", "TOEIC_S_RESPOND_WITH_INFO", { question, info: room, answers: [{ asks: "room", line }] });
+        expect(JSON.stringify(at("Friday, October 20, 2025, Quiz").content)).toContain("Room 2024");
+        expect(() => at("Room 2031")).toThrow(/is not on the page/);
+        expect(() => at("o")).toThrow(/is not on the page/);
         // Dạng khác thì bỏ cues, info model viết thừa: moov-app từ chối cues ngoài IELTS phần 2.
         expect(Object.keys(make("CAMBRIDGE_A2_KEY", "DISCUSSION", { question: "Do you like cities or villages?", cues, info }).content)).toEqual(["rubric", "taskType", "prompt", "prepSeconds", "talkSeconds"]);
     });
@@ -3312,10 +3349,33 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         soft("Do you like pets?", /answered with one word/);
         soft("What is your pet's name?", /answered with one word/);
         soft("What can you see in the picture of the park?", /no picture comes with it/);
+        soft("What is your name and where do you go to school?", /never ask a child/);
         soft("What is it? Where is it? Who has it? Why?", /ask one question/);
         for (const q of ["What pets do you like?", "Do you like pets? Why?", "Did you have a good weekend? What did you do?", "Tell me about your pet.", "Do you like taking photos or drawing pictures? Why?"]) expect(() => ask(q), q).not.toThrow();
+        for (const q of ["Can you tell me about your best friend?", "Do you like football, and why?"]) expect(() => ask(q), q).not.toThrow();
+        soft("Do you like school?\n\nUseful words: teacher, friends", /answered with one word/);
         // Câu dẫn của DISCUSSION đã đòi lý do.
         expect(() => ask("Do you like dolls or cars?", "DISCUSSION")).not.toThrow();
+    });
+
+    it("TALK: lượt đầu hỏi về tranh không có thì lấy lượt làm lại dù còn lỗi mềm khác; hai câu cùng ghi 2-3 không phải câu trùng", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (question: string) => ({ content: JSON.stringify({ title: "Park", question }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const spy = vi.spyOn(gateway, "streamChat");
+        const guide = { rubric: "CAMBRIDGE_A2_KEY", task_type: "ANSWER_QUESTION" };
+        const run = async (first: string, second: string, topic: string) => {
+            spy.mockReset().mockResolvedValueOnce(reply(first)).mockResolvedValueOnce(reply(second));
+            const { activity } = await generateActivity(ofType("TALK", { content_language: "en", instructions: null, source: null, topic, talk_guide: guide }));
+            return (activity.content.prompt as { markdown: string }[]).at(-1)!.markdown;
+        };
+        const picture = "What can you see in the picture of the park?";
+        const oneWord = "Do you like going to the park?";
+        expect(await run(picture, oneWord, "park A")).toBe(oneWord);
+        expect(await run(oneWord, picture, "park B")).toBe(oneWord);
+        expect(await run("What do you do in the 2-3 hours after school?", "unused", "free time")).toMatch(/after school/);
+        expect(await run("How do you feel when you sleep only 2-3 hours?", "unused", "free time")).toMatch(/sleep only/);
+        expect(spy).toHaveBeenCalledTimes(1);
+        spy.mockRestore();
     });
 
     it("G1: writing_guide chỉ đi với WRITING, đúng dạng đề AI soạn được, đề tiếng Anh; WRITING giờ dùng được ở bài học thường", () => {

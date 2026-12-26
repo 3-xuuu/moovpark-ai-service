@@ -514,37 +514,53 @@ export const TALK_TASKS: Record<string, { lead: string; prep: number; talk: numb
     "TOEIC_SW/TOEIC_S_RESPOND_WITH_INFO": { lead: "Use the information below to answer the question.", prep: 45, talk: 15 },
     "TOEIC_SW/TOEIC_S_OPINION": { lead: "State your opinion on the question below and support it with reasons or examples.", prep: 45, talk: 60 },
 };
-const TALK_TIME = /(\d+)\s*(phut|min(?:ute)?s?|p|giay|sec(?:ond)?s?|s)(?![a-z])(?:\s*(\d+|ruoi)(?![a-z]*\d)\s*(?:giay|s)?(?![a-z]))?/g;
-const PREP = /chuan bi|suy nghi|prep|think/;
+// "p" theo sau là số chỉ là phút khi dính liền ("1p30"): "ielts 6.5 p2" là phần 2. "the 80s" là thập niên.
+const TALK_TIME = /(?<![\d.,])(?<!\bthe )(\d+(?:[.,]\d+)?)\s*(phut|min(?:ute)?s?|(?<=\d)p|p(?!\s*\d)|giay|sec(?:ond)?s?|s)(?![a-z])(?:\s*(?:va\s|and\s)?\s*(?:(\d+)\s*(?:giay|sec(?:ond)?s?|s)(?![a-z])|(\d+)(?!\s*[a-z\d])|(ruoi)))?/g;
+const SPEAK = "noi|tra loi|speak|talk|answer";
+const NEXT_TIME = "\\s+(?:(?:trong|khoang|toi da|it nhat|for|about|up to)\\s+)*\\d";
+// Mỗi vế là một giờ: "30s chuẩn bị, 1 phút nói", "chuan bi 1 phut noi 2 phut", "noi 1 phut (chuan bi 30s)". "1 phút và 30 giây", "1,5 phút" không cắt.
+const TALK_PARTS = new RegExp(`[;\\n()/]|[,.](?!\\d)|(?<!(?:phut|min|minutes?|\\dp)\\s*)\\s(?:va|and|roi)\\s|\\s(?=(?:chuan bi|suy nghi|${SPEAK})${NEXT_TIME})`);
+const SPEAK_TIME = new RegExp(`\\b(?:${SPEAK})${NEXT_TIME}|(?:phut|minutes?|\\dp)\\s+(?:de\\s+)?(?:${SPEAK})\\b`);
 /** Giờ giáo viên gõ cho bài nói ("noi 1p30s, chuan bi 30 giay"). Đọc bằng code: để model đọc thì 2/6 lượt bỏ qua (đo thật 27/12). */
 export function talkTimes(instructions: string | null | undefined): { prep?: number; talk?: number } {
     const out: { prep?: number; talk?: number } = {};
-    // Mỗi vế giữa hai dấu phẩy là một giờ: "30s chuẩn bị, 1 phút nói".
-    for (const part of plain(teacherInstructions(instructions)).split(/[,;.\n]|\s(?:va|and|roi)\s/)) {
+    for (const part of plain(teacherInstructions(instructions)).replace(/\b[ap]\.\s?m\b\.?/g, " ").split(TALK_PARTS)) {
         const m = [...part.matchAll(TALK_TIME)].at(-1);
         if (!m) continue;
         const minutes = /^[pm]/.test(m[2]!);
-        const seconds = Number(m[1]) * (minutes ? 60 : 1) + (minutes && m[3] ? (m[3] === "ruoi" ? 30 : Number(m[3])) : 0);
-        if (PREP.test(part)) out.prep = Math.min(180, seconds);
-        else out.talk = Math.min(180, Math.max(5, seconds));
+        const seconds = Math.round(Number(m[1]!.replace(",", ".")) * (minutes ? 60 : 1)) + (minutes ? (m[5] ? 30 : Number(m[3] ?? m[4] ?? 0)) : 0);
+        if (/chuan bi|prep/.test(part) || (/suy nghi|think/.test(part) && !new RegExp(`\\b(?:${SPEAK})\\b`).test(part))) out.prep = Math.min(180, seconds);
+        // Quá 3 phút mà không đi với "nói": giờ của chủ đề ("tập thể dục 30 phút mỗi ngày", "tiết học 45 phút").
+        else if (seconds <= 180 || SPEAK_TIME.test(part)) out.talk = Math.min(180, Math.max(5, seconds));
     }
     return out;
 }
-/** Dạng đề của bài TALK: `talk_guide`, không có thì tên kỳ thi giáo viên gõ, rồi trình độ, rồi tuổi ("pet", "ket", "b1" chỉ đọc ở `level`: "my pet", "ket ban" là chủ đề). */
+/**
+ * Dạng đề của bài TALK: `talk_guide`, không có thì tên kỳ thi giáo viên gõ, rồi trình độ, rồi tuổi (form Studio không gửi tuổi: đoán theo "lớp N").
+ * "pet", "ket", "b1" chỉ đọc ở `level` hoặc sau "trình độ", "thi": "my pet", "ket ban" là chủ đề; "sentence starters" không phải kỳ thi Starters.
+ */
 export function talkTask(input: Pick<ActivityGenerateRequestT, "talk_guide" | "level" | "topic" | "instructions" | "learner_age">): { rubric: string; task_type: string } {
     if (input.talk_guide) return input.talk_guide;
-    const level = plain(input.level ?? "");
-    const typed = `${level} ${plain(teacherInstructions(input.instructions))}`;
-    const all = `${typed} ${plain(input.topic ?? "")}`;
+    const instructions = plain(teacherInstructions(input.instructions)).replace(/\b(?:sentence|conversation)\s+starters?\b/g, " ");
+    const topic = plain(input.topic ?? "").replace(/\b(?:sentence|conversation)\s+starters?\b/g, " ");
+    const typed = `${plain(input.level ?? "")} ${instructions}`;
+    const all = `${typed} ${topic}`;
     if (/\bielts\b/.test(all)) return { rubric: "IELTS_ACADEMIC", task_type: `IELTS_PART_${/\b(?:part|phan|p)\s*([123])\b/.exec(all)?.[1] ?? 2}` };
-    if (/\btoeic\b/.test(all)) return { rubric: "TOEIC_SW", task_type: "TOEIC_S_OPINION" };
-    const age = input.learner_age ?? 13;
+    if (/\btoeic\b/.test(all)) {
+        // Đề ETS: câu 5–7 (phần 3) trả lời câu hỏi, câu 8–10 (phần 4) có trang thông tin, câu 11 (phần 5) nêu ý kiến.
+        const [, q, part] = /\b(?:cau|questions?|q)\s*(\d+)|\b(?:part|phan)\s*(\d)/.exec(all) ?? [];
+        const n = part ? { 3: 5, 4: 8 }[part] ?? 11 : Number(q ?? 11);
+        return { rubric: "TOEIC_SW", task_type: n >= 5 && n <= 7 ? "TOEIC_S_RESPOND" : n >= 8 && n <= 10 ? "TOEIC_S_RESPOND_WITH_INFO" : "TOEIC_S_OPINION" };
+    }
+    const level = `${plain(input.level ?? "")} ${[...instructions.matchAll(/\b(?:trinh do|level|cefr|(?:luyen |de |on )?thi)\s+(?:cambridge\s+)?(a1|a2|b1|b2|ket|pet)\b/g)].map((m) => m[1]).join(" ")}`;
+    const grade = /\b(?:lop|grade)\s*(\d{1,2})\b/.exec(typed)?.[1];
+    const age = input.learner_age ?? (grade ? Number(grade) + 5 : 13);
     const exam = /\bstarters?\b|\bpre[- ]?a1\b/.test(typed) ? "CAMBRIDGE_PRE_A1_STARTERS"
-        : /\bmovers?\b/.test(typed) || /\ba1\b/.test(level) ? "CAMBRIDGE_A1_MOVERS"
-        : /\bflyers?\b/.test(typed) ? "CAMBRIDGE_A2_FLYERS"
+        : /\bmovers?\b/.test(all) || /\ba1\b/.test(level) ? "CAMBRIDGE_A1_MOVERS"
+        : /\bflyers?\b/.test(all) ? "CAMBRIDGE_A2_FLYERS"
         : /\b(?:ket|a2)\b/.test(level) ? (age < 12 ? "CAMBRIDGE_A2_FLYERS" : "CAMBRIDGE_A2_KEY")
         : /\b(?:pet|preliminary|[bc][12])\b/.test(level) ? "CAMBRIDGE_B1_PRELIMINARY"
-        : age < 8 ? "CAMBRIDGE_PRE_A1_STARTERS" : age < 10 ? "CAMBRIDGE_A1_MOVERS" : age < 12 ? "CAMBRIDGE_A2_FLYERS" : age < 15 ? "CAMBRIDGE_A2_KEY" : "CAMBRIDGE_B1_PRELIMINARY";
+        : /\bstarters?\b/.test(topic) || age < 8 ? "CAMBRIDGE_PRE_A1_STARTERS" : age < 10 ? "CAMBRIDGE_A1_MOVERS" : age < 12 ? "CAMBRIDGE_A2_FLYERS" : age < 15 ? "CAMBRIDGE_A2_KEY" : "CAMBRIDGE_B1_PRELIMINARY";
     return { rubric: exam, task_type: /KEY|PRELIMINARY/.test(exam) ? "DISCUSSION" : "ANSWER_QUESTION" };
 }
 /**
@@ -2571,28 +2587,33 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const guide = talkTask(input);
         const spec = TALK_TASKS[writingTaskKey(guide)]!;
         let question = dropSampleSentences(str(o.question, "question", 1200));
-        if (!/\p{L}/u.test(question)) throw new Error('"question" must ask something, not only give an example');
         const card = guide.task_type === "IELTS_PART_2";
         // Model có lúc viết cả thẻ vào "question" như đề giấy: tách ra. moov-app tự in "You should say:" trên các ý.
         const [topic = "", points] = card ? question.split(/\s*\**you should say:?\**:?\s*/i) : [];
-        if (points) question = topic.trim();
+        if (points !== undefined) question = topic.trim();
+        if (!/\p{L}/u.test(stripMarks(question))) throw new Error('"question" must ask something, not only give an example or the points');
         const cues = card
-            ? list(Array.isArray(o.cues) && o.cues.length ? o.cues : points?.split("\n").filter((l) => /\p{L}/u.test(l)), "cues", 3, 5).map((x, i) => str(x, `cues[${i}]`, 200).replace(/^[-*•–\s]+/, ""))
+            ? list(Array.isArray(o.cues) && o.cues.length ? o.cues : points?.split("\n").filter((l) => /\p{L}/u.test(l)), "cues", 3, 6).map((x, i) => str(x, `cues[${i}]`, 200).replace(/^[-*•–\s]+/, ""))
             : [];
         unique(cues, "cues");
         let info: string | null = null;
         if (guide.task_type === "TOEIC_S_RESPOND_WITH_INFO") {
             // Server dựng trang thông tin: model tự viết thì có trang không ghi phòng mà người gọi lại hỏi phòng (đo thật 26/12).
             const page = obj(o.info, "info");
-            const line = (v: unknown, field: string) => str(v, `info.${field}`, 160).replace(/^[-*•–\s]+/, "").replace(/\*\*/g, "").replace(/,?\s*\b20\d\d\b/, "");
+            const line = (v: unknown, field: string) => str(v, `info.${field}`, 160).replace(/^[-*•–\s]+/, "").replace(/\*\*/g, "");
+            // Chỉ bỏ năm ở ngày và cuối tên trang: "Room 2024", "$2000" trong các dòng là dữ kiện.
+            const noYear = (v: string) => v.replace(/,?\s*\b20\d\d\s*$/, "");
             const rows = list(page.rows, "info.rows", 3, 8).map((x, i) => line(x, `rows[${i}]`));
             unique(rows, "info.rows");
-            info = `**${line(page.title, "title")}**\n\nDate: ${line(page.date, "date")}\n\nPlace: ${line(page.place, "place")}\n\n${rows.map((r) => `- ${r}`).join("\n")}`;
+            const [title, date, place] = [line(page.title, "title"), line(page.date, "date"), line(page.place, "place")];
+            info = `**${noYear(title)}**\n\nDate: ${noYear(date)}\n\nPlace: ${place}\n\n${rows.map((r) => `- ${r}`).join("\n")}`;
             // Người gọi hỏi điều trang không có thì em không trả lời được: mỗi điều hỏi phải kèm dòng có câu trả lời.
-            const flat = (t: string) => t.toLowerCase().replace(/\b20\d\d\b/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+            const flat = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+            const facts = flat([title, date, place, ...rows].join("\n"));
             for (const [i, x] of list(o.answers, "answers", 1, 4).entries()) {
                 const from = str(obj(x, `answers[${i}]`).line, `answers[${i}].line`, 200);
-                if (!flat(from) || !flat(info).includes(flat(from))) throw new Error(`answers[${i}].line "${from.slice(0, 80)}" is not on the page: the caller may only ask for facts written in "info"`);
+                // Model gộp hai chỗ của trang vào một dòng ("Friday, October 20, Room 5"): từng phần phải có trên trang.
+                if (!/[\p{L}\p{N}]/u.test(from) || !from.split(/[,;:]/).every((x) => !/[\p{L}\p{N}]/u.test(x) || facts.includes(flat(x)))) throw new Error(`answers[${i}].line "${from.slice(0, 80)}" is not on the page: the caller may only ask for facts written in "info"`);
             }
         }
         const times = talkTimes(input.instructions);
@@ -3163,15 +3184,17 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         if (missing) return soft(missing);
     }
     if (type === "TALK") {
-        const question = (c.prompt as { markdown: string }[]).at(-1)!.markdown;
+        // Dòng gợi ý từ vựng không phải câu hỏi.
+        const question = (c.prompt as { markdown: string }[]).at(-1)!.markdown.replace(/\n+\W*useful words\b[^\n]*/i, "");
         if (writingPicture(question) || /\b(?:the|this|these|following)\s+(?:\w+\s+)?(?:picture|photo|image|drawing)s?\b/i.test(question)) return soft("the question asks the learner to look at a picture, but no picture comes with it: ask about the learner's own life, experience or opinion instead");
         if (c.taskType === "IELTS_PART_2" ? !/^\W*describe\b/i.test(question) || question.includes("?") : (question.match(/\?/g) ?? []).length > 2) {
             return soft(c.taskType === "IELTS_PART_2" ? '"question" must be the topic line of the card only, starting with "Describe"; the points go in "cues"' : "the learner records one short answer: ask one question, with at most one short follow-up such as \"Why?\"");
         }
+        if (/\b(?:full name|address|phone number|name of your school|(?:which|what) school|where do you go to school)\b/i.test(question) && !c.info) return soft("the answer is recorded: never ask a child for a full name, address, school name or phone number; ask about likes, habits or experiences instead");
         if (c.taskType === "TOEIC_S_RESPOND_WITH_INFO" && !question.includes("?")) return soft('"question" must be what the caller says, ending with the question about the schedule');
         // Câu trả lời được bằng "yes" hay một từ mà câu dẫn không đòi lý do ("Do you like pets or wild animals?"): em nói hai giây là hết.
         const lead = (c.prompt as { markdown: string }[])[0]!.markdown;
-        if (!/reason|why|information|interview|speaking time/i.test(lead) && /(?:^|[.!?\n]\s*)(?:do|does|did|is|are|was|were|have|has|can|could|would|will|should)\s[^.?!]*\?\W*$|\bwhat(?:'s|\s+is|\s+are)\s[^.?!]*\bnames?\s*\?\W*$/i.test(question)) {
+        if (!/reason|why|information|interview|speaking time/i.test(lead) && !/\b(?:why|tell me|describe)\b/i.test(question) && /(?:^|[.!?\n]\s*)(?:do|does|did|is|are|was|were|have|has|can|could|would|will|should)\s[^.?!]*\?\W*$|\bwhat(?:'s|\s+is|\s+are)\s[^.?!]*\bnames?\s*\?\W*$/i.test(question)) {
             return soft('the question can be answered with one word: make it an open question ("What …", "How …", "Tell me about …") or add a short "Why?" after it');
         }
     }
@@ -3522,7 +3545,8 @@ function recentKey(input: ActivityGenerateRequestT): string {
 function questionOf(activity: Activity): string | null {
     const c = activity.content;
     if (activity.type === "FILL_BLANK") return String(c.text);
-    if (activity.type === "TALK") return (c.prompt as { markdown: string }[]).at(-1)!.markdown;
+    // "2-3 hours" không phải phép tính: hai câu khác nhau cùng ghi "2-3" bị coi là trùng (`sameQuestion`).
+    if (activity.type === "TALK") return (c.prompt as { markdown: string }[]).at(-1)!.markdown.replace(/-/g, "–");
     if (activity.type === "MCQ" || activity.type === "NUMERIC") return (c.prompt as { markdown: string }[]).map((b) => b.markdown).join(" ");
     return null;
 }
@@ -3663,7 +3687,8 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 const repaired = repairedPairs.get(fallback.content);
                 // Câu trắc nghiệm đã bị cắt lựa chọn (mất cả lời giải) cũng vậy: lượt làm lại đủ lựa chọn mà chỉ lỗi mềm thì hơn, bước kiểm bên dưới xét tiếp.
                 const trimmed = fallbackSoft && checkedMcq.has(fallback);
-                const weak = trimmed || (repaired && (lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
+                // Đề nói hỏi về tranh không có thì em không trả lời được: lượt làm lại chỉ lỗi mềm khác thì hơn.
+                const weak = trimmed || (fallback.type === "TALK" && /no picture comes with it/.test(lastError)) || (repaired && (lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
                 activity = (fallbackBanked || weak) && softError.soft && softError.activity ? softError.activity : fallback;
             } else {
                 if (error instanceof AiActionError) throw error;

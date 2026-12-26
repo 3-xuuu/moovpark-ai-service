@@ -157,7 +157,7 @@ One free-speaking question of an English exam ("talk_guide": exam, task_type, ta
 - There is no picture and no listening: never mention one.
 - "title" names the topic in 2-6 words.
 - By task_type:
-  - ANSWER_QUESTION: one personal question. CAMBRIDGE_PRE_A1_STARTERS: at most 8 very easy words ("What's your favourite toy?"). CAMBRIDGE_A1_MOVERS and CAMBRIDGE_A2_FLYERS: short everyday words about home, school, friends, food, animals, hobbies or last weekend. CAMBRIDGE_A2_KEY: daily life ("Tell me about your best friend."). CAMBRIDGE_B1_PRELIMINARY: habits, plans or past events, with room for a reason.
+  - ANSWER_QUESTION: one personal question. CAMBRIDGE_PRE_A1_STARTERS: at most 8 very easy words ("What games do you play with friends?"). CAMBRIDGE_A1_MOVERS and CAMBRIDGE_A2_FLYERS: short everyday words about home, school, friends, food, animals, hobbies or last weekend. CAMBRIDGE_A2_KEY: daily life ("Tell me about your best friend."). CAMBRIDGE_B1_PRELIMINARY: habits, plans or past events, with room for a reason.
   - DISCUSSION: one opinion question; for young learners a choice between two everyday things and why; CAMBRIDGE_A2_KEY concrete things people do; CAMBRIDGE_B1_PRELIMINARY a more general question about people's lives.
   - IELTS_PART_1: one short question about the learner's own life or habits.
   - IELTS_PART_2: "question" is the topic line only, starting with "Describe" ("Describe a book that you enjoyed reading."); add "cues": 4 points without "You should say", three short ones ("what the book was about") and a last one starting with "and explain" ("and explain why you enjoyed it").
