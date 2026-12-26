@@ -582,18 +582,20 @@ const EXAMPLE_CLAUSE =
 const STATED_WORDS = /(?<!\d)(\d{2,4})(?!\d)(?=[^\n\d]{0,12}?\bwords?\b)/gi;
 /** Số từ giáo viên gõ trong lời dặn: "viet 200 tu", "80 chữ", "150 words"; đề model viết còn in đậm ("**100** từ"). "30 từ vựng", "dựa trên 20 từ" không phải độ dài. */
 const TEACHER_WORDS =
-    /(?<!(?:dựa|dua) (?:trên|tren|vào|vao) )(?<!\d)(\d+)\**\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])(?!\s+(?:vựng|vung|mới(?! (?:được|đạt))|nối|cái|(?:đã|da) (?:học|hoc))(?![\p{L}]))/giu;
-// Số từ là mức TỐI THIỂU chỉ khi có cụm rõ ràng đứng sát con số; mọi cách nói khác coi là trần như trước 27/12 ("ô nhiễm không khí dưới 100 từ", "có ít nhất một phép so sánh khoảng 100 từ").
-const FILLERS = "(?:[\\s:*]+(?:là|la|khoảng|khoang|phải|phai|viết|viet|about|around|of))*[\\s:*]*$";
-const MIN_BEFORE = new RegExp(
-    `(?<!\\p{L}|\\d ?)(?:ít nhất|it nhat|tối thiểu|toi thieu|at least|min(?:imum)?|(?:không|khong|ko|k|đừng|no|not)(?:\\s+(?:được|duoc|dc|viết|viet))*\\s+(?:dưới|duoi|(?:ít|it|ngắn|ngan) (?:hơn|hon)|(?:less|fewer|shorter) than))${FILLERS}`,
-    "iu",
-);
-const OVER_BEFORE = new RegExp(`(?<!\\p{L})(?<!(?:ít|it|ngắn|ngan|nhỏ|nho) )(?:trên|tren|hơn|hon|more than|over)${FILLERS}`, "iu");
-const NEGATION = /(?<!\p{L})(?:không|khong|ko|k|đừng|dung|cấm|cam|no|not|never|cannot|(?:do|ca|must|should)n['’]?t)(?!\p{L})/iu;
-const MIN_AFTER = /^\**\s*(?:trở lên|tro len|or more|minimum|at least(?!\s*\d))/iu;
+    /(?<!(?:dựa|dua) (?:trên|tren|vào|vao) )(?<!\d)(\d+)\**\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])(?!\s+(?:vựng|vung|mới(?! (?:được|đạt|đủ))|nối(?! tiếp)|cái|(?:đã|da) (?:học|hoc))(?![\p{L}]))/giu;
+// Số từ là mức TỐI THIỂU chỉ khi có cụm rõ ràng đứng sát con số; mọi cách nói khác coi là trần như trước 27/12 ("có ít nhất một phép so sánh khoảng 100 từ").
+const MIN_BEFORE =
+    /(?<![\p{L}\d])(?:ít nhất|it nhat|tối thiểu|toi thieu|at least|minimum|(?:không|khong|ko|k|đừng)(?:\s+(?:được|duoc|dc|viết|viet))*\s+(?:dưới|duoi|(?:ít|it|ngắn|ngan) (?:hơn|hon))|(?:no|not) (?:less|fewer|shorter) than)(?:[\s:*]+(?:là|la|khoảng|khoang|phải|phai|viết|viet|about|around|of))*[\s:*]*$/iu;
+// "trên", "hơn", "min" nhiều nghĩa ("gợi ý trên viết 100 từ", "không hơn 100 từ", bạn Min): chỉ nhận khi từ đầu ý tới đó toàn chữ vô hại ("viết đoạn văn trên 100 từ").
+const OVER_BEFORE =
+    /^\s*(?:(?:em|hãy|hay|phải|phai|yêu cầu|yeu cau|viết|viet|một|mot|đoạn|doan|bài|bai|văn|van|độ dài|do dai|nhiều|nhieu|dài|dai|write|an?|paragraph|essay|of)[\s:]+)*(?:trên|tren|hơn|hon|more than|over|min)[\s:*]*$/iu;
+const MIN_AFTER = /^\**\s*(?:trở lên|tro len|or more|(?:minimum|at least)(?!\s*[\p{L}\d]))/iu;
+const LENGTH_BEFORE =
+    /(?<!\p{L})(?:tối đa|toi da|không quá|khong qua|dưới|duoi|giới hạn|gioi han|viết|viet|up to|max(?:imum)?|no more than|at most|under|write)(?:\s+(?:khoảng|khoang|about))?[\s:*]*$/iu;
+/** Độ dài nêu sau thay được độ dài nêu trước: hết khoảng ("80 từ đến 100 từ") hoặc nói về cả bài. */
+const WHOLE_BEFORE = /^\s*(?:-|–|đến|den|tới|toi|to)\s*$|(?<!\p{L})(?:cả bài|ca bai|tổng|tong)(?!\p{L})/iu;
 type Lengths = { min: number; max: number };
-/** Độ dài lớn nhất nêu trong câu: `min` = mức tối thiểu, `max` = số còn lại (tối đa, khoảng, đúng); 0 = không nêu. Dưới 20 không phải độ dài bài viết: "dùng 5 từ mới" (prod 27/12 ra trần 5 từ). */
+/** Độ dài nêu trong câu: `min` = mức tối thiểu lớn nhất, `max` = độ dài đầu tiên không phải tối thiểu (tối đa, khoảng, đúng; số sau thường là của phần nhỏ hay bài đọc); 0 = không nêu. Dưới 20 chỉ tính khi ghi rõ là độ dài ("viết 15 từ"): "dùng 5 từ trong bài" thì không (prod 27/12 ra trần 5 từ). */
 function statedLengths(raw: string): Lengths {
     const text = raw.normalize("NFC");
     const out = { min: 0, max: 0 };
@@ -601,8 +603,10 @@ function statedLengths(raw: string): Lengths {
     for (const m of text.matchAll(TEACHER_WORDS)) {
         const before = text.slice(from, m.index).split(/[.,;\n]/).at(-1)!;
         from = m.index + m[0].length;
-        const min = MIN_BEFORE.test(before) || (OVER_BEFORE.test(before) && !NEGATION.test(before)) || MIN_AFTER.test(text.slice(from));
-        if (Number(m[1]) >= 20) out[min ? "min" : "max"] = Math.max(out[min ? "min" : "max"], Number(m[1]));
+        const n = Number(m[1]);
+        if (n < 20 && !LENGTH_BEFORE.test(before)) continue;
+        if (MIN_BEFORE.test(before) || OVER_BEFORE.test(before) || MIN_AFTER.test(text.slice(from))) out.min = Math.max(out.min, n);
+        else if (!out.max || WHOLE_BEFORE.test(before)) out.max = n;
     }
     return out;
 }
@@ -3296,7 +3300,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
         else if (min || (written.min && !written.max)) content.maxWords = null;
         // Bỏ trần thì đề là chỗ duy nhất học sinh thấy độ dài; model có lượt quên ghi. Trần 4000 ký tự của khối chữ moov-app.
         const last = (content.prompt as { markdown?: string }[]).at(-1)!;
-        if (min && last.markdown && last.markdown.length < 3900 && !new RegExp(`(?<!\\d)${min}(?!\\d)`).test(task) && ["vi", "en"].includes(input.content_language)) {
+        if (min && content.maxWords === null && last.markdown && last.markdown.length < 3900 && !new RegExp(`(?<!\\d)${min}(?!\\d)`).test(task) && ["vi", "en"].includes(input.content_language)) {
             last.markdown += input.content_language === "vi" ? `\n\nViết ít nhất ${min} từ.` : `\n\nWrite at least ${min} words.`;
         }
     }

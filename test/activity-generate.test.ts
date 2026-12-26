@@ -3157,6 +3157,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             "viết ít nhất 100 từ", "it nhat 100 tu", "ít nhất là 100 từ", "it nhat khoang 100 tu", "tối thiểu: 100 từ", "toi thieu 100 tu", "hơn 100 từ", "viet tren 100 tu", "nhiều hơn 100 từ", "120 từ trở lên",
             "không dưới 100 từ", "không được dưới 100 từ", "khong duoc duoi 100 tu", "ko duoi 100 tu", "không ít hơn 100 từ",
             "không ngắn hơn 100 từ", "k duoi 100 tu", "đừng viết dưới 100 từ", "không lan man, viết trên 100 từ",
+            "đoạn văn trên 100 từ", "em viet bai van tren 100 tu", "yêu cầu: hơn 100 từ", "write an essay of over 100 words",
             "at least 60 words", "at least about 100 words", "more than 60 words", "60 words or more", "no less than 100 words", "min 100 words", "100 words minimum",
             // Số nhỏ hơn mức tối thiểu là một phần của bài.
             "it nhat 100 tu, mo bai khoang 20 tu", "ít nhất 150 từ, mỗi đoạn khoảng 50 từ", "su dung 30 tu vung da hoc, viet it nhat 100 tu",
@@ -3165,12 +3166,18 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             "it nhat 50 tu, toi da 100 tu", "it nhat 50 tu toi da 100 tu", "80-100 tu", "từ 80 từ đến 100 từ", "tu 80 den 100 tu", "viet 100 tu, mo bai khoang 20 tu", "it nhat 3 cau, khoang 100 tu", "100 tu tro xuong", "duoi 100 tu", "ít hơn 100 từ",
             "không hơn 100 từ", "không được hơn 100 từ", "khong duoc hon 100 tu", "khong viet nhieu hon 100 tu", "ko hơn 100 từ", "đừng viết hơn 100 từ", "không quá 100 từ", "no more than 100 words", "do not write more than 100 words", "don't write more than 100 words", "cannot be more than 100 words",
             "viết ngắn hơn 100 từ", "nho hon 100 tu", "k viết hơn 100 từ", "cấm viết hơn 100 từ", "không nên viết dài hơn 100 từ",
+            // "trên", "hơn", "min" nghĩa khác.
+            "dựa vào gợi ý trên viết khoảng 100 từ", "dua vao tranh tren viet 100 tu", "viet dai hon khoang 100 tu", "đề khó hơn 100 từ", "tả bạn Min 100 từ", "tránh viết hơn 100 từ", "won't be more than 100 words",
+            // Độ dài của bài đọc, của phần nhỏ, của câu sau.
+            "viet 100 tu, khong chep bai mau 150 tu", "write 100 words about a 300 words article", "mỗi đoạn 50 từ, cả bài 100 từ", "write 100 words minimum 3 paragraphs", "write 100 words at least three sentences",
+            "viết 100 từ nối tiếp câu chuyện sau", "viết đủ 100 từ mới đủ điểm", "ta con meo va so thich cua no duoi 100 tu",
             // Chữ "không", "ít nhất" nói về chuyện khác.
             "viết đoạn văn về ô nhiễm không khí dưới 100 từ", "ta khong gian lop hoc duoi 100 tu", "khong can mo bai ket bai viet duoi 100 tu", "viết đoạn văn có ít nhất một phép so sánh khoảng 100 từ", "neu it nhat hai ly do viet duoi 100 tu",
             "viet 100 tu noi ve gia dinh", "viết 100 từ mới được điểm tối đa", "trên lớp viết 100 từ", "write for 15 min about 100 words", "dung 5 tu moi, viet 100 tu", "viết 100 từ, dùng 2 từ nối",
         ]);
         // Không phải độ dài: giữ số model đặt.
-        check(70, ["dung 5 tu moi da hoc", "viết 5 câu, dùng 2 từ nối", "dung it nhat 20 tu vung", "viết đoạn văn dựa trên 20 từ vựng Unit 3", "dua tren 30 tu da hoc, viet doan van ngan", "dựa vào 20 từ gợi ý viết đoạn văn", null]);
+        check(70, ["dung 5 tu moi da hoc", "viết 5 câu, dùng 2 từ nối", "dung it nhat 20 tu vung", "viết đoạn văn dựa trên 20 từ vựng Unit 3", "dua tren 30 tu da hoc, viet doan van ngan", "dựa vào 20 từ gợi ý viết đoạn văn", "dùng 5 từ trong bài", "dùng tối đa 5 từ mới", null]);
+        check(15, ["viết 15 từ", "toi da 15 tu", "dưới 15 từ", "viet khoang 15 tu", "at most 15 words"]);
         expect(wrong).toEqual([]);
 
         // Đề model viết tự nêu độ dài.
@@ -3186,7 +3193,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(task({ content_language: "en" }, "Write about your family.")).toBe("Write about your family.\n\nWrite at least 60 words.");
         expect(task({ instructions: "mỗi đoạn ít nhất 50 từ, cả bài ít nhất 150 từ" }, "Viết về gia đình.")).toBe("Viết về gia đình.\n\nViết ít nhất 150 từ.");
         for (const text of ["Viết về gia đình (ít nhất **60** từ).", `Viết về gia đình.${" a".repeat(1950)}`]) expect(task({}, text)).toBe(text);
-        expect(task({ instructions: "viet 60 tu" }, "Viết về gia đình.")).toBe("Viết về gia đình.");
+        for (const instructions of ["viet 60 tu", "viet 100 tu, moi doan it nhat 30 tu"]) expect(task({ instructions }, "Viết về gia đình.")).toBe("Viết về gia đình.");
     });
 
     it("WRITING: dặn mở bài, thân bài, kết bài mà đề không có là lỗi mềm (prod 27/12)", () => {
