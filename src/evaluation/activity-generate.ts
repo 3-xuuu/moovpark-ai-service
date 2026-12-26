@@ -17,6 +17,7 @@ export { latexToPlain };
 import { fixVerseQuestion, poemRules } from "./vi-poem-rules.js";
 import { RHYME_WORDS } from "./vi-rhyme-words.js";
 import { INITIAL_PHRASES, initialOf, initialPhrases, markTerms, misspell, soundFacts, THANH_NGU, TONE_FACTS, TU_GHEP, TU_LAY, TUC_NGU, unmark, withoutTerms } from "./vi-word-banks.js";
+import { fixStressQuestion } from "./en-stress.js";
 
 /**
  * activity-generate — sinh 1 Activity cho Moov App Studio theo hợp đồng dữ liệu V2
@@ -383,7 +384,7 @@ function subjectKind(name: string | null | undefined): keyof typeof SAFE_TYPES {
     // có dấu thì tìm "toán", gõ không dấu thì chỉ nhận "toan" đứng đầu.
     return /\b(?:program\w*|coding|scratch\w*|computing|informatics|lap trinh|tin hoc)\b/.test(subject) ? "coding"
         : /\bmath|to\u00e1n/.test(raw) || /^(?:mon )?toan\b/.test(subject) ? "math"
-        : /\b(?:english|language|tieng|ngoai ngu|ngu van)\b/.test(subject) ? "language"
+        : /\b(?:english|language|tieng|ngoai ngu|ngu van|anh van|anh ngu)\b/.test(subject) ? "language"
         : "other";
 }
 
@@ -962,6 +963,27 @@ export const needsStoryCheck = (input: Pick<ActivityGenerateRequestT, "subject" 
 const lessonPoemRules = (input: { topic?: string | null; objective?: string | null; instructions?: string | null; learner_age?: number | null }) =>
     poemRules(input.learner_age, input.topic, input.objective, teacherInstructions(input.instructions));
 
+/**
+ * Bài điền tiếng Anh luyện dạng của từ (thì, từ loại, so sánh, câu điều kiện). Giáo viên chỉ gõ "present simple" thì model không ghi từ gốc: "Right now, she
+ * {{2}} a new song." điền "is singing", "is learning" đều đúng mà máy chỉ nhận "is playing" (đo 27/12: 14/36 bài; có dặn "chia động từ trong ngoặc" thì không).
+ */
+const WORD_FORM = new RegExp(`\\b(?:${[
+    "(?:present|past|future) (?:simple|continuous|progressive|perfect|tense)|(?:simple|continuous|perfect) (?:present|past|future)|tenses|verb tense|be going to|irregular verbs?|past participles?|gerunds?|infinitives?|v-?ing|to-?v|verb to be|subject[- ]verb agreement",
+    "word ?-?forms?|word ?-?formation|verb ?-?forms?|parts? of speech|suffix(?:es)?|prefix(?:es)?|adverbs of manner|plurals?|comparatives?|superlatives?|comparisons?|conditionals?|wish (?:sentences?|clauses?|structures?)|if only",
+    "passive (?:voice|sentences?|forms?|structures?)|reported speech",
+].join("|")})\\b|^(?:be )?(?:going to|used to|passive)$`);
+const VI_FORMS = "(?:hiện tại|quá khứ|tương lai) (?:đơn|tiếp diễn|hoàn thành|gần)|thì (?:hiện tại|quá khứ|tương lai)|các thì(?: (?:trong|của|cơ bản|tiếng)|$)|chia (?:thì|động từ)|động từ bất quy tắc|từ loại|cấu tạo từ|tiền tố|hậu tố|dạng (?:đúng )?của (?:động )?từ|dạng từ(?! học| lớp)|(?:danh từ )?số nhiều|trạng từ chỉ cách thức|so sánh (?:hơn|nhất|bằng)|câu điều kiện|(?:câu|mệnh đề|cấu trúc) wish|câu (?:điều )?ước|(?:câu|thể) bị động|(?:câu|lời nói) (?:tường thuật|gián tiếp)";
+// Chữ có dấu thì dò có dấu: bỏ dấu thì "đang từ lớp 6", "các thí sinh", "đang tự học" trùng "dạng từ", "các thì" (review 27/12).
+const VI_FORM = new RegExp(`(?<!\\p{L})(?:${VI_FORMS})(?!\\p{L})`, "u");
+const VI_FORM_PLAIN = new RegExp(`\\b(?:${plain(VI_FORMS)})(?!\\w)`);
+/** Chủ đề luyện từ không đổi dạng, chỉ nhắc tên thì ("since and for with the present perfect"): ghi từ gốc thì thành bài chia động từ (đo 27/12: "{{1}} (be)" → "am never"). */
+const FIXED_WORD = /\b(?:adverbs? of (?:frequency|time|place|degree)|since|already|yet|prepositions?|gioi tu|linking|conjunctions?|lien tu|relative pronouns?|dai tu quan he)\b/;
+const wordFormLesson = (input: ActivityGenerateRequestT) => input.requested_type === "FILL_BLANK" && /\b(?:english|tieng anh|anh van|anh ngu)\b/.test(plain(input.subject ?? "")) && !FIXED_WORD.test(plain(input.topic ?? ""))
+    && [input.topic, input.objective, teacherInstructions(input.instructions)].some((x) => {
+        const text = (x ?? "").normalize("NFC").trim().toLowerCase();
+        return WORD_FORM.test(plain(text)) || (plain(text) === text ? VI_FORM_PLAIN : VI_FORM).test(text);
+    });
+
 export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWritten: string[] = []): LlmMessage[] {
     const labels = mediaLabels(input.available_media, input.source?.text);
     // writing_guide chỉ có dạng đề không hình; máy chấm chỉ đọc chữ của đề.
@@ -1044,7 +1066,10 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
                   : ""
           }`
         : null;
-    const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling, tones, times].filter(Boolean).join("\n");
+    const forms = wordFormLesson(input)
+        ? 'This lesson drills the form of a word, and several words would fit a bare gap. Right after every gap that takes a changed form of a word, write the base word in brackets, for example "She {{1}} (go) to school by bus." (answer "goes"), "My house is {{2}} (big) than yours.", "Her {{3}} (decide) surprised us." Never join the base word to the gap ("decide{{3}}"). No brackets after a gap for a word that never changes form ("since", "already", "than", "who", "often"), or when the learner rewrites a sentence that is printed in full just above the gap.'
+        : null;
+    const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling, tones, times, forms].filter(Boolean).join("\n");
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
@@ -1163,6 +1188,34 @@ function unboldAnswer(question: string, options: { text: string; correct: boolea
         (!label(inner, at + m.length) && inRight(words(inner), at, at + m.length) && !inWrong(words(inner)) ? inner : m));
 }
 
+/**
+ * Câu phát âm: lựa chọn là chữ thuần, model viết "f**i**sh" thì học sinh thấy nguyên dấu sao (prod 27/12). Bỏ dấu ở lựa chọn; đề chưa có các chữ in đậm đó thì
+ * thêm một dòng liệt kê (đề vẽ được Markdown). App không có gạch chân nên "underlined" thành "bold".
+ */
+const PART_BOLD = /(?<=\p{L})\*\*\p{L}+\*\*|\*\*\p{L}+\*\*(?=\p{L})/u;
+const UNDERLINED = /\bunderlined(?= (?:\w+ )?(?:parts?|letters?|words?|phrases?|vowels?|consonants?|sounds?|syllables?)\b)|(?<=(?:phần|chữ|chữ cái|từ|cụm từ|âm|bộ phận) (?:được )?)gạch chân/giu;
+function markedLetters(question: string, options: { text: string }[]): string {
+    const marked = options.filter((o) => PART_BOLD.test(o.text)).map((o) => o.text);
+    for (const o of options) if (PART_BOLD.test(o.text)) o.text = o.text.replaceAll("**", "");
+    const text = marked.some((m) => !question.includes(m)) ? `${question}\n\n${marked.join(" · ")}` : question;
+    return /\*\*/.test(text) && !/<u>/i.test(text) ? text.replace(UNDERLINED, (w) => (/^u/i.test(w) ? "bold" : "in đậm")) : text;
+}
+
+const LETTER_OPTION = /^\(?[A-Ha-h][.)]?$/;
+const NAMED_OPTION = /(?<!\p{L})(?:[Oo]ptions?|[Cc]hoices?|[Đđ]áp án|[Ll]ựa chọn|[Pp]hương án)\s+(\(?[A-H]\)?(?![\p{L}\p{N}])(?:(?:\s*,\s*(?:and |or |và |hoặc )?|\s+(?:and|or|và|hoặc)\s+)\(?[A-H]\)?(?![\p{L}\p{N}]))*)/gu;
+/**
+ * Lời giải gọi lựa chọn bằng chữ cái theo thứ tự model viết ("Option C is wrong"), mà server đã xáo → đổi thành chữ của lựa chọn đó (prod 27/12). Đề tự có
+ * "Phương án A: trả góp" thì lời giải nói về phương án của đề, để nguyên.
+ */
+function nameOptions(explanation: string, question: string, raw: unknown): string {
+    const texts = (raw as { text: string }[]).map((o) => o.text.replaceAll("**", "").trim());
+    if (texts.some((t) => LETTER_OPTION.test(t)) || question.search(NAMED_OPTION) >= 0) return explanation;
+    return explanation.replace(NAMED_OPTION, (span, letters: string) => {
+        const named = letters.match(/[A-H]/g)!.map((l) => texts["ABCDEFGH".indexOf(l)]);
+        return named.every(Boolean) ? named.map((t) => `"${t}"`).join(", ") : span;
+    });
+}
+
 /** Lựa chọn của MCQ, lượt STUDENT trong DIALOGUE, câu MCQ trong PASSAGE: kiểm luật đáp án đúng, xáo, đánh ID a, b, c… */
 function choices(v: unknown, field: string, min: number, max: number, multiple: boolean, rng: () => number) {
     const written = list(v, field, min, max).map((x, i) => {
@@ -1177,8 +1230,13 @@ function choices(v: unknown, field: string, min: number, max: number, multiple: 
     if (multiple ? correct < 1 : correct !== 1) {
         throw new Error(multiple ? `${field}: multiple=true needs at least one correct option` : `${field}: multiple=false needs exactly one correct option`);
     }
-    // Model hay dồn đáp án đúng vào lựa chọn đầu; hợp đồng không nói app xáo → xáo trước khi đánh ID.
-    return shuffle(options, rng).map((x, i) => ({ id: "abcdefgh"[i] as string, text: x.text, correct: x.correct }));
+    // Model hay dồn đáp án đúng vào lựa chọn đầu; hợp đồng không nói app xáo → xáo trước khi đánh ID. Lựa chọn chỉ là chữ cái chỉ vào đề ("(A) enjoys … (C) to
+    // watch") thì xếp A, B, C, D: app tự gắn nhãn A, B, C, D theo vị trí, xáo thì nút A lại ghi "C" (prod 27/12).
+    const letters = options.filter((x) => LETTER_OPTION.test(x.text));
+    const rest = options.filter((x) => !LETTER_OPTION.test(x.text));
+    // "A", "B", "C", "No error": lựa chọn chữ đứng cuối.
+    const labelled = letters.length > 1 && rest.length < 2;
+    return (labelled ? [...letters.sort((a, b) => (a.text.toUpperCase() < b.text.toUpperCase() ? -1 : 1)), ...rest] : shuffle(options, rng)).map((x, i) => ({ id: "abcdefgh"[i] as string, text: x.text, correct: x.correct }));
 }
 
 const BLOCK_MAX = 4000;
@@ -2617,12 +2675,20 @@ const BUILDERS: Record<SupportedType, Builder> = {
     MCQ(o, rng, input) {
         const multiple = o.multiple === true;
         const options = choices(o.options, "options", 2, 8, multiple, rng);
-        const spelled = multiple ? null : fixSpellingOptions(String(o.question), options, bankInitials(input));
+        const question = dropListedOptions(str(o.question, "question", 4000), options);
+        const language = subjectKind(input.subject) === "language";
+        const stress = !multiple && language ? fixStressQuestion(question, options, input.content_language === "vi", rng, requestedCount("MCQ", input.instructions) ? 0 : 4) : null;
+        if (stress) {
+            const content = { prompt: [{ type: "TEXT", markdown: stress.question }], options: stress.options.map((x, i) => ({ id: "abcdefgh"[i]!, ...x })), multiple, explanation: stress.explanation, answer_expression: null };
+            computedMcq.add(content);
+            return content;
+        }
+        const spelled = multiple ? null : fixSpellingOptions(question, options, bankInitials(input));
         return {
-            prompt: [{ type: "TEXT", markdown: unboldAnswer(fixVerseQuestion(dropListedOptions(str(o.question, "question", 4000), options), options.filter((x) => x.correct).map((x) => x.text)), options) }],
+            prompt: [{ type: "TEXT", markdown: (language ? markedLetters : (q: string) => q)(unboldAnswer(fixVerseQuestion(question, options.filter((x) => x.correct).map((x) => x.text)), options), options) }],
             options,
             multiple,
-            explanation: spelled ?? str(o.explanation, "explanation", EXPLANATION_DRAFT_MAX),
+            explanation: spelled ?? nameOptions(str(o.explanation, "explanation", EXPLANATION_DRAFT_MAX), question, o.options),
             // Chỉ để contentProblem kiểm đáp số (không bắt buộc); toActivity xoá trước khi trả BE.
             answer_expression: multiple ? null : typeof o.answer_expression === "number" ? String(o.answer_expression) : typeof o.answer_expression === "string" ? o.answer_expression.slice(0, 300) : null,
         };
@@ -2643,6 +2709,10 @@ const BUILDERS: Record<SupportedType, Builder> = {
             if (puzzle) throw new Error(`the answer of blank ${i + 1} is the puzzle "${puzzle}", so a learner who types the whole word is marked wrong; write the whole word as the answer and show the puzzle in the text just before the blank, for example "v_t: {{${i + 1}}}" with the answer "vet"`);
             return { answers: sign(withTypedForms(answers, input.content_language, bookTimes, unmarked)).slice(0, 10), caseSensitive: b.caseSensitive === true };
         });
+        // Từ gốc viết dính vào ô: "The scientist made a discover{{1}}" (đáp án "discovery", đo 27/12) đọc thành "discoverdiscovery" → "{{1}} (discover)".
+        // Đáp án là phần còn lại của chữ ("tr{{1}}" → "âu") thì không bắt đầu giống chữ đó.
+        text = text.replace(/(?<![\p{L}\p{M}])(\p{L}{3,})\{\{(\d+)\}\}(?!\p{L})(\s*\([^()]*\))?/gu, (span, word: string, n: string, base?: string) =>
+            blanks[Number(n) - 1]?.answers[0]?.toLowerCase().startsWith(word.slice(0, 3).toLowerCase()) ? `{{${n}}}${base ?? ` (${word})`}` : span);
         const placeholders = () => [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
         // Lỗi live hay gặp của qwen3.7 (2/4 lần, kể cả khi thử lại kèm lý do): khai đủ blanks nhưng quên đặt {{k}},
         // viết thẳng đáp án vào câu. Đáp án xuất hiện ĐÚNG 1 lần → che chữ đó thành {{k}}: bài vẫn đúng mà khỏi gọi lại LLM.
@@ -3537,6 +3607,14 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const stray = (type === "MCQ" || type === "NUMERIC") && !solvedAgain(input) ? strayNumber(c, input.source?.text, input.content_language === "vi") : null;
     // Không bảo model "bỏ số đó": số đúng mà đề quên ghi (hình lập phương 6 mặt) thì sửa phép tính là làm sai đáp án (review 12/12).
     if (stray !== null) return soft(`answer_expression uses ${stray}, a number the question does not give: make the question and the calculation use the same numbers (write ${stray} into the question if the calculation needs it, otherwise fix the calculation), then make the answer and the explanation agree`);
+    // "whose underlined part is pronounced differently" mà không chữ nào được đánh dấu (đo 27/12: 3/52 câu phát âm). Đề in đậm chính cụm "underlined part" thì chưa phải đánh dấu.
+    if (type === "MCQ" && subjectKind(input.subject) === "language") {
+        const question = (c.prompt as { markdown: string }[]).map((b) => b.markdown).join("\n");
+        const marked = [...question.matchAll(/\*\*([^*]+)\*\*/g)].some((m) => !/underlined|bold|part|letter|sound|vowel|pronounc|differ|gạch chân|in đậm|phần|phát âm|khác/iu.test(m[1]!));
+        if (!marked && /pronounc|pronunciation|phát âm/iu.test(question) && /(?:underlined|\bbold) (?:\w+ )?(?:letters?|parts?|vowels?|consonants?|sounds?)\b|(?:phần|chữ|âm) (?:được )?(?:gạch chân|in đậm)/iu.test(question)) {
+            return soft('the question speaks of marked letters but no letters are marked: end the question with one line that lists the words of the options with only those letters in bold, for example "h**o**me · n**o**se · d**o**g · g**o**", and keep the options as plain words');
+        }
+    }
     const skill = type === "MCQ" || type === "NUMERIC" ? offSkill(c, input.topic, input.content_language === "vi") : null;
     if (skill) return soft(skill);
     const draft = type === "MATCH" ? (c.pairs as { left: string; right: string }[]).flatMap((p) => [p.left, p.right]).find((x) => DRAFT_NOTE.test(x)) : undefined;
@@ -4356,7 +4434,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             }
         }
         const blankCount = (a: Activity) => (a.type === "FILL_BLANK" ? (a.content.blanks as unknown[]).length : 0);
-        const written = blankCount(activity);
+        const drafted = blankCount(activity);
         if (activity.type === "FILL_BLANK" && !checkedBlanks.has(activity)) {
             let fill = activity.content as { text: string; blanks: { answers: string[]; caseSensitive: boolean }[] };
             // Phán của lượt kiểm đứng trước: ô vừa "đổi chỗ được" vừa "đáp án sai" phải giữ "sai" (repairBlanks không điền sẵn đáp án sai).
@@ -4462,11 +4540,11 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
         // (câu không ai trả lời được). Sau bước kiểm bài điền để khung từ khớp các ô còn lại, trước bước kiểm lựa chọn để không tốn lượt đó.
         const settled = await settle(activity);
         // Điền sẵn bớt ô mà giáo viên dặn số ô: giữ làm bài dự phòng, soạn lại một lần.
-        const short = !("missing" in settled) && blankCount(settled) < written && attempt < last && requestedCount(input.requested_type, teacherInstructions(input.instructions)) !== null;
+        const short = !("missing" in settled) && blankCount(settled) < drafted && attempt < last && requestedCount(input.requested_type, teacherInstructions(input.instructions)) !== null;
         if ("missing" in settled || short) {
             if (activity === fallback) fallback = undefined;
             if (short && (!fallback || fallbackSoft)) [fallback, fallbackSoft] = [settled, true];
-            lastError = `the learner has never seen the story or dialogue this is about, so ${"missing" in settled ? `it cannot be answered (${settled.missing})` : `${written - blankCount(settled)} of its blanks cannot be worked out; keep ${written} blanks`}. Do not repair it, write a new one: ${STORY_FIX[activity.type]}. This holds even when the topic asks for the story: then practise its words and sentence patterns`;
+            lastError = `the learner has never seen the story or dialogue this is about, so ${"missing" in settled ? `it cannot be answered (${settled.missing})` : `${drafted - blankCount(settled)} of its blanks cannot be worked out; keep ${written} blanks`}. Do not repair it, write a new one: ${STORY_FIX[activity.type]}. This holds even when the topic asks for the story: then practise its words and sentence patterns`;
             if (attempt < last) {
                 lastOutput = result.content;
                 continue;

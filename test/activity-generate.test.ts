@@ -1967,7 +1967,8 @@ describe("activity output validation", () => {
 
         it("hai ô, một ô không đoán được kể cả có khung → điền sẵn ô đó, giữ ô còn lại", async () => {
             const r = await run({ topic: "story two", requested_type: "FILL_BLANK" }, [fill("Tom {{1}} a present. In his bag there is a {{2}}.", ["bought", "kitten"]), story("x", [2]), story("x", [2])]);
-            expect(r).toMatchObject({ turns: 3, content: { text: "Tom {{1}} a present. In his bag there is a kitten." } });
+            // Còn một ô chữ → thêm một lượt viết lại (luật 27/12); lượt đó lỗi mạng thì trả bài này.
+            expect(r).toMatchObject({ turns: 4, content: { text: "Tom {{1}} a present. In his bag there is a kitten." } });
         });
 
         it("giáo viên dặn số ô mà phải điền sẵn bớt → soạn lại một lần; vẫn vậy thì trả bài ít ô hơn", async () => {
