@@ -899,6 +899,12 @@ export function refillLetters(c: { text: string; blanks: { answers: string[]; ca
     }
     return out;
 }
+/** "Bảng nhân 5", "bang nhan 5" → 5; bài gộp nhiều bảng ("bảng nhân 2, 3") → null. */
+function timesTable(topic: string): number | null {
+    const found = [...topic.matchAll(/b[ảa]ng\s+nh[âa]n\s+(?:số\s+)?([2-9])(?!\s*(?:,|và|va|-|–|đến|den|\d))/giu)];
+    return found.length === 1 ? Number(found[0]![1]) : null;
+}
+
 /** Kho chữ cho bài điền luyện dấu hỏi/ngã. */
 function toneWords(input: ActivityGenerateRequestT): Record<string, string[]> | undefined {
     // Có tài liệu thì đáp án phải lấy từ tài liệu, không gửi kho chữ.
@@ -1007,7 +1013,16 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         : null;
     // Bài lý thuyết dấu hỏi/ngã: model tả ngược giọng, nói dấu hỏi "thường ở cuối câu hỏi", bịa chữ "cõ" (đo 27/12).
     const tones = input.requested_type === "CONTENT" && data.tone_words ? `${TONE_FACTS} Take every example word from tone_words. Never mention tone_words.` : null;
-    const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling, tones].filter(Boolean).join("\n");
+    // Bảng nhân: thẻ hay viết 1 × 5, 2 × 5… và ví dụ sai ("Bốn ngày có tất cả 24 giờ", "xe đạp 5 chỗ ngồi" — đo 27/12).
+    const table = input.content_language === "vi" ? timesTable(input.topic ?? "") : null;
+    const times = table
+        ? `The multiplication table of ${table} is ${table} × 1, ${table} × 2, ${table} × 3 … ${table} × 10: ${table} always comes first, and ${table} × 3 is ${table} + ${table} + ${table} ("${table} được lấy 3 lần").${
+              input.requested_type === "FLASHCARD" || input.requested_type === "CONTENT"
+                  ? ` A real-life example says how many groups there are, that each group has ${table}, and the total, with things that are put in groups ("Có 3 túi kẹo, mỗi túi ${table} cái, tất cả có ${table * 3} cái kẹo"); never with body parts, wheels, hours, days or other things whose number is fixed.`
+                  : ""
+          }`
+        : null;
+    const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling, tones, times].filter(Boolean).join("\n");
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
