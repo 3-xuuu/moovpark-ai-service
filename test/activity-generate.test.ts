@@ -11,7 +11,9 @@ import {
     lostPicturesRule,
     evalArithmetic,
     parseJson,
+    correctCount,
     requestedCount,
+    trueFalseOnly,
     SOURCE_REF,
     OTHER_QUESTION,
     disputedOptions,
@@ -1264,6 +1266,10 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(requestedCount("FLASHCARD", "flashcard con vat ~6 the")).toBe(6);
         expect(requestedCount("MATCH", "5 cap")).toBe(5);
         expect(requestedCount("MCQ", "tạo 3 câu hỏi")).toBeNull();
+        // Số đáp án ĐÚNG không phải số lựa chọn (prod 27/12).
+        for (const t of ["co 2 dap an dung", "có 2 đáp án đúng", "chọn 2 đáp án", "chi 1 dap an dung"]) expect(requestedCount("MCQ", t), t).toBeNull();
+        expect(["5 đáp án, 2 đáp án đúng", "có 2 đáp án đúng trong 5 lựa chọn", "chọn 2 đáp án trong 6 đáp án"].map((t) => [requestedCount("MCQ", t), correctCount(t)])).toEqual([[5, 2], [5, 2], [6, 2]]);
+        expect(["co 2 dap an dung", "chọn 3 đáp án", "2 correct answers", "chi 1 dap an dung", "4 đáp án", "12 đáp án đúng", null].map(correctCount)).toEqual([2, 3, 2, 1, null, null, null]);
         expect(requestedCount("FLASHCARD", "the 3 animals")).toBeNull();
         expect(requestedCount("ORDER", null)).toBeNull();
         // Job dựng khoá nối tên các bài đã soạn sau lời giáo viên (StudioJobProcessor.instructions): số trong tên bài không phải số lượng dặn.
@@ -3517,6 +3523,43 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(essay("Some people believe the government should act, while others think individuals are responsible. To what extent do you agree or disagree?")).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("must not give two opposing views") }));
         expect(essay("Some people believe the government should act. Others think individuals are responsible. Discuss both these views and give your own opinion.")).not.toThrow();
         expect(essay("Some people say that helping others is the best way to be happy. To what extent do you agree or disagree?")).not.toThrow();
+    });
+
+    it("MCQ: dặn số đáp án đúng thì phải đánh dấu đủ (lỗi mềm)", () => {
+        const make = (instructions: string, correct: boolean[]) => () => toActivity(ofType("MCQ", { instructions, content_language: "en", topic: "even numbers" }), {
+            title: "Even numbers", question: "Which numbers are even?", options: correct.map((c, i) => ({ text: String(c ? 2 * i + 2 : 2 * i + 1), correct: c })), multiple: correct.filter(Boolean).length > 1, explanation: "Even numbers can be divided by 2.",
+        });
+        expect(make("co 2 dap an dung", [true, true, false, false])).not.toThrow();
+        expect(make("co 2 dap an dung", [true, false])).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("2 correct options, you marked 1") }));
+        expect(make("chi 1 dap an dung", [true, false, false])).not.toThrow();
+    });
+
+    it("dặn đúng/sai thì không ép có NOT_GIVEN; bài nghe được nhắc rõ số câu hỏi (27/12)", () => {
+        expect(["3 câu hỏi true false", "dang dung sai", "đúng/sai", "đúng hay sai", "T/F"].filter((t) => !trueFalseOnly(t))).toEqual([]);
+        expect(["true false not given", "T/F/NG", "đúng, sai, không có thông tin", "4 câu trắc nghiệm", "sửa lỗi sai", null].filter(trueFalseOnly)).toEqual([]);
+        const tf = (answer: string) => ({ kind: "TFNG", prompt: `Tom likes ${answer}.`, answer });
+        const make = (instructions: string, answers: string[]) => () => toActivity(ofType("PASSAGE", { instructions }), { title: "Đọc hiểu", passage: "Tom likes blue.", explanation: "Giải thích.", questions: answers.map(tf) });
+        expect(make("dạng đúng sai", ["TRUE", "FALSE", "TRUE"])).not.toThrow();
+        expect(make("dạng đúng sai", ["FALSE", "FALSE", "FALSE"])).toThrow(/meets both TRUE and FALSE/);
+        expect(make("dạng đúng sai", ["FALSE"])).not.toThrow();
+        const user = (type: "LISTENING" | "PASSAGE", instructions: string | null) => String(buildActivityMessages(ofType(type, { instructions, source: null }))[1]?.content);
+        expect(user("LISTENING", "hoi thoai 10 cau, 4 cau hoi true false")).toMatch(/Write exactly 4 questions\. [\s\S]*never NOT_GIVEN/);
+        expect(user("LISTENING", null)).not.toMatch(/Write exactly|NOT_GIVEN/);
+        expect(user("PASSAGE", "4 cau hoi")).not.toMatch(/Write exactly|never NOT_GIVEN/);
+    });
+
+    it("FILL_BLANK: dặn cho sẵn khung từ mà model quên thì server thêm khung (prod 27/12: 6/8 bài thiếu)", () => {
+        const make = (instructions: string | null, text = "A {{1}} says moo. A {{2}} can fly.", over: object = {}) =>
+            (toActivity(ofType("FILL_BLANK", { instructions, content_language: "en", topic: "animals", source: null, ...over }), { title: over && "content_language" in over ? "Các con vật" : "Animals", text, blanks: [{ answers: ["cow"] }, { answers: ["bird"] }], explanation: "content_language" in over ? "Bò kêu, chim bay." : "Cows say moo." }).content as { text: string }).text;
+        const box = "Word box: bird / cow\n\nA {{1}} says moo. A {{2}} can fly.";
+        for (const t of ["cho san khung tu de chon", "có word bank", "use the words in the box", "điền từ cho sẵn", "cho sẵn 2 từ", "cho trước các từ"]) expect(make(t), t).toBe(box);
+        for (const t of [null, "không cho sẵn từ", "without a word bank", "2 ô trống", "từ vựng về con vật"]) expect(make(t), String(t)).toBe("A {{1}} says moo. A {{2}} can fly.");
+        expect(make("từ cho sẵn: cow, bird, fish")).toMatch(/^Word box: cow \/ bird \/ fish\n\n/);
+        expect(make("khung từ", undefined, { content_language: "vi" })).toMatch(/^Từ cho sẵn: bird \/ cow\n\n/);
+        const own = "Box: [ cow | bird ]\n\nA {{1}} says moo. A {{2}} can fly.";
+        expect(make("word bank", own)).toBe(own);
+        const long = `A {{1}} says moo. A {{2}} can fly.${" x".repeat(480)}`;
+        expect(make("word bank", long)).toBe(long);
     });
 
     it("PASSAGE ≥ 3 câu TFNG mà thiếu NOT_GIVEN → lỗi mềm (làm lại 1 lần, vẫn thiếu thì vẫn trả bài)", () => {
