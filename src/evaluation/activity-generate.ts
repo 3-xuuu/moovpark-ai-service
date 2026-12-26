@@ -521,7 +521,7 @@ const TALK_TOKENS = new RegExp(
         "|\\b(chuan bi|(?<!\\bnoi (?:ve |len )?)suy nghi|prep(?:are|aration)?|think)\\b|\\b(?:noi|tra loi|speak|talk|answer)\\b", "g");
 /**
  * Giờ giáo viên gõ cho bài nói ("noi 1p30s, chuan bi 30 giay"). Đọc bằng code: để model đọc thì 2/6 lượt bỏ qua (đo thật 27/12).
- * Mỗi giờ đi với một chữ "chuẩn bị" hay "nói": câu mở đầu bằng chữ thì giờ theo chữ đứng trước ("noi 1 phut chuan bi 30s"), mở đầu bằng giờ thì theo chữ đứng sau ("30s chuan bi 1 phut noi").
+ * Mỗi giờ đi với một chữ "chuẩn bị" hay "nói" chưa có giờ: chữ gần nhất đứng trước ("noi 1 phut chuan bi 30s"), không có thì chữ đứng sau ("30s chuan bi 1 phut noi"). Không có chữ nào thì là giờ nói.
  */
 export function talkTimes(instructions: string | null | undefined): { prep?: number; talk?: number } {
     const text = plain(teacherInstructions(instructions)).replace(/\b[ap]\.\s?m\b\.?/g, " ");
@@ -530,16 +530,11 @@ export function talkTimes(instructions: string | null | undefined): { prep?: num
         const seconds = m[1] ? Math.round(Number(m[1].replace(",", ".")) * (minutes ? 60 : 1)) + (minutes ? (m[5] ? 30 : Number(m[3] ?? m[4] ?? 0)) : 0) : null;
         return { seconds, kind: m[6] ? ("prep" as const) : ("talk" as const), from: m.index, to: m.index + m[0].length, used: false };
     });
-    const timeFirst = tokens[0]?.seconds != null;
     const out: { prep?: number; talk?: number } = {};
     tokens.forEach((t, i) => {
         if (t.seconds === null) return;
         const free = (list: typeof tokens) => list.find((x) => x.seconds === null && !x.used);
-        const before = free(tokens.slice(0, i).reverse());
-        const after = free(tokens.slice(i + 1));
-        const word = timeFirst ? after ?? before : before ?? after;
-        // Không có chữ nào: "1p30" là giờ nói. Đã đủ giờ cho mọi chữ thì số còn lại là chuyện khác ("noi 1 phut roi 30 giay hoi dap").
-        if (!word && tokens.some((x) => x.seconds === null)) return;
+        const word = free(tokens.slice(0, i).reverse()) ?? free(tokens.slice(i + 1));
         // Quá 3 phút mà không đứng cạnh chữ "nói": giờ của chủ đề ("noi ve viec tap the duc 30 phut moi ngay", "tiet hoc 45 phut").
         const gap = word ? text.slice(Math.min(word.to, t.to), Math.max(word.from, t.from)).trim() : "xa xa xa xa";
         if (t.seconds > 180 && gap.split(/\s+/).length > 3) return;

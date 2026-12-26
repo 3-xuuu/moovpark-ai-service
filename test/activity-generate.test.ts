@@ -3283,6 +3283,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(pick({ level: "B1", topic: "designing flyers for a school event" })).toBe("CAMBRIDGE_B1_PRELIMINARY/DISCUSSION");
         expect(pick({ level: "A2", instructions: "de flyers", learner_age: 13 })).toBe("CAMBRIDGE_A2_FLYERS/ANSWER_QUESTION");
         expect(pick({ instructions: "lop 30 hs, hoi ve so thich" })).toBe("CAMBRIDGE_A2_KEY/DISCUSSION");
+        expect(pick({ instructions: "lop 10 hs, hoi ve so thich" })).toBe("CAMBRIDGE_A2_KEY/DISCUSSION");
         expect(pick({ level: "Lớp 5A" })).toBe("CAMBRIDGE_A2_FLYERS/ANSWER_QUESTION");
         expect(pick({ instructions: "toeic cau hoi 8-10" })).toBe("TOEIC_SW/TOEIC_S_RESPOND_WITH_INFO");
         expect(pick({ instructions: "toeic câu số 5" })).toBe("TOEIC_SW/TOEIC_S_RESPOND");
@@ -3309,7 +3310,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             ["noi ve viec tap the duc 30 phut moi ngay", {}],
             ["chuan bi 1 phut va noi lien tuc 2 phut", { prep: 60, talk: 120 }], ["chuan bi 1 phut roi noi trong vong 2 phut", { prep: 60, talk: 120 }], ["chuan bi 1 phut va 2 phut noi", { prep: 60, talk: 120 }],
             ["noi 1p30 ve gia dinh", { talk: 90 }], ["noi 1 phut 30 moi cau", { talk: 90 }], ["30s chuan bi 1 phut noi", { prep: 30, talk: 60 }], ["45s chuan bi 15s tra loi", { prep: 45, talk: 15 }],
-            ["cho 1 phut suy nghi roi noi 2 phut", { prep: 60, talk: 120 }], ["nói 1 phút về việc chuẩn bị đón Tết", { talk: 60 }], ["noi 1 phut dung prepositions", { talk: 60 }], ["chuan bi bai noi dai 1 phut", { talk: 60 }],
+            ["cho 1 phut suy nghi roi noi 2 phut", { prep: 60, talk: 120 }], ["nói 1 phút về việc chuẩn bị đón Tết", { talk: 60 }], ["noi 1 phut dung prepositions", { talk: 60 }], ["chuan bi bai noi dai 1 phut", { talk: 60 }], ["chuan bi 30s, 1 phut", { prep: 30, talk: 60 }],
             ["30 seconds to prepare and 1 minute to speak", { prep: 30, talk: 60 }], ["prepare for 1 minute and speak for 2 minutes", { prep: 60, talk: 120 }], ["noi 1 phut roi 30 giay hoi dap", { talk: 60 }],
             ["noi 1 phut ve viec tap the duc 30 phut moi ngay", { talk: 60 }], ["ielts part 2 chuan bi 1 phut noi 1-2 phut", { prep: 60, talk: 120 }],
         ];
