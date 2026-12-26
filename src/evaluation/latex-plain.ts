@@ -17,6 +17,8 @@ const SYMBOLS: Record<string, string> = {
 const FUNCTIONS = new Set(["sin", "cos", "tan", "cot", "sec", "csc", "arcsin", "arccos", "arctan", "sinh", "cosh", "tanh", "log", "ln", "lg", "exp", "lim", "max", "min", "gcd", "det", "dim", "bmod"]);
 const BIG: Record<string, string> = { int: "∫", iint: "∬", oint: "∮", sum: "∑", prod: "∏" };
 const PLAIN_ARG = new Set(["text", "mathrm", "mathbf", "mathit", "mathsf", "mathcal", "textbf", "textit", "textrm", "operatorname", "mbox", "boxed", "underline", "boldsymbol"]);
+// Lệnh viết ngay sau phân số thì là một thừa số nữa: phân số phải có ngoặc.
+const FACTORS = ["frac", "dfrac", "tfrac", "sqrt", "left", ...FUNCTIONS, ...Object.keys(SYMBOLS).filter((name) => /^\p{L}$/u.test(SYMBOLS[name]!))];
 const SETS: Record<string, string> = { R: "ℝ", N: "ℕ", Z: "ℤ", Q: "ℚ", C: "ℂ" };
 const ACCENTS: Record<string, string> = { bar: "\u0304", tilde: "\u0303", dot: "\u0307", ddot: "\u0308", vec: "\u20d7", overrightarrow: "\u20d7" };
 const zip = (from: string, to: string) => Object.fromEntries([...from].map((ch, i) => [ch, [...to][i]!]));
@@ -37,6 +39,8 @@ const script = (arg: string, map: Record<string, string>, mark: string) => {
 };
 
 class Unknown extends Error {}
+// Ngoặc lồng hàng nghìn tầng làm tràn ngăn xếp: coi như không đọc được.
+const unreadable = (err: unknown) => err instanceof Unknown || err instanceof RangeError;
 
 class Reader {
     i = 0;
@@ -53,8 +57,14 @@ class Reader {
         if (until) throw new Unknown(until);
         return out;
     }
-    // "x\sin y" → "x sin y".
-    private join = (out: string, next: string) => (/\p{L}$/u.test(out) && /^(?:sin|cos|tan|cot|sec|csc|arc|log|ln|lg|exp|lim|max|min|gcd|det|dim|mod)/.test(next) && next.length > 1 ? `${out} ${next}` : out + next);
+    private join = (out: string, next: string) => {
+        // "x\sin y" → "x sin y".
+        if (/\p{L}$/u.test(out) && /^(?:sin|cos|tan|cot|sec|csc|arc|log|ln|lg|exp|lim|max|min|gcd|det|dim|mod)/.test(next) && next.length > 1) return `${out} ${next}`;
+        // "2\frac{1}{2}" viết liền thành "21/2": hỗn số cách một khoảng trắng; sau chữ hay ngoặc là phép nhân.
+        if (/^\d[\d.,]*\//.test(next)) return /\d$/.test(out) ? `${out} ${next}` : new RegExp(`[\\p{L})${SMALL}]$`, "u").test(out) ? `${out}·${next}` : out + next;
+        // "2\sqrt[4]{8}" viết liền thành "2⁴√8" (2 mũ 4).
+        return new RegExp(`[\\p{L}\\p{N})${SMALL}]$`, "u").test(out) && new RegExp(`^(?:[${SMALL}]|\\([^()]*\\))+√`, "u").test(next) ? `${out}·${next}` : out + next;
+    };
     private group(): string {
         this.spaces();
         if (this.src[this.i] !== "{") return this.one();
@@ -73,7 +83,8 @@ class Reader {
     /** Một ký hiệu kèm số mũ, chỉ số. */
     atom(): string {
         const op = /^\\([a-zA-Z]+)/.exec(this.src.slice(this.i))?.[1] ?? "";
-        let out = this.one();
+        // "^{14}_{6}C": chỉ số đứng trước ký hiệu nguyên tố.
+        let out = /[\^_]/.test(this.src[this.i] ?? "") ? "" : this.one();
         for (let ch; (ch = this.src[this.i]) === "^" || ch === "_"; ) {
             this.i++;
             const arg = this.group();
@@ -99,7 +110,7 @@ class Reader {
             const [a, b] = [this.group(), this.group()];
             const text = `${PRODUCT.test(a) ? a : paren(a)}/${SINGLE.test(b) ? b : paren(b)}`;
             // "\frac{2}{3}a^3" viết liền "2/3a³" thì đọc thành 2/(3a³).
-            return new RegExp(`^(?:[${LETTER}\\p{N}(]|\\\\(?:sqrt|pi|left|sin|cos|tan|ln|log)(?![a-zA-Z]))`, "u").test(this.src.slice(this.i)) ? `(${text})` : text;
+            return new RegExp(`^(?:[${LETTER}\\p{N}(]|\\\\(?:${FACTORS.join("|")})(?![a-zA-Z]))`, "u").test(this.src.slice(this.i)) ? `(${text})` : text;
         }
         if (name === "sqrt") {
             const degree = this.src[this.i] === "[" ? (this.i++, this.seq("]").trim()) : "";
@@ -151,7 +162,7 @@ export function latexToPlain(latex: string): string | null {
         const text = new Reader(latex).seq().replace(/\s+/g, " ").replace(/ ;/g, ";").trim();
         return /\{\{\d+\}\}/.test(text) ? null : text;
     } catch (err) {
-        if (err instanceof Unknown) return null;
+        if (unreadable(err)) return null;
         throw err;
     }
 }
@@ -177,7 +188,7 @@ export function bareLatexToPlain(raw: string): string {
                 reader.i = inner.i;
             } else shown = reader.atom();
         } catch (err) {
-            if (err instanceof Unknown) continue;
+            if (unreadable(err)) continue;
             throw err;
         }
         if (/\{\{\d+\}\}/.test(text.slice(m.index, reader.i))) continue;
