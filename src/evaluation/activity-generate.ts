@@ -1024,7 +1024,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     const times = table
         ? `The multiplication table of ${table} is ${table} × 1, ${table} × 2, ${table} × 3 … ${table} × 10: ${table} always comes first, and ${table} × 3 is ${table} + ${table} + ${table} ("${table} được lấy 3 lần").${
               input.requested_type === "FLASHCARD" || input.requested_type === "CONTENT"
-                  ? ` A real-life example says how many groups there are, that each group has ${table}, and the total, with things that are put in groups ("Có 3 túi kẹo, mỗi túi ${table} cái, tất cả có ${table * 3} cái kẹo"); never with body parts, wheels, hours, days or other things whose number is fixed.`
+                  ? ` A real-life example says how many groups there are, that each group has ${table}, and the total, with things that are put in groups ("Có 3 túi kẹo, mỗi túi ${table} cái, tất cả có ${table * 3} cái kẹo"), and its calculation is ${table} × 3, never 3 × ${table}; never with body parts, wheels, hours, days or other things whose number is fixed.`
                   : ""
           }`
         : null;
