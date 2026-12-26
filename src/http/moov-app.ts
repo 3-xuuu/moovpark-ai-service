@@ -7,7 +7,7 @@ import { ActivityGenerateRequest, generateActivity, SOURCE_MAX_CHARS, validateAc
 import { CourseOutlineRequest, generateOutline, validateOutlineInput, type CourseOutlineRequestT } from "../evaluation/course-outline.js";
 import { cachedHint, generateHint, HintRequest, prepareHint, type HintRequestT } from "../evaluation/hint.js";
 import { CodeDebugRequest, debugCode, type CodeDebugRequestT } from "../evaluation/code-debug.js";
-import { prepareTts, synthesize, TtsRequest, type TtsRequestT } from "../evaluation/tts.js";
+import { prepareLines, prepareTts, synthesize, synthesizeLines, TtsRequest, type TtsRequestT } from "../evaluation/tts.js";
 import { askBuddy, BUDDY_IMAGE_MAX_BYTES, BuddyRequest, buddyImage, type BuddyRequestT } from "../evaluation/buddy.js";
 import { BUDDY_PROMPT_VERSION, LOOKUP_PROMPT_VERSION, PARENT_PULSE_PROMPT_VERSION, WRITING_GRADE_PROMPT_VERSION } from "../prompt/builder.js";
 import { gradeWriting, WRITING_RUBRIC_VERSION, WritingGradeRequest, writingGradeIssue, type WritingGradeRequestT } from "../evaluation/writing-grade.js";
@@ -253,9 +253,13 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
     app.post<{ Body: unknown }>("/api/moov-app/tts", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         if (!Value.Check(TtsRequest, req.body)) return invalidBody(reply, TtsRequest, req.body);
-        const prepared = prepareTts(req.body as TtsRequestT);
+        const body = req.body as TtsRequestT;
+        if ((body.text === undefined) === (body.lines === undefined)) return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "Gửi một trong hai: text hoặc lines." } });
+        const prepared = body.lines ? prepareLines({ ...body, lines: body.lines }) : prepareTts({ ...body, text: body.text! });
         if ("error" in prepared) return reply.code(400).send({ error: prepared.error });
-        const result = await runFree(reply, config.chat.ttsDeadlineMs, (signal) => synthesize(prepared, signal));
+        const result = "lines" in prepared
+            ? await runFree(reply, config.chat.ttsLinesDeadlineMs, (signal) => synthesizeLines(prepared, signal))
+            : await runFree(reply, config.chat.ttsDeadlineMs, (signal) => synthesize(prepared, signal));
         if (!result) return;
         return reply.header("content-type", result.contentType).header("x-tts-cached", String(result.cached)).header("x-tts-model", result.model).send(result.audio);
     });

@@ -114,6 +114,18 @@ const MOCK_ACTIVITIES: Record<string, unknown> = {
         ],
         explanation: "Mia thích màu vàng (yellow); Tom thích màu xanh dương (blue).",
     },
+    LISTENING: {
+        title: "Nghe Mai và Tom nói về trái cây",
+        script: [
+            { speaker: "Mai", voice: "female", text: "Hi Tom! What do you have in your bag?" },
+            { speaker: "Tom", voice: "male", text: "I have two apples and a banana. Bananas are my favourite." },
+        ],
+        questions: [
+            { kind: "MCQ", prompt: "How many apples does Tom have?", options: [{ text: "Two", correct: true }, { text: "One", correct: false }, { text: "Three", correct: false }], multiple: false },
+            { kind: "FILL", prompt: "Tom's favourite fruit is the ___.", answers: ["banana"], caseSensitive: false },
+        ],
+        explanation: "Tom nói \"I have two apples\" và \"Bananas are my favourite\".",
+    },
 };
 
 function lastUserText(p: StreamParams): string {

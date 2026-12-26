@@ -94,8 +94,11 @@ function slotsOf(a: ActivityIn, source: Language): Slot[] {
             add(k, "front", 300);
             add(k, "back", 300);
         });
-    } else if (a.type === "CONTENT" || a.type === "PASSAGE") {
+    } else if (a.type === "CONTENT" || a.type === "PASSAGE" || a.type === "LISTENING") {
         each(c.blocks, (b) => b.type === "TEXT" && add(b, "markdown", 4000));
+        // LISTENING: tên người nói giữ nguyên như partnerName; lời băng dịch rồi thì file nghe cũ sai → bỏ audioMediaId, moov-app đọc lại.
+        each(c.script, (l) => add(l, "text", 500));
+        if (a.type === "LISTENING") c.audioMediaId = null;
         let n = 0;
         each(c.questions, (q) => {
             n++;

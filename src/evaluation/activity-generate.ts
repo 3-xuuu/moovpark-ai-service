@@ -28,7 +28,7 @@ import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProg
 
 const Nullable = <T extends TSchema>(schema: T) => Type.Optional(Type.Union([schema, Type.Null()]));
 
-export const SUPPORTED_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD", "CONTENT", "NUMERIC", "DIALOGUE", "WRITING", "SPEAKING", "PASSAGE", "CODE_GRID", "APP_BUILDER", "CODE_TEXT", "BLOCK_STAGE", "BLOCK_JR"] as const;
+export const SUPPORTED_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD", "CONTENT", "NUMERIC", "DIALOGUE", "WRITING", "SPEAKING", "PASSAGE", "LISTENING", "CODE_GRID", "APP_BUILDER", "CODE_TEXT", "BLOCK_STAGE", "BLOCK_JR"] as const;
 type SupportedType = (typeof SUPPORTED_TYPES)[number];
 // Đủ 14 loại của hợp đồng V2; loại nào chưa làm thì để ngoài SUPPORTED_TYPES (trả ACTIVITY_TYPE_NOT_SUPPORTED).
 const ALL_TYPES = SUPPORTED_TYPES;
@@ -469,7 +469,7 @@ async function explainFailure(e: unknown, input: ActivityGenerateRequestT, usage
     return Object.assign(new AiActionError(422, { error }, e.message), { usage });
 }
 
-const EXAM_TYPES: readonly string[] = ["MCQ", "FILL_BLANK", "NUMERIC", "MATCH", "ORDER", "PASSAGE", "WRITING"];
+const EXAM_TYPES: readonly string[] = ["MCQ", "FILL_BLANK", "NUMERIC", "MATCH", "ORDER", "PASSAGE", "LISTENING", "WRITING"];
 /**
  * G1: dạng đề viết AI tự soạn được kèm `aiGuide`, giá trị = số từ đề phải nói với học sinh (null: đề TOEIC thư không có số từ).
  * Dạng có hình (Movers, Flyers, A2 Key PICTURE_STORY, IELTS Academic Task 1, TOEIC câu tả ảnh) cần ảnh thật nên chưa có.
@@ -1959,6 +1959,56 @@ export function compareSynonyms(text: string, n: number, answers: string[], lang
 
 type Builder = (o: Record<string, unknown>, rng: () => number, input: ActivityGenerateRequestT) => Record<string, unknown>;
 
+/** Bài nghe: trần của POST /tts `lines` (một file mp3). */
+const LISTENING_MAX_LINES = 20;
+const LISTENING_MAX_CHARS = 1500;
+
+/**
+ * Câu con của PASSAGE và LISTENING (MCQ/TFNG/FILL), hợp đồng V2 trang 11: câu con có đủ trường, trường không thuộc dạng của nó để null/false.
+ * Đáp án điền phải chép từ `heard` (bài đọc, hay lời băng): học sinh chỉ có nó để tìm.
+ */
+function readingQuestions(raw: unknown, rng: () => number, input: ActivityGenerateRequestT, heard: string, place: string, max: number) {
+    const fills = (Array.isArray(raw) ? raw : []).filter((q) => (q as C | null)?.kind === "FILL" && Array.isArray((q as C).answers));
+    const unmarked = acceptsUnmarked(input, heard, fills.map((q) => (q as C).answers as unknown[]));
+    const questions = list(raw, "questions", 1, max).map((x, i) => {
+        const q = obj(x, `questions[${i}]`);
+        const f = `questions[${i}]`;
+        const out = { id: `q${i + 1}`, kind: q.kind, prompt: str(q.prompt, `${f}.prompt`, 500), options: null as unknown[] | null, multiple: false, answer: null as string | null, answers: null as string[] | null, caseSensitive: false };
+        if (q.kind === "MCQ") {
+            out.multiple = q.multiple === true;
+            out.options = choices(q.options, `${f}.options`, 2, 6, out.multiple, rng);
+        } else if (q.kind === "TFNG") {
+            const answer = String(q.answer ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+            if (answer !== "TRUE" && answer !== "FALSE" && answer !== "NOT_GIVEN") throw new Error(`${f}.answer must be TRUE, FALSE or NOT_GIVEN`);
+            out.answer = answer;
+        } else if (q.kind === "FILL") {
+            out.answers = withTypedForms(list(q.answers, `${f}.answers`, 1, 10).map((a, j) => str(a, `${f}.answers[${j}]`, 100)), input.content_language, undefined, unmarked);
+            out.caseSensitive = q.caseSensitive === true;
+        } else {
+            throw new Error(`${f}.kind must be MCQ, TFNG or FILL`);
+        }
+        return out;
+    });
+    const text = words(heard);
+    const missing = questions.filter((q) => q.answers && !text.includes(words(q.answers[0] ?? ""))).map((q) => q.id);
+    if (missing.length) throw new Error(`the first answer of FILL question ${missing.join(", ")} is not in the ${place}; copy it exactly from the ${place}`);
+    return questions;
+}
+
+// Học sinh chỉ nghe, không đọc và không thấy hình. Không dùng \b: JS coi chữ có dấu là ký tự ngoài từ.
+const READ_REF = /(?<![\p{L}])(?:the passage|the text(?! message)|the reading|bài đọc|đoạn văn|đọc đoạn|đọc bài)(?![\p{L}])/iu;
+const LOOK_REF = /(?<![\p{L}])(?:(?:look at|in|on|at) (?:the|this) (?:picture|photo|table|chart|map)s?|nhìn (?:vào )?(?:bức )?(?:tranh|hình|bảng)|trong (?:bức )?(?:tranh|hình|bảng))(?![\p{L}])/iu;
+
+/** LISTENING: lỗi mềm khi câu hỏi bảo đọc bài, hay lời băng/câu hỏi nhắc hình học sinh không thấy. */
+function listeningProblem(c: Record<string, unknown>): string | null {
+    const prompts = (c.questions as { prompt: string }[]).map((q) => q.prompt);
+    const read = prompts.map((p) => READ_REF.exec(p)?.[0]).find(Boolean);
+    if (read) return `the learner only listens to the script and never reads it: do not write "${read}" in a question; say what the speakers say or what the learner hears`;
+    const look = [...(c.script as { text: string }[]).map((l) => l.text), ...prompts].map((t) => LOOK_REF.exec(t)?.[0]).find(Boolean);
+    if (look) return `no picture, photo, table or map comes with this listening activity, so do not mention one ("${look}"); say in words what the speakers see`;
+    return null;
+}
+
 const BUILDERS: Record<SupportedType, Builder> = {
     MCQ(o, rng) {
         const multiple = o.multiple === true;
@@ -2258,33 +2308,31 @@ const BUILDERS: Record<SupportedType, Builder> = {
     },
     PASSAGE(o, rng, input) {
         const blocks = textBlocks(o.passage, "passage", 30);
-        const fills = (Array.isArray(o.questions) ? o.questions : []).filter((q) => (q as C | null)?.kind === "FILL" && Array.isArray((q as C).answers));
-        const unmarked = acceptsUnmarked(input, blocks.map((b) => b.markdown).join("\n"), fills.map((q) => (q as C).answers as unknown[]));
-        const questions = list(o.questions, "questions", 1, 15).map((x, i) => {
-            const q = obj(x, `questions[${i}]`);
-            const f = `questions[${i}]`;
-            // Hợp đồng V2 trang 11: câu con có đủ trường, trường không thuộc dạng của nó để null/false.
-            const out = { id: `q${i + 1}`, kind: q.kind, prompt: str(q.prompt, `${f}.prompt`, 500), options: null as unknown[] | null, multiple: false, answer: null as string | null, answers: null as string[] | null, caseSensitive: false };
-            if (q.kind === "MCQ") {
-                out.multiple = q.multiple === true;
-                out.options = choices(q.options, `${f}.options`, 2, 6, out.multiple, rng);
-            } else if (q.kind === "TFNG") {
-                const answer = String(q.answer ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
-                if (answer !== "TRUE" && answer !== "FALSE" && answer !== "NOT_GIVEN") throw new Error(`${f}.answer must be TRUE, FALSE or NOT_GIVEN`);
-                out.answer = answer;
-            } else if (q.kind === "FILL") {
-                out.answers = withTypedForms(list(q.answers, `${f}.answers`, 1, 10).map((a, j) => str(a, `${f}.answers[${j}]`, 100)), input.content_language, undefined, unmarked);
-                out.caseSensitive = q.caseSensitive === true;
-            } else {
-                throw new Error(`${f}.kind must be MCQ, TFNG or FILL`);
-            }
-            return out;
-        });
-        // Đáp án điền phải chép từ bài đọc: học sinh chỉ có bài đọc để tìm.
-        const passage = words(blocks.map((b) => b.markdown).join("\n"));
-        const missing = questions.filter((q) => q.answers && !passage.includes(words(q.answers[0] ?? ""))).map((q) => q.id);
-        if (missing.length) throw new Error(`the first answer of FILL question ${missing.join(", ")} is not in the passage; copy it exactly from the passage`);
+        const questions = readingQuestions(o.questions, rng, input, blocks.map((b) => b.markdown).join("\n"), "passage", 15);
         return { blocks, questions, explanation: str(o.explanation, "explanation", 1000) };
+    },
+    LISTENING(o, rng, input) {
+        const voices = new Map<string, string>();
+        const script = list(o.script, "script", 1, LISTENING_MAX_LINES).map((x, i) => {
+            const l = obj(x, `script[${i}]`);
+            const speaker = l.speaker == null || String(l.speaker).trim() === "" ? null : str(l.speaker, `script[${i}].speaker`, 40);
+            if (l.voice !== "female" && l.voice !== "male") throw new Error(`script[${i}].voice must be "female" or "male"`);
+            // Một người nói một giọng suốt bài: dòng sau ghi giọng khác thì theo dòng đầu của người đó.
+            const voice = voices.get(speaker ?? "") ?? l.voice;
+            voices.set(speaker ?? "", voice);
+            // Emoji không đọc thành lời (máy đọc cũng bỏ): bỏ luôn khỏi lời băng.
+            const text = stripEmoji(str(l.text, `script[${i}].text`, 500)).replace(/\s+/gu, " ").trim();
+            if (!text) throw new Error(`script[${i}].text is empty`);
+            return { id: `l${i + 1}`, speaker, voice, text };
+        });
+        if (voices.size > 2) throw new Error(`use at most 2 speakers, you used ${voices.size}`);
+        if (voices.size === 2 && new Set(voices.values()).size === 1) throw new Error("the two speakers need different voices: make one female and one male so learners can tell them apart");
+        const chars = script.reduce((n, l) => n + l.text.length, 0);
+        if (chars > LISTENING_MAX_CHARS) throw new Error(`the script is ${chars} characters, more than ${LISTENING_MAX_CHARS}; shorten it`);
+        // Học sinh chỉ nghe lời thoại, không nghe tên người nói: đáp án điền phải nằm trong lời được đọc.
+        const questions = readingQuestions(o.questions, rng, input, script.map((l) => l.text).join("\n"), "script", 10);
+        // moov-app đọc `script` thành mp3 (POST /tts `lines`) rồi điền audioMediaId; mặc định cho nghe 2 lần.
+        return { script, audioMediaId: null, maxPlays: 2, questions, explanation: str(o.explanation, "explanation", 1000) };
     },
     CODE_GRID(o, _rng, input) {
         // Lưới lệch hàng → server bù ô trống chứ không bắt vẽ lại; lời giải server tự tìm nên vẫn khớp lưới.
@@ -2433,6 +2481,10 @@ function learnerTexts(type: SupportedType, c: C): string[] {
         case "NUMERIC": case "WRITING": case "CODE_GRID": case "APP_BUILDER": case "CODE_TEXT": case "BLOCK_STAGE": case "BLOCK_JR": return markdown(c.prompt);
         case "SPEAKING": return texts(c.sentences);
         case "DIALOGUE": return (c.turns as { text: string | null; options: unknown }[]).flatMap((t) => [t.text ?? "", ...texts(t.options)]);
+        case "LISTENING": return [
+            ...(c.script as { text: string }[]).map((l) => l.text),
+            ...(c.questions as { prompt: string; options: unknown; answers: string[] | null }[]).flatMap((q) => [q.prompt, ...texts(q.options), ...(q.answers ?? [])]),
+        ];
         case "PASSAGE": return [
             ...markdown(c.blocks),
             ...(c.questions as { prompt: string; options: unknown; answers: string[] | null }[]).flatMap((q) => [q.prompt, ...texts(q.options), ...(q.answers ?? [])]),
@@ -2556,6 +2608,7 @@ const COUNT: Partial<Record<SupportedType, { unit: RegExp; max: number; list: st
     DIALOGUE: { unit: /lượt|luot|turns?/, max: 20, list: "turns", name: "turns" },
     SPEAKING: { unit: /câu|cau|sentences?/, max: 20, list: "sentences", name: "sentences" },
     PASSAGE: { unit: /câu hỏi|cau hoi|câu|cau|questions?/, max: 15, list: "questions", name: "questions", sum: true },
+    LISTENING: { unit: /câu hỏi|cau hoi|câu|cau|questions?/, max: 10, list: "questions", name: "questions", sum: true },
     CODE_TEXT: { unit: /bộ test|bo test|tests?/, max: 20, list: "tests", name: "tests" },
 };
 // Job dựng khoá của moov-app (StudioJobProcessor.instructions) nối sau lời giáo viên "The source is one excerpt (part i of N)…" và
@@ -2631,7 +2684,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     if (type === "SPEAKING" && (c.sentences as { text: string }[]).some((x) => /\d/.test(x.text))) {
         return soft("write every number in the sentences as words (for example \"nineteen sixty-nine\", not \"1969\")");
     }
-    const tfng = type === "PASSAGE" ? (c.questions as { kind: string; answer: string | null }[]).filter((q) => q.kind === "TFNG").map((q) => q.answer) : [];
+    const tfng = type === "PASSAGE" || type === "LISTENING" ? (c.questions as { kind: string; answer: string | null }[]).filter((q) => q.kind === "TFNG").map((q) => q.answer) : [];
     if (tfng.length >= 3 && new Set(tfng).size < 3) {
         return soft(`with ${tfng.length} TFNG questions use each of TRUE, FALSE and NOT_GIVEN at least once (you used ${[...new Set(tfng)].join(", ")}); rewrite one or two statements so their answer is the missing one, NOT_GIVEN meaning the passage does not say whether it is true`);
     }
@@ -2689,11 +2742,14 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         return soft(mulOrder);
     }
     // Đề thi bốc ngẫu nhiên từ ngân hàng câu → câu không được nhắc tới câu/phần khác (BE 12/12 mục 7). PASSAGE gồm nhiều câu của cùng bài đọc nên được.
-    if (input.lesson_kind === "EXAM" && type !== "PASSAGE") {
+    if (input.lesson_kind === "EXAM" && type !== "PASSAGE" && type !== "LISTENING") {
         const ref = [...learnerTexts(type, c), ...(typeof c.explanation === "string" ? [c.explanation] : [])].map((t) => OTHER_QUESTION.exec(t.normalize("NFC"))?.[0]).find(Boolean);
         if (ref) return soft(`this is an exam question drawn at random, so it must stand alone: do not refer to another question or part (found "${ref}"); restate whatever it needs inside this question`);
     }
-    if (type !== "PASSAGE") {
+    if (type === "LISTENING") {
+        const problem = listeningProblem(c);
+        if (problem) return soft(problem);
+    } else if (type !== "PASSAGE") {
         const texts = [title, ...(typeof c.explanation === "string" ? [c.explanation] : []), ...learnerTexts(type, c), ...(type === "CONTENT" ? (c.blocks as { markdown: string }[]).map((b) => b.markdown) : [])];
         // Bài nói về chính thứ đó (khóa Word "Tạo mục lục tự động", "Định dạng văn bản") thì "trong mục lục", "văn bản cho biết" là nội dung.
         const lesson = [input.topic, input.objective].filter(Boolean).join(" ").normalize("NFC").toLowerCase().replace(/\s+/g, " ");
@@ -2809,7 +2865,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
         content.explanation = nameBlocks(String(content.explanation), input.content_language, type);
     }
     // Prompt chưa ngăn được cụm này; xóa trực tiếp rẻ hơn gọi model thử lại.
-    if (type !== "PASSAGE") {
+    if (type !== "PASSAGE" && type !== "LISTENING") {
         if (typeof content.explanation === "string") content.explanation = stripLeadRef(content.explanation);
         const fields = ["MCQ", "NUMERIC", "WRITING", "CODE_GRID", "APP_BUILDER", "CODE_TEXT", "BLOCK_STAGE", "BLOCK_JR"].includes(type) ? ["prompt"] : type === "CONTENT" ? ["blocks"] : [];
         for (const field of fields) {
@@ -2886,11 +2942,13 @@ export function parseJson(text: string): unknown {
  * Output kiểm tra hỏng → coi như không lệch (không chặn bài vì lỗi của bước kiểm).
  */
 async function disputedTfng(activity: Activity, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal) {
-    const c = activity.content as { blocks: { markdown: string }[]; questions: { id: string; kind: string; prompt: string; answer: string | null }[] };
+    const c = activity.content as { blocks?: { markdown: string }[]; script?: { speaker: string | null; text: string }[]; questions: { id: string; kind: string; prompt: string; answer: string | null }[] };
     const tfng = c.questions.filter((q) => q.kind === "TFNG");
     type Disputed = { id: string; statement: string; answer: string | null; checker: string; evidence: string };
     if (!tfng.length) return [] as Disputed[];
-    const data = { passage: c.blocks.map((b) => b.markdown).join("\n\n"), statements: tfng.map((q) => ({ id: q.id, statement: q.prompt })) };
+    // LISTENING: lời băng làm bài đọc, kèm tên người nói (câu hỏi hay nói "Tom thích…").
+    const passage = c.script ? c.script.map((l) => (l.speaker ? `${l.speaker}: ${l.text}` : l.text)).join("\n") : c.blocks!.map((b) => b.markdown).join("\n\n");
+    const data = { passage, statements: tfng.map((q) => ({ id: q.id, statement: q.prompt })) };
     const result = await streamChat({
         purpose: "activity-generate",
         messages: [
@@ -3308,7 +3366,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             lastOutput = result.content;
             continue;
         }
-        const disputes = activity.type === "PASSAGE" ? await disputedTfng(activity, usage, signal) : [];
+        const disputes = activity.type === "PASSAGE" || activity.type === "LISTENING" ? await disputedTfng(activity, usage, signal) : [];
         const disputed = disputes.map((d) => d.id);
         if (disputed.length) {
             lastError = `a careful reader gets a different answer for TFNG question ${disputed.join(", ")}; rewrite each of these statements so the passage clearly gives its answer (FALSE only when the passage states the opposite, NOT_GIVEN when it does not say), or fix the answer`;

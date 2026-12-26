@@ -1,16 +1,23 @@
 import { stripEmoji } from "./activity-generate.js";
 import { Type, type Static } from "@sinclair/typebox";
-import { speak, WAVENET_LANGS, type SpeakResult } from "../llm/tts.js";
+import { AUDIO_MAX_BYTES, speak, WAVENET_LANGS, type SpeakResult } from "../llm/tts.js";
+import { joinMp3 } from "../llm/mp3.js";
+import { AiActionError } from "../billing/charged.js";
 
 /**
  * POST /api/moov-app/tts — đọc to (BE 12/12 mục 8.1): hướng dẫn/câu hỏi khoá Scratch Jr (moov-app dựng một lần lúc xuất bản rồi
  * lưu) và extension `text2speech` của Sân khấu Khối (từng câu ngắn lúc em chạy dự án). moov-app chỉ gửi chữ thuần và mã ngôn ngữ.
  */
+const Voice = Type.Optional(Type.Union([Type.String({ maxLength: 100 }), Type.Null()]));
 export const TtsRequest = Type.Object(
     {
-        text: Type.String({ minLength: 1, maxLength: 1000 }),
+        // Gửi `text` (một đoạn, một giọng) hoặc `lines` (bài nghe: nhiều dòng, mỗi dòng một giọng, trả một file mp3).
+        text: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
+        lines: Type.Optional(Type.Array(Type.Object({ text: Type.String({ minLength: 1, maxLength: 1000 }), voice: Voice }, { additionalProperties: false }), { minItems: 1, maxItems: 20 })),
+        // Im lặng giữa hai dòng (chỉ dùng với `lines`).
+        pause_ms: Type.Optional(Type.Integer({ minimum: 0, maximum: 3000 })),
         language: Type.String({ minLength: 1, maxLength: 16 }),
-        voice: Type.Optional(Type.Union([Type.String({ maxLength: 100 }), Type.Null()])),
+        voice: Voice,
         speed: Type.Optional(Type.Union([Type.Number({ minimum: 0.5, maximum: 1.5 }), Type.Null()])),
     },
     { additionalProperties: false },
@@ -47,7 +54,7 @@ const DEFAULT_SPEED = 0.9;
 export type PreparedTts = { text: string; language: string; voice: string; rate: number };
 
 /** Lỗi đầu vào theo hợp đồng (400). "vi-VN" tính là "vi". */
-export function prepareTts(input: TtsRequestT): PreparedTts | { error: { code: string; message: string } } {
+export function prepareTts(input: Omit<TtsRequestT, "text" | "lines"> & { text: string }): PreparedTts | { error: { code: string; message: string } } {
     // Emoji trang trí và icon đếm ("🍎🍎🍎") không đọc thành lời: bỏ trước khi đọc.
     const text = stripEmoji(input.text).replace(/\s+/gu, " ").trim();
     if (!text) return { error: { code: "INVALID_REQUEST", message: "text không được để trống." } };
@@ -110,4 +117,48 @@ export async function synthesize(p: PreparedTts, signal?: AbortSignal): Promise<
         pending.set(key, job);
     }
     return { ...(await job), cached: false };
+}
+
+/** Bài nghe (BE issue #14): tổng chữ mọi dòng (sau khi bỏ emoji), ~1,5–2 phút đọc. */
+export const LINES_MAX_CHARS = 1500;
+const DEFAULT_PAUSE_MS = 700;
+export type PreparedLines = { lines: PreparedTts[]; pauseMs: number };
+
+/** Mỗi dòng kiểm như một yêu cầu `text` (giọng dòng → giọng chung → giọng nữ mặc định); lỗi nêu số thứ tự dòng. */
+export function prepareLines(input: TtsRequestT & { lines: NonNullable<TtsRequestT["lines"]> }): PreparedLines | { error: { code: string; message: string } } {
+    const lines: PreparedTts[] = [];
+    for (const [i, line] of input.lines.entries()) {
+        const p = prepareTts({ text: line.text, language: input.language, voice: line.voice ?? input.voice, speed: input.speed });
+        if ("error" in p) return { error: { code: p.error.code, message: `lines[${i}]: ${p.error.message}` } };
+        lines.push(p);
+    }
+    const chars = lines.reduce((n, l) => n + l.text.length, 0);
+    if (chars > LINES_MAX_CHARS) return { error: { code: "INVALID_REQUEST", message: `Các dòng dài ${chars} ký tự, tối đa ${LINES_MAX_CHARS}.` } };
+    return { lines, pauseMs: input.pause_ms ?? DEFAULT_PAUSE_MS };
+}
+
+/**
+ * Đọc từng dòng (cache theo dòng như `text`: lưu lại bài sửa một dòng thì chỉ đọc lại dòng đó) rồi ghép một file.
+ * Một dòng rơi sang máy dự phòng Alibaba (khác định dạng mp3, khác giọng) → 503, moov-app thử lại sau; các dòng Google đã đọc nằm trong cache.
+ */
+export async function synthesizeLines(p: PreparedLines, signal?: AbortSignal): Promise<SpeakResult & { cached: boolean }> {
+    const results: (SpeakResult & { cached: boolean })[] = [];
+    // Từng nhóm 4 dòng: 20 lượt cùng lúc thì câu giữ chỗ trần tháng trong DB dễ quá 1,5 giây → dòng đó đọc bằng Alibaba, cả bài 503.
+    for (let i = 0; i < p.lines.length; i += 4) results.push(...(await Promise.all(p.lines.slice(i, i + 4).map((line) => synthesize(line, signal)))));
+    let audio: Buffer;
+    try {
+        audio = joinMp3(results.map((r) => r.audio), p.pauseMs);
+    } catch (error) {
+        throw new AiActionError(503, { error: { code: "TTS_UNAVAILABLE", message: "Máy đọc tạm thời không phản hồi, thử lại sau." } }, `tts lines: ${(error as Error).message}`);
+    }
+    if (audio.length > AUDIO_MAX_BYTES) throw new AiActionError(502, { error: { code: "TTS_UNAVAILABLE", message: "File đọc to quá lớn." } }, `tts lines ${audio.length}B`);
+    return {
+        audio,
+        contentType: "audio/mpeg",
+        model: [...new Set(results.map((r) => r.model))].join(","),
+        characters: results.reduce((n, r) => n + r.characters, 0),
+        costUsd: results.reduce((n, r) => n + r.costUsd, 0),
+        fallback: results.some((r) => r.fallback),
+        cached: results.every((r) => r.cached),
+    };
 }

@@ -266,6 +266,8 @@ export const config = {
         pronunciationDeadlineMs: num("PRONUNCIATION_DEADLINE_MS", 15_000),
         /** Đọc to (TTS): moov-app chờ 30 giây mỗi lượt → dừng sớm hơn. */
         ttsDeadlineMs: num("TTS_DEADLINE_MS", 25_000),
+        // Bài nghe nhiều dòng (`lines`): đọc từng nhóm 4 dòng rồi ghép; moov-app chờ ≥ 60 s.
+        ttsLinesDeadlineMs: num("TTS_LINES_DEADLINE_MS", 55_000),
         ocrDeadlineMs: num("OCR_DEADLINE_MS", 80_000),
         /** Dịch nội dung moovOS (BE đọc tối đa 70s): chừa 10s cho transport như growthProfile. */
         contentTranslateDeadlineMs: num("CONTENT_TRANSLATE_DEADLINE_MS", 60_000),
