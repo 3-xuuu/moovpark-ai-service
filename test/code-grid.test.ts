@@ -57,8 +57,11 @@ describe("tự tìm lời giải mẫu", () => {
         expect(describeProgram(solveWithIf([">..", "...", "..*"])!, "en")).toBe("Sample solution (4 blocks): repeat 5 times (if there is an obstacle ahead then turn right, otherwise move forward).");
         expect(solveWithIf([">...*"])).toBeNull();
         expect(solveWithIf([">BB.*"])).toBeNull();
+        // Tới đích mà còn xu ngoài đường đi thì không nhận.
+        expect(solveWithIf([">.B.*", "..o.."])).toBeNull();
         expect(faceForIf(["^..B.*"])).toEqual([">..B.*"]);
         expect(faceForIf(["^BB.*"])).toEqual(["^BB.*"]);
+        expect(faceForIf([">...*"])).toEqual([">...*"]);
     });
 
     it("lật lưới đổi rẽ phải thành rẽ trái", () => {
@@ -75,6 +78,9 @@ describe("tự tìm lời giải mẫu", () => {
         expect(nameGridBlocks("khối vòng (REPEAT)", "vi")).toBe("khối vòng (lặp lại)");
         expect(nameGridBlocks("Use TURN_LEFT (once)", "en")).toBe("Use turn left (once)");
         expect(nameGridBlocks("Go FORWARDS, REPEATED", "en")).toBe("Go FORWARDS, REPEATED");
+        expect(nameGridBlocks("JUMP over the crate, then PICK the coin. PICK up every coin and move FORWARD twice.", "en")).toBe("jump over the crate, then pick the coin. pick up every coin and move forward twice.");
+        expect(nameGridBlocks("Use the PICK block, REPEAT and TURN_LEFT.", "en")).toBe("Use the pick up coin block, repeat and turn left.");
+        expect(nameGridBlocks("REPEAT (lặp lại 3 lần), **TURN_LEFT** (quay trái tại chỗ, không đi tới ô mới)", "vi")).toBe("lặp lại 3 lần, **quay trái** tại chỗ, không đi tới ô mới");
     });
 
     it("lời giải bằng chữ theo ngôn ngữ giáo viên", () => {

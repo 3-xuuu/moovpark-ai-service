@@ -217,7 +217,7 @@ const VIOLENCE_VI = /đâm|chém|bắn|máu|súng/;
 const VI_SYLLABLE = /^(?:ngh|ng|nh|ch|gh|gi|kh|ph|qu|th|tr|[bcdghklmnprstvx])?[aeiouy]{1,3}(?:ch|ng|nh|[cmnpt])?$/;
 /** Chủ đề có thể là tiếng Việt gõ không dấu: không chữ nào có dấu, đa số là âm tiết tiếng Việt. Trùng với câu tiếng Anh ngắn ("My pet") cũng không sao: lời nhắc bảo chép lại y nguyên. */
 export function unmarkedVi(topic: string | null | undefined): boolean {
-    if (!topic || topic.normalize("NFD") !== topic || /[đĐ]/.test(topic)) return false;
+    if (!topic || topic.normalize("NFD") !== topic || /[đĐ]|\p{M}/u.test(topic)) return false;
     const words = topic.toLowerCase().match(/[a-z]+/g) ?? [];
     return words.length >= 2 && words.filter((w) => VI_SYLLABLE.test(w)).length >= words.length * 0.6;
 }
@@ -588,17 +588,30 @@ export function talkTask(input: Pick<ActivityGenerateRequestT, "talk_guide" | "l
 const EXAMPLE_CLAUSE =
     /\s*\((?:e\.\s?g\.|(?:for (?:example|instance)|such as|like)(?![\p{L}]))[^()]*\)|,?\s+(?:such as|e\.\s?g\.|for (?:example|instance))(?![\p{L}])[^.;()]*?(?=,?\s+and\s+(?:explain|say|give|describe|suggest|tell|ask|state|mention|include|discuss)(?![\p{L}])|\.?\s*$)/giu;
 const usedBlocks = (nodes: readonly GridNode[]): string[] => nodes.flatMap((n) => [n.type, ...usedBlocks(n.body ?? []), ...usedBlocks(n.then ?? []), ...usedBlocks(n.else ?? [])]);
+/** Cụm tiếng Việt gõ có dấu hoặc bỏ dấu cả chữ; "nêu" khác "nếu", "nhạy" khác "nhảy" (dùng `plain` thì lẫn). */
+const viWords = (source: string) => new RegExp(`(?<!\\p{L})(?:${source.replace(/\p{L}+/gu, (w) => (plain(w) === w ? w : `(?:${w}|${plain(w)})`))})(?!\\p{L})`, "iu");
+const side = (one: string, other: string, en: string, enOther: string) =>
+    viWords(`(?:rẽ|quay|quẹo)\\s+(?:sang\\s+)?(?:bên\\s+)?(?:${other}\\s*(?:,|/|-|và|hoặc|hay)?\\s*(?:(?:rẽ|quay)\\s+)?)?${one}|turn(?:ing|s)?\\s+(?:${enOther}\\s*(?:and|or|/|-)\\s*)?${en}`);
+const GRID_TOPICS: [BlockType, RegExp][] = [
+    ["TURN_LEFT", side("trái", "phải", "left", "right")],
+    ["TURN_RIGHT", side("phải", "trái", "right", "left")],
+    ["REPEAT", viWords("(?:vòng|lệnh|khối|cấu\\s+trúc)\\s+lặp(?!\\s+(?:trinh|rap|phuong))|lặp\\s+(?:lại|\\d+|n)|loops?|repeat(?:s|ing|ed)?")],
+    ["JUMP", viWords("nhảy|jump(?:s|ing)?")],
+    ["IF_OBSTACLE", viWords("nếu(?!\\s+(?:duoc|cach|ten|ra|len|cac))|điều\\s+kiện|rẽ\\s+nhánh|conditions?|conditionals?|(?<!(?:check|see|know|tell|ask|decide)\\s+)if")],
+];
+/** "chưa học vòng lặp", "không dùng nhảy": không phải bài dạy khối đó. */
+const NOT_TAUGHT = new RegExp(`${viWords("(?:không|chưa)\\s+(?:cần\\s+)?(?:dùng|học|cần|sử\\s+dụng)|without").source}[^,.;\\n]{0,30}`, "giu");
 /** Khối mà chủ đề (không đọc lời dặn: "không dùng vòng lặp") của bài CODE_GRID dạy: lời giải phải dùng tới. */
 export function gridTopicBlocks(input: Pick<ActivityGenerateRequestT, "topic" | "objective">): BlockType[] {
-    const t = plain(`${input.topic ?? ""} ${input.objective ?? ""}`);
-    return ([
-        ["TURN_LEFT", /\b(?:re|quay|queo)\s+(?:sang\s+)?(?:ben\s+)?(?:phai\s*(?:,|va|hoac)?\s*(?:re\s+|quay\s+)?)?trai\b|\bturn(?:ing)?\s+(?:right\s+(?:and|or)\s+)?left\b/],
-        ["TURN_RIGHT", /\b(?:re|quay|queo)\s+(?:sang\s+)?(?:ben\s+)?(?:trai\s*(?:,|va|hoac)?\s*(?:re\s+|quay\s+)?)?phai\b|\bturn(?:ing)?\s+(?:left\s+(?:and|or)\s+)?right\b/],
-        ["REPEAT", /\bvong lap\b|\blap lai\b|\bloops?\b|\brepeat/],
-        ["JUMP", /\bnhay\b|\bjump/],
-        ["IF_OBSTACLE", /\bneu\b|\bdieu kien\b|\bre nhanh\b|\bconditions?\b|\bconditionals?\b|\bif\b/],
-    ] as const).flatMap(([block, re]) => (re.test(t) ? [block] : []));
+    const t = `${input.topic ?? ""} . ${input.objective ?? ""}`.normalize("NFC").replace(NOT_TAUGHT, " ");
+    return GRID_TOPICS.flatMap(([block, re]) => (re.test(t) ? [block] : []));
 }
+/** Đề nói vị trí trên/dưới: lật lưới là đề sai. */
+const UP_DOWN = /(?<!\p{L})(?:trên(?!\s+(?:bản đồ|lưới|màn hình|đường))|dưới|lên|xuống|top|bottom|up|down|above|below|under|(?:first|second|last) row)(?!\p{L})/iu;
+/** Đề có nói tới xu (không phải "không cần nhặt xu"); `\b` của JS coi "xuất phát" có chữ "xu". */
+const MENTIONS_COINS = /(?<!(?:không|chưa|no|not|without|n't)\s[^.\n]{0,20})(?<!\p{L})(?:xu|coins?)(?!\p{L})/iu;
+/** Giáo viên hay đề chỉ cho một chiều quay. */
+const ONE_TURN_ONLY = /(?:chỉ|(?<!\p{L})chi|only)[^.\n]{0,30}(?:trái|trai|phải|phai|left|right)/iu;
 /** Số từ đề đang ghi: "25 words", "**250** words", "about 100 words". */
 const STATED_WORDS = /(?<!\d)(\d{2,4})(?!\d)(?=[^\n\d]{0,12}?\bwords?\b)/gi;
 /** Số từ giáo viên gõ trong lời dặn: "viet 200 tu", "80 chữ", "150 words". */
@@ -610,8 +623,11 @@ export function hideSolution(starter: string, solution: string): string {
     const isComment = (l: string) => /^\s*(?:#|\/\/)/.test(l);
     const given = bare(lines.filter((l) => !isComment(l)).join("\n"));
     const secret = [...solution.split("\n"), ...(solution.match(/[\w.]+\([^()\n]*\)/g) ?? [])].map(bare)
-        .filter((s) => s.length >= 6 && !given.includes(s) && !/^(?:#|\/\/)|^(?:input|print|readline|console\.log|int|str|Number|String)\(/.test(s));
-    return lines.filter((l) => !(isComment(l) && secret.some((s) => bare(l).includes(s)))).join("\n");
+        .filter((s) => s.length >= 8 && !given.includes(s) && !/^(?:#|\/\/)|^(?:input|print|readline|console\.log|int|str|Number|String)\(/.test(s));
+    return lines.filter((l) => {
+        const text = isComment(l) ? bare(l) : "";
+        return !text || !secret.some((s) => text.includes(s));
+    }).join("\n");
 }
 // Số khối giáo viên (hoặc đề model viết) đặt ra: "tối đa 3 khối", "3 câu lệnh", "3-block", "Số khối tối đa: 3" (nhãn Studio), "max blocks: 3" (review 25/12).
 // (?<!\d) và mỗi \s* thứ hai nằm trong nhóm tuỳ chọn: chuỗi dài toàn số và dấu cách không làm regex chạy hàng giây.
@@ -2484,7 +2500,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
             const c = obj(x, `cards[${i}]`);
             // V2: phiên âm + câu ví dụ hiện trong Sổ tay từ vựng. `id` để trống: moov-app tự suy từ mặt trước như thẻ giáo viên tự tạo.
             // Phiên âm chỉ cho từ của ngôn ngữ đang học: thẻ tiếng Việt trong khoá tiếng Việt mà ghi IPA thì sai và vô ích (prod 27/12).
-            const phonetic = input.content_language === "vi" && (/[à-ỹđ]/iu.test(String(c.front).normalize("NFC")) || /tieng viet|ngu van/.test(plain(input.subject ?? ""))) ? null : optionalStr(c.phonetic, `cards[${i}].phonetic`, 100);
+            const phonetic = input.content_language === "vi" && !/tieng (?!viet)|ngoai ngu|english/.test(plain(input.subject ?? "")) && (/[à-ỹđ]/iu.test(String(c.front).normalize("NFC")) || /tieng viet|ngu van/.test(plain(input.subject ?? ""))) ? null : optionalStr(c.phonetic, `cards[${i}].phonetic`, 100);
             const example = optionalStr(c.example, `cards[${i}].example`, 500);
             return {
                 front: str(c.front, `cards[${i}].front`, 300),
@@ -2721,8 +2737,10 @@ const BUILDERS: Record<SupportedType, Builder> = {
             const one = turns[0]!;
             const other = one === "TURN_LEFT" ? "TURN_RIGHT" : "TURN_LEFT";
             const free = solveGrid(rows, new Set([...allowed, other]));
-            if (free?.includes(other)) {
-                if (taught.includes(one) && !free.includes(one) && !/(?<!\p{L})(?:trên cùng|dưới cùng|lên trên|xuống dưới|phía trên|phía dưới|top|bottom|up|down)(?!\p{L})/iu.test(String(o.task).replace(/pick up|pick them up|pick it up/gi, ""))) rows = flipRows(rows);
+            const own = solveGrid(rows, allowed);
+            const only = ONE_TURN_ONLY.test(`${teacherInstructions(input.instructions)}\n${String(o.task)}`);
+            if (free?.includes(other) && !only && !(own && own.length <= free.length)) {
+                if (taught.includes(one) && !free.includes(one) && !UP_DOWN.test(String(o.task).replace(/pick up|pick them up|pick it up/gi, ""))) rows = flipRows(rows);
                 else allowed.add(other);
             }
         }
@@ -2739,14 +2757,16 @@ const BUILDERS: Record<SupportedType, Builder> = {
         // Số xu giáo viên gõ ("nhat 3 xu") → server đặt đúng số đó trên đường đi, không bắt model vẽ lại.
         const askedCoins = /(\d+)\s*(?:đồng xu|dong xu|xu|coins?)(?![\p{L}])/iu.exec(teacherInstructions(input.instructions));
         // Đề bảo nhặt xu mà lưới không có xu nào (đo 27/12: 2/12 bài) → đặt 2 xu lên đường đi.
-        const wanted = askedCoins ? Math.min(Number(askedCoins[1]), 6) : !coinsIn(rows) && /(?<!không có )(?:đồng xu|\bxu\b|\bcoins?\b)/iu.test(String(o.task)) ? 2 : null;
+        const wanted = askedCoins ? Math.min(Number(askedCoins[1]), 6) : !coinsIn(rows) && MENTIONS_COINS.test(String(o.task)) && !BLOCK_LIMIT.test(teacherInstructions(input.instructions)) ? 2 : null;
         if (wanted !== null && coinsIn(rows) !== wanted) {
             rows = setCoins(rows, moves, wanted);
             if (wanted > 0) allowed.add("PICK");
             moves = solveGrid(rows, allowed)!;
         }
         // Bài dạy khối nào thì khối đó phải có trong khay; bài dạy câu lệnh nếu thì lời giải mẫu dùng khối nếu khi lưới cho phép.
-        const withIf = taught.includes("IF_OBSTACLE") ? solveWithIf(rows) : null;
+        // Lời giải có khối nếu cần ít nhất 4 khối: giáo viên giới hạn ít hơn thì giữ lời giải ngắn, không để thành lỗi cứng.
+        const found = taught.includes("IF_OBSTACLE") ? solveWithIf(rows) : null;
+        const withIf = found && BLOCK_LIMIT.test(teacherInstructions(input.instructions)) && countBlocks(found) > Number(o.maxBlocks ?? MAX_BLOCKS) ? null : found;
         const sampleSolution = withIf ?? toProgram(moves, allowed.has("REPEAT") || taught.includes("REPEAT"));
         for (const b of [...taught, ...usedBlocks(sampleSolution)]) allowed.add(b);
         const starBlocks = countBlocks(sampleSolution);
@@ -3252,7 +3272,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
             return soft(`the topic teaches ${missing.join(" and ")}, but the shortest way through this grid never uses it: ${missing.map((b) => how[b]).join("; ")}`);
         }
         const task = (c.prompt as { markdown: string }[]).map((b) => b.markdown).join("\n");
-        if ((c.rows as string[]).some((r) => r.length > 2 && task.includes(r)) || /(?:^|[\s(])(['"`])[.=~BTo*^<>v]\1/m.test(task)) {
+        if ((c.rows as string[]).some((r) => r.length > 2 && /[^.]/.test(r) && task.includes(r)) || /(?:^|[\s(])(['"`])[.=~BTo*^<>v]\1/m.test(task)) {
             return soft('the learner sees a drawn map, not the characters of "rows": remove the map and the explanation of its characters from the task and only say what the robot must do');
         }
     }

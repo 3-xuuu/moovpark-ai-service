@@ -3539,7 +3539,9 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(gridTopicBlocks({ topic: "Rẽ trái, rẽ phải", objective: null })).toEqual(["TURN_LEFT", "TURN_RIGHT"]);
         expect(gridTopicBlocks({ topic: "turning left and right", objective: null })).toEqual(["TURN_LEFT", "TURN_RIGHT"]);
         expect(gridTopicBlocks({ topic: "Robot nhặt xu", objective: "dùng vòng lặp" })).toEqual(["REPEAT"]);
-        expect(gridTopicBlocks({ topic: "lắp ráp robot", objective: null })).toEqual([]);
+        for (const [topic, want] of [["lắp ráp robot", []], ["Câu lệnh lập trình", []], ["cau lenh lap trinh", []], ["Rèn tư duy nhạy bén", []], ["Đi thẳng, chưa học vòng lặp", []], ["Không dùng khối nhảy", []], ["Check if the robot reaches the flag", []],
+            ["HS nêu được các bước để robot đi tới đích", []], ["hs neu duoc cac buoc", []], ["Câu lệnh lặp", ["REPEAT"]], ["cau truc lap", ["REPEAT"]], ["Lặp 3 lần", ["REPEAT"]], ["Rẽ trái/phải", ["TURN_LEFT", "TURN_RIGHT"]], ["turn left/right", ["TURN_LEFT", "TURN_RIGHT"]],
+            ["Nếu gặp vật cản thì nhảy", ["JUMP", "IF_OBSTACLE"]], ["cau lenh neu", ["IF_OBSTACLE"]], ["if statements", ["IF_OBSTACLE"]]] as const) expect(gridTopicBlocks({ topic, objective: null }), topic).toEqual(want);
         expect(() => make("rẽ trái", { rows: [">..*"] })).toThrow(expect.objectContaining({ soft: true, message: expect.stringMatching(/teaches TURN_LEFT/) }));
         expect(() => make("quay trái, quay phải", { rows: [">..", "..*"] })).toThrow(/never uses TURN_LEFT: trees must force/);
         expect(() => make("vòng lặp", { rows: [">.*"] })).toThrow(/teaches REPEAT/);
@@ -3555,6 +3557,21 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const coins = make("robot", { rows: [">....*"], task: "Dùng FORWARD để nhặt hết xu." });
         expect([coinsIn(coins.rows as string[]), (coins.prompt as { markdown: string }[])[0]!.markdown]).toEqual([2, "Dùng đi tới để nhặt hết xu."]);
         expect(coinsIn(make("robot", { rows: [">....*"], task: "Không có xu nào, chỉ cần tới cờ." }).rows as string[])).toBe(0);
+        // "xuất phát", "xuống" không phải "xu"; đề bảo không nhặt, hay giáo viên giới hạn số khối thì không thêm xu.
+        for (const task of ["Robot xuất phát từ ô bên trái, hãy đưa robot tới lá cờ.", "Đưa robot đi xuống lá cờ", "Bài này không cần nhặt xu.", "There are no coins on this map."]) {
+            expect(make("Robot đi tới đích", { rows: [">....*"], task }), task).toMatchObject({ rows: [">....*"], allowedBlocks: ["FORWARD"] });
+        }
+        expect(coinsIn(make("robot", { rows: [">....*"], task: "Nhặt hết xu rồi tới cờ." }, { instructions: "tối đa 5 khối" }).rows as string[])).toBe(0);
+        // Bản đồ trống: không quay robot vào tường để "nếu" có việc. Đề nói trên/dưới kiểu nào cũng không lật.
+        expect(() => make("câu lệnh nếu", { rows: [">...*"], task: "Robot nhìn về lá cờ." })).toThrow(/teaches IF_OBSTACLE/);
+        expect(() => make("rẽ trái", { rows: [">..", "..*"], task: "Lá cờ ở góc dưới bên phải." })).toThrow(/teaches TURN_LEFT/);
+        expect(() => make("rẽ trái", { rows: [">..", "..*"], task: "The flag is below the robot." })).toThrow(/teaches TURN_LEFT/);
+        // Quay đầu bằng một chiều cũng ngắn như vậy, hay giáo viên chỉ cho một chiều: không thêm chiều kia.
+        expect(make("Robot quay đầu", { rows: ["*", ".", "v"], allowedBlocks: ["FORWARD", "TURN_RIGHT"] }).allowedBlocks).not.toContain("TURN_LEFT");
+        expect(make("robot", { rows: [">..", "..*"], allowedBlocks: ["FORWARD", "TURN_LEFT"] }, { instructions: "chỉ cho khối quay trái" }).allowedBlocks).not.toContain("TURN_RIGHT");
+        // Giáo viên giới hạn 3 khối: lời giải có khối nếu cần 4 → bài vẫn dùng được (lỗi mềm), không thành lỗi cứng.
+        expect(() => make("câu lệnh nếu", { rows: [">B.*"], allowedBlocks: ["FORWARD", "JUMP"], maxBlocks: 3 }, { instructions: "tối đa 3 khối" })).toThrow(expect.objectContaining({ soft: true }));
+        expect(make("robot", { rows: [">.*", "..."], task: "Robot ơi... hãy tới lá cờ!" }).rows).toEqual([">.*", "..."]);
         expect(() => make("robot", { rows: [">...*"], task: "Bản đồ:\n- '.' là cát" })).toThrow(/drawn map/);
         expect(() => make("robot", { rows: [">...*"], task: "Bản đồ: >...*" })).toThrow(/drawn map/);
     });
@@ -3576,6 +3593,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(phonetic("xinh xinh", { content_language: "vi", subject: "Tiếng Việt" })).toBeUndefined();
         expect(phonetic("Yellow", { content_language: "vi", subject: "Tiếng Anh" })).toBe("/x/");
         expect(phonetic("Yellow", { content_language: "en", subject: "Tiếng Anh" })).toBe("/x/");
+        expect(phonetic("école", { content_language: "vi", subject: "Tiếng Pháp" })).toBe("/x/");
     });
 
     it("chủ đề gõ không dấu: nhắc model viết lại có dấu trước khi soạn (đo 27/12: hiểu nhầm 10/132 → 1/132)", () => {

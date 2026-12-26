@@ -373,7 +373,9 @@ export const flipRows = (rows: readonly string[]) => [...rows].reverse().map((r)
 export function faceForIf(rows: readonly string[]): string[] {
     for (const c of ["", ">", "v", "<", "^"]) {
         const turned = rows.map((r) => (c ? r.replace(/[\^>v<]/, c) : r));
-        if (solveWithIf(turned)) return turned;
+        const found = solveWithIf(turned);
+        // Xoay robot vào tường trống để "nếu" có việc thì đề sai ("nhìn về lá cờ") và khối nếu vẫn thừa: chỉ xoay khi nhánh nếu là nhảy qua vật cản.
+        if (found && (!c || found[0]!.body![0]!.then![0]!.type === "JUMP")) return turned;
     }
     return [...rows];
 }
@@ -394,8 +396,14 @@ export function describeProgram(program: readonly GridNode[], language: string):
 export function nameGridBlocks(text: string, language: string): string {
     const w = language === "vi" ? WORDS.vi : WORDS.en;
     const ids = "FORWARD|TURN_LEFT|TURN_RIGHT|JUMP|WAIT|PICK|REPEAT|IF_OBSTACLE";
-    const same = (a: string, id: BlockType) => a.toLowerCase().includes(w[id].slice(0, 6));
+    const has = (a: string, id: BlockType) => a.toLowerCase().includes(w[id].slice(0, 6));
     return text
-        .replace(new RegExp(`(.{0,40}?)(\\s*)\\(["'\`*]*(${ids})["'\`*]*\\)`, "g"), (_all, before: string, gap: string, id: BlockType) => `${before}${same(before, id) ? "" : `${gap}(${w[id]})`}`)
-        .replace(new RegExp(`\\b(${ids})\\b(["'\`*]*)(\\s*\\([^()]{1,60}\\))?`, "g"), (_all, id: BlockType, marks: string, gloss: string | undefined) => `${w[id]}${marks}${gloss && !same(gloss, id) ? gloss : ""}`);
+        .replace(new RegExp(`(.{0,40}?)(\\s{0,3})\\(["'\`*]*(${ids})["'\`*]*\\)`, "g"), (_all, before: string, gap: string, id: BlockType) => `${before}${has(before, id) ? "" : `${gap}(${w[id]})`}`)
+        // Tiếng Anh dùng mã khối làm động từ ("PICK up every coin", "move FORWARD twice"): chỉ hạ chữ thường, thay bằng tên khối thì lặp chữ.
+        .replace(new RegExp(language === "vi" ? "(?!)" : "(?<=\\bmove )FORWARD\\b|\\b(?:JUMP|PICK|WAIT|REPEAT)(?= (?!blocks?\\b|commands?\\b|and\\b|or\\b|to\\b)[a-z])", "g"), (verb) => verb.toLowerCase())
+        // Phần giải nghĩa trong ngoặc bắt đầu bằng chính tên khối thì gộp lại: "REPEAT (lặp lại 3 lần)" → "lặp lại 3 lần".
+        .replace(new RegExp(`\\b(${ids})\\b(["'\`*]*)(\\s{0,3}\\([^()]{1,60}\\))?`, "g"), (_all, id: BlockType, marks: string, gloss: string | undefined) => {
+            const inside = gloss?.trim().slice(1, -1).trim() ?? "";
+            return `${w[id]}${marks}${inside.toLowerCase().startsWith(w[id]) ? inside.slice(w[id].length) : (gloss ?? "")}`;
+        });
 }
