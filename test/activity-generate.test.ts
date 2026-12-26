@@ -2308,7 +2308,7 @@ describe("activity output validation", () => {
         expect([misspell("quyển sách", "s", "x"), misspell("cái giếng", "gi", "r"), misspell("củ riềng", "r", "gi"), misspell("con cá", "c", "k"), misspell("tết Trung thu", "tr", "ch")]).toEqual(["quyển xách", "cái riếng", "củ giềng", "con ká", "tết Chung thu"]);
         const initials = (topic: string, subject: string | null = "Tiếng Việt") => lessonInitials({ content_language: "vi", topic, subject });
         for (const [topic, want] of [["phan biet s x", ["s", "x"]], ["phân biệt l và n", ["l", "n"]], ["Điền r, d hoặc gi", ["r", "d", "gi"]], ["g gh", ["g", "gh"]], ["phan biet am dau l voi n", ["l", "n"]], ["Phân biệt s - x", ["s", "x"]], ["Âm b, c", []], ["Tập làm văn", []],
-            ["Phân biệt l/n, s/x", ["l", "n", "s", "x"]], ["Phân biệt ng/ngh, g/gh", ["ng", "ngh", "g", "gh"]], ["Phân biệt v/d/gi", ["v", "d", "gi"]], ["Phân biệt v, d, gi", []], ["Phân biệt d, gi, v", []], ["Quy tắc viết c/k/q", ["c", "k", "q"]],
+            ["Phân biệt l/n, s/x", ["l", "n", "s", "x"]], ["Phân biệt ng/ngh, g/gh", ["ng", "ngh", "g", "gh"]], ["Phân biệt v/d/gi", ["v", "d", "gi"]], ["Phân biệt v, d, gi", []], ["phan biet s x l n", []], ["quy tac viet g gh ng ngh", []], ["quy tac viet c k q", []], ["phan biet s x va l n", []], ["Phân biệt d, gi, v", []], ["Quy tắc viết c/k/q", ["c", "k", "q"]],
             ["Câu chuyện của bạn N và L", []], ["Tập viết chữ hoa L, N", []], ["Phân biệt âm l và n trong tiếng Anh", []]] as const) expect(initials(topic), topic).toEqual(want);
         for (const [topic, subject] of [["Vận tốc v = s/t", "Vật lí"], ["Bài 5: tính s, x", "Toán"], ["Phân biệt đơn vị m/s và km/h", "Vật lí"],
             ["Phân biệt vitamin C, K", "Khoa học"], ["Phân biệt các số lượng tử n, l", "Hoá học"], ["Phân biệt n, l", "Hoá học"], ["Phân biệt độ C và K", "Vật lí"], ["Phân biệt âm l và n", "Tiếng Anh"]] as const) expect(initials(topic, subject), topic).toEqual([]);
@@ -2373,29 +2373,43 @@ describe("activity output validation", () => {
 
     it("chủ đề gõ không dấu: thuật ngữ nhà trường được code thêm dấu trước khi soạn; cụm có nghĩa khác thì để nguyên", async () => {
         for (const [typed, marked] of [["chu ngu vi ngu", "chủ ngữ vị ngữ"], ["Trang ngu", "Trạng ngữ"], ["THANH NGU", "THÀNH NGỮ"], ["mo bai gian tiep", "mở bài gián tiếp"], ["tuc nuoc vo bo", "tức nước vỡ bờ"], ["thu cung", "thú cưng"], ["dau cham phay", "dấu chấm phẩy"],
-            ["dai tu", "đại từ"], ["trang ngu chi noi chon", "trạng ngữ chỉ nơi chốn"], ["Bai 5: phan biet tu lay va tu ghep", "Bai 5: phan biet từ láy va từ ghép"], ["thu cung cua em", "thú cưng của em"], ["ly thuong kiet", "Lý Thường Kiệt"], ["hien tuong phan xa anh sang", "hien tuong phản xạ ánh sáng"], ["khoi nghia cua hai ba trung", "khoi nghia cua Hai Bà Trưng"], ["le loi", "Lê Lợi"], ["Nha van Nam Cao", "Nha van Nam Cao"], ["dat cau voi tu dong nghia", "dat cau voi từ đồng nghĩa"]] as const) expect(markTerms(typed)).toBe(marked);
-        for (const same of ["hoat dong tu do", "chieu dai tu 5cm den 9cm", "hoan thanh ngu lieu", "so tu nhien", "cau don gian", "gia tri cau don vi", "phep nhan hoa hoc", "van uong", "my pet", "Từ láy va tu ghep", "", null, undefined,
-            "moi quan he tu nhien va con nguoi", "quan he tu do", "giao duc tu tuong thanh nien", "he thong tu dong am thanh", "mua thu cung cua em", "nam cao nhat", "ba trieu", "le loi hoa dang", "dao dong tu do", "suat dien dong tu cam", "do dai tu A den B", "keo dai tu 1945 den 1954", "thoi dai tu ban chu nghia", "ren luyen tinh tu lap", "tet trung thu cung gia dinh", "mua thu cung be", "yeu cau ke ten 5 con vat", "yeu cau do chieu dai",
+            ["dai tu", "đại từ"], ["trang ngu chi noi chon", "trạng ngữ chỉ nơi chốn"], ["Bai 5: phan biet tu lay va tu ghep", "Bai 5: phan biet từ láy va từ ghép"], ["thu cung cua em", "thú cưng của em"], ["ly thuong kiet", "Lý Thường Kiệt"], ["van an at", "vần an at"], ["van uong", "vần uong"], ["Bai 40: Van uoi, uoi", "Bai 40: Vần uoi, uoi"], ["chu van an", "Chu Văn An"], ["hien tuong phan xa anh sang", "hien tuong phản xạ ánh sáng"], ["khoi nghia cua hai ba trung", "khoi nghia cua Hai Bà Trưng"], ["le loi", "Lê Lợi"], ["Nha van Nam Cao", "Nha van Nam Cao"], ["dat cau voi tu dong nghia", "dat cau voi từ đồng nghĩa"]] as const) expect(markTerms(typed)).toBe(marked);
+        for (const same of ["hoat dong tu do", "chieu dai tu 5cm den 9cm", "hoan thanh ngu lieu", "so tu nhien", "cau don gian", "gia tri cau don vi", "phep nhan hoa hoc", "my pet", "Từ láy va tu ghep", "", null, undefined,
+            "moi quan he tu nhien va con nguoi", "quan he tu do", "giao duc tu tuong thanh nien", "he thong tu dong am thanh", "mua thu cung cua em", "so nguyen cong tru nhan chia", "tap viet chu van an at", "gia tri mac dinh chi doc", "mat tran thu do ha noi", "van hoa", "van an toan", "nam cao nhat", "ba trieu", "le loi hoa dang", "dao dong tu do", "suat dien dong tu cam", "do dai tu A den B", "keo dai tu 1945 den 1954", "thoi dai tu ban chu nghia", "ren luyen tinh tu lap", "tet trung thu cung gia dinh", "mua thu cung be", "yeu cau ke ten 5 con vat", "yeu cau do chieu dai",
             "tat ca voi nhau", "dan ca boi trong ao", "nhan hoa don dien tu", "van dong tu nhien", "dien tro tu 10 den 20", "be tu ngu mot minh", "chung ta nguoi Viet Nam", "doi tuong phan loai"]) expect(markTerms(same), String(same)).toBe(same);
         // Còn phần chưa có dấu thì vẫn nhờ model đọc nốt; đã đủ dấu thì không nhắc.
         const asks = (topic: string) => /"topic_read"/.test(String(buildActivityMessages(ofType("MCQ", { topic: markTerms(topic) })).at(-1)!.content));
         for (const t of ["trang ngu trong cau tho", "tuc ngu ve tinh ban", "tet trung thu cung gia dinh"]) expect(asks(t), t).toBe(true);
         for (const t of ["chu ngu vi ngu", "thanh ngu", "Trạng ngữ chỉ nơi chốn", "Tục ngữ về tình bạn"]) expect(asks(t), t).toBe(false);
         // Model đổi hẳn chữ của chủ đề thì làm lại; chỉ thêm dấu, dấu câu hay chú thích thì được.
-        for (const [topic, read] of [["ly thuong kiet", "Lý thuyết kết"], ["le loi", "lễ phép"]] as const) expect(misreadTopic(topic, { topic_read: read })).toBe(read);
-        for (const [topic, read] of [["vi ngu trong cau ke", "Vị ngữ trong câu kể"], ["truong dinh", "Trương Định (nhân vật lịch sử)"], ["my pet", "my pet"], ["he mat troi?", "Hệ Mặt Trời"], ["le loi", undefined], ["le loi", ""], ["bai 5 quang hop", "Quang hợp"], ["bt phan so", "Bài tập phân số"], ["phep nahn", "phép nhân"]] as const) expect(misreadTopic(topic, { topic_read: read }), topic).toBeNull();
+        for (const [topic, read] of [["ly thuong kiet", "Lý thuyết kết"], ["le loi", "lễ phép"], ["thuc phan", "thực phẩm"], ["hoang hoa tham", "hoang mạc"]] as const) expect(misreadTopic(topic, { topic_read: read })).toBe(read);
+        for (const [topic, read] of [["vi ngu trong cau ke", "Vị ngữ trong câu kể"], ["truong dinh", "Trương Định (nhân vật lịch sử)"], ["my pet", "my pet"], ["he mat troi?", "Hệ Mặt Trời"], ["le loi", undefined], ["le loi", ""], ["bai 5 quang hop", "Quang hợp"], ["bt phan so", "Bài tập phân số"], ["phep nahn", "phép nhân"], ["vat ly lop 8", "Vật lí lớp 8"], ["dia ly viet nam", "Địa lí Việt Nam"], ["ky nang giao tiep", "Kĩ năng giao tiếp"], ["dien tich hinh vuon", "Diện tích hình vuông"], ["tu vung ta lop 5", "Từ vựng tiếng Anh lớp 5"]] as const) expect(misreadTopic(topic, { topic_read: read }), topic).toBeNull();
         const gateway = await import("../src/llm/gateway.js");
         const lesson = { title: "Bài", question: "Ai lãnh đạo trận đánh?", options: [{ text: "Trương Định", correct: true }, { text: "Ngô Quyền", correct: false }], multiple: false, explanation: "Theo sách." };
-        const retried: string[] = [];
-        const twice = vi.spyOn(gateway, "streamChat").mockImplementation(async (o) => {
-            const user = String(o.messages.at(-1)!.content);
-            retried.push(user);
-            const reply = user.includes("mcq_check_input") ? { options: [] } : user.includes("That output is invalid") ? { topic_read: "Người anh hùng làng em", ...lesson } : { topic_read: "Ngôi trường em", ...lesson };
-            return { content: JSON.stringify(reply), usage: { promptTokens: 1, completionTokens: 1 }, model: "m" } as Awaited<ReturnType<typeof gateway.streamChat>>;
-        });
-        await generateActivity(ofType("MCQ", { content_language: "vi", topic: "nguoi anh hung lang em", objective: null, instructions: null, source: null })).catch(() => null);
-        expect(retried.some((u) => u.includes('"Ngôi trường em" is a wrong reading of "nguoi anh hung lang em"'))).toBe(true);
-        twice.mockRestore();
+        const play = async (...replies: unknown[]) => {
+            const users: string[] = [];
+            const spied = vi.spyOn(gateway, "streamChat").mockImplementation(async (o) => {
+                const user = String(o.messages.at(-1)!.content);
+                if (!user.includes("mcq_check_input")) users.push(`${o.messages.length} ${user}`);
+                const reply = user.includes("mcq_check_input") ? { options: [] } : replies[Math.min(users.length, replies.length) - 1];
+                return { content: JSON.stringify(reply), usage: { promptTokens: 1, completionTokens: 1 }, model: "m" } as Awaited<ReturnType<typeof gateway.streamChat>>;
+            });
+            try {
+                const done = await generateActivity(ofType("MCQ", { content_language: "vi", topic: "nguoi anh hung lang em", objective: null, instructions: null, source: null })).then(() => "ok", (e: Error) => e.message);
+                return { users, done };
+            } finally {
+                spied.mockRestore();
+            }
+        };
+        const wrong = { topic_read: "Ngôi trường mến yêu", ...lesson }, right = { topic_read: "Người anh hùng làng em", ...lesson };
+        const redone = await play(wrong, right);
+        // Soạn lại từ đầu: ba tin nhắn (không kèm bản cũ), nói rõ đọc sai chỗ nào.
+        expect([redone.done, redone.users.length, redone.users[1]!.startsWith("3 ")]).toEqual(["ok", 2, true]);
+        expect(redone.users[1]).toContain('"Ngôi trường mến yêu" is a wrong reading of "nguoi anh hung lang em"');
+        // Lượt đọc sai không ăn mất lượt sửa lỗi; model từ chối thì vẫn là từ chối.
+        expect((await play(wrong, { ...right, options: [] }, right)).done).toBe("ok");
+        const refused = await play({ topic_read: "Ngôi trường mến yêu", unusable: "unsuitable" }, right);
+        expect([refused.users.length, refused.done]).toEqual([1, "source unusable: unsuitable"]);
         const spy = vi.spyOn(gateway, "streamChat").mockRejectedValue(new Error("stop"));
         await expect(generateActivity(ofType("CONTENT", { content_language: "vi", topic: "chu ngu vi ngu", objective: "trang ngu", instructions: null, source: null }))).rejects.toThrow();
         expect(JSON.stringify(spy.mock.calls[0]![0].messages)).toContain('\\"topic\\":\\"chủ ngữ vị ngữ\\",\\"objective\\":\\"trạng ngữ\\"');

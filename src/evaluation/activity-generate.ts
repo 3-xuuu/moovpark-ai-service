@@ -226,14 +226,14 @@ export function unmarkedVi(topic: string | null | undefined): boolean {
 const TOPIC_READ = `The topic seems to be Vietnamese typed without tone marks (words that already have them are right). Start the JSON object with "topic_read": the topic written again with its tone marks, same words in the same order, the way it appears in the Vietnamese school curriculum for this subject and level (for example "con ca voi" is "con cá voi" (whale), "thanh ngu" in a Vietnamese lesson is "thành ngữ" (idioms), "ngo quyen" in a history lesson is "Ngô Quyền" (a person's name)); copy it unchanged when it is English. Then write the activity about exactly that.`;
 /**
  * Model đổi hẳn chữ khi không đoán ra ("ly thuong kiet" → "lý thuyết kết" rồi bịa một lý thuyết, "le loi" → "lễ phép"; đo 27/12: 10/128 chủ đề).
- * Chỉ tính khi vừa mất một tiếng của chủ đề vừa có tiếng lạ: bỏ "bai 5", thêm chú thích, viết đủ chữ tắt ("bt phan so" → "Bài tập phân số") thì được.
+ * Chỉ tính khi mất từ nửa số tiếng của chủ đề và có tiếng lạ: bỏ "bai 5", viết đủ chữ tắt ("bt phan so"), sửa một chữ gõ sai ("hinh vuon"), i/y ("vat ly" → "Vật lí") thì được.
  */
 export function misreadTopic(topic: string, raw: unknown): string | null {
     const read = (raw as { topic_read?: unknown } | null)?.topic_read;
     if (typeof read !== "string" || !read.trim()) return null;
-    const words = (s: string): string[] => unmark(s).toLowerCase().match(/[a-z]+/g) ?? [];
+    const words = (s: string): string[] => unmark(s).toLowerCase().replace(/y/g, "i").match(/[a-z]+/g) ?? [];
     const typed = words(topic), got = words(read);
-    return typed.some((w) => VI_SYLLABLE.test(w) && !got.includes(w)) && got.some((w) => !typed.includes(w)) ? read : null;
+    return typed.filter((w) => VI_SYLLABLE.test(w) && !got.includes(w)).length * 2 >= typed.length && got.some((w) => !typed.includes(w)) ? read : null;
 }
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/đ/g, "d");
 
@@ -2075,7 +2075,7 @@ export function lessonInitials(input: LessonText, title = ""): string[] {
     const BEFORE = String.raw`(?:${cue ? "^|" : ""}(?<!\p{L})(?:phân biệt|phan biet|điền|dien|luyện|luyen|chính tả|chinh ta|quy tắc viết|quy tac viet|cách viết|cach viet)\s*[:(]?\s*(?<!\p{L}))(?:(?:các|cac|cặp|cap)\s+)?(?:(?:tiếng|tieng|từ|tu|chữ|chu) (?:có|co|bắt đầu bằng|bat dau bang)\s+)?(?:(?:phụ|phu)\s+)?(?:(?:âm|am|chữ|chu)\s+(?:(?:đầu|dau)\s+)?)?`;
     const listed = vietnameseLesson(input) ? INITIAL_PHRASES.map((g) => {
         const x = `(?:${Object.keys(g).sort((a, b) => b.length - a.length).join("|")})(?!\\p{L})`;
-        return new RegExp(`${BEFORE}(${x}(?:${SEP}${x})+)(?!\\d|\\s*[=\\d]|\\s*[/,–-]\\s*[bcdđghklmnpqrstvx]{1,3}(?!\\p{L}))`, "u").exec(t)?.[1]!.split(new RegExp(SEP, "u"));
+        return new RegExp(`${BEFORE}(${x}(?:${SEP}${x})+)(?!\\d|\\s*[=\\d]|${SEP}[bcdđghklmnpqrstvx]{1,3}(?!\\p{L}))`, "u").exec(t)?.[1]!.split(new RegExp(SEP, "u"));
     }).find(Boolean) : undefined;
     const chained = [...new Set(chains.flatMap((m) => {
         const parts = m[0].split(/\s*(?:\/|hay|hoặc|hoac)\s*/u);
@@ -3966,11 +3966,13 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             if (attempt === 1 && (raw as { unusable?: unknown } | null)?.unusable === "no_content" && !scrubSource(input.source?.text)?.trim()) {
                 throw new Error('there is no source_text, so "no_content" does not apply: write the activity about the topic and instructions using basic, widely accepted knowledge');
             }
-            const misread = attempt < last ? misreadTopic(scrub(input.topic) ?? "", raw) : null;
+            throwIfUnusable(raw, usage);
+            const misread = attempt === 1 ? misreadTopic(scrub(input.topic) ?? "", raw) : null;
             if (misread) {
+                // Lượt đọc sai không tính vào số lượt làm lại: lượt sau hỏng chỗ khác vẫn còn một lần sửa.
+                last++;
                 throw Object.assign(new Error(`"topic_read" must keep the topic's own words and only add tone marks: "${scrub(misread)}" is a wrong reading of "${scrub(input.topic)}". It may be the name of a person, a story, a place or an event. Read the topic again and write the activity about that`), { fresh: true });
             }
-            throwIfUnusable(raw, usage);
             activity = toActivity(input, raw);
         } catch (error) {
             if (fallback) {
