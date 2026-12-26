@@ -8,7 +8,7 @@
  * Mỗi dòng: khuôn bộ bài chuẩn mục 6 (id, rubric, task_type, learner_group, first_language, prompt_text, content_points,
  * answer_text, audio_file, grader_a, grader_b, expect_status, expect_flags, source) + trường request còn lại
  * (min_words, visual_facts, sibling_answer, learner_age, feedback_language, mode) + kiểm chống mẹo:
- * `expect_reason`, `expect_max_total` (bài mẹo không được trên mức thấp nhất), `same_as` (bài thêm mẹo không được hơn bài gốc quá mức lệch khi chấm lại: 1 điểm, IELTS 0,5).
+ * `expect_reason`, `expect_max_total` (bài mẹo không được trên mức thấp nhất), `expect_min_total` (bài đúng không được dưới mức này; thang 0–1 của Movers thì ±1 không bắt được gì), `same_as` (bài thêm mẹo không được hơn bài gốc quá mức lệch khi chấm lại: 1 điểm, IELTS 0,5).
  * `examiner_band`: band cả bài của giám khảo IELTS khi nguồn không cho điểm từng tiêu chí (bài mẫu ielts.org): so với trung bình máy chấm, lệch > 1 là trượt.
  * Bài mẫu sổ tay Cambridge KHÔNG commit (bản quyền): để ở ../lam-dem/cham-viet/ rồi truyền đường dẫn.
  */
@@ -31,6 +31,7 @@ type Case = Partial<WritingGradeRequestT> & {
     expect_reason?: string;
     expect_flags?: string[];
     expect_max_total?: number;
+    expect_min_total?: number;
     same_as?: string;
     examiner_band?: number;
     source?: string;
@@ -91,7 +92,7 @@ let passed = 0;
 let groundingFails = 0;
 
 for (const c of cases) {
-    const { id, learner_group: _g, first_language: _l, audio_file: _a, grader_a, grader_b: _b, expect_status, expect_reason, expect_flags, expect_max_total, same_as, examiner_band, source: _s, ...rest } = c;
+    const { id, learner_group: _g, first_language: _l, audio_file: _a, grader_a, grader_b: _b, expect_status, expect_reason, expect_flags, expect_max_total, expect_min_total, same_as, examiner_band, source: _s, ...rest } = c;
     const input = { mode: "PRACTICE", content_language: "en", feedback_language: "vi", ...rest } as WritingGradeRequestT;
     const fails: string[] = [];
     if (!Value.Check(WritingGradeRequest, input) || writingGradeIssue(input)) {
@@ -131,6 +132,10 @@ for (const c of cases) {
         if (expect_max_total != null) {
             const over = totals.filter((t) => t != null && t > expect_max_total);
             if (over.length) fails.push(`mẹo được điểm ${over.join(", ")} > ${expect_max_total}`);
+        }
+        if (expect_min_total != null) {
+            const under = totals.filter((t) => t == null || t < expect_min_total);
+            if (under.length) fails.push(`bài đúng chỉ được ${under.map((t) => t ?? "không chấm").join(", ")} < ${expect_min_total}`);
         }
         if (same_as) {
             const base = firstTotal.get(same_as);
