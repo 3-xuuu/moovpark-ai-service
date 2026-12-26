@@ -108,6 +108,9 @@ export async function synthesize(p: PreparedTts, signal?: AbortSignal, options: 
         job = speak(p, signal, options).then((result) => {
             // Bản dự phòng Alibaba không cache: lượt sau thử lại Google.
             if (result.fallback) return result;
+            // Lượt `text` và lượt `lines` cùng dòng chạy song song (khác lượt chung) thì mục cache bị ghi hai lần: trừ byte bản cũ.
+            const old = cache.get(key);
+            if (old) cacheBytes -= old.audio.length;
             cache.set(key, result);
             cacheBytes += result.audio.length;
             for (const [k, v] of cache) {
@@ -143,17 +146,17 @@ export function prepareLines(input: TtsRequestT & { lines: NonNullable<TtsReques
 /**
  * Đọc từng dòng (cache theo dòng như `text`: lưu lại bài sửa một dòng thì chỉ đọc lại dòng đó) rồi ghép một file.
  * Chỉ đọc bằng Google, không dự phòng Alibaba: Alibaba chỉ có một giọng (hai người nói thành một giọng) và khác định dạng mp3, đọc dự phòng rồi bỏ
- * thì tốn tiền vô ích. Google lỗi/chạm trần → 503 (moov-app thử lại sau), Google từ chối chữ → 422; các dòng đã đọc nằm trong cache.
+ * thì tốn tiền vô ích. Google lỗi → 502/503 `TTS_UNAVAILABLE` (moov-app thử lại sau), Google từ chối chữ → 422; các dòng đã đọc nằm trong cache.
  */
 export async function synthesizeLines(p: PreparedLines, signal?: AbortSignal): Promise<SpeakResult & { cached: boolean }> {
     const results: (SpeakResult & { cached: boolean })[] = [];
     // Từng nhóm 4 dòng: 20 lượt cùng lúc thì câu giữ chỗ trần tháng trong DB dễ quá 1,5 giây → dòng đó đọc bằng Alibaba, cả bài 503.
     for (let i = 0; i < p.lines.length; i += 4) {
-        // Quá hạn giữa chừng: không gọi nhóm sau (mỗi lượt giữ chỗ ký tự trong trần tháng).
-        signal?.throwIfAborted();
+        // Quá hạn giữa chừng: không gọi nhóm sau (mỗi lượt giữ chỗ ký tự trong trần tháng). Lỗi đúng khuôn hợp đồng, không ném DOMException thô.
+        if (signal?.aborted) throw new AiActionError(502, { error: { code: "TTS_UNAVAILABLE", message: "Máy đọc tạm thời không phản hồi, thử lại sau." } }, "tts lines aborted");
         results.push(...(await Promise.all(p.lines.slice(i, i + 4).map((line) => synthesize(line, signal, { fallback: false })))));
     }
-    // Lượt chung với một yêu cầu `text` đang đọc cùng dòng có thể trả bản Alibaba: không ghép lẫn giọng.
+    // Phòng hờ: `fallback: false` không bao giờ trả bản Alibaba (lượt chung tách khoá, cache không giữ bản dự phòng); đổi luật đó thì không ghép lẫn giọng.
     if (results.some((r) => r.fallback)) throw new AiActionError(503, { error: { code: "TTS_UNAVAILABLE", message: "Máy đọc tạm thời không phản hồi, thử lại sau." } }, "tts lines: a line came from the fallback voice");
     let audio: Buffer;
     try {

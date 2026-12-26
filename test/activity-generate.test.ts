@@ -2468,17 +2468,21 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             const soft = (raw: unknown, text: string) => expect(() => toActivity(input, raw)).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining(text) }));
             const tom = [line("Mai", "female", "Hi Tom! What do you have?"), line("Tom", "male", "I have two apples.")];
             soft(listening(tom, [{ kind: "TFNG", prompt: "According to the passage, Tom has two apples.", answer: "TRUE" }]), 'do not write "the passage"');
-            soft(listening([line("Mai", "female", "Look at the picture. Tom has two apples.")]), 'do not mention one ("Look at the picture")');
+            soft(listening([line(null, "female", "Look at the picture. Tom has two apples.")]), 'do not mention one ("Look at the picture")');
+            soft(listening(tom, [{ kind: "TFNG", prompt: "In the text, Tom has two apples.", answer: "TRUE" }]), 'do not write "In the text"');
             soft(listening(tom, [{ kind: "TFNG", prompt: "In the picture, Tom has two apples.", answer: "TRUE" }]), '("In the picture")');
             // Câu về chuyện đọc sách/xem tranh của nhân vật, giới từ chỉ vị trí, bảng lớp, hình tròn thì được (review 26/12).
             const vi = { ...input, content_language: "vi" as const };
+            // Nhân vật nói về ảnh với nhau ("Look at this photo!") cũng được: chỉ dòng người dẫn và câu hỏi bị soát.
             for (const [inp, text] of [[input, "I like to read books and draw pictures."], [input, "The cat is on the table."], [input, "We eat at the table."], [input, "Find our school on the map."],
-                [input, "Tom sends the text to Mai."], [vi, "Các em nhìn bảng nhé."], [vi, "Có mấy chấm trong hình tròn?"], [vi, "Lan đọc bài lúc tám giờ."]] as const) {
-                const raw = { ...listening([line("Mai", "female", text)], [{ kind: "TFNG", prompt: `Mai nói: ${text}`, answer: "TRUE" }]), ...(inp === vi ? { title: "Nghe Mai nói", explanation: "Mai nói vậy." } : {}) };
+                [input, "Tom sends the text to Mai."], [input, "Look at this photo of my family!"], [input, "I am looking at the pictures in my album."],
+                [vi, "Các em nhìn bảng nhé."], [vi, "Có mấy chấm trong hình tròn?"], [vi, "Trong hình thang có mấy cạnh?"], [vi, "Lan đọc bài lúc tám giờ."]] as const) {
+                const prompt = /photo|pictures/.test(text) ? "Mai has a family." : `Mai nói: ${text}`;
+                const raw = { ...listening([line("Mai", "female", text)], [{ kind: "TFNG", prompt, answer: "TRUE" }]), ...(inp === vi ? { title: "Nghe Mai nói", explanation: "Mai nói vậy." } : {}) };
                 expect(() => toActivity(inp, raw), text).not.toThrow();
             }
             soft(listening(tom, [{ kind: "TFNG", prompt: "Look at the table. Tom has two apples.", answer: "TRUE" }]), '("Look at the table")');
-            expect(() => toActivity(vi, { ...listening([line("Mai", "female", "Con nhìn tranh này nhé.")], [{ kind: "TFNG", prompt: "Mai nói về tranh.", answer: "TRUE" }]), title: "Nghe Mai nói", explanation: "Mai nói vậy." }))
+            expect(() => toActivity(vi, { ...listening([line(null, "female", "Con nhìn tranh này nhé.")], [{ kind: "TFNG", prompt: "Mai nói về tranh.", answer: "TRUE" }]), title: "Nghe Mai nói", explanation: "Mai nói vậy." }))
                 .toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining('("nhìn tranh")') }));
         });
 
@@ -2489,8 +2493,12 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             ]);
             expect(() => toActivity({ ...input, lesson_kind: "EXAM" }, raw)).not.toThrow();
             expect(() => toActivity({ ...input, instructions: "3 câu hỏi" }, raw)).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("asked for 3 questions, you wrote 2") }));
-            // "hội thoại 6 câu, 2 câu hỏi": 6 câu là lời thoại; không có chữ "câu hỏi" thì "câu" là câu hỏi, cộng các dạng.
+            // "hội thoại 6 câu", "6 câu thoại" là độ dài lời băng; "câu" khác là câu hỏi, cộng các dạng.
             expect(requestedCount("LISTENING", "hội thoại 6 câu, 2 câu hỏi")).toBe(2);
+            expect(requestedCount("LISTENING", "6 câu thoại, 4 câu hỏi")).toBe(4);
+            expect(requestedCount("LISTENING", "đoạn hội thoại khoảng 8 câu")).toBeNull();
+            expect(requestedCount("LISTENING", "3 câu hỏi trắc nghiệm, 2 câu điền từ")).toBe(5);
+            expect(requestedCount("LISTENING", "2 câu đúng sai và 2 câu hỏi trắc nghiệm")).toBe(4);
             expect(requestedCount("LISTENING", "bai nghe 4 cau cho be 8t")).toBe(4);
             expect(requestedCount("LISTENING", "3 câu trắc nghiệm + 2 câu điền từ")).toBe(5);
             expect(requestedCount("LISTENING", "20 câu")).toBe(10);
@@ -2502,8 +2510,10 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             const c = toActivity(input, listening([line("Mai", "female", "The library closes at four o'clock. I have 25 books.")], [
                 { kind: "FILL", prompt: "The library closes at ___ o'clock.", answers: ["four"] },
                 { kind: "FILL", prompt: "Mai has ___ books.", answers: ["25"] },
+                { kind: "FILL", prompt: "There are ___ books.", answers: ["25", "Twenty-five"] },
             ])).content as { questions: { answers: string[] }[] };
-            expect(c.questions.map((q) => q.answers)).toEqual([["four", "4"], ["25", "twenty-five"]]);
+            // Đã có dạng kia (khác hoa thường) thì không thêm lần nữa.
+            expect(c.questions.map((q) => q.answers)).toEqual([["four", "4"], ["25", "twenty-five"], ["25", "Twenty-five"]]);
         });
 
         it("nguồn có lời băng Mch/Fch: bài nghe không nhận câu nhắc 'chép lời thoại vào câu hỏi', bài loại khác vẫn nhận", () => {

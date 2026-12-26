@@ -2021,15 +2021,17 @@ function readingQuestions(raw: unknown, rng: () => number, input: ActivityGenera
 
 // Học sinh chỉ nghe, không đọc và không thấy hình. Không dùng \b: JS coi chữ có dấu là ký tự ngoài từ.
 // "on the table", "find it on the map", "nhìn bảng" (bảng lớp), "hình tròn" là nội dung bình thường (bài giới từ chỉ vị trí): chỉ bắt cụm bảo nhìn hình/bảng biểu.
-const READ_REF = /(?<![\p{L}])(?:the passage|according to the text|bài đọc|đoạn văn)(?![\p{L}])/iu;
-const LOOK_REF = /(?<![\p{L}])(?:(?:look at|in|at) (?:the|this) (?:picture|photo)s?|look at (?:the|this) (?:table|chart|map)|in the (?:table|chart)|nhìn (?:vào )?(?:bức )?(?:tranh|hình)(?! (?:tròn|vuông|tam giác|chữ nhật|thoi|bình hành))|trong (?:bức )?tranh|trong hình(?! (?:tròn|vuông|tam giác|chữ nhật|thoi|bình hành)))(?![\p{L}])/iu;
+const READ_REF = /(?<![\p{L}])(?:the passage|according to the text|in the text|read the text|bài đọc|đoạn văn)(?![\p{L}])/iu;
+const SHAPE = "(?! (?:tròn|vuông|tam giác|chữ nhật|thoi|bình hành|thang|lục giác|ngũ giác|ngôi sao|trái tim|dạng))";
+const LOOK_REF = new RegExp(`(?<![\\p{L}])(?:(?:look at|in) (?:the|this) (?:picture|photo)s?|look at (?:the|this) (?:table|chart|map)|in the (?:table|chart)|nhìn (?:vào )?(?:bức )?(?:tranh|hình)${SHAPE}|trong (?:bức )?tranh|trong hình${SHAPE})(?![\\p{L}])`, "iu");
 
 /** LISTENING: lỗi mềm khi câu hỏi bảo đọc bài, hay lời băng/câu hỏi nhắc hình học sinh không thấy. */
 function listeningProblem(c: Record<string, unknown>): string | null {
     const prompts = (c.questions as { prompt: string }[]).map((q) => q.prompt);
     const read = prompts.map((p) => READ_REF.exec(p)?.[0]).find(Boolean);
     if (read) return `the learner only listens to the script and never reads it: do not write "${read}" in a question; say what the speakers say or what the learner hears`;
-    const look = [...(c.script as { text: string }[]).map((l) => l.text), ...prompts].map((t) => LOOK_REF.exec(t)?.[0]).find(Boolean);
+    // Lời băng: chỉ dòng người dẫn (speaker null) kiểu lời dặn đề thi; nhân vật nói "Look at this photo!" với nhau là chuyện thường.
+    const look = [...(c.script as { speaker: string | null; text: string }[]).filter((l) => l.speaker === null).map((l) => l.text), ...prompts].map((t) => LOOK_REF.exec(t)?.[0]).find(Boolean);
     if (look) return `no picture, photo, table or map comes with this listening activity, so do not mention one ("${look}"); say in words what the speakers see`;
     return null;
 }
@@ -2357,7 +2359,13 @@ const BUILDERS: Record<SupportedType, Builder> = {
         // Học sinh chỉ nghe lời thoại, không nghe tên người nói: đáp án điền phải nằm trong lời được đọc.
         const questions = readingQuestions(o.questions, rng, input, script.map((l) => l.text).join("\n"), "script", 10);
         // Số nghe được thì em gõ chữ số hay chữ đều đúng ("four" ↔ "4"); shortcut: chỉ tiếng Anh 0–99, ngôn ngữ khác thì model tự liệt kê.
-        if (input.content_language === "en") for (const q of questions) if (q.answers) q.answers = [...new Set([...q.answers, ...q.answers.map(enNumberForm).filter((f): f is string => !!f)])].slice(0, 10);
+        if (input.content_language === "en") {
+            for (const q of questions) {
+                if (!q.answers) continue;
+                const have = new Set(q.answers.map((a) => a.toLowerCase()));
+                q.answers = [...q.answers, ...[...new Set(q.answers.map(enNumberForm))].filter((f): f is string => !!f && !have.has(f))].slice(0, 10);
+            }
+        }
         // moov-app đọc `script` thành mp3 (POST /tts `lines`) rồi điền audioMediaId; mặc định cho nghe 2 lần.
         return { script, audioMediaId: null, maxPlays: 2, questions, explanation: str(o.explanation, "explanation", 1000) };
     },
@@ -2626,7 +2634,7 @@ function fixBlankSpelling(c: C, source: string, unmarked: boolean) {
 
 // Số lượng giáo viên gõ trong instructions ("3 cho trong", "~6 the", "10 đáp án", "5 cap") và trần theo loại bài.
 // sum: PASSAGE "5 câu trắc nghiệm + 3 câu điền từ" = 8 câu con; loại khác lấy số đầu tiên.
-const COUNT: Partial<Record<SupportedType, { unit: RegExp; prefer?: RegExp; max: number; list: string; name: string; sum?: boolean }>> = {
+const COUNT: Partial<Record<SupportedType, { unit: RegExp; scriptLength?: true; max: number; list: string; name: string; sum?: boolean }>> = {
     MCQ: { unit: /đáp án|dap an|lựa chọn|lua chon|options?|choices?/, max: 8, list: "options", name: "options" },
     FILL_BLANK: { unit: /chỗ trống|cho trong|ô trống|o trong|ô|blanks?|gaps?/, max: 20, list: "blanks", name: "blanks" },
     MATCH: { unit: /cặp|cap|pairs?/, max: 10, list: "pairs", name: "pairs" },
@@ -2635,8 +2643,8 @@ const COUNT: Partial<Record<SupportedType, { unit: RegExp; prefer?: RegExp; max:
     DIALOGUE: { unit: /lượt|luot|turns?/, max: 20, list: "turns", name: "turns" },
     SPEAKING: { unit: /câu|cau|sentences?/, max: 20, list: "sentences", name: "sentences" },
     PASSAGE: { unit: /câu hỏi|cau hoi|câu|cau|questions?/, max: 15, list: "questions", name: "questions", sum: true },
-    // "hội thoại 6 câu, 4 câu hỏi": có chữ "câu hỏi" thì chỉ đếm cụm đó (6 câu là lời thoại).
-    LISTENING: { unit: /câu hỏi|cau hoi|câu|cau|questions?/, prefer: /câu hỏi|cau hoi|questions?/, max: 10, list: "questions", name: "questions", sum: true },
+    // "hội thoại 6 câu, 4 câu hỏi": 6 câu là độ dài lời băng (`SCRIPT_LENGTH`), không phải số câu hỏi.
+    LISTENING: { unit: /câu hỏi|cau hoi|câu|cau|questions?/, scriptLength: true, max: 10, list: "questions", name: "questions", sum: true },
     CODE_TEXT: { unit: /bộ test|bo test|tests?/, max: 20, list: "tests", name: "tests" },
 };
 // Job dựng khoá của moov-app (StudioJobProcessor.instructions) nối sau lời giáo viên "The source is one excerpt (part i of N)…" và
@@ -2647,12 +2655,19 @@ const COUNT: Partial<Record<SupportedType, { unit: RegExp; prefer?: RegExp; max:
 const JOB_NOTE = /\s*(?:The source is one excerpt \(part \d+ of \d+\)|These activities already exist in this set)[\s\S]*$/u;
 export const teacherInstructions = (s: string | null | undefined) => (s ?? "").normalize("NFC").replace(JOB_NOTE, "");
 
+// Bài nghe: "hội thoại 6 câu", "lời băng khoảng 8 câu", "6 câu thoại" nói độ dài lời băng.
+const SCRIPT_LENGTH = {
+    before: /(?:thoại|thoai|dialogue|conversation|script|lời băng|loi bang)\s*(?:gồm|gom|có|co|dài|dai|khoảng|khoang|~)?\s*$/iu,
+    after: /^\s*(?:lời\s*)?(?:thoại|thoai)(?![\p{L}])/iu,
+};
+
 export function requestedCount(type: SupportedType, instructions: string | null | undefined): number | null {
     const spec = COUNT[type];
     if (!spec) return null;
-    const count = (unit: RegExp) => [...teacherInstructions(instructions).matchAll(new RegExp(`(\\d+)\\s*(?:${unit.source})(?![\\p{L}])`, "giu"))].map((m) => Number(m[1]));
-    const preferred = spec.prefer ? count(spec.prefer) : [];
-    const found = preferred.length ? preferred : count(spec.unit);
+    const text = teacherInstructions(instructions);
+    const found = [...text.matchAll(new RegExp(`(\\d+)\\s*(${spec.unit.source})(?![\\p{L}])`, "giu"))]
+        .filter((m) => !(spec.scriptLength && /^(?:câu|cau)$/iu.test(m[2]!) && (SCRIPT_LENGTH.before.test(text.slice(0, m.index)) || SCRIPT_LENGTH.after.test(text.slice(m.index! + m[0].length)))))
+        .map((m) => Number(m[1]));
     if (!found.length) return null;
     return Math.min(spec.sum ? found.reduce((a, b) => a + b, 0) : (found[0] as number), spec.max);
 }
