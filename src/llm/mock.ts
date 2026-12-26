@@ -522,7 +522,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
     } else if (p.purpose === "speaking-grade") {
         // Chấm nói: mỗi tiêu chí trong "criteria" = 3, trích dẫn = 4 từ đầu bản chữ phần đầu, lỗi "like go"/"He go" nếu có (kèm response_id), một lỗi SPELLING (code phải bỏ).
         // Dấu trong bản chữ: [sg-broken] JSON hỏng mọi lượt; [sg-bad-quote] trích dẫn bịa mọi lượt; [sg-copied] NOT_RATEABLE COPIED_PROMPT; [sg-off-topic] cờ OFF_TOPIC mà điểm 5;
-        // [sg-blocked] bộ lọc nội dung chặn (400, mọi lượt); [sg-english-feedback] nhận xét tiếng Anh dù đòi tiếng Việt (mọi lượt).
+        // [sg-blocked] bộ lọc nội dung chặn (400, mọi lượt); [sg-english-feedback] nhận xét tiếng Anh dù đòi tiếng Việt (mọi lượt); [sg-seed-score] mọi tiêu chí = seed − 1 (lượt 1–3 cho 0, 1, 2).
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const input = JSON.parse(/<data type="speaking_task">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}") as { criteria?: string[]; responses?: { id: string; transcript: string }[]; feedback_language?: string };
         const parts = input.responses ?? [];
@@ -531,7 +531,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const vi = input.feedback_language === "Vietnamese" && !said.includes("[sg-english-feedback]");
         const first = parts[0];
         const quote = said.includes("[sg-bad-quote]") ? "words the learner never said" : (first?.transcript ?? "").split(/\s+/).slice(0, 4).join(" ");
-        const criteria = (input.criteria ?? []).map((code) => ({ code, evidence: [{ response_id: first?.id, quote }], reason: vi ? "Dùng từ đúng chủ đề, còn vài lỗi nhỏ." : "Uses topic words with a few small errors.", score: said.includes("[sg-off-topic]") ? 5 : 3 }));
+        const criteria = (input.criteria ?? []).map((code) => ({ code, evidence: [{ response_id: first?.id, quote }], reason: vi ? "Dùng từ đúng chủ đề, còn vài lỗi nhỏ." : "Uses topic words with a few small errors.", score: said.includes("[sg-off-topic]") ? 5 : said.includes("[sg-seed-score]") ? (p.seed ?? 1) - 1 : 3 }));
         const corrections = parts.flatMap((r) => [
             ...(r.transcript.includes("like go") ? [{ response_id: r.id, original: "like go", suggestion: "like going", type: "VERB_FORM", explanation: vi ? "Sau like dùng động từ thêm -ing." : "Use -ing after like." }] : []),
             ...(r.transcript.includes("He go") ? [{ response_id: r.id, original: "He go", suggestion: "He goes", type: "AGREEMENT", explanation: vi ? "He đi với goes." : "Use goes with he." }] : []),

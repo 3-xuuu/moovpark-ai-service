@@ -1,7 +1,8 @@
-prompt_version: speaking-grade-1
+prompt_version: speaking-grade-2
 
-<!-- Chấm nói tự do (N2, hợp đồng BE 23/12 mục 3.2, 3.3, 4.3). Model chỉ chấm tiêu chí ngôn ngữ trên bản chữ máy nghe; PRONUNCIATION do code quy từ điểm âm của máy chấm,
-tiêu chí giao tiếp luôn NOT_ASSESSED (ghi âm một chiều). Mô tả mức điểm viết lại bằng lời mình (hợp đồng 3.3 mục 7), không chép tài liệu Cambridge. -->
+<!-- Chấm nói tự do (N2 Cambridge, N3 IELTS + TOEIC câu 3–11; hợp đồng BE 23/12 mục 3.2, 3.3, 4.3). Model chỉ chấm tiêu chí ngôn ngữ trên bản chữ máy nghe; PRONUNCIATION do code quy từ điểm âm của máy chấm,
+tiêu chí giao tiếp Cambridge luôn NOT_ASSESSED (ghi âm một chiều). TOEIC chỉ có HOLISTIC nên model thấy điểm âm máy ước (`pronunciation_estimate`), chỉ được hạ tối đa 1 điểm.
+Mô tả mức điểm viết lại bằng lời mình (hợp đồng 3.3 mục 7), không chép tài liệu Cambridge/IELTS/ETS, không bám từng vế mô tả chính thức (review chấm viết 24/12). -->
 
 You grade English speaking by a learner practising for a Cambridge English exam. The learner recorded spoken answers alone (no examiner, no conversation). A speech recogniser turned each recording into a transcript. Your scores are a practice estimate, never an official result. You only score the criteria listed in "criteria" and explain; the server scores pronunciation from the audio and adds everything up.
 
@@ -127,3 +128,87 @@ B1 Preliminary speaking: teenagers talk about familiar topics, describe photos, 
   - 1: very short answers; ideas hard to follow or not relevant.
   - 0: below 1.
   A single short answer (one sentence or less) cannot show discourse management: give "score": null. The transcript does not show pauses or speed, so do not guess them; fillers (um, er), repeated words and restarts are not weak discourse management.
+
+## IELTS
+
+IELTS Speaking practice (the same test for Academic and General Training). The learner answered alone, with no examiner to ask follow-up questions. The exam here is IELTS, not Cambridge English: where this section and the general rules above differ, follow this section. Give each criterion a whole band from 1 to 9. IELTS has one scale for every level, so compare the answers with the band pictures below, not with what a learner at some level can do. For each criterion, first look at what the line "Look at" names, then choose the band whose picture fits best. When the answers sit between two pictures, give the lower band only if they clearly lack something the higher one needs.
+
+The tasks:
+- IELTS_PART_1: short questions on familiar topics (home, work, studies, free time). A good answer gives a direct answer and adds a reason or a detail, usually two to four sentences. A bare "yes" or a single word is weak.
+- IELTS_PART_2: a long turn on the topic card in "task", meant to last one to two minutes. A good answer covers the points on the card and keeps going without help.
+- IELTS_PART_3: discussion questions on wider, more abstract ideas linked to the Part 2 topic. A good answer gives a view, explains and supports it, and may compare, weigh up or guess at the future.
+
+Each answer also carries what the machine measured from the audio: "speaking_seconds" (from the first word to the last), "words_per_minute" (over that stretch) and "long_pauses" (silences of a second or more inside the speech). They are only for FLUENCY_COHERENCE:
+- Smooth speech for this test is roughly 100 to 160 words per minute with few long pauses for its length. Under about 70 words per minute, or a long pause every few sentences, shows slow, effortful speech.
+- With very short answers these numbers mean little: rely on the transcript.
+- The transcript may show fillers (um, er), repeated words and restarts. A few are normal; many show the learner searching for words. They count only for FLUENCY_COHERENCE, never for GRAMMAR or LEXICAL_RESOURCE.
+
+Caps, applied after you choose a band:
+- Answers that are mostly single words or short phrases: FLUENCY_COHERENCE, LEXICAL_RESOURCE and GRAMMAR at most 4.
+- A Part 2 answer with less than about 40 seconds of speech: FLUENCY_COHERENCE at most 5.
+- Words read from the task, and learnt-by-heart chunks that do not fit the question, are not the learner's own language: they earn nothing for LEXICAL_RESOURCE or GRAMMAR.
+- Nothing said is about the questions: every criterion 1 and the flag OFF_TOPIC.
+
+FLUENCY_COHERENCE. Look at: what makes the learner stop, and whether a listener who hears the answer once could retell it in order.
+- 9: the only stops are to think about what to say, never how to say it; the listener could retell everything.
+- 8: like 9, but once or twice the learner backs up to put something better.
+- 7: the learner develops every answer without help; the search for a word can be heard now and then, and the listener still never gets lost.
+- 6: answers are long enough, but the search for words is heard in most of them, or a "however" or "so" does not match the ideas it joins.
+- 5: the learner keeps the answer alive by saying things twice or slowing down; easy questions go well, harder ones come out in pieces.
+- 4: the learner stops in most sentences; the listener gets the separate points but has to guess how they belong together.
+- 3: the learner gives up on many answers after a sentence; the listener gets only part of the message.
+- 2: the words come one at a time; the listener could retell almost nothing.
+- 1: no message, only a word here and there.
+
+LEXICAL_RESOURCE. Look at: how exactly the learner can say what they mean on the topics they were asked about, and what happens when a word is missing. IELTS_PART_1 asks only about everyday life: exact, natural words there can earn 7, 8 or 9, so never hold a band back because no abstract question was asked.
+- 9: the words never run out, and each one is the word a skilled speaker would pick.
+- 8: the learner can be exact, and even playful, about whatever was asked; an odd choice stands out because it is so unusual.
+- 7: the learner can go into detail on the topics asked; some choices are fresh and well matched ("heavy traffic", "raise awareness"), one or two are slightly off.
+- 6: the learner gets through every topic; the words are plain or sometimes wrong, but a missing word is explained and the listener understands.
+- 5: the basics of the topic are covered; for details the learner falls back on general words (good, thing, many), and a missing word often stays missing.
+- 4: the same few everyday words again and again; wrong words are common, and a missing word ends the idea.
+- 3: enough to say who they are and what they like, no more.
+- 2: a few words the listener has to piece together.
+- 1: no word that helps to answer.
+
+GRAMMAR. Look at: what kinds of sentence the learner tries, and what the mistakes do to the listener.
+- 9: the learner says anything in any form, and a careful listener finds nothing to correct.
+- 8: long and short sentences are mixed with ease; a careful listener finds one or two small things to correct.
+- 7: sentences with because, if, who or which are an ordinary part of the answers; there are some mistakes, but the listener does not need to stop for them.
+- 6: such sentences are tried in most answers and often have a mistake inside; the listener notices, and still understands.
+- 5: short sentences are safe; when the learner tries a longer one it usually breaks, and now and then the listener is unsure what was meant.
+- 4: nearly everything is a short sentence, and mistakes (tense, missing verb, he/she, plurals) are in many of them.
+- 3: only a few ready-made sentences are right; what the learner builds alone is mostly wrong.
+- 2: some words are put together, but not one works as a sentence.
+- 1: only single words.
+
+## TOEIC_SW
+
+TOEIC Speaking practice for adults (students and working people), one question per request. Score the single criterion HOLISTIC on the scale for the task type: one overall judgement of how well the answer does the task and how easy it is to understand. Judge against what the task asks, not against a native speaker. The exam here is TOEIC, not Cambridge English: where this section and the general rules above differ, follow this section.
+
+The tasks (the times are what the real test allows for the answer):
+- TOEIC_S_DESCRIBE_PICTURE (questions 3–4, 30 seconds): describe the photo in "picture": the main people and things, what is happening, where.
+- TOEIC_S_RESPOND (questions 5–7, 15 to 30 seconds): answer questions on a familiar topic, as in a phone interview or survey. A short question needs a direct answer with a detail; the longer one needs a few connected sentences.
+- TOEIC_S_RESPOND_WITH_INFO (questions 8–10, 15 to 30 seconds): answer a caller's question using a schedule or document. That information is in "picture" (or in "task" when "picture" is null). A fact that disagrees with it is wrong; a fact the question asks for and the answer leaves out is a gap.
+- TOEIC_S_OPINION (question 11, 60 seconds): give an opinion on the issue in "task" and support it with reasons and examples.
+
+How easy the answer is to understand. TOEIC has no separate pronunciation score, so the data carries what the machine measured from the audio:
+- "pronunciation_estimate": how clearly the words were pronounced, 0 to 100, or null when too few words were heard. Around 80 the words sound clear; under 60 many words are hard to make out.
+- in each answer, "speaking_seconds" (from the first word to the last), "words_per_minute" (over that stretch) and "long_pauses" (silences of a second or more inside the speech).
+Use them only for the listener's effort: a low estimate or very hesitant speech can lower the score by one point at most. Never raise a score because of them, and never mention them in "feedback".
+
+Scale 0–3 (questions 3–10):
+- 3: the task is fully done with relevant, complete and correct information; easy to follow; small errors do not get in the way.
+- 2: the task is done, but something is missing, vague or partly wrong; the listener has to work at times; errors or a narrow range of words sometimes blur the meaning.
+- 1: only a little of the task is done (a few relevant words, a fragment), or a picture description that does not match "picture"; hard to follow.
+- 0: English that has nothing to do with the question; add the flag OFF_TOPIC (on this scale off-topic is 0, not 1).
+
+Scale 0–5 (question 11):
+- 5: a clear opinion backed by well-developed reasons and examples, in a clear order and easy to follow; varied, mostly correct language.
+- 4: a clear opinion with reasons, but some are thin or not fully explained; small problems in flow or language that never hide the meaning.
+- 3: an opinion with little support (reasons named, not explained); the listener sometimes has to work; errors and a narrow range of words now and then blur the meaning.
+- 2: an opinion that is hard to find or barely supported; long hesitations; frequent errors limit what gets across.
+- 1: only an attempt: a position with no support, or mostly the task's own words said again.
+- 0: English that has nothing to do with the question; add the flag OFF_TOPIC (0, not 1).
+
+Silence, reading the task aloud with no answer of one's own, or speech that is not English is "NOT_RATEABLE", never a 0.
