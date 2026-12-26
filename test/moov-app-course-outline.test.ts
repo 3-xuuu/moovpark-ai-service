@@ -4,6 +4,7 @@ import {
     blockedTypes,
     buildOutlineMessages,
     buildPlanMessages,
+    generateOutline,
     OUTLINE_INVALID,
     OUTLINE_TYPES,
     planChunks,
@@ -248,6 +249,64 @@ describe("bước 2: kế hoạch bài tập", () => {
         const data = JSON.parse(/<data type="course_plan_input">(.*)<\/data>/s.exec(String(user?.content))![1]!);
         expect(data.write_for).toEqual([3, 4]);
         expect(data.course.modules[1].lessons.map((l: { n: number }) => l.n)).toEqual([3, 4]);
+    });
+});
+
+describe("chủ đề gõ không dấu (đo 27/12: 7/24 dàn bài đi lạc: \"le loi\" → \"Lời nói lịch sự\", \"tam cam\" → \"Tam giác\")", () => {
+    it("code thêm dấu cho tên và thuật ngữ; phần còn lại model đọc trước, đọc sai thì soạn lại từ đầu; bước kế hoạch nhận chủ đề đã có dấu", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        // Lượt ghi "hỏng": model trả JSON thiếu.
+        const run = async (topic: string, ...reads: (string | null)[]) => {
+            const turns: { count: number; text: string }[] = [];
+            const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (o) => {
+                const text = String(o.messages.at(-1)!.content), first = String(o.messages[1]!.content);
+                turns.push({ count: o.messages.length, text: first + text });
+                const plan = /course_plan_input|"n":/.test(first);
+                const read = plan ? null : reads.shift();
+                const reply = plan ? plans([1, 2, 3, 4]) : { ...(read ? { topic_read: read } : {}), ...skeleton() };
+                return { content: read === "hỏng" ? "{" : JSON.stringify(reply), usage: { promptTokens: 1, completionTokens: 1 }, model: "m" } as Awaited<ReturnType<typeof gateway.streamChat>>;
+            });
+            try {
+                await generateOutline({ ...base, subject: "Lịch sử và Địa lí", topic, objective: null, source: null });
+                return turns;
+            } finally {
+                spy.mockRestore();
+            }
+        };
+        const known = await run("le loi", null);
+        expect(known).toHaveLength(2);
+        expect(known[0]!.text).toContain('"topic":"Lê Lợi"');
+        expect(known[0]!.text).not.toContain("topic_read");
+        const read = await run("cuoc song thoi nguyen thuy", "Cuộc sống thời nguyên thuỷ");
+        expect(read[0]!.text).toContain('Start the JSON object with "topic_read"');
+        expect(read[0]!.text).toContain("Then plan the course about exactly that.");
+        expect(read.at(-1)!.text).toContain('"topic":"Cuộc sống thời nguyên thuỷ"');
+        const redone = await run("thanh nha ho", "Thành phố của em", "Thành nhà Hồ");
+        expect(redone.map((t) => t.count)).toEqual([2, 3, 2]);
+        expect(redone[1]!.text).toContain('"Thành phố của em" is a wrong reading of "thanh nha ho"');
+        expect(redone[2]!.text).toContain('"topic":"Thành nhà Hồ"');
+        // Đọc sai cả hai lần: vẫn trả dàn bài, bước kế hoạch giữ chủ đề giáo viên gõ.
+        const twice = await run("thanh nha ho", "Thành phố của em", "Thanh niên của em");
+        expect(twice.at(-1)!.text).toContain('"topic":"thanh nha ho"');
+        // Chỉ kiểm cách đọc ở lượt đầu (không lặp mãi); lượt soạn lại không ăn mất lượt sửa lỗi.
+        expect(twice).toHaveLength(3);
+        const broken = await run("thanh nha ho", "Thành phố của em", "hỏng", "Thành nhà Hồ");
+        expect(broken.map((t) => t.count)).toEqual([2, 3, 4, 2]);
+    });
+
+    it("bước kế hoạch đọc và soát cùng một chủ đề: \"me cung scratch\" cho bài CODE_GRID ở cả hai chỗ", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (o) => {
+            const plan = /course_plan_input/.test(String(o.messages[1]!.content));
+            const reply = plan ? { lessons: [1, 2, 3, 4].map((n) => ({ n, plan: [entry("CODE_GRID", "Robot tới đích"), entry("CODE_GRID", "Rẽ trái"), entry("MCQ", "Lệnh lặp")] })) } : { topic_read: "Mê cung Scratch", ...skeleton() };
+            return { content: JSON.stringify(reply), usage: { promptTokens: 1, completionTokens: 1 }, model: "m" } as Awaited<ReturnType<typeof gateway.streamChat>>;
+        });
+        try {
+            const { outline } = await generateOutline({ ...base, subject: "Tin học", topic: "me cung scratch", objective: null, source: null, activity_types: ["MCQ", "CODE_GRID"] });
+            expect(outline.modules[0]!.lessons[0]!.plan.map((p) => p.type)).toEqual(["CODE_GRID", "CODE_GRID", "MCQ"]);
+        } finally {
+            spy.mockRestore();
+        }
     });
 });
 
