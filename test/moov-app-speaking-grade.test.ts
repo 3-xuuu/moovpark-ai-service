@@ -407,6 +407,11 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect(b.feedback.next_steps[0]).toBe("Đọc theo từng câu để không bỏ sót, ví dụ đoạn “Children's books are now kept…”.");
         expect(b.criteria[0].evidence).toHaveLength(1);
 
+        // đọc chưa tới nửa bài: "nhiều đoạn chưa đọc", không phải "vài chỗ" (prod 26/12: sót 56/104 từ vẫn ghi "vài chỗ bị bỏ sót")
+        engine.halfway = { "/score": scored(35, 41, omit(third, toks.length - third)), "/speech": speech(toks.slice(0, third).join(" ")) };
+        b = (await ask("halfway")).body;
+        expect([holistic(b), b.feedback.summary]).toEqual([[["HOLISTIC", "ASSESSED", 1, 3]], "Bài đọc còn nhiều chỗ cần luyện: nhiều đoạn chưa đọc."]);
+
         // 3 điểm mà vẫn sót 3 từ: không khen "đọc đủ", mẹo chỉ trích 3 từ bị sót (không lấn sang từ đã đọc)
         engine.skip3 = { "/score": scored(74, 90, omit(toks.indexOf("Can"), 3)), "/speech": speech(passage.replace("Can I help ", "")) };
         b = (await ask("skip3")).body;
@@ -446,6 +451,16 @@ describe("POST /api/moov-app/speaking/grade", () => {
         b = (await ask("mumble")).body;
         expect([holistic(b), b.flags, b.confidence]).toEqual([[["HOLISTIC", "ASSESSED", 1, 3]], [], "LOW"]);
         expect(b.criteria[0].evidence).toEqual([{ quote: "welcome riverside library", response_id: "q1" }]);
+
+        // đường bài dài của máy chấm báo NO_SPEECH cả khi em nói rõ mà khớp đoạn văn quá ít (prod 26/12): máy nghe chữ nghe rõ ≥ 5 từ thì xét bản chữ.
+        // đọc nửa đầu rồi dừng → 1; nói chuyện khác → 0 OFF_TOPIC (trước đó 422 "hãy đọc to hơn")
+        engine.partial = { "/score": refused(422, "NO_SPEECH"), "/speech": speech("Welcome to the Riverside Library. Our opening hours have changed this month.") };
+        b = (await ask("partial")).body;
+        expect([holistic(b), b.confidence, b.feedback.summary]).toEqual([[["HOLISTIC", "ASSESSED", 1, 3]], "LOW", "Máy chỉ nghe ra một phần đoạn văn trong bản ghi."]);
+        expect(b.feedback.next_steps).toEqual(["Bạn đọc hết đoạn văn, chậm và rõ từng từ nhé."]);
+        engine.chat = { "/score": refused(422, "NO_SPEECH"), "/speech": speech("My favourite sport is football and I play it every weekend with friends.") };
+        b = (await ask("chat")).body;
+        expect([holistic(b), b.flags, b.confidence]).toEqual([[["HOLISTIC", "ASSESSED", 0, 3]], ["OFF_TOPIC"], "LOW"]);
 
         // nói tiếng Việt → NOT_RATEABLE WRONG_LANGUAGE; máy nghe đoán là tiếng khác mà máy chấm khớp được đoạn văn → vẫn chấm
         engine.vi = { "/score": refused(422, "OFF_SCRIPT"), "/speech": speech("xin chào các bạn hôm nay", { foreign: 0.9 }) };
