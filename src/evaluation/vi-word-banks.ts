@@ -133,16 +133,19 @@ const TERM_OF = new Map(TERMS.split(/\s*,\s*/).filter((t) => t.includes(" ")).ma
 const oneOf = (terms: string[]) => `(?<![\\p{L}\\p{M}])(?:${terms.sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}\\p{M}])`;
 const TERM_RE = new RegExp(oneOf([...TERM_OF.keys()]), "giu");
 // Cụm hai tiếng chỉ thêm dấu khi cả chủ đề là thuật ngữ và chữ nối: "dao dong tu do", "tet trung thu cung gia dinh", "yeu cau ke ten" đều chứa một cụm như vậy (review 27/12).
-// Vài cụm ba tiếng cũng vậy: "moi quan he tu nhien", "tu tuong thanh nien", "tu dong am thanh", "mua thu cung cua em".
-const WHOLE_ONLY = /^(?:quan he tu|tu tuong (?:hinh|thanh)|tu dong am|thu cung cua em)$/;
+// Vài cụm ba tiếng cũng vậy: "moi quan he tu nhien", "tu tuong thanh nien", "tu dong am thanh", "mua thu cung cua em", "so nguyen cong tru", "chu van an at", "gia tri mac dinh chi doc", "mat tran thu do".
+const WHOLE_ONLY = /^(?:quan he tu|tu tuong (?:hinh|thanh)|tu dong am|thu cung cua em|nguyen cong tru|chu van an|mac dinh chi|tran thu do)$/;
 const LONG_RE = new RegExp(oneOf([...TERM_OF.keys()].filter((t) => t.split(" ").length > 2 && !WHOLE_ONLY.test(t))), "giu");
 const JOINING = /(?<!\p{L})(?:phan biet|on tap|luyen tap|bai tap|nhan biet|tim hieu|ve|dat cau|nhan vat|tac gia|nha tho|nha van|vua|anh hung|khoi nghia|chien thang|va|voi|hay|hoac|cac|trong cau|(?:lop|bai|tiet|tuan) \d+)(?!\p{L})/giu;
 const MARKED_RE = new RegExp(`(?<!\\p{L})(?:${[...TERM_OF.values()].sort((a, b) => b.length - a.length).join("|")})(?!\\p{L})`, "giu");
 /** Phần chủ đề ngoài các thuật ngữ đã có dấu: "trạng ngữ chi noi chon" còn "chi noi chon" để model đọc nốt. */
 export const withoutTerms = (topic: string) => topic.normalize("NFC").replace(MARKED_RE, " ");
+const RHYME_TOPIC = /^\s*(?:bai \d+\s*[:.-]?\s*)?van(?:(?:\s*[,/-]\s*|\s+(?:(?:va|hay)\s+)?)(?:[aeiouy]{1,3}(?:ch|nh|ng|[cmnpt])|[aeiouy]{2,3}))+\s*$/i;
 /** Thêm dấu cho thuật ngữ nhà trường gõ không dấu; chủ đề đã có dấu (người gõ có bộ gõ tiếng Việt) thì để nguyên. Phần không chắc thì model đọc (TOPIC_READ). */
 export function markTerms<T extends string | null | undefined>(text: T): T | string {
     if (!text || unmark(text) !== text.normalize("NFC")) return text;
+    // "van an at", "Van uong": bài học vần lớp 1; model đọc thành "An toàn cho bé", tên người (đo 27/12).
+    if (RHYME_TOPIC.test(text)) return text.replace(/van/i, (v) => (v === "van" ? "vần" : v === "VAN" ? "VẦN" : "Vần"));
     const whole = !/[\p{L}\d]/u.test(text.replace(TERM_RE, " ").replace(JOINING, " "));
     return text.replace(whole ? TERM_RE : LONG_RE, (hit) => {
         const term = TERM_OF.get(hit.toLowerCase())!;

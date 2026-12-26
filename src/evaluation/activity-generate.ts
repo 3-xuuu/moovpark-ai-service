@@ -228,17 +228,17 @@ const TOPIC_READ = (then: string) => `The topic seems to be Vietnamese typed wit
 export const topicReadNote = (topic: string | null | undefined, then: string) => (unmarkedVi(withoutTerms(topic ?? "")) ? `${TOPIC_READ(then)} ` : "");
 /**
  * Model đổi hẳn chữ khi không đoán ra ("ly thuong kiet" → "lý thuyết kết" rồi bịa một lý thuyết, "le loi" → "lễ phép"; đo 27/12: 10/128 chủ đề).
- * Chỉ tính khi vừa mất một tiếng của chủ đề vừa có tiếng lạ: bỏ "bai 5", thêm chú thích, viết đủ chữ tắt ("bt phan so" → "Bài tập phân số") thì được.
+ * Chỉ tính khi mất từ nửa số tiếng của chủ đề và có tiếng lạ: bỏ "bai 5", viết đủ chữ tắt ("bt phan so"), sửa một chữ gõ sai ("hinh vuon"), i/y ("vat ly" → "Vật lí") thì được.
  */
 export function misreadTopic(topic: string, raw: unknown): string | null {
     const read = (raw as { topic_read?: unknown } | null)?.topic_read;
     if (typeof read !== "string" || !read.trim()) return null;
-    const words = (s: string): string[] => unmark(s).toLowerCase().match(/[a-z]+/g) ?? [];
+    const words = (s: string): string[] => unmark(s).toLowerCase().replace(/y/g, "i").match(/[a-z]+/g) ?? [];
     const typed = words(topic), got = words(read);
-    return typed.some((w) => VI_SYLLABLE.test(w) && !got.includes(w)) && got.some((w) => !typed.includes(w)) ? read : null;
+    return typed.filter((w) => VI_SYLLABLE.test(w) && !got.includes(w)).length * 2 >= typed.length && got.some((w) => !typed.includes(w)) ? read : null;
 }
 /** Ném lỗi `fresh` khi model đọc sai chủ đề: cả bài sai nên soạn lại từ đầu, kèm bản cũ thì model bám theo bản cũ (đo 27/12). */
-export function checkTopicRead(topic: string | null, raw: unknown): void {
+export function checkTopicRead(topic: string | null | undefined, raw: unknown): void {
     const typed = scrub(topic) ?? "", misread = misreadTopic(typed, raw);
     if (misread) throw Object.assign(new Error(`"topic_read" must keep the topic's own words and only add tone marks: "${scrub(misread)}" is a wrong reading of "${typed}". It may be the name of a person, a story, a place or an event. Read the topic again and write about that`), { fresh: true });
 }
@@ -2082,7 +2082,7 @@ export function lessonInitials(input: LessonText, title = ""): string[] {
     const BEFORE = String.raw`(?:${cue ? "^|" : ""}(?<!\p{L})(?:phân biệt|phan biet|điền|dien|luyện|luyen|chính tả|chinh ta|quy tắc viết|quy tac viet|cách viết|cach viet)\s*[:(]?\s*(?<!\p{L}))(?:(?:các|cac|cặp|cap)\s+)?(?:(?:tiếng|tieng|từ|tu|chữ|chu) (?:có|co|bắt đầu bằng|bat dau bang)\s+)?(?:(?:phụ|phu)\s+)?(?:(?:âm|am|chữ|chu)\s+(?:(?:đầu|dau)\s+)?)?`;
     const listed = vietnameseLesson(input) ? INITIAL_PHRASES.map((g) => {
         const x = `(?:${Object.keys(g).sort((a, b) => b.length - a.length).join("|")})(?!\\p{L})`;
-        return new RegExp(`${BEFORE}(${x}(?:${SEP}${x})+)(?!\\d|\\s*[=\\d]|\\s*[/,–-]\\s*[bcdđghklmnpqrstvx]{1,3}(?!\\p{L}))`, "u").exec(t)?.[1]!.split(new RegExp(SEP, "u"));
+        return new RegExp(`${BEFORE}(${x}(?:${SEP}${x})+)(?!\\d|\\s*[=\\d]|${SEP}[bcdđghklmnpqrstvx]{1,3}(?!\\p{L}))`, "u").exec(t)?.[1]!.split(new RegExp(SEP, "u"));
     }).find(Boolean) : undefined;
     const chained = [...new Set(chains.flatMap((m) => {
         const parts = m[0].split(/\s*(?:\/|hay|hoặc|hoac)\s*/u);
@@ -3973,8 +3973,8 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             if (attempt === 1 && (raw as { unusable?: unknown } | null)?.unusable === "no_content" && !scrubSource(input.source?.text)?.trim()) {
                 throw new Error('there is no source_text, so "no_content" does not apply: write the activity about the topic and instructions using basic, widely accepted knowledge');
             }
-            if (attempt < last) checkTopicRead(input.topic, raw);
             throwIfUnusable(raw, usage);
+            if (attempt === 1) checkTopicRead(input.topic, raw);
             activity = toActivity(input, raw);
         } catch (error) {
             if (fallback) {
@@ -3994,7 +3994,10 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 const softError = error as { soft?: boolean; activity?: Activity };
                 if (!(attempt === last && softError.soft && softError.activity)) {
                     lastError = (error as Error).message;
-                    lastOutput = (error as { fresh?: boolean }).fresh ? "" : result.content;
+                    // Lượt đọc sai chủ đề không tính vào số lượt làm lại: lượt sau hỏng chỗ khác vẫn còn một lần sửa.
+                    const { fresh } = error as { fresh?: boolean };
+                    if (fresh) last++;
+                    lastOutput = fresh ? "" : result.content;
                     if (softError.soft && softError.activity && !fallback) [fallback, fallbackSoft] = [softError.activity, true];
                     continue;
                 }

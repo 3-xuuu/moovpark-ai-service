@@ -734,7 +734,8 @@ async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (ra
     let lastOutput = "";
     // Bản lượt đầu chỉ có lỗi mềm: lượt làm lại hỏng nặng (sai số bài, JSON hỏng) thì vẫn trả bản này thay vì 422.
     let first: { value: T } | null = null;
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    let last = 2;
+    for (let attempt = 1; attempt <= last; attempt++) {
         const retry: LlmMessage[] = attempt === 1 ? [] : [
             ...(lastOutput ? [{ role: "assistant" as const, content: lastOutput }] : []),
             { role: "user", content: `That output is invalid: ${lastError}. Fix this problem and return the full corrected JSON object only.` },
@@ -751,13 +752,16 @@ async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (ra
             if (error instanceof AiActionError) throw error;
             const softError = error as { soft?: boolean; value?: T };
             const late = attempt === 1 && Date.now() > softRetryUntil;
-            if ((attempt === 2 || late) && softError.soft && softError.value) {
+            if ((attempt === last || late) && softError.soft && softError.value) {
                 logger.warn({ reason: (error as Error).message, late }, "course outline soft problems remain after retry, returned anyway");
                 return softError.value;
             }
             if (softError.soft && softError.value) first = { value: softError.value };
             lastError = (error as Error).message;
-            lastOutput = (error as { fresh?: boolean }).fresh ? "" : result.content;
+            // Đọc sai chủ đề (`checkTopicRead`): soạn lại từ đầu, không tính vào số lượt làm lại.
+            const { fresh } = error as { fresh?: boolean };
+            if (fresh) last++;
+            lastOutput = fresh ? "" : result.content;
             if (attempt === 1) logger.info({ reason: lastError }, "course outline retry");
         }
     }
