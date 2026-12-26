@@ -1437,7 +1437,7 @@ describe("activity output validation", () => {
         // Đợt 3–4
         ["CODE_GRID 2 ô xuất phát", ofType("CODE_GRID"), grid({ rows: [">.*<"] }), /exactly one start/],
         ["CODE_GRID hàng quá 10 ô (không bù hàng ngắn)", ofType("CODE_GRID"), grid({ rows: [">..o*", "..........."] }), /row 2 "\.{11}" has 11 cells/],
-        ["CODE_GRID giáo viên ghi số khối nhỏ hơn lời giải", ofType("CODE_GRID", { instructions: "robot nhặt xu, tối đa 3 khối" }), grid({ maxBlocks: 3 }), /needs 4 blocks but maxBlocks is 3/],
+        ["CODE_GRID giáo viên ghi số khối nhỏ hơn lời giải", ofType("CODE_GRID", { instructions: "robot nhặt xu, tối đa 3 khối" }), grid({ maxBlocks: 3, rows: [">..o*", "....."] }), /needs 4 blocks but maxBlocks is 3/],
         ["CODE_GRID khối lạ", ofType("CODE_GRID"), grid({ allowedBlocks: ["FORWARD", "FLY"] }), /allowedBlocks must list/],
         ["APP_BUILDER rubric đòi thành phần có sẵn", ofType("APP_BUILDER"), app({ rubric: { requiredComponents: ["Button"], requiredEvents: ["Button.Click"], minBlocks: 2 } }), /already on the starting screen/],
         ["APP_BUILDER dùng ảnh", ofType("APP_BUILDER"), app({ design: { components: [{ id: "Image1", type: "Image", parent: null, props: {} }] } }), /no pictures or sounds/],
@@ -3581,7 +3581,10 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const five = make("Vòng lặp", { rows: [">..o.o.*"], allowedBlocks: ["FORWARD", "PICK"], maxBlocks: 6, task: "Nhặt xu rồi tới cờ." }, { instructions: "toi da 5 khoi" });
         expect(five).toMatchObject({ maxBlocks: 5, starBlocks: 5 });
         expect(coinsIn(five.rows as string[])).toBe(1);
-        expect(() => make("Vòng lặp", { rows: [">..o.o.*"], allowedBlocks: ["FORWARD", "PICK"], maxBlocks: 6 }, { instructions: "tối đa 5 khối, nhặt 2 xu" })).toThrow(/needs 6 blocks but maxBlocks is 5/);
+        const two = make("Vòng lặp", { rows: [">..o.o.*"], allowedBlocks: ["FORWARD", "PICK"], maxBlocks: 6 }, { instructions: "tối đa 5 khối, nhặt 2 xu" });
+        expect([coinsIn(two.rows as string[]), two.maxBlocks]).toEqual([2, 5]);
+        expect(two.starBlocks).toBeLessThanOrEqual(5);
+        expect(make("nhặt xu", { rows: [">...o.*"], allowedBlocks: ["FORWARD", "PICK"], task: "Nhặt xu rồi tới cờ." }, { instructions: "toi da 4 khoi" })).toMatchObject({ rows: [">.o*"], maxBlocks: 4, starBlocks: 4 });
         expect(make("robot", { rows: [">..*"], maxBlocks: 9 }, { instructions: "dùng ít nhất 2 khối" }).maxBlocks).toBe(9);
         expect(make("robot", { rows: [">.*", "..."], task: "Robot ơi... hãy tới lá cờ!" }).rows).toEqual([">.*", "..."]);
         expect(() => make("robot", { rows: [">...*"], task: "Bản đồ:\n- '.' là cát" })).toThrow(/drawn map/);
@@ -3645,7 +3648,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         }
         // Giáo viên hay đề có ghi số khối → vẫn bắt model vẽ đường ngắn hơn, không nới quá số đó.
         for (const said of ["toi da 3 khoi", "at most 3 blocks", "tối đa 3 câu lệnh", "Số khối tối đa: 3", "a 3-block challenge", "max blocks: 3"]) {
-            expect(() => toActivity(vi(said), { ...raw, maxBlocks: 3 }), said).toThrow(/needs 4 blocks but maxBlocks is 3; the block limit written/);
+            expect(() => toActivity(vi(said), { ...raw, maxBlocks: 3, rows: [">..o*", "....."] }), said).toThrow(/needs 4 blocks but maxBlocks is 3; the block limit written/);
         }
         // Chỉ đề model viết có số khối → model được chọn bỏ số đó khỏi đề.
         expect(() => toActivity(vi(null), { ...raw, task: "Đưa robot nhặt đồng xu rồi tới lá cờ. Dùng tối đa 3 khối.", maxBlocks: 3 })).toThrow(/or remove the block count from the task/);

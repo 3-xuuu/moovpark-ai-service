@@ -2776,10 +2776,11 @@ const BUILDERS: Record<SupportedType, Builder> = {
             return withIf ?? toProgram(solveGrid(map, allowed)!, allowed.has("REPEAT") || taught.includes("REPEAT"));
         };
         let sampleSolution = solve(rows);
-        // Vượt số khối giáo viên cho: bớt xu (còn ít nhất 1, đề có nói tới xu) rồi mới bắt model vẽ lại; giáo viên gõ số xu thì giữ đủ xu.
-        while (teacherMax !== null && !askedCoins && countBlocks(sampleSolution) > teacherMax && coinsIn(rows) > 1) {
-            const cells = rows.flatMap((r, y) => [...r].flatMap((cell, x) => (cell === "o" ? [[x, y] as const] : [])));
-            const maps = cells.map(([x, y]) => rows.map((r, i) => (i === y ? `${r.slice(0, x)}.${r.slice(x + 1)}` : r)));
+        // Vượt số khối giáo viên cho: bớt xu (còn ít nhất 1, đề có nói tới xu), bản đồ một hàng thì bớt ô cỏ, rồi mới bắt model vẽ lại; giáo viên gõ số xu thì giữ đủ xu.
+        while (teacherMax !== null && countBlocks(sampleSolution) > teacherMax) {
+            const swap = (kind: string, by: string) => rows.flatMap((r, y) => [...r].flatMap((cell, x) => (cell === kind ? [rows.map((row, i) => (i === y ? row.slice(0, x) + by + row.slice(x + 1) : row))] : [])));
+            const maps = !askedCoins && coinsIn(rows) > 1 ? swap("o", ".") : rows.length === 1 ? swap(".", "") : [];
+            if (!maps.length) break;
             rows = maps.reduce((best, m) => (countBlocks(solve(m)) < countBlocks(solve(best)) ? m : best));
             sampleSolution = solve(rows);
         }
