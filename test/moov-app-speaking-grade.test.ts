@@ -367,9 +367,10 @@ describe("POST /api/moov-app/speaking/grade", () => {
         const toks = passage.split(" ");
         const ask = (audio: string, extra: Record<string, unknown> = {}) =>
             send(payload([{ id: "q1", task_type: "TOEIC_S_READ_ALOUD", prompt_text: passage }], { rubric: "TOEIC_SW", ...extra }), { audio_q1: audio });
-        const scored = (score: number, completeness: number, marks: Record<number, [number, string]> = {}) => ({
+        // [độ đúng âm, độ trôi chảy] của máy chấm
+        const scored = (score: number, completeness: number, marks: Record<number, [number, string]> = {}, [accuracy, fluency] = [84, 80]) => ({
             status: 200,
-            body: { score, accuracy: 84, fluency: 80, completeness, words: toks.map((t, i) => ({ text: t, score: marks[i]?.[0] ?? 85, error_type: marks[i]?.[1] ?? "NONE", phonemes: [] })), extra_words: [], tips: [], meta: { engine: "moov-gop", engine_version: "gop1-test" } },
+            body: { score, accuracy, fluency, completeness, words: toks.map((t, i) => ({ text: t, score: marks[i]?.[0] ?? 85, error_type: marks[i]?.[1] ?? "NONE", phonemes: [] })), extra_words: [], tips: [], meta: { engine: "moov-gop", engine_version: "gop1-test" } },
         });
         const omit = (from: number, n: number): Record<number, [number, string]> => Object.fromEntries(Array.from({ length: n }, (_, i) => [from + i, [0, "OMISSION"]]));
         const refused = (status: number, code: string, extra: object = {}) => ({ status, body: { error: { code, message: `máy chấm: ${code}`, ...extra } } });
@@ -392,7 +393,7 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect([b.meta.model, b.meta.prompt_tokens, b.meta.rubric_version, b.meta.engine]).toEqual([null, 0, "3", "whisper-large-v3-turbo+moov-gop/gop1-test"]);
         // nghe chữ trước (ngân sách chấm âm 0, hạn ngắn), rồi chấm âm trên đoạn văn của đề với phần hạn còn lại (đường bài dài của máy chấm)
         expect(seen.map((x) => x.path)).toEqual(["/speech", "/score"]);
-        expect([seen[0]!.body.pron_budget_s, seen[0]!.body.deadline_s, seen[1]!.body.text, seen[1]!.body.phone_caps !== undefined]).toEqual([0, 30, passage, true]);
+        expect([seen[0]!.body.pron_budget_s, seen[0]!.body.deadline_s, seen[1]!.body.text, seen[1]!.body.phone_caps !== undefined]).toEqual([0, 45, passage, true]);
         expect(seen[1]!.body.deadline_s).toBeGreaterThan(60);
 
         // bỏ sót câu thứ ba (8 từ), từ khác đọc tốt: 2 điểm; nhận xét chỉ nói chỗ sót, mẹo trích đúng đoạn bị sót
@@ -410,16 +411,30 @@ describe("POST /api/moov-app/speaking/grade", () => {
         engine.skip3 = { "/score": scored(74, 90, omit(toks.indexOf("Can"), 3)), "/speech": speech(passage.replace("Can I help ", "")) };
         b = (await ask("skip3")).body;
         expect(holistic(b)).toEqual([["HOLISTIC", "ASSESSED", 3, 3]]);
-        expect(b.feedback.summary).toBe("Bạn đọc rõ ràng, còn sót vài từ.");
+        expect(b.feedback.summary).toBe("Bạn đọc rõ ràng, còn sót một số chỗ.");
         expect(b.feedback.strengths).not.toContain(FULL);
         expect(b.feedback.next_steps[0]).toBe("Đọc theo từng câu để không bỏ sót, ví dụ đoạn “Can I help…”.");
 
-        // đọc đủ bài mà máy chấm âm thấp: 1 điểm
-        engine.weak = { "/score": scored(45, 100, { 3: [20, "MISPRONUNCIATION"], 9: [25, "MISPRONUNCIATION"] }), "/speech": speech(passage) };
+        // đọc đủ bài mà máy chấm âm thấp (từ khó + ngắt quãng): 1 điểm; nhận xét nêu đúng hai chỗ đó, không khen đọc rõ/liền mạch
+        engine.weak = { "/score": scored(45, 100, { 3: [20, "MISPRONUNCIATION"], 9: [25, "MISPRONUNCIATION"] }, [62, 50]), "/speech": speech(passage) };
         b = (await ask("weak")).body;
         expect(holistic(b)).toEqual([["HOLISTIC", "ASSESSED", 1, 3]]);
-        expect(b.feedback.summary).toBe("Đoạn văn còn nhiều chỗ khó nghe.");
+        expect(b.feedback).toEqual({
+            summary: "Bài đọc còn nhiều chỗ cần luyện: vài từ chưa rõ và nhiều chỗ ngắt quãng.",
+            strengths: [FULL],
+            next_steps: ["Luyện lại cách đọc các từ “riverside”, “changed”.", "Đọc theo cụm từ, chỉ ngừng ở dấu chấm, dấu phẩy."],
+        });
         expect(b.criteria[0].evidence).toEqual([{ quote: "to the Riverside Library. Our", response_id: "q1" }]);
+
+        // đọc rõ từng từ mà ngắt quãng (kiểu người học hay gặp): 2 điểm, nói đúng lỗi ngắt quãng
+        engine.choppy = { "/score": scored(66, 100, {}, [84, 55]), "/speech": speech(passage) };
+        b = (await ask("choppy")).body;
+        expect(holistic(b)).toEqual([["HOLISTIC", "ASSESSED", 2, 3]]);
+        expect(b.feedback).toEqual({
+            summary: "Bạn đọc được phần lớn đoạn văn, còn nhiều chỗ ngắt quãng.",
+            strengths: [FULL, "Phần lớn các từ đọc rõ, đúng âm."],
+            next_steps: ["Đọc theo cụm từ, chỉ ngừng ở dấu chấm, dấu phẩy.", "Luyện ngữ điệu: hạ giọng cuối câu kể, lên giọng ở câu hỏi có/không, nhấn vào từ mang ý chính."],
+        });
 
         // máy chấm không nghe ra đoạn văn: bản chữ khác đề → 0 OFF_TOPIC, LOW (đoạn ngắn đọc thiếu nhiều cũng bị báo vậy); bản chữ có nhiều từ của đề → 1, LOW
         engine.other = { "/score": refused(422, "OFF_SCRIPT"), "/speech": speech("My favourite sport is football and I play it every weekend with friends.") };
@@ -471,6 +486,12 @@ describe("POST /api/moov-app/speaking/grade", () => {
         r = await ask("broken");
         expect([r.status, r.body.error.code]).toEqual([502, "AI_FAILED"]);
         expect(seen.map((x) => x.path)).toEqual(["/speech", "/speech", ...Array<string[]>(4).fill(["/speech", "/score"]).flat()]);
+
+        // bản ghi > 60 giây: máy nghe chữ biết độ dài → 400, khỏi giữ lượt chấm âm
+        seen = [];
+        engine.long = { "/speech": { status: 200, body: { ...speech(passage).body, duration_ms: 61_000 } } };
+        r = await ask("long");
+        expect([r.status, r.body.error.code, seen.map((x) => x.path)]).toEqual([400, "INVALID_REQUEST", ["/speech"]]);
 
         // bản ghi > 2 MB (máy chấm đọc to không nhận): 400 trước khi gửi đi
         seen = [];
