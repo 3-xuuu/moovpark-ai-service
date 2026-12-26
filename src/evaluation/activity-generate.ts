@@ -580,8 +580,18 @@ const EXAMPLE_CLAUSE =
     /\s*\((?:e\.\s?g\.|(?:for (?:example|instance)|such as|like)(?![\p{L}]))[^()]*\)|,?\s+(?:such as|e\.\s?g\.|for (?:example|instance))(?![\p{L}])[^.;()]*?(?=,?\s+and\s+(?:explain|say|give|describe|suggest|tell|ask|state|mention|include|discuss)(?![\p{L}])|\.?\s*$)/giu;
 /** Số từ đề đang ghi: "25 words", "**250** words", "about 100 words". */
 const STATED_WORDS = /(?<!\d)(\d{2,4})(?!\d)(?=[^\n\d]{0,12}?\bwords?\b)/gi;
-/** Số từ giáo viên gõ trong lời dặn: "viet 200 tu", "80 chữ", "150 words". */
-const TEACHER_WORDS = /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu;
+/** Số từ giáo viên gõ trong lời dặn: "viet 200 tu", "80 chữ", "150 words"; đề model viết còn in đậm ("**100** từ"). */
+const TEACHER_WORDS = /(\d+)\**\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/giu;
+const MIN_BEFORE = /(?:ít nhất|it nhat|tối thiểu|toi thieu|không dưới|khong duoi|(?<!(?:không|khong)\s)(?<!\p{L})(?:trên|tren|hơn|hon)|at least|minimum(?: of)?|(?<!\b(?:no|not)\s)more than)\s*\**$/iu;
+const MIN_AFTER = /^\**\s*(?:trở lên|tro len|or more)/iu;
+/** Các độ dài nêu trong câu; `min` = mức tối thiểu. Dưới 20 không phải độ dài bài viết: "dùng 5 từ mới", "2 từ nối" (prod 27/12 ra trần 5 từ). */
+function statedLengths(text: string): { n: number; min: boolean }[] {
+    return [...text.matchAll(TEACHER_WORDS)]
+        .map((m) => ({ n: Number(m[1]), min: MIN_BEFORE.test(text.slice(0, m.index)) || MIN_AFTER.test(text.slice(m.index + m[0].length)) }))
+        .filter((x) => x.n >= 20);
+}
+// Dặn bài văn ba phần; "không cần mở bài, kết bài" thì không tính.
+const THREE_PARTS = /(?<!(?:không|khong|ko|bỏ|bo)\s(?:(?:cần|can|viết|viet|phải|phai)\s)?)(?:mở|mo) (?:bài|bai)(?![\p{L}]).*(?:kết|ket) (?:bài|bai)(?![\p{L}])/isu;
 // Số khối giáo viên (hoặc đề model viết) đặt ra: "tối đa 3 khối", "3 câu lệnh", "3-block", "Số khối tối đa: 3" (nhãn Studio), "max blocks: 3" (review 25/12).
 // (?<!\d) và mỗi \s* thứ hai nằm trong nhóm tuỳ chọn: chuỗi dài toàn số và dấu cách không làm regex chạy hàng giây.
 const BLOCK_LIMIT = /(?<!\d)\d+\s*(?:-\s*)?(?:(?:câu|cau)\s+)?(?:khối|khoi|lệnh|lenh|blocks?|commands?|instructions?)(?![\p{L}])|(?:khối|khoi|blocks?)\s*(?:tối đa|toi da|max(?:imum)?|limit)\s*(?:(?:là|la|[:=])\s*)?\d|max(?:imum)?\s*blocks?\s*(?:(?:là|la|[:=])\s*)?\d/iu;
@@ -2569,7 +2579,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
                 task = `${task}\n\nYou have 10 minutes to read and answer the e-mail.`;
             }
             // Giáo viên dặn dài hơn chuẩn của đề ("viết 200 từ" cho thư IELTS 150 từ): giữ câu chuẩn, thêm mục tiêu của giáo viên. Dưới 20 từ không phải độ dài ("2 từ nối").
-            const asked = Number(TEACHER_WORDS.exec(teacherInstructions(input.instructions))?.[1] ?? 0);
+            const asked = statedLengths(teacherInstructions(input.instructions))[0]?.n ?? 0;
             if (asked > Math.max(words ?? 0, 20) && asked <= 2000 && !new RegExp(`(?<!\\d)${asked}(?!\\d)`).test(task)) task = `${task}\n\nAim for about ${asked} words.`;
         }
         const content: C = { prompt: [{ type: "TEXT", markdown: task }], maxWords };
@@ -3015,6 +3025,10 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const task = learnerTexts(type, c).join("\n");
         if (TWO_VIEWS.test(task) && !BOTH_VIEWS.test(task)) return soft('the question does not ask the learner to discuss both views, so the statement must not give two opposing views ("while others think ..."): give only the one view, trend or problem that the question is about');
     }
+    // Giáo viên dặn "mo bai than bai ket bai" mà đề ra "một đoạn văn 5-7 câu" (prod 27/12, 3/4 lượt gõ không dấu).
+    if (type === "WRITING" && input.content_language === "vi" && THREE_PARTS.test(teacherInstructions(input.instructions)) && !/kết bài/i.test(learnerTexts(type, c).join("\n").normalize("NFC"))) {
+        return soft('the teacher asks for a whole essay: ask for "một bài văn" (not "đoạn văn") and list its three parts: Mở bài, Thân bài, Kết bài');
+    }
     // Eval 12/12: lời giải bài Bé ghi 'onclick', 'say' — trẻ không đọc được tên khối thô.
     if (type === "BLOCK_STAGE" || type === "BLOCK_JR") {
         const r = c.rubric as { requiredOpcodes: string[]; requiredEvents?: string[] };
@@ -3255,8 +3269,20 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     if (type === "FILL_BLANK" && input.source?.text) fixBlankSpelling(content as C, input.source.text, acceptsUnmarked(input, String(content.text), (content.blanks as { answers: string[] }[]).map((b) => b.answers)));
     // Giáo viên gõ "80 từ" mà model vẫn đặt giới hạn 100 dù prompt dặn (eval 2026-12-01) → lấy đúng số giáo viên gõ.
     // writing_guide: đề thi chỉ có số từ TỐI THIỂU, trần hiển thị sẽ tô đỏ bài viết đủ dài (review G1) → giữ maxWords null.
-    const wordLimit = type === "WRITING" && !input.writing_guide ? TEACHER_WORDS.exec(teacherInstructions(input.instructions)) : null;
-    if (wordLimit && Number(wordLimit[1]) >= 1) content.maxWords = Math.min(Number(wordLimit[1]), 2000);
+    // Số TỐI THIỂU ("ít nhất 100 từ") cũng vậy: đặt làm trần thì app báo quá dài mọi bài viết đủ (prod 27/12, 3/3).
+    if (type === "WRITING" && !input.writing_guide) {
+        // Nêu nhiều độ dài ("100 từ, mở bài 20 từ") thì số lớn nhất là cả bài.
+        const max = Math.max(0, ...statedLengths(teacherInstructions(input.instructions)).filter((x) => !x.min).map((x) => x.n));
+        const min = statedLengths([input.topic, input.objective, teacherInstructions(input.instructions)].filter(Boolean).join("\n")).find((x) => x.min);
+        const task = learnerTexts(type, content as C).join("\n");
+        if (max) content.maxWords = Math.min(max, 2000);
+        else if (min || statedLengths(task).some((x) => x.min)) content.maxWords = null;
+        // Bỏ trần thì đề là chỗ duy nhất học sinh thấy độ dài; model có lượt quên ghi.
+        const last = (content.prompt as { markdown?: string }[]).at(-1)!;
+        if (min && last.markdown && !new RegExp(`(?<!\\d)${min.n}(?!\\d)`).test(task) && ["vi", "en"].includes(input.content_language)) {
+            last.markdown += input.content_language === "vi" ? `\n\nViết ít nhất ${min.n} từ.` : `\n\nWrite at least ${min.n} words.`;
+        }
+    }
     const labels = mediaLabels(input.available_media, input.source?.text);
     const media = mediaProblem(type, content, labels);
     const found = contentProblem(input, type, title, content as C) ?? (media ? { message: media, soft: true } : null);
