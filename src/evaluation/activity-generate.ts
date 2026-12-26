@@ -12,6 +12,7 @@ import { codeTextProblem } from "./code-text.js";
 import { attachMedia, hasMediaMark, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks, type MediaItem } from "./activity-media.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, padRows, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
+import { RHYME_WORDS } from "./vi-rhyme-words.js";
 
 /**
  * activity-generate — sinh 1 Activity cho Moov App Studio theo hợp đồng dữ liệu V2
@@ -620,16 +621,24 @@ const TONE_WORDS: Record<string, string[]> = {
     "\u0309": "nghỉ kể thổi hỏi nhỏ ngủ mở sửa rửa cửa cỏ chổi củ ổi tủ bảng thỏ hổ giỏi hiểu chảy quả thả mỏi biển".split(" "),
     "\u0303": "vẽ nghĩ ngã sữa gỗ mũ cũ giữ dễ rõ ngõ bão mũi vững chữ ngỗng võng muỗi nhãn lưỡi đũa bãi".split(" "),
 };
-/** Kho chữ cho bài điền luyện dấu hỏi/ngã, bắt đầu ở vị trí ngẫu nhiên để các bài trong một job không cùng chọn mấy chữ đầu. */
+/** Bắt đầu ở vị trí ngẫu nhiên để các bài trong một job không cùng chọn mấy chữ đầu. */
+const rotated = (words: readonly string[]): string[] => {
+    const k = Math.floor(Math.random() * words.length);
+    return [...words.slice(k), ...words.slice(0, k)];
+};
+/** Kho chữ cho bài điền luyện vần ("Vần ao, au" → { ao: […], au: […] }); điều kiện như `toneWords`. */
+function rhymeWords(input: ActivityGenerateRequestT): Record<string, string[]> | undefined {
+    if (input.requested_type !== "FILL_BLANK" || scrubSource(input.source?.text)?.trim() || practisedTones(input).length) return undefined;
+    const banks = lessonRhymes(input).flatMap((r) => (RHYME_WORDS.has(r) ? [[r, rotated(RHYME_WORDS.get(r)!)] as const] : []));
+    return banks.length ? Object.fromEntries(banks) : undefined;
+}
+/** Kho chữ cho bài điền luyện dấu hỏi/ngã. */
 function toneWords(input: ActivityGenerateRequestT): Record<string, string[]> | undefined {
     // Có tài liệu thì đáp án phải lấy từ tài liệu, không gửi kho chữ.
     if (input.requested_type !== "FILL_BLANK" || input.content_language !== "vi" || scrubSource(input.source?.text)?.trim()) return undefined;
     const banks = Object.entries(TONE_WORDS).filter(([mark]) => practisedTones(input).includes(mark));
     if (!banks.length) return undefined;
-    return Object.fromEntries(banks.map(([mark, words]) => {
-        const k = Math.floor(Math.random() * words.length);
-        return [mark === "\u0309" ? "dấu hỏi" : "dấu ngã", [...words.slice(k), ...words.slice(0, k)]];
-    }));
+    return Object.fromEntries(banks.map(([mark, words]) => [mark === "\u0309" ? "dấu hỏi" : "dấu ngã", rotated(words)]));
 }
 
 // Dòng lời băng nghe kiểu đề Cambridge: nhãn người nói ở đầu dòng ("Fch No, a lizard.", "M: What's your name?"); chữ cái sau nhãn nên "F = ma" không tính.
@@ -678,6 +687,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         difficulty: input.difficulty ?? undefined,
         avoid: input.avoid?.length ? input.avoid.map((q) => scrub(q)) : undefined,
         tone_words: toneWords(input),
+        rhyme_words: rhymeWords(input),
         writing_guide: input.writing_guide
             ? {
                   exam: input.writing_guide.rubric,
@@ -691,7 +701,11 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     const languages = languageLine(input.requested_type, languageName(input.content_language));
     // Bài nghe: học sinh nghe chính lời băng, câu nhắc "chép lời thoại vào câu hỏi, nói Read" làm hỏng bài (review 26/12).
     const script = input.requested_type === "LISTENING" ? null : listeningScriptRule(data.source_text);
-    const notes = [script, lostPicturesRule(data.source_text, !!images)].filter(Boolean).join("\n");
+    // Nhắc ở lượt user: để trong system thì model vẫn viết 1–2 câu, chừa ô ở chữ không mang vần (đo 26/12).
+    const rhymes = data.rhyme_words
+        ? `This lesson practises the rhymes ${Object.keys(data.rhyme_words).map((r) => `"${r}"`).join(", ")}. Unless the teacher asks for another number, choose 4 different words from rhyme_words, then write one short, natural sentence for each word in which only that word fits, and blank exactly that word. Write no sentence without a blank.`
+        : null;
+    const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes].filter(Boolean).join("\n");
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
@@ -1932,8 +1946,10 @@ function fitToneLesson(c: { text: string; blanks: { answers: string[] }[]; expla
  */
 function fitRhymeLesson(c: { text: string; blanks: { answers: string[] }[]; explanation?: unknown }, rhymes: string[]): string | null {
     const names = rhymes.map((r) => `"${r}"`).join(" or ");
+    // Model hay đánh số câu ("1. Bé rất {{1}}. 2. …"): bỏ số, kẻo bước sau bỏ câu nào thì trơ lại số của câu đó.
+    c.text = c.text.replace(/(^|\n|[.!?]\s+)\d{1,2}[.)]\s+/gu, "$1");
     const { moved, stuck } = moveBlanks(c, (w) => hasRhyme(w, rhymes));
-    if (stuck.length === c.blanks.length) return `this lesson practises the rhymes ${names}, but no blank is a word with ${names}: write natural sentences that each use such a word and blank that word`;
+    if (stuck.length === c.blanks.length) return `this lesson practises the rhymes ${names}, but no blank is a word with ${names}: write natural sentences that each use such a word (see "rhyme_words" when given) and blank that word`;
     const filled = fillInBlanks(c, stuck);
     if (filled) Object.assign(c, filled);
     if (stuck.length && !filled) return `the text is too long: write at most 800 characters of natural sentences, each blanking a word with ${names}`;

@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import { RHYME_WORDS } from "../src/evaluation/vi-rhyme-words.js";
 import { describe, expect, it, vi } from "vitest";
 import {
     tablesToLists,
@@ -1913,6 +1914,39 @@ describe("activity output validation", () => {
         expect(sense).toContain("Con trèo đang ngủ.");
         expect(spy).toHaveBeenCalledTimes(3);
         expect(out.activity.content).toMatchObject({ text: "Mẹ đi {{1}}ợ.", blanks: [{ answers: ["ch"] }], explanation: 'Các chữ đúng: "chợ".' });
+        spy.mockRestore();
+    });
+
+    it("kho chữ vần: chữ nào cũng mang đúng vần, tên vần nào chủ đề cũng nhận ra; chỉ gửi cho bài điền luyện vần không có tài liệu", () => {
+        for (const [r, words] of RHYME_WORDS) {
+            expect(words.filter((w) => !hasRhyme(w, [r])), r).toEqual([]);
+            expect(new Set(words).size, r).toBe(words.length);
+        }
+        const input = ofType("FILL_BLANK", { content_language: "vi", subject: "Tiếng Việt", topic: "Vần ao, au", objective: null, instructions: null, source: null });
+        const turn = (i: ActivityGenerateRequestT) => String(buildActivityMessages(i)[1]?.content);
+        const bank = (i: ActivityGenerateRequestT) => JSON.parse(/<data type="activity_input">(.*)<\/data>/s.exec(turn(i))![1]!).rhyme_words;
+        expect(Object.keys(bank(input))).toEqual(["ao", "au"]);
+        expect([...bank(input).ao].sort()).toEqual([...RHYME_WORDS.get("ao")!].sort());
+        expect(turn(input)).toContain('practises the rhymes "ao", "au"');
+        for (const other of [
+            { ...input, topic: "Phép cộng trong phạm vi 10", subject: "Toán" },
+            { ...input, topic: "Chính tả: dấu hỏi, dấu ngã" },
+            { ...input, source: { text: "Bé có cái áo màu đỏ. Mẹ nấu cháo cho bé ăn." } as ActivityGenerateRequestT["source"] },
+            { ...input, requested_type: "MCQ" as const },
+        ]) {
+            expect(bank(other), other.topic!).toBeUndefined();
+            expect(turn(other)).not.toContain("practises the rhymes");
+        }
+    });
+
+    it("bài luyện vần: model đánh số câu → bỏ số (kẻo bỏ câu nào thì trơ lại số), số trong câu giữ nguyên", async () => {
+        const input = ofType("FILL_BLANK", { content_language: "vi", subject: "Tiếng Việt", topic: "Vần ao, au", objective: null, instructions: null, source: null });
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (o: object) => ({ content: JSON.stringify(o), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const ok = reply({ blanks: [{ n: 1, verdict: "ok" }, { n: 2, verdict: "ok" }] });
+        const draft = reply({ title: "Vần ao, au", text: "1. Mẹ mua 2 quả {{1}} đỏ. 2. Năm nay bé lên 6. 3) Con {{2}} hót hay.", blanks: ["táo", "sáo"].map((x) => ({ answers: [x], caseSensitive: false })), explanation: "Táo, sáo có vần ao." });
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(draft).mockResolvedValueOnce(ok).mockResolvedValueOnce(ok);
+        expect((await generateActivity(input)).activity.content).toMatchObject({ text: "Mẹ mua 2 quả {{1}} đỏ. Năm nay bé lên 6. Con {{2}} hót hay." });
         spy.mockRestore();
     });
 
