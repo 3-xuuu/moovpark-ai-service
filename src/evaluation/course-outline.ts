@@ -3,7 +3,8 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { COURSE_OUTLINE_PROMPT, COURSE_PLAN_PROMPT } from "../prompt/builder.js";
-import { languageName, obj, parseJson, scrub, screenSource, scrubSource, SOURCE_MAX_CHARS, str, SUPPORTED_TYPES, throwIfUnusable, unique, viShare, VI_MARKS, type ApiError } from "./activity-generate.js";
+import { checkTopicRead, languageName, misreadTopic, obj, parseJson, scrub, screenSource, scrubSource, SOURCE_MAX_CHARS, str, SUPPORTED_TYPES, throwIfUnusable, topicReadNote, unique, viShare, VI_MARKS, type ApiError } from "./activity-generate.js";
+import { markTerms } from "./vi-word-banks.js";
 
 /**
  * course-outline — "AI tạo cả khóa" bước 1 (tài liệu BE AI_COURSE_GENERATION_STRUCTURE.md §4.4): soạn DÀN BÀI
@@ -325,7 +326,7 @@ export function buildOutlineMessages(input: CourseOutlineRequestT): LlmMessage[]
         : `exactly ${sizes.length} modules; the lessons in each module, in order: ${sizes.map((m) => m.lessons).join(", ")}`;
     return [
         { role: "system", content: COURSE_OUTLINE_PROMPT },
-        { role: "user", content: `${dataBlock("course_outline_input", data)}\nWrite the skeleton in ${languageName(input.content_language)} (translate the source if it is in another language): ${counts}. Return only the JSON object.` },
+        { role: "user", content: `${dataBlock("course_outline_input", data)}\nWrite the skeleton in ${languageName(input.content_language)} (translate the source if it is in another language): ${counts}. ${topicReadNote(input.topic, "plan the course")}Return only the JSON object.` },
     ];
 }
 
@@ -728,14 +729,14 @@ interface Meter {
 }
 
 /** 1 lượt gọi model, thử lại 1 lần kèm lý do nếu output sai luật; vẫn sai → 422. Lỗi gọi LLM ném thẳng ra (route trả 502). */
-async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (raw: unknown) => T, meter: Meter, signal?: AbortSignal, softRetryUntil = Infinity): Promise<T> {
+async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (raw: unknown, attempt: number) => T, meter: Meter, signal?: AbortSignal, softRetryUntil = Infinity): Promise<T> {
     let lastError = "";
     let lastOutput = "";
     // Bản lượt đầu chỉ có lỗi mềm: lượt làm lại hỏng nặng (sai số bài, JSON hỏng) thì vẫn trả bản này thay vì 422.
     let first: { value: T } | null = null;
     for (let attempt = 1; attempt <= 2; attempt++) {
         const retry: LlmMessage[] = attempt === 1 ? [] : [
-            { role: "assistant", content: lastOutput },
+            ...(lastOutput ? [{ role: "assistant" as const, content: lastOutput }] : []),
             { role: "user", content: `That output is invalid: ${lastError}. Fix this problem and return the full corrected JSON object only.` },
         ];
         const result = await streamChat({ purpose: "course-outline", messages: [...messages, ...retry], thinking: false, temperature: 0.4, maxTokens, jsonMode: true, signal });
@@ -745,7 +746,7 @@ async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (ra
         try {
             const raw = parseJson(result.content);
             throwIfUnusable(raw, meter);
-            return parse(raw);
+            return parse(raw, attempt);
         } catch (error) {
             if (error instanceof AiActionError) throw error;
             const softError = error as { soft?: boolean; value?: T };
@@ -756,7 +757,7 @@ async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (ra
             }
             if (softError.soft && softError.value) first = { value: softError.value };
             lastError = (error as Error).message;
-            lastOutput = result.content;
+            lastOutput = (error as { fresh?: boolean }).fresh ? "" : result.content;
             if (attempt === 1) logger.info({ reason: lastError }, "course outline retry");
         }
     }
@@ -800,13 +801,22 @@ export function planChunks(counts: number[]): number[][] {
     return chunks;
 }
 
-export async function generateOutline(input: CourseOutlineRequestT, signal?: AbortSignal) {
+export async function generateOutline(request: CourseOutlineRequestT, signal?: AbortSignal) {
+    // Chủ đề gõ không dấu đọc sai thì hỏng cả khoá ("le loi" → "Lời nói lịch sự", "tam cam" → "Tam giác"; đo 27/12: 7/24 dàn bài).
+    const input = { ...request, topic: markTerms(request.topic), objective: markTerms(request.objective) };
+    const planInput = { ...input };
     const started = Date.now();
     const meter: Meter = { promptTokens: 0, completionTokens: 0, model: "" };
     await screenSource(input, meter, signal);
     const counts = lessonActivities(input);
     // maxTokens chỉ là trần (model dừng khi xong), đặt rộng theo cỡ output (+15 mỗi bài học cho "blocks").
-    const skeleton = await callJson(buildOutlineMessages(input), 600 + counts.length * 135, (raw) => toSkeleton(input, raw), meter, signal, started + SKELETON_SOFT_RETRY_MS);
+    const skeleton = await callJson(buildOutlineMessages(input), 600 + counts.length * 135, (raw, attempt) => {
+        if (attempt === 1) checkTopicRead(input.topic, raw);
+        const read = (raw as { topic_read?: unknown } | null)?.topic_read;
+        // Bước kế hoạch cũng đọc chủ đề: đưa bản đã có dấu.
+        if (typeof read === "string" && read.trim() && !misreadTopic(input.topic ?? "", raw)) planInput.topic = read.slice(0, 300);
+        return toSkeleton(input, raw);
+    }, meter, signal, started + SKELETON_SOFT_RETRY_MS);
     // Sau khung, trước kế hoạch: bước kế hoạch lấy chủ đề theo tên + đoạn mới của bài ôn tập.
     reviewThinLessons(input, skeleton);
 
@@ -820,7 +830,7 @@ export async function generateOutline(input: CourseOutlineRequestT, signal?: Abo
     let plans: PlanEntry[][][];
     try {
         plans = await mapLimit(chunks, perLesson ? LESSON_PLAN_CONCURRENCY : PLAN_CONCURRENCY, (ns) =>
-            callJson(buildPlanMessages(input, skeleton, ns), 300 + ns.reduce((sum, x) => sum + counts[x - 1]!, 0) * 60, (raw) => toPlans(input, raw, ns), meter, both),
+            callJson(buildPlanMessages(planInput, skeleton, ns), 300 + ns.reduce((sum, x) => sum + counts[x - 1]!, 0) * 60, (raw) => toPlans(input, raw, ns), meter, both),
         );
     } catch (error) {
         stop.abort();

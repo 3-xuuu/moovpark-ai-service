@@ -223,7 +223,9 @@ export function unmarkedVi(topic: string | null | undefined): boolean {
     return words.length >= 2 && words.filter((w) => VI_SYLLABLE.test(w)).length >= words.length * 0.6;
 }
 // "con ca voi" thành cá vàng, "thanh ngu" thành thanh điệu (prod 27/12): cho model viết lại chủ đề có dấu trước khi soạn thì hiểu nhầm 10/132 → 1/132.
-const TOPIC_READ = `The topic seems to be Vietnamese typed without tone marks (words that already have them are right). Start the JSON object with "topic_read": the topic written again with its tone marks, same words in the same order, the way it appears in the Vietnamese school curriculum for this subject and level (for example "con ca voi" is "con cá voi" (whale), "thanh ngu" in a Vietnamese lesson is "thành ngữ" (idioms), "ngo quyen" in a history lesson is "Ngô Quyền" (a person's name)); copy it unchanged when it is English. Then write the activity about exactly that.`;
+const TOPIC_READ = (then: string) => `The topic seems to be Vietnamese typed without tone marks (words that already have them are right). Start the JSON object with "topic_read": the topic written again with its tone marks, same words in the same order, the way it appears in the Vietnamese school curriculum for this subject and level (for example "con ca voi" is "con cá voi" (whale), "thanh ngu" in a Vietnamese lesson is "thành ngữ" (idioms), "ngo quyen" in a history lesson is "Ngô Quyền" (a person's name)); copy it unchanged when it is English. Then ${then} about exactly that.`;
+/** Câu nhắc "topic_read" khi chủ đề gõ không dấu; "" khi không cần. */
+export const topicReadNote = (topic: string | null | undefined, then: string) => (unmarkedVi(withoutTerms(topic ?? "")) ? `${TOPIC_READ(then)} ` : "");
 /**
  * Model đổi hẳn chữ khi không đoán ra ("ly thuong kiet" → "lý thuyết kết" rồi bịa một lý thuyết, "le loi" → "lễ phép"; đo 27/12: 10/128 chủ đề).
  * Chỉ tính khi vừa mất một tiếng của chủ đề vừa có tiếng lạ: bỏ "bai 5", thêm chú thích, viết đủ chữ tắt ("bt phan so" → "Bài tập phân số") thì được.
@@ -234,6 +236,11 @@ export function misreadTopic(topic: string, raw: unknown): string | null {
     const words = (s: string): string[] => unmark(s).toLowerCase().match(/[a-z]+/g) ?? [];
     const typed = words(topic), got = words(read);
     return typed.some((w) => VI_SYLLABLE.test(w) && !got.includes(w)) && got.some((w) => !typed.includes(w)) ? read : null;
+}
+/** Ném lỗi `fresh` khi model đọc sai chủ đề: cả bài sai nên soạn lại từ đầu, kèm bản cũ thì model bám theo bản cũ (đo 27/12). */
+export function checkTopicRead(topic: string | null, raw: unknown): void {
+    const typed = scrub(topic) ?? "", misread = misreadTopic(typed, raw);
+    if (misread) throw Object.assign(new Error(`"topic_read" must keep the topic's own words and only add tone marks: "${scrub(misread)}" is a wrong reading of "${typed}". It may be the name of a person, a story, a place or an event. Read the topic again and write about that`), { fresh: true });
 }
 const plain = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/đ/g, "d");
 
@@ -1001,7 +1008,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
             role: "user",
-            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\n${images ? `${images.rule}\n` : ""}${notes ? `${notes}\n` : ""}Write one ${input.requested_type} activity: ${languages}. ${unmarkedVi(withoutTerms(input.topic ?? "")) ? `${TOPIC_READ} ` : ""}Return only the JSON object.`,
+            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\n${images ? `${images.rule}\n` : ""}${notes ? `${notes}\n` : ""}Write one ${input.requested_type} activity: ${languages}. ${topicReadNote(input.topic, "write the activity")}Return only the JSON object.`,
         },
     ];
 }
@@ -3966,10 +3973,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             if (attempt === 1 && (raw as { unusable?: unknown } | null)?.unusable === "no_content" && !scrubSource(input.source?.text)?.trim()) {
                 throw new Error('there is no source_text, so "no_content" does not apply: write the activity about the topic and instructions using basic, widely accepted knowledge');
             }
-            const misread = attempt < last ? misreadTopic(scrub(input.topic) ?? "", raw) : null;
-            if (misread) {
-                throw Object.assign(new Error(`"topic_read" must keep the topic's own words and only add tone marks: "${scrub(misread)}" is a wrong reading of "${scrub(input.topic)}". It may be the name of a person, a story, a place or an event. Read the topic again and write the activity about that`), { fresh: true });
-            }
+            if (attempt < last) checkTopicRead(input.topic, raw);
             throwIfUnusable(raw, usage);
             activity = toActivity(input, raw);
         } catch (error) {
@@ -3990,7 +3994,6 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 const softError = error as { soft?: boolean; activity?: Activity };
                 if (!(attempt === last && softError.soft && softError.activity)) {
                     lastError = (error as Error).message;
-                    // Đọc sai chủ đề thì cả bài sai: soạn lại từ đầu, kèm bản cũ thì model bám theo bản cũ (đo 27/12).
                     lastOutput = (error as { fresh?: boolean }).fresh ? "" : result.content;
                     if (softError.soft && softError.activity && !fallback) [fallback, fallbackSoft] = [softError.activity, true];
                     continue;
