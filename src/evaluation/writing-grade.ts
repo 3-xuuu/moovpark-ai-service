@@ -546,7 +546,7 @@ export function combine(reads: Read[]): Read & { spread: number } {
 }
 
 /**
- * Bài IELTS ≤ 20 từ viết bằng gì: một lượt model ngắn. Lỗi, hết giờ hay output lạ → ENGLISH (band 1 như trước 25/12):
+ * Bài IELTS ≤ 20 từ (và câu Movers từ 3 chữ bị chấm 0) viết bằng gì: một lượt model ngắn. Lỗi, hết giờ hay output lạ → ENGLISH (band 1 như trước 25/12):
  * luật này chỉ được bớt band 1 oan, không được biến bài tiếng Anh thật thành "không chấm".
  */
 async function shortAnswerKind(answer: string, usage: Usage, signal?: AbortSignal): Promise<{ kind: "ENGLISH" | "OTHER_LANGUAGE" | "NONSENSE"; model: string | null; blocked?: boolean }> {
@@ -572,8 +572,8 @@ async function shortAnswerKind(answer: string, usage: Usage, signal?: AbortSigna
         return { kind: kind === "OTHER_LANGUAGE" || kind === "NONSENSE" ? kind : "ENGLISH", model: result.model };
     } catch (error) {
         // Chỉ tên lỗi: không log chữ của bài.
-        logger.warn({ error: (error as Error)?.name ?? "Error" }, "writing grade: short-answer language check failed, keeping band 1");
-        // Bộ lọc nội dung chặn bài: vẫn band 1 nhưng gắn cờ như đường chấm cả bài.
+        logger.warn({ error: (error as Error)?.name ?? "Error" }, "writing grade: short-answer language check failed, keeping the grade");
+        // Bộ lọc nội dung chặn bài: giữ điểm (IELTS band 1, Movers 0) nhưng gắn cờ như đường chấm cả bài.
         return { kind: "ENGLISH", model: null, blocked: contentBlocked(error) };
     }
 }
@@ -660,6 +660,17 @@ export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSi
     const flags = FLAG_ORDER.filter((f) => codeFlags.includes(f) || read.flags.includes(f) || (blocked && f === "SENSITIVE_CONTENT"));
     // Model gắn OFF_TOPIC mà vẫn cho điểm cao (lý do/nhận xét viết theo điểm cũ), hoặc có tiêu chí bỏ chấm: báo giáo viên xem kỹ. Hạ điểm trước luật trích dẫn: nội dung lạc đề về 0, không thành "không chấm".
     const capped = enforce(read.criteria, flags);
+    // Movers tiếng Việt không dấu ("me dung tren ghe"): model hay chấm 0 thay vì WRONG_LANGUAGE như bài có dấu → hỏi lượt ngắn, chỉ khi bài 0 điểm (bài có điểm không tốn thêm).
+    // Từ 3 chữ: một hai chữ không dấu trùng chữ tiếng Anh viết sai ("chai" cho "chair": lượt hỏi nói tiếng Việt 2/2), em đã cố viết tiếng Anh mà bị bảo viết tiếng Anh.
+    if (input.rubric === "CAMBRIDGE_A1_MOVERS" && wordCount >= 3 && read.status === "GRADED" && read.criteria.every((c) => c.score === 0)) {
+        const short = await shortAnswerKind(answer, usage, signal);
+        if (short.blocked && !flags.includes("SENSITIVE_CONTENT")) flags.push("SENSITIVE_CONTENT");
+        if (short.kind === "OTHER_LANGUAGE") {
+            // Giữ cờ nhạy cảm (một lượt thấy là giữ) như đường CONTENT_BLOCKED; cờ khác (OFF_TOPIC…) không hợp với "sai ngôn ngữ".
+            const r = notRateable("WRONG_LANGUAGE", flags.filter((f) => codeFlags.includes(f) || f === "SENSITIVE_CONTENT"));
+            return { ...r, result: { ...r.result, confidence: "MEDIUM" as const }, model: short.model };
+        }
+    }
     // Hợp đồng 3.3: điểm trên mức thấp nhất phải có trích dẫn thật trong bài; lượt làm lại vẫn không có thì NOT_ASSESSED, không đoán.
     let unquoted = false;
     for (const c of read.criteria) if (c.score !== null && c.score > 0 && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
