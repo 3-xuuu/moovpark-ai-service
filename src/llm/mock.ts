@@ -274,6 +274,9 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         // Thư TOEIC: model chỉ viết thư + ý chấm loại/số việc, server dựng chỉ dẫn.
         const activity = guide?.task_type === "TOEIC_W_WRITTEN_REQUEST"
             ? { title: "Reply to Sarah", email: { from: "Sarah Jenkins, Office Manager", to: "Alex Chen, Event Coordinator", subject: "Staff party", body: "Hi Alex,\nWe are planning the staff party next month. Can you help?\nThanks,\nSarah" }, content_points: [] }
+            // "[wrong-type]" trong instructions: lượt 1 ra sai dạng đề IELTS, lượt làm lại đúng dạng nhưng còn lỗi mềm khác.
+            : guide?.task_type === "IELTS_TASK_2" && input.instructions?.includes("[wrong-type]")
+            ? { title: "Zoos", task: `${all.includes("asked for the question type") ? "Some people like zoos, while others want them closed. To what extent do you agree or disagree?" : "Zoos are less popular now. Why is this happening?"}\n\nWrite at least 250 words.`, content_points: ["answer the question"] }
             : guide
             ? { title: "Email to Sam", task: `Write an email to Sam.\n- say where to meet\n- say what to do\n- say what to bring${guide.length_words && !input.instructions?.includes("[no-length]") ? `\n\nWrite ${guide.length_words} words or more.` : ""}`, maxWords: 50, content_points: ["say where to meet", "say what to do", "say what to bring"] }
             : input.requested_type === "TALK" && input.talk_guide?.task_type === "IELTS_PART_2"

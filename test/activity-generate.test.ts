@@ -3482,18 +3482,29 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         // IELTS Task 2: server chọn kiểu câu hỏi gửi model.
         const ielts = String(buildActivityMessages(ofType("WRITING", { content_language: "en", writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } }))[1]?.content);
         expect(IELTS_QUESTIONS.some((q) => ielts.includes(`"question":"${q}"`))).toBe(true);
-        // Giáo viên dặn dạng đề (lời dặn trước, rồi tới chủ đề) thì không bốc ngẫu nhiên (prod 27/12: 6/12 đề ra sai dạng).
+        // Giáo viên dặn dạng đề (lời dặn trước, rồi tới chủ đề) thì không bốc ngẫu nhiên (prod 27/12: 6/14 đề ra sai dạng).
         const question = (instructions: string | null, topic = "zoos") => /"question":"([^"]*)"/.exec(String(buildActivityMessages(ofType("WRITING", { content_language: "en", topic, instructions, writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } }))[1]?.content))?.[1];
         const [agree, both, pros, causes] = IELTS_QUESTIONS;
+        const twoPart = "two direct questions about one situation (two-part question)";
         const wrong: unknown[] = [];
         const check = (want: string, texts: string[]) => { for (const t of texts) for (const got of [question(t), question("viet it nhat 280 tu", t)]) if (got !== want) wrong.push([t, got]); };
-        check(agree, ["dang agree or disagree", "đề dạng agree/disagree nha", "opinion essay", "dạng đồng ý hay không"]);
+        check(agree, ["dang agree or disagree", "đề dạng agree/disagree nha", "opinion essay", "dạng đồng ý hay không", "IELTS Writing Task 2 question, agree or disagree", "dung dang agree or disagree", "de tranh luan agree or disagree", "opinion essay ve social problems", "không quá khó, dạng agree or disagree",
+            "The best way to solve traffic problems is to raise petrol prices. To what extent do you agree or disagree?", "Both parents should share housework. To what extent do you agree?"]);
         check(both, ["discuss both views and give your own opinion", "dang discuss both views", "dạng discussion", "ban hai quan diem", "nêu 2 ý kiến trái chiều"]);
-        check(pros, ["advantages and disadvantages", "do the advantages outweigh the disadvantages", "ưu nhược điểm", "uu diem va nhuoc diem", "lợi ích và tác hại của du lịch", "pros and cons"]);
-        check(causes, ["dang nguyen nhan giai phap", "problem - solution", "causes of obesity"]);
-        check("two direct questions about one situation (two-part question)", ["two-part question", "double question", "dạng 2 câu hỏi"]);
+        check(pros, ["advantages and disadvantages", "do the advantages outweigh the disadvantages", "ưu nhược điểm", "ưu/nhược điểm", "uu diem va nhuoc diem", "lợi ích và tác hại của du lịch", "pros and cons"]);
+        check(causes, ["dang nguyen nhan giai phap", "problem - solution", "causes of obesity", "Obesity affects both children and adults. What are the causes and solutions?"]);
+        check(twoPart, ["two-part question", "double question", "dạng 2 câu hỏi", "tra loi hai cau hoi"]);
         expect(wrong).toEqual([]);
         expect(question("advantages and disadvantages", "causes of obesity")).toBe(pros);
+        // Không rõ dạng, hoặc dặn tránh một dạng: vẫn bốc ngẫu nhiên.
+        const random = vi.spyOn(Math, "random").mockReturnValue(0);
+        try {
+            for (const t of ["Task 2 question about education", "use both simple and complex sentences", "không ra dạng discuss both views nữa", "tránh dạng advantages and disadvantages", "smoking causes cancer", "không phải dạng nguyên nhân giải pháp"]) expect(question(t), t).toBe(agree);
+            random.mockReturnValue(0.99);
+            expect(question("dung ra de agree/disagree")).toBe(causes);
+        } finally {
+            random.mockRestore();
+        }
         expect(String(buildActivityMessages(ofType("WRITING", en))[1]?.content)).not.toContain('"question"');
         // Dạng đề G1 không có hình: ảnh tài liệu không gửi model (bài viết thường vẫn gửi).
         const media = { source: { kind: "TEXT" as const, text: "Look and write. [ẢNH img-1]" }, available_media: [{ mediaId: "0b6f8f2e-3c1a-4d2b-9a7e-1f2d3c4b5a69", kind: "IMAGE" as const, description: "A red apple", source_ref: "img-1" }] };
@@ -3565,6 +3576,14 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const sent = JSON.parse(/<data type="activity_input">(.*)<\/data>/s.exec(String(buildActivityMessages(toeic)[1]?.content))![1]!).writing_guide;
         expect(sent.reply_tasks).toEqual(tasks);
         expect(new Set(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"].map((t) => toeicReplyTasks({ ...toeic, topic: t }).join()))).toHaveProperty("size", TOEIC_REPLY_TASKS.length);
+        // Giáo viên dặn việc trong thư thì làm theo, không chọn theo đề (prod 27/12).
+        const asked = (instructions: string) => toeicReplyTasks({ ...toeic, instructions }).join(", ");
+        for (const text of ["yeu cau hoi 2 cau va dua 1 goi y", "hỏi hai câu, đưa một gợi ý", "ask two questions and make one suggestion", "1 suggestion, 2 questions"]) expect(asked(text), text).toBe("ask TWO questions, make ONE suggestion");
+        expect(asked("gồm 3 thông tin và 1 câu hỏi")).toBe("ask ONE question, give THREE pieces of information");
+        expect(asked("3 cau hoi")).toBe("ask THREE questions");
+        for (const t of ["a", "b", "c", "d", "e"]) expect(toeicReplyTasks({ ...toeic, topic: t, instructions: "2 goi y" })).toEqual(["make TWO suggestions", "ask ONE question"]);
+        const free = (instructions: string) => new Set([..."abcdefghijklmnopqrstuvwxyz"].map((t) => toeicReplyTasks({ ...toeic, topic: t, instructions }).join())).size;
+        for (const text of ["email from a manager, ask for 2 pieces of information", "de co 2 yeu cau", "12 câu hỏi", "viet 2 cau"]) expect(free(text), text).toBe(TOEIC_REPLY_TASKS.length);
         // Thân thư nhắc "minutes" vẫn có câu thời gian; giáo viên dặn "2 từ nối" không phải độ dài.
         expect(markdown(toActivity({ ...toeic, instructions: "dùng 2 từ nối" }, { ...reply, email: { ...reply.email, body: "The meeting took 30 minutes." } }))).toMatch(/30 minutes\.[\s\S]*You have 10 minutes to read and answer the e-mail\.$/);
         // Model viết "task" như dạng khác → lỗi cứng (làm lại).
@@ -3588,6 +3607,11 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(essay("Some people say that helping others is the best way to be happy. To what extent do you agree or disagree?")).not.toThrow();
     });
 
+    it("IELTS Task 2: lượt làm lại đúng dạng nhưng còn lỗi mềm khác thì vẫn hơn đề sai dạng", async () => {
+        const { activity } = await generateActivity(ofType("WRITING", { content_language: "en", instructions: "agree or disagree [wrong-type]", writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } }));
+        expect((activity.content.prompt as { markdown: string }[])[0]!.markdown).toContain("To what extent do you agree or disagree?");
+    });
+
     it("IELTS Task 2: đề ra khác dạng giáo viên dặn → lỗi mềm (prod 27/12)", () => {
         const tasks = {
             "agree or disagree": "Some people believe zoos should be closed. To what extent do you agree or disagree?",
@@ -3597,9 +3621,12 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             "two-part question": "People read fewer books now. Has this changed how children learn? Is it a good or a bad change?",
         };
         const make = (instructions: string | null, task: string) => () => toActivity(ofType("WRITING", { content_language: "en", topic: "zoos", instructions, writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } }), { title: "Essay", task: `${task}\n\nWrite at least 250 words.`, content_points: ["answer the question"] });
+        for (const [asked, task] of [["causes and solutions", "Fewer people cook at home. What factors have led to this, and what can be done about it?"], ["discuss both views", "Some like zoos, others do not. Discuss both perspectives and give your opinion."], ["pros and cons", "What are the pros and cons of this trend?"]] as const) expect(make(asked, task), task).not.toThrow();
+        expect(make("causes and solutions", `${tasks["agree or disagree"]} Give reasons for your answer.`)).toThrow(/asked for the question type/);
         for (const [asked, task] of Object.entries(tasks)) {
             expect(make(asked, task), asked).not.toThrow();
             expect(make(null, task), asked).not.toThrow();
+            expect(make(`không ra dạng ${asked}`, tasks["causes and solutions"]), asked).not.toThrow();
             expect(make(asked, asked === "discuss both views" ? tasks["agree or disagree"] : tasks["discuss both views"]), asked).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("the teacher asked for the question type") }));
         }
     });

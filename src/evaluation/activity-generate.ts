@@ -633,25 +633,43 @@ export const TOEIC_REPLY_TASKS = [
     ["make TWO suggestions", "ask ONE question"],
     ["give ONE piece of information", "make ONE request", "ask ONE question"],
 ] as const;
-export const toeicReplyTasks = (input: ActivityGenerateRequestT): readonly string[] =>
-    TOEIC_REPLY_TASKS[createHash("sha256").update(JSON.stringify([input.topic, input.objective, input.instructions])).digest()[0]! % TOEIC_REPLY_TASKS.length]!;
+// Việc giáo viên dặn: "hỏi 2 câu và đưa 1 gợi ý". "2 yêu cầu" không đọc (thường chỉ số việc của đề).
+const TOEIC_ASKED: [RegExp, (n: string, s: string) => string][] = [
+    [/(?<!\p{L})(?:hỏi|hoi|ask) ([1-3]|one|two|three|một|mot|hai|ba) (?:câu|cau)(?!\p{L})|(?<![\p{L}\d])([1-3]|one|two|three|một|mot|hai|ba) (?:câu hỏi|cau hoi|questions?)(?!\p{L})/iu, (n, s) => `ask ${n} question${s}`],
+    [/(?<![\p{L}\d])([1-3]|one|two|three|một|mot|hai|ba) (?:gợi ý|goi y|đề xuất|de xuat|suggestions?)(?!\p{L})/iu, (n, s) => `make ${n} suggestion${s}`],
+    [/(?<![\p{L}\d])(?<!(?:ask for|hỏi|hoi) )([1-3]|one|two|three|một|mot|hai|ba) (?:thông tin|thong tin|pieces? of information)(?!\p{L})/iu, (n, s) => `give ${n} piece${s} of information`],
+];
+export const toeicReplyTasks = (input: ActivityGenerateRequestT): readonly string[] => {
+    const asked = TOEIC_ASKED.flatMap(([re, task]) => {
+        const n = re.exec(teacherInstructions(input.instructions))?.slice(1).find(Boolean)?.toLowerCase();
+        return !n ? [] : ["1", "one", "một", "mot"].includes(n) ? [task("ONE", "")] : [task(["2", "two", "hai"].includes(n) ? "TWO" : "THREE", "s")];
+    });
+    // Dặn một việc thì ghép với tổ hợp có việc đó.
+    const sets = asked.length > 1 ? [asked] : TOEIC_REPLY_TASKS.filter((tasks) => asked.every((task) => (tasks as readonly string[]).includes(task)));
+    return sets[createHash("sha256").update(JSON.stringify([input.topic, input.objective, input.instructions])).digest()[0]! % sets.length] ?? asked;
+};
 const toeicRequestTask = (email: Record<string, string>, name: string, points: readonly string[]) => {
     const tasks = points.length > 1 ? `${points.slice(0, -1).join(", ")} and ${points.at(-1)}` : points[0];
     return `Directions: Read the e-mail below.\n\n**From:** ${email.from}\n**To:** ${email.to}\n**Subject:** ${email.subject}\n\n${email.body}\n\nDirections: Respond to the e-mail as if you are ${name}. In your e-mail, ${tasks}.\n\nYou have 10 minutes to read and answer the e-mail.`;
 };
 /** IELTS Task 2: server chọn kiểu câu hỏi (model tự chọn thì 7/8 đề "agree or disagree", có đề nêu hai quan điểm mà vẫn hỏi agree). */
 export const IELTS_QUESTIONS = ["agree or disagree", "discuss both views and give your own opinion", "advantages and disadvantages", "causes and solutions"] as const;
-// Kiểu câu hỏi giáo viên dặn: chữ trong lời dặn, kiểu gửi model, chữ đề phải có. "discuss both views and give your opinion" phải xét trước "opinion".
+// Kiểu câu hỏi giáo viên dặn: tên dạng trong lời dặn, kiểu gửi model, chữ đề phải có. Chỉ nhận tên dạng đầy đủ: giáo viên hay dán cả đề vào chủ đề, chữ lẻ ("both parents", "traffic problems") không phải tên dạng.
 const IELTS_ASKED: [RegExp, string, RegExp][] = [
-    [/\bboth\b|\bdiscussion\b|(?:dạng|dang|đề|de|bài|bai) discuss\b|(?<!\p{L})(?:hai|2) (?:quan điểm|quan diem|ý kiến|y kien|luồng|luong|phía|phia|phe|chiều|chieu)(?!\p{L})/iu, IELTS_QUESTIONS[1], BOTH_VIEWS],
-    [/advantage|outweigh|drawback|\bpros\b|(?<!\p{L})(?:(?:ưu|uu)(?: điểm| diem)?,? (?:và |va )?(?:nhược|nhuoc|khuyết|khuyet)|(?:lợi|loi)(?: ích| ich)?,? (?:và |va )?(?:tác |tac )?(?:hại|hai))(?!\p{L})/iu, IELTS_QUESTIONS[2], /advantage|benefit|drawback|outweigh/i],
-    [/\bcauses?\b|\bsolutions?\b|\bproblems?\b|nguyên nhân|nguyen nhan|giải pháp|giai phap/iu, IELTS_QUESTIONS[3], /\b(?:causes?|reasons?|why|solutions?|solve|measures|address|tackle)\b/i],
-    [/(?:two|double|2)[- ]?(?:part|(?:direct )?questions?)\b|(?<!\p{L})(?:hai|2) (?:câu hỏi|cau hoi)(?!\p{L})/iu, "two direct questions about one situation (two-part question)", /\?[^?]+\?/],
-    [/agree|\bopinion\b|đồng ý|dong y/iu, IELTS_QUESTIONS[0], /agree|do you think/i],
+    [/\bagree[\s/&-]+(?:(?:or|and)\s+)?disagree|to what extent/iu, IELTS_QUESTIONS[0], /agree|do you think/i],
+    [/\bboth\s+(?:of\s+)?(?:these\s+|the\s+)?(?:views|sides|opinions|perspectives)\b|\bdiscussion essay\b|(?:dạng|dang|đề|de) discuss(?:ion)?\b|(?<!\p{L})(?:hai|2) (?:quan điểm|quan diem|ý kiến|y kien|luồng|luong|phía|phia|phe|chiều|chieu)(?!\p{L})/iu, IELTS_QUESTIONS[1], /\b(?:both|two)\s+(?:of\s+)?(?:these\s+|the\s+)?(?:views|sides|opinions|perspectives|points of view)\b/i],
+    [/advantage|outweigh|\bpros\b|(?<!\p{L})(?:(?:ưu|uu)(?: điểm| diem)?[\s,/-]+(?:(?:và|va) )?(?:nhược|nhuoc|khuyết|khuyet)|lợi(?: ích)?[\s,/-]+(?:và )?(?:tác )?hại|loi ich[\s,/-]+(?:va )?tac hai)(?!\p{L})/iu, IELTS_QUESTIONS[2], /advantage|benefit|drawback|outweigh|\bpros\b/i],
+    [/\bcauses? (?:of|and)\b|\bproblems?(?: and |[\s/&-]+)solutions?\b|(?<!\p{L})(?:nguyên nhân|nguyen nhan|giải pháp|giai phap)(?!\p{L})/iu, IELTS_QUESTIONS[3], /\b(?:caused?|causes|reasons?(?! for your)|why|factors|solutions?|solved?|measures|address(?:ed)?|tackled?|can be done)\b/i],
+    [/(?<!task )(?<![\p{L}\d])(?:(?:two|double|2)[\s-]?(?:part|(?:direct )?questions?)|(?:hai|2) (?:câu hỏi|cau hoi))(?!\p{L})/iu, "two direct questions about one situation (two-part question)", /\?[^?]+\?/],
+    [/\bopinion essay\b|(?:dạng|dang) (?:opinion|đồng ý|dong y)(?!\p{L})/iu, IELTS_QUESTIONS[0], /agree|do you think/i],
 ];
-/** Lời dặn (rồi tới chủ đề) nêu dạng nào thì dùng dạng đó, không nêu mới bốc ngẫu nhiên: bốc cả khi giáo viên đã dặn thì 6/12 đề ra sai dạng dù prompt bảo ưu tiên lời dặn (prod 27/12). */
+// "không ra dạng agree or disagree nữa": không phải dạng giáo viên muốn. Chữ gõ không dấu "dung dang" thường là "dùng dạng".
+const REFUSED = /(?<!\p{L})(?:không|khong|ko|đừng|dung (?:ra|cho|lam|viet)|tránh|tranh(?! luan)|trừ|not|don['’]?t|avoid|except)(?!\p{L})[^.,;:\n]*$/iu;
+/** Lời dặn (rồi tới chủ đề) nêu dạng nào thì dùng dạng đó, không rõ thì bốc ngẫu nhiên: bốc cả khi giáo viên đã dặn thì 6/14 đề ra sai dạng dù prompt bảo ưu tiên lời dặn (prod 27/12). */
 const askedIeltsQuestion = (input: Pick<ActivityGenerateRequestT, "instructions" | "topic">) =>
-    [teacherInstructions(input.instructions), (input.topic ?? "").normalize("NFC")].map((s) => IELTS_ASKED.find(([re]) => re.test(s))).find(Boolean);
+    [teacherInstructions(input.instructions), (input.topic ?? "").normalize("NFC")]
+        .map((s) => IELTS_ASKED.find(([re]) => { const m = re.exec(s); return m && !REFUSED.test(s.slice(0, m.index)); }))
+        .find(Boolean);
 /** Luật input không diễn được bằng schema. Chặn trước khi gọi LLM để khỏi tốn tiền. */
 export function validateActivityInput(input: ActivityGenerateRequestT): ApiError | null {
     if (!(SUPPORTED_TYPES as readonly string[]).includes(input.requested_type)) {
@@ -3758,7 +3776,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 // Câu trắc nghiệm đã bị cắt lựa chọn (mất cả lời giải) cũng vậy: lượt làm lại đủ lựa chọn mà chỉ lỗi mềm thì hơn, bước kiểm bên dưới xét tiếp.
                 const trimmed = fallbackSoft && checkedMcq.has(fallback);
                 // Đề nói hỏi về tranh không có thì em không trả lời được: lượt làm lại chỉ lỗi mềm khác thì hơn.
-                const weak = trimmed || (fallback.type === "TALK" && /no picture comes with it/.test(lastError)) || (repaired && (lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
+                const weak = trimmed || (fallback.type === "TALK" && /no picture comes with it/.test(lastError)) || /asked for the question type/.test(lastError) || (repaired && (lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
                 activity = (fallbackBanked || weak) && softError.soft && softError.activity ? softError.activity : fallback;
             } else {
                 if (error instanceof AiActionError) throw error;
