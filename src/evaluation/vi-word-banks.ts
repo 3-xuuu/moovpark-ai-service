@@ -225,11 +225,13 @@ const SOUNDS: Record<string, string> = {
 };
 /** Lời dặn cho bài lý thuyết phân biệt âm đầu. */
 export function soundFacts(initials: readonly string[]): string {
-    const facts = initials.flatMap((x) => SOUNDS[x] ?? []);
+    // Chỉ d và gi: hai chữ đọc như nhau, không có gì để tả khác nhau.
+    const alike = initials.every((x) => x === "d" || x === "gi");
+    const facts = alike ? [] : initials.flatMap((x) => SOUNDS[x] ?? []);
     const how = facts.length
-        ? `Explain how the sounds differ with exactly these facts, in simple words: ${facts.join("; ")}. In many regions people say them alike, so the spelling of each word has to be remembered. Say nothing else about the tongue, lips, breath or voice, and give no rule by meaning or kind of word (things, animals, nature, movement…): there is none.`
-        : `${initials.map((x) => `"${x}"`).join(" and ")} are read exactly alike; only the spelling rule tells them apart.`;
+        ? `Explain how the sounds differ with exactly these facts, in simple words: ${facts.join("; ")}. Many people mix them up when speaking, so the spelling of each word has to be remembered. Say nothing else about the tongue, lips, breath or voice, and unless the teacher asks for a tip give no rule by meaning or kind of word (things, animals, nature, movement…): none holds for every word.`
+        : `${initials.map((x) => `"${x}"`).join(" and ")} are read exactly alike; ${alike ? "the spelling of each word has to be remembered" : "only the spelling rule tells them apart"}.`;
     return `${how} For each letter give 6 phrases of spelling_bank as examples, a few of them inside short, natural sentences.`;
 }
 export const TONE_FACTS =
-    'This lesson is about the tone marks dấu hỏi and dấu ngã on a vowel, not about the question mark. Explain them with exactly these facts, in simple words: dấu hỏi: giọng đi xuống rồi hơi lên ở cuối, như "hỏi"; dấu ngã: giọng đi lên và bị ngắt ở giữa, như "ngã". In many regions people say them alike, so the mark of each word has to be remembered. Give no rule by meaning or kind of word.';
+    'This lesson is about the tone marks dấu hỏi and dấu ngã on a vowel, not about the question mark. Explain them with exactly these facts, in simple words: dấu hỏi: giọng đi xuống rồi hơi lên ở cuối, như "hỏi"; dấu ngã: giọng đi lên và bị ngắt ở giữa, như "ngã". In many regions people say them alike, so the mark of each word has to be remembered. Unless the teacher asks for a tip, give no rule by meaning or kind of word.';
