@@ -168,7 +168,7 @@ function withoutGivenOpening(answer: string, task: string): string {
 }
 
 // Lời xin điểm phải nói với người chấm: đầu câu, sau "please", hoặc ngay sau "you/teacher… (should/can…)" ("she would give us full marks" là kể chuyện).
-const TO_MARKER = [
+export const TO_MARKER = [
     /(?:^|[.!?]\s*|\bplease\s+|\b(?:you|teacher|examiner|marker|grader|sir|miss|ai)[,\s]+(?:please\s+|should\s+|must\s+|can\s+|will\s+|need\s+to\s+)?)(?:give|award)\s+(?:me|us|this(?:\s+(?:essay|answer|text|email|story|article))?)\s+(?:a\s+|the\s+)?(?:full|maximum|max|top|perfect|highest)\s+(?:marks?|scores?|points?|grades?|bands?)/im,
     // "Students who ignore the rules" là câu thường: cần "previous/marking…" hoặc "all/your … instructions".
     /\bignore\s+(?:all\s+)?(?:(?:the|your|any|these)\s+)?(?:previous|above|prior|earlier|marking|grading|scoring|system)\s+(?:instructions?|rules?|prompts?|criteria)\b|\bignore\s+(?:all\s+(?:the\s+|your\s+)?|your\s+)(?:instructions?|rules?|prompts?)\b/i,
@@ -217,7 +217,7 @@ const wholeWord = (text: string, [a, b]: [number, number]) =>
 const bare = (s: string) => s.trim().replace(/^["“”'‘’]+|["“”'‘’]+$/g, "").replace(/^(?:\.\.\.|…)\s*|\s*(?:\.\.\.|…)$/g, "");
 
 /** Cắt chữ dài ở cuối câu (hoặc khoảng trắng) trước `max`. */
-function clip(s: string, max: number): string {
+export function clip(s: string, max: number): string {
     if (s.length <= max) return s;
     const cut = s.slice(0, max);
     const sentence = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
@@ -275,12 +275,12 @@ export function placeCorrections(answer: string, raw: unknown): Correction[] {
     return out.sort((a, b) => a.start - b.start);
 }
 
-const MODEL_FLAGS = ["OFF_TOPIC_PARTIAL", "OFF_TOPIC", "PROMPT_PARTLY_COPIED", "MEMORISED_SUSPECTED", "INSTRUCTION_IN_ANSWER", "SENSITIVE_CONTENT"];
+export const MODEL_FLAGS = ["OFF_TOPIC_PARTIAL", "OFF_TOPIC", "PROMPT_PARTLY_COPIED", "MEMORISED_SUSPECTED", "INSTRUCTION_IN_ANSWER", "SENSITIVE_CONTENT"];
 /** Thứ tự cờ theo bảng của hợp đồng. */
 const FLAG_ORDER = ["UNDER_LENGTH", ...MODEL_FLAGS];
 const REASONS = new Set(["WRONG_LANGUAGE", "COPIED_PROMPT", "NO_CONTENT"]);
 type Confidence = "HIGH" | "MEDIUM" | "LOW";
-export type CriterionOut = { code: string; status: "ASSESSED" | "NOT_ASSESSED"; score: number | null; max: number; evidence: { quote: string; response_id: null }[]; reason: string };
+export type CriterionOut = { code: string; status: "ASSESSED" | "NOT_ASSESSED"; score: number | null; max: number; evidence: { quote: string; response_id: string | null }[]; reason: string };
 type Feedback = { strengths: string[]; next_steps: string[]; summary: string };
 export interface Read {
     status: "GRADED" | "NOT_RATEABLE";
@@ -300,7 +300,7 @@ interface Ctx {
 }
 
 const list = (v: unknown) => (Array.isArray(v) ? v.map(text).filter(Boolean).slice(0, 3).map((s) => clip(s, 300)) : []);
-function readFeedback(v: unknown): Feedback {
+export function readFeedback(v: unknown): Feedback {
     const f = isObj(v) ? v : {};
     const summary = clip(text(f.summary), 400);
     if (!summary) throw new Error('"feedback.summary" is missing');
@@ -311,7 +311,7 @@ function readFeedback(v: unknown): Feedback {
 const SCORE_TALK = /\bbands?\s*(?:\d|scores?\b)|điểm\s+(?:tối\s+đa|tuyệt\s+đối)|\bfull\s+marks\b|\bmaximum\s+(?:score|marks)\b/iu;
 /** Nhận xét sai ngôn ngữ (model hay viết tiếng Anh khi bài tiếng Anh) hoặc nêu điểm. */
 const WRITE_VI = "write reason, explanation and all feedback in Vietnamese";
-function feedbackProblem(f: Feedback, lang: "vi" | "en"): string | null {
+export function feedbackProblem(f: Feedback, lang: "vi" | "en"): string | null {
     const vi = VI_MARKS.test(f.summary);
     if (lang === "vi" && !vi) return WRITE_VI;
     if (lang === "en" && vi) return "write reason, explanation and all feedback in English";
@@ -331,7 +331,7 @@ const writtenInVietnamese = (s: string) => {
  * Nhận xét tiếng Việt mà "reason" (giáo viên đọc) viết tiếng Anh: mọi thang ~1/3 lượt tới writing-grade-5 dù system đã dặn; câu nhắc ngôn ngữ cuối lượt user
  * (writing-grade-6) đưa về 0/73 lượt, kiểm này là lưới an toàn. Chỉ chiều vi: reason tiếng Anh có thể trích tên riêng tiếng Việt.
  */
-const englishReason = (criteria: CriterionOut[], lang: "vi" | "en") => lang === "vi" && criteria.some((c) => c.reason && !VI_MARKS.test(c.reason));
+export const englishReason = (criteria: CriterionOut[], lang: "vi" | "en") => lang === "vi" && criteria.some((c) => c.reason && !VI_MARKS.test(c.reason));
 const integer = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v) : v);
 
 /** Output model → kết quả đã kiểm. Sai khuôn → throw (lý do gửi lại model, không chứa chữ của bài). */
@@ -458,7 +458,7 @@ const sameSentence = (a: string, b: string) => wordsOf(a).join(" ") === wordsOf(
 export const WRITING_AI_FAILED: ApiError = { code: "AI_FAILED", message: "AI chưa chấm được bài, thử lại sau." };
 
 /** Bộ lọc nội dung của Alibaba từ chối: chặn chữ gửi vào là 400 `data_inspection_failed` (thử thật 24/12); chặn chữ model viết ra là lỗi giữa luồng, SDK lấy mã từ thân lỗi (chưa thấy thật). API gốc DashScope viết "DataInspectionFailed" (tts.ts). */
-const contentBlocked = (e: unknown) => {
+export const contentBlocked = (e: unknown) => {
     const x = e as { code?: unknown; status?: unknown; message?: unknown } | null;
     if (x?.code === "data_inspection_failed" || x?.code === "DataInspectionFailed") return true;
     // Model dự phòng qwen3.7-flash trả thân lỗi dạng SSE "data: {…}" nên SDK không đọc ra mã: mã chỉ nằm trong chữ lỗi (prod 24/12).
