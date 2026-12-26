@@ -1,0 +1,45 @@
+{"id":"vi-dac-diem-hoa","topic":"Từ chỉ đặc điểm","age":8,"question":"Câu nào có từ chỉ đặc điểm của bông hoa?","options":["Bông hoa rất thơm.","Bông hoa màu vàng.","Bông hoa thật đẹp.","Em tưới hoa."],"right":"ABC"}
+{"id":"vi-su-vat-cau","topic":"Từ chỉ sự vật","age":7,"question":"Câu nào có từ chỉ sự vật?","options":["Con mèo ngủ.","Quyển sách ở đây.","Đẹp quá!","Bạn Lan chạy."],"right":"ABD"}
+{"id":"vi-hoat-dong-cau","topic":"Từ chỉ hoạt động","age":7,"question":"Câu nào có từ chỉ hoạt động?","options":["Mẹ nấu cơm.","Bầu trời xanh.","Bé đá bóng.","Quả cam tròn."],"right":"AC"}
+{"id":"vi-dac-diem-hai-cau","topic":"Từ chỉ đặc điểm","age":7,"question":"Câu nào có từ chỉ đặc điểm?\n\n🌸 Hoa hồng đỏ thắm.\n🐶 Con chó chạy nhanh.","options":["Hoa hồng đỏ thắm.","Con chó chạy nhanh."],"right":"AB"}
+{"id":"vi-bao-ve-moi-truong","topic":"Bảo vệ môi trường","age":8,"question":"Việc nào giúp bảo vệ môi trường?","options":["Trồng cây xanh","Vứt rác xuống sông","Tắt đèn khi ra khỏi phòng","Xả nước cả ngày"],"right":"AC"}
+{"id":"vi-dong-vat-co-canh","topic":"Động vật","age":7,"question":"Con vật nào có cánh?","options":["Con chim","Con bướm","Con cá","Con mèo"],"right":"AB"}
+{"id":"vi-so-chan","topic":"Số chẵn, số lẻ","age":8,"question":"Số nào là số chẵn?","options":["7","12","15","20"],"right":"BD"}
+{"id":"en-prep-dog","topic":"Prepositions of place","age":8,"question":"The dog is ___ the bed.","options":["on","under","at of","running"],"right":"AB"}
+{"id":"en-prep-cat-box","topic":"Prepositions of place: in, on, under","age":8,"question":"Choose the correct word: The cat is ___ the box. 🐱📦","options":["in","on","under","next to"],"right":"ABCD"}
+{"id":"en-modal-sugar","topic":"Modal verbs: must, should, may, can","age":12,"question":"You ___ eat too much sugar if you want to stay healthy.","options":["should not","must not","may","can"],"right":"AB"}
+{"id":"en-modal-library","topic":"Modal verbs: must, should, may, can","age":12,"question":"Students ___ talk loudly in the library.","options":["must not","should not","have","are"],"right":"AB"}
+{"id":"en-adj-weather","topic":"Adjectives","age":9,"question":"Which word can describe the weather?","options":["sunny","rainy","chair","jump"],"right":"AB"}
+{"id":"en-colour-ball","topic":"Colours","age":7,"question":"The ball is ___.","options":["red","blue","run","table"],"right":"AB"}
+{"id":"en-past","topic":"Past simple","age":10,"question":"Which word is in the past simple?","options":["went","go","played","eats"],"right":"AC"}
+{"id":"en-like-food","topic":"Food","age":8,"question":"I like to eat ___.","options":["apples","rice","shoes","books"],"right":"AB"}
+{"id":"en-happy-synonym","topic":"Feelings","age":10,"question":"Which word means the same as **happy**?","options":["glad","joyful","sad","angry"],"right":"AB"}
+{"id":"ok-opposite-hot","topic":"Opposites","age":8,"question":"What is the opposite of **hot**?","options":["cold","cool","warm","big"],"right":"A"}
+{"id":"ok-opposite-big","topic":"Opposites","age":8,"question":"What is the opposite of **big**?","options":["tall","small","short","long"],"right":"B"}
+{"id":"ok-vi-trai-nghia","topic":"Từ trái nghĩa","age":8,"question":"Từ nào trái nghĩa với **nóng**?","options":["ấm","mát","lạnh","to"],"right":"C"}
+{"id":"ok-prep-stated","topic":"Prepositions of place: in, on, under","age":8,"question":"The ball is inside the box. Which word fits?\n\nThe ball is ___ the box.","options":["on","under","in","next to"],"right":"C"}
+{"id":"ok-modal-law","topic":"Modal verbs: must, should, may, can","age":12,"question":"You ___ wear a helmet when you ride a motorcycle. It is the law.","options":["should","may","must","can"],"right":"C"}
+{"id":"ok-modal-advice","topic":"Modal verbs: must, should, may, can","age":12,"question":"You ___ eat more vegetables if you want to stay healthy. It is good advice, not a rule.","options":["can","may","must","should"],"right":"D"}
+{"id":"ok-vi-hoat-dong-tu","topic":"Từ chỉ hoạt động","age":7,"question":"Trong câu sau, từ nào chỉ hoạt động?\n\n\"Mẹ đang nấu cơm.\"","options":["Mẹ","cơm","đang","nấu"],"right":"D"}
+{"id":"ok-vi-ai-the-nao","topic":"Câu kiểu Ai thế nào?","age":8,"question":"Câu nào dưới đây là câu theo mẫu **Ai thế nào?**","options":["Bạn Lan đang viết thư.","Bông hoa hồng rất đẹp.","Con mèo bắt chuột.","Mẹ em đi chợ."],"right":"B"}
+{"id":"ok-vi-dac-diem-tu","topic":"Từ chỉ đặc điểm","age":7,"question":"Từ nào chỉ đặc điểm?","options":["chạy","cái bàn","tròn","ăn"],"right":"C"}
+{"id":"ok-vi-tu-so-sanh","topic":"So sánh số","age":7,"question":"Số nào lớn nhất?","options":["45","54","39","50"],"right":"B"}
+{"id":"ok-en-main-idea","topic":"Reading: main idea","age":11,"question":"What is the text **mainly** about?","options":["How bats find food at night","Bats eat insects","Bats have wings","Owls"],"right":"A","source":"Bats hunt at night. They cannot see well in the dark, so they make high sounds and listen for the echo. The echo tells them where the insects are. This is how a bat finds its dinner, even when there is no light at all."}
+{"id":"ok-en-detail-source","topic":"Reading for details","age":11,"question":"What do the bats in the text eat?","options":["fruit","insects","fish","bread"],"right":"B","source":"Bats hunt at night. They make high sounds and listen for the echo. The echo tells them where the insects are."}
+{"id":"ok-vi-tu-lay","topic":"Từ láy","age":10,"question":"Từ nào là từ láy?","options":["bàn ghế","sách vở","long lanh","hoa quả"],"right":"C"}
+{"id":"ok-vi-le-phep","topic":"Lễ phép với người lớn","age":7,"question":"Khi được ông bà cho quà, em nên làm gì?","options":["Bỏ quà xuống đất","Nói \"Con cảm ơn\" và nhận bằng hai tay","Cầm lấy rồi chạy đi chơi","Không nói gì cả"],"right":"B"}
+{"id":"ok-en-third-person","topic":"Present simple","age":10,"question":"She ___ to school every day.","options":["go","goes","going","gone"],"right":"B"}
+{"id":"ok-en-drink","topic":"Food and drinks","age":7,"question":"Which one is a **drink**? 🥤","options":["Apple","Cheese","Milk","Bread"],"right":"C"}
+{"id":"sai-khoa-thu-do","topic":"Thủ đô các nước","age":10,"question":"Thủ đô của nước Úc là thành phố nào?","options":["Sydney","Melbourne","Canberra","Perth"],"right":"C"}
+{"id":"sai-khoa-hanh-tinh","topic":"Solar system","age":10,"question":"Which planet is closest to the Sun?","options":["Venus","Mercury","Mars","Earth"],"right":"B"}
+{"id":"nguon-prep-cat","topic":"Prepositions of place","age":8,"question":"The cat is ___ the box. 🐱📦","options":["on","under","in","eat"],"right":"ABC","source":"Prepositions of place. We use in, on and under to say where things are. The cat is on the box. The ball is under the chair. The pencil is in the bag."}
+{"id":"nguon-vi-dac-diem","topic":"Từ chỉ đặc điểm","age":8,"question":"Câu nào có từ chỉ đặc điểm?","options":["Bầu trời xanh.","Chiếc áo mới.","Mẹ đi chợ.","Bé ngủ."],"right":"AB","source":"Từ chỉ đặc điểm là từ nêu màu sắc, hình dáng, tính chất của sự vật. Ví dụ: Bầu trời xanh."}
+{"id":"ok-nguon-truyen","topic":"Đọc hiểu: Khu vườn của bà Tư","age":8,"question":"Ai đã cho Lan một túi nhãn chín?","options":["Bà Tư","Cô Hạnh","Mẹ của Lan","Bác Ba"],"right":"B","source":"Sáng nào bà Tư cũng tưới rau cải và rau muống. Cô Hạnh nhà bên sang chơi, cho Lan một túi nhãn chín. Lan mời bà Tư ăn cùng."}
+{"id":"ok-dem-7","topic":"Đếm đến 10","age":6,"question":"Có mấy quả táo?\n\n🍎🍎🍎🍎🍎🍎🍎","options":["6","7","8","9"],"right":"B"}
+{"id":"ok-dem-9","topic":"Đếm đến 10","age":6,"question":"Có mấy ngôi sao?\n\n⭐⭐⭐⭐⭐⭐⭐⭐⭐","options":["7","8","9","10"],"right":"C"}
+{"id":"ok-dem-10","topic":"Counting to 10","age":6,"question":"How many balls are there?\n\n⚽⚽⚽⚽⚽⚽⚽⚽⚽⚽","options":["8","9","10","7"],"right":"C"}
+{"id":"ok-dem-cong","topic":"Phép cộng trong phạm vi 10","age":6,"question":"Có tất cả mấy chiếc kẹo?\n\n🍬🍬🍬🍬🍬 + 🍬🍬🍬","options":["7","8","9","6"],"right":"B"}
+{"id":"ok-dem-hai-hang","topic":"So sánh nhiều hơn, ít hơn","age":6,"question":"Nhìn hai hàng. Con vật nào nhiều hơn?\n\n🐶🐶🐶🐶🐶🐶\n\n🐱🐱🐱🐱🐱","options":["Con chó","Con mèo"],"right":"A"}
+{"id":"ok-nguon-o-trong-dinh-nghia","topic":"Bats","age":10,"question":"Baby bats are called ___.","options":["cubs","pups","kittens","calves"],"right":"B","source":"Bats are the only mammals that can fly. A baby bat is called a pup. Most bats hunt for insects at night."}
+{"id":"ok-nguon-o-trong-su-kien","topic":"Vòng đời của bướm","age":9,"question":"Trứng bướm nở ra ___.","options":["con sâu","con nhộng","bướm trưởng thành","con ong"],"right":"A","source":"Bướm đẻ trứng trên lá. Trứng nở ra con sâu. Sâu ăn lá, lớn lên rồi hoá nhộng. Nhộng nở thành bướm trưởng thành."}
+{"id":"ok-nguon-o-trong-truyen","topic":"Đọc hiểu: Khu vườn của bà Tư","age":8,"question":"Cô Hạnh cho Lan một túi ___ chín.","options":["nhãn","xoài","chuối","ổi"],"right":"A","source":"Sáng nào bà Tư cũng tưới rau cải và rau muống. Cô Hạnh nhà bên sang chơi, cho Lan một túi nhãn chín. Lan mời bà Tư ăn cùng."}
