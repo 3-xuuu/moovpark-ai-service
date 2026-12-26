@@ -64,7 +64,7 @@ class Reader {
         // "2\frac{1}{2}" viết liền thành "21/2": số (hay ô trống) đứng trước phân số của hai số là hỗn số, cách một khoảng trắng; còn lại là phép nhân ("2.\frac{1}{3}" cũng vậy).
         if (fraction && /[\p{Nd}\p{Co}]$/u.test(out) && /^[\p{Nd}\p{Co}]+\/[\p{Nd}\p{Co}]+$/u.test(next)) return `${out} ${next}`;
         // "\sin\frac{x}{2}" → "sin(x/2)", không phải (sin x)/2.
-        if (fraction && !next.startsWith("(") && new RegExp(`(?:sin|cos|tan|cot|log|ln|lg|exp)[${SMALL}]* $`, "u").test(out)) return `${out.trimEnd()}(${next})`;
+        if (fraction && !/^\([^()]*\)$/.test(next) && new RegExp(`(?:sin|cos|tan|cot|log|ln|lg|exp)[${SMALL}]* $`, "u").test(out)) return `${out.trimEnd()}(${next})`;
         if (fraction && /[\p{L}\p{N}\p{Co})]\.$/u.test(out)) return `${out.slice(0, -1)}·${next}`;
         if (fraction && /^[\p{N}\p{Co}]/u.test(next) && new RegExp(`[${LETTER}\\p{N})${SMALL}]$`, "u").test(out)) return `${out}·${next}`;
         // "2\sqrt[4]{8}" viết liền thành "2⁴√8" (2 mũ 4).
@@ -92,10 +92,10 @@ class Reader {
     atom(): string {
         const op = /^\\([a-zA-Z]+)/.exec(this.src.slice(this.i))?.[1] ?? "";
         // "^{14}_{6}C": chỉ số đứng trước ký hiệu nguyên tố.
-        const grouped = this.src[this.i] === "{";
+        const start = this.i;
         let out = /[\^_]/.test(this.src[this.i] ?? "") ? "" : this.one();
         // "{\frac{1}{2}}^n", "\sqrt{2}^3": số mũ áp vào cả phân số, cả căn.
-        if ((/^(?:[dtc]?frac|sqrt)$/.test(op) || (grouped && /[/√+\-−·×]/.test(out))) && /[\^_]/.test(this.src[this.i] ?? "")) out = paren(out);
+        if ((/^(?:[dtc]?frac|sqrt)$/.test(op) || (this.src[start] === "{" && /[√+\-−·×]|\\[dtc]?frac/.test(out + this.src.slice(start, this.i)))) && /[\^_]/.test(this.src[this.i] ?? "")) out = paren(out);
         for (let ch; (ch = this.src[this.i]) === "^" || ch === "_"; ) {
             this.i++;
             const arg = this.group();

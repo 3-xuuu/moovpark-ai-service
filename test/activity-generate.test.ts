@@ -606,7 +606,7 @@ describe("friendly emoji and display math", () => {
         expect(make("Ta có 5 - 3 = 3. Để tôi tính lại: 5 - 3 = 2.")).toThrow(/thinking aloud/);
         expect(make("5 - 3 = 3. Nhầm rồi, 5 - 3 = 2.")).toThrow(/thinking aloud/);
         // Tên khối Scratch, bài đọc, lời dặn học sinh: bắt nhầm là mất cả lời giải.
-        for (const fine of ["The script runs in order: move, wait, turn.", "Rain, wait, train and paint all have the long a sound.", "If you wait, the sprite stops.", "Take away 3 from 5: 5 - 3 = 2."]) expect(make(fine), fine).not.toThrow();
+        for (const fine of ["The script runs in order: move, wait, turn.", "Rain, wait, train and paint all have the long a sound.", "If you wait, the sprite stops.", "The blocks run in this order: wait, move, turn.", "Take away 3 from 5: 5 - 3 = 2."]) expect(make(fine), fine).not.toThrow();
         expect(make("Nếu em ra 6 thì em cộng nhầm rồi.")).not.toThrow(/thinking aloud/);
         expect(make("5 - 3 = 2. Let's re-check with addition: 2 + 3 = 5.")).not.toThrow();
         expect(make("Let's check with addition: 2 + 3 = 5.")).not.toThrow();
@@ -655,7 +655,7 @@ describe("friendly emoji and display math", () => {
             ["\\frac{\\sqrt{3}}{6}a^3", "(√3/6)a³"], ["\\frac{\\pi}{3}", "π/3"], ["\\frac{1}{2a}", "1/(2a)"], ["\\frac{AB}{BC}", "AB/BC"], ["\\frac{1}{2}gt^2", "(1/2)gt²"],
             ["q^{n-1}", "qⁿ⁻¹"], ["e^{2x}", "e²ˣ"], ["x^{\\frac{1}{2}} + a^{q}", "x^(1/2) + a^q"], ["X^{A}Y", "XᴬY"], ["\\log_a b", "logₐ b"], ["R_{td}", "R_td"], ["\\frac{1}{e^{x}}", "1/eˣ"],
             ["^{14}_{6}C", "¹⁴₆C"], ["_{11}^{23}Na", "₁₁²³Na"], ["2\\sqrt[4]{8}", "2·⁴√8"], ["3\\sqrt[n]{a}", "3·ⁿ√a"], ["2\\sqrt{3}", "2√3"],
-            ["2\\frac{5R}{3}", "2·5R/3"], ["5\\frac{3\\pi}{4}", "5·3π/4"], ["2\\frac{2^3}{3}", "2·2³/3"], ["2.\\frac{1}{3}", "2·1/3"], ["\\sin\\frac{x}{2}", "sin(x/2)"], ["\\log_2\\frac{1}{8}", "log₂(1/8)"],
+            ["2\\frac{5R}{3}", "2·5R/3"], ["5\\frac{3\\pi}{4}", "5·3π/4"], ["2\\frac{2^3}{3}", "2·2³/3"], ["2.\\frac{1}{3}", "2·1/3"], ["\\sin\\frac{x}{2}", "sin(x/2)"], ["\\log_2\\frac{1}{8}", "log₂(1/8)"], ["\\sin\\frac{A+B}{2}", "sin((A+B)/2)"], ["{m/s}^2", "m/s²"],
             ["5 \\times 10^-3", "5 × 10⁻³"], ["x^-1", "x⁻¹"], ["{\\frac{1}{2}}^n", "(1/2)ⁿ"], ["\\sqrt{2}^3", "(√2)³"], ["\\frac{1}{2}^2", "(1/2)²"],
             ["-2\\frac{1}{3}", "-2 1/3"], ["\\frac{1}{2}\\frac{3}{4}", "(1/2)·3/4"], ["x^2\\frac{1}{2}", "x²·1/2"], ["2\\frac{a}{b}", "2a/b"], ["\\frac{1}{2}\\Delta t", "(1/2)Δt"], ["u_{n-1} + u_n", "uₙ₋₁ + uₙ"], ["\\sqrt{2gh}", "√(2gh)"], ["\\sqrt[3]{8}", "∛8"], ["2{,}5", "2,5"],
             ["\\log_{a^2} (a^5) = 5/2", "log_(a²) (a⁵) = 5/2"], ["\\log_2 8", "log₂ 8"], ["x\\sin x + \\cos(3x)", "x sin x + cos(3x)"], ["\\sin\\alpha", "sin α"],
@@ -676,12 +676,13 @@ describe("friendly emoji and display math", () => {
         // ":" là dấu chia, dấu tỉ số: "x:\\left" trong công thức không phải đường dẫn.
         for (const [latex, want] of [["$x:\\left(2+3\\right)=5$", "x:(2+3)=5"], ["$\\angle B:\\angle C = 1:2$", "∠ B:∠ C = 1:2"], ["$f:\\mathbb R \\to \\mathbb R$", "f:ℝ → ℝ"]] as const) {
             expect(displayPlain(latex)).toBe(want);
+            expect(displayPlain(`\\(${latex.slice(1, -1)}\\)`)).toBe(want);
             expect(displayMath(latex)).toBe(`$${latex}$`);
         }
         expect(displayPlain("phí $5 ở C:\\text\\tan.txt")).toBe("phí $5 ở C:\\text\\tan.txt");
         expect(displayMath("$5 \\times 10^-3$")).toBe("$$5 \\times 10^{-3}$$");
         expect(unmathBlanks("$\\frac{13}{4} = 3\\frac{{{1}}}{{{2}}}$", "vi")).toBe("13/4 = 3 {{1}}/{{2}}");
-        expect(parseJson('{"a": "$x \\to +\\infty$, \\rightleftharpoons, $\\nu = 5$"}')).toEqual({ a: "$x \\to +\\infty$, \\rightleftharpoons, $\\nu = 5$" });
+        expect(parseJson('{"a": "$x \\to +\\infty$, \\rightleftharpoons", "b": "Đặt:\\nu = x"}')).toEqual({ a: "$x \\to +\\infty$, \\rightleftharpoons", b: "Đặt:\nu = x" });
         expect(displayPlain("$Na^+$, $OH^-$, $NH_4^+$")).toBe("Na⁺, OH⁻, NH₄⁺");
         expect(latexToPlain("\\sqrt{".repeat(20000))).toBeNull();
         expect(displayPlain("Thư mục C:\\Users\\nam, chuỗi \\d+")).toBe("Thư mục C:\\Users\\nam, chuỗi \\d+");
@@ -1944,7 +1945,7 @@ describe("activity output validation", () => {
                 const both = [mcq(fall, right), { solved: ["20 m"] }, second("25 m", "20 m")];
                 expect(await run("rơi tự do 10", [...both, ...both], physics)).toMatchObject({ texts: ["*25 m", "45 m", "5 m"], explanation: null });
                 const split = [mcq(fall, right), { solved: ["25 m", "20 m"] }, second("20 m")];
-                expect(await run("rơi tự do 10b", [...split, ...split], physics)).toMatchObject({ texts: ["*25 m", "45 m", "5 m"], explanation: null });
+                expect(await run("rơi tự do 10b", [...split, ...split, ...split], physics)).toMatchObject({ error: { status: 422 }, turns: 9 });
                 // Chỉ một lượt thấy lựa chọn khác cũng đúng: giữ nguyên bài.
                 expect(await run("rơi tự do 11", [mcq(fall, right), { solved: ["25 m", "20 m"] }, second("25 m")], physics)).toMatchObject({ texts: [...right].sort(), turns: 3 });
                 // Lượt suy nghĩ quá giờ hay hỏng: đáp án mà lượt nhanh không ra vẫn đáng ngờ, nhưng không chuyển dấu theo một lượt.

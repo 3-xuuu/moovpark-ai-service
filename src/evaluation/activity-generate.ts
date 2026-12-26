@@ -1880,7 +1880,7 @@ function outsideCode(text: string, convert: (part: string) => string): string {
     let out = "", from = 0;
     for (const m of text.matchAll(CODE_OR_PATH)) {
         const line = text.slice(text.lastIndexOf("\n", m.index) + 1, m.index), after = text.slice(m.index).split("\n", 1)[0]!;
-        if (!m[0].startsWith("`") && (line.match(/\$\$?/g)?.length ?? 0) % 2 && after.includes("$")) continue;
+        if (!m[0].startsWith("`") && (((line.match(/\$\$?/g)?.length ?? 0) % 2 && after.includes("$")) || /\\[([](?:(?!\\[)\]]).)*$/.test(line))) continue;
         out += convert(text.slice(from, m.index)) + m[0];
         from = m.index + m[0].length;
     }
@@ -2013,7 +2013,7 @@ export function displayActivityMath<T>(activity: T): T {
 
 // Model "nghĩ ra miệng" trong lời giải (prod 18/12: "count back: 5, 4, 3... wait, taking away 3 means…"). "wait," chỉ bắt ở đầu câu: "move, wait, turn"
 // là tên khối Scratch, "em cộng nhầm rồi" là lời dặn học sinh.
-const THINKING_ALOUD = /(?:\.\.\.|…)\s*(?:wait|hmm+|oops|à|ơ)(?!\p{L})|(?<=(?:^|[.!?…:;—–\n(])\s*)(?:wait|hold on|oops|hmm+),|(?<!\p{L})actually,? no(?!\p{L})|(?<!\p{L})let me (?:re-?\s?(?:calculate|check|evaluate|do|compute|examine|think)|adjust)|my (?:previous|earlier|first) (?:calculation|answer|draft)|(?<!\p{L})để (?:tôi|mình) (?:tính|kiểm tra|xem|giải) lại(?!\p{L})|(?<!\p{L})(?:tôi|mình) đã tính (?:nhầm|sai)(?!\p{L})|điều chỉnh (?:lại )?(?:các )?(?:lựa chọn|phương án|đáp án)|(?<!\p{L})(?:à (?:không|nhầm)|(?:tôi|mình) nhầm rồi)(?!\p{L})|(?<=(?:^|[.!?…:;—–\n(])\s*)nhầm rồi(?!\p{L})/iu;
+const THINKING_ALOUD = /(?:\.\.\.|…)\s*(?:wait|hmm+|oops|à|ơ)(?!\p{L})|(?<=(?:^|[.!?…;—–\n])\s*)(?:wait|hold on|oops|hmm+),|(?<!\p{L})actually,? no(?!\p{L})|(?<!\p{L})let me (?:re-?\s?(?:calculate|check|evaluate|do|compute|examine|think)|adjust)|my (?:previous|earlier|first) (?:calculation|answer|draft)|(?<!\p{L})để (?:tôi|mình) (?:tính|kiểm tra|xem|giải) lại(?!\p{L})|(?<!\p{L})(?:tôi|mình) đã tính (?:nhầm|sai)(?!\p{L})|điều chỉnh (?:lại )?(?:các )?(?:lựa chọn|phương án|đáp án)|(?<!\p{L})(?:à (?:không|nhầm)|(?:tôi|mình) nhầm rồi)(?!\p{L})|(?<=(?:^|[.!?…;—–\n])\s*)nhầm rồi(?!\p{L})/iu;
 
 // Máy chấm phát âm chấm theo đúng câu mẫu: URL, công thức, ký hiệu, emoji không đọc to được (hợp đồng V2 trang 10).
 const UNREADABLE = /https?:\/\/|www\.|\p{Extended_Pictographic}|[=+*/\\^<>{}[\]$#@_|~%]/u;
@@ -3612,7 +3612,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
 
 // Model hay quên nhân đôi "\" của LaTeX trong JSON: "\text" thành tab + "ext" (demo 07/12), "\frac" thành form feed, "\sqrt" làm JSON.parse ném lỗi.
 // Nhân đôi "\" lẻ khi sau nó là lệnh LaTeX trùng ký tự thoát JSON (\t \b \f \n \r), hoặc là ký tự thoát không hợp lệ.
-const LATEX_SLASH = /(?<!\\)((?:\\\\)*)\\(?=(?:text(?:bf|it|rm|percent|degree|asciitilde)?|times|frac|dfrac|tfrac|theta|tau|tan|triangle|to(?=\s*[-+]?(?:\\|\d))|nu(?=\s*[=_^{}$])|ne(?=\s*[-+]?\d)|beta|binom|boxed|begin|bar|bmod|neq|nabla|notin|forall|rho|right|rightarrow|rightleftharpoons)(?![a-zA-Z])|[^"\\/bfnrtu]|u(?![0-9a-fA-F]{4}))/g;
+const LATEX_SLASH = /(?<!\\)((?:\\\\)*)\\(?=(?:text(?:bf|it|rm|percent|degree|asciitilde)?|times|frac|dfrac|tfrac|theta|tau|tan|triangle|to(?=\s*[-+]?(?:\\|\d))|ne(?=\s*[-+]?\d)|beta|binom|boxed|begin|bar|bmod|neq|nabla|notin|forall|rho|right|rightarrow|rightleftharpoons)(?![a-zA-Z])|[^"\\/bfnrtu]|u(?![0-9a-fA-F]{4}))/g;
 
 export function parseJson(text: string): unknown {
     const t = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
@@ -3779,11 +3779,13 @@ export async function disputedOptions(content: Record<string, unknown>, input: P
         if (!first || (first.right.length === key.length && key.every((id) => first.right.includes(id)))) return [] as Disputed[];
         // Không lựa chọn nào khớp thì soạn lại luôn: nghĩ thêm chỉ tốn thời gian.
         const second = first.right.length ? await solve(true) : undefined;
-        // Đáp án đánh dấu chỉ bị nghi khi không lượt giải nào ra nó; lựa chọn khác chỉ bị coi là đúng khi cả hai lượt cùng ra nó (một lượt thì có thể tính nhầm).
+        // Đáp án đánh dấu xét theo lượt suy nghĩ; lựa chọn khác chỉ bị coi là đúng khi cả hai lượt cùng ra nó (một lượt thì có thể tính nhầm).
         const { result, right } = second ?? first;
         const why = right.length ? `working it out gives ${result || "another result"}` : result ? `working it out gives ${result}, which is none of the options` : "working it out does not reach any of the options";
-        const disputed = (o: McqOption) => (o.correct ? !first.right.includes(o.id) && !second?.right.includes(o.id) : first.right.includes(o.id) && !!second?.right.includes(o.id));
-        return c.options.filter(disputed).map((o): Disputed => ({ ...o, why }));
+        const flagged = c.options.filter((o) => (o.correct ? !right.includes(o.id) : first.right.includes(o.id) && !!second?.right.includes(o.id)));
+        // Lượt đầu thấy đáp án đánh dấu cũng đúng mà lượt sau thì không: chưa chắc bên nào, chỉ báo để soạn lại, không để chuyển dấu.
+        const unsure = !!second && flagged.some((o) => o.correct && first.right.includes(o.id));
+        return flagged.filter((o) => o.correct || !unsure).map((o): Disputed => ({ ...o, why }));
     }
     const result = await streamChat({
         purpose: "activity-generate",
