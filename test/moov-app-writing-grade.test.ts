@@ -481,6 +481,20 @@ describe("writing/grade: IELTS (W2)", () => {
         expect(String(spy.mock.calls[0]![0].messages[1]!.content)).not.toContain("opening_says");
     });
 
+    it("câu tổng quan ghi \"\", \"none\"… hoặc chép câu mở đầu nêu đề tài cũng là không có; điểm đã ≤ 5 thì không chấm lại vì thiếu khoá", () => {
+        const opening = "The chart shows trips to school.";
+        const read = (extra: object, score = 8) => {
+            const input = { ...ielts, rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_1", feedback_language: "en", answer_text: `${opening} Car trips rose.` } as WritingGradeRequestT;
+            const rule = WRITING_RUBRICS.IELTS_ACADEMIC!.tasks.IELTS_TASK_1!;
+            const criteria = rule.criteria.map(([code]) => ({ code, score: code === "TASK_ACHIEVEMENT" ? score : 8, evidence: [opening], reason: "Clear." }));
+            const r = readGrade({ status: "GRADED", criteria, corrections: [], flags: [], confidence: "HIGH", feedback: { strengths: ["Clear."], next_steps: ["Add detail."], summary: "Clear work." }, ...extra }, { input, rule, answer: input.answer_text } as Parameters<typeof readGrade>[1]);
+            return [r.criteria[0]!.score, r.soft.length];
+        };
+        for (const overview of [null, "", " ", "none", "None", "null", [], {}, 0, false, opening]) expect([overview, read({ opening, opening_says: "TOPIC", overview })]).toEqual([overview, [5, 1]]);
+        for (const extra of [{ opening_says: "TOPIC", overview: "Car trips rose." }, { opening_says: "RESULT", overview: opening }, { opening_says: "result", overview: null }]) expect([extra, read({ opening, ...extra })]).toEqual([extra, [8, 0]]);
+        expect([read({}), read({}, 5), read({ opening, opening_says: "TOPIC", overview: null }, 5)]).toEqual([[8, 1], [5, 0], [5, 0]]);
+    });
+
     it("thiếu ít từ (từ 4/5 số tối thiểu): model không thấy số từ, code trừ 1 band kèm lý do và lời dặn, hụt trong 5% chỉ dặn; đủ từ, thiếu nhiều, bài đã ≤ 5, thang khác thì không", async () => {
         const sent = (body: WritingGradeRequestT) => JSON.parse(/<data type="writing_task">(.*)<\/data>/s.exec(String(buildWritingMessages(body)[1]?.content))![1]!) as { word_count: number | null; min_words: number | null };
         const words = countWords(ESSAY);
@@ -501,6 +515,14 @@ describe("writing/grade: IELTS (W2)", () => {
         expect([sent(far).word_count, (await ok(far)).criteria[0]!.score]).toEqual([words, 8]);
         const low = await ok({ ...near, rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_1", visual_facts: "Bar chart.", answer_text: `${ESSAY} [wg-no-overview]`, min_words: words + 7 });
         expect([low.criteria[0]!.score, low.criteria[0]!.reason]).toEqual([5, "Bài đủ ý, còn vài lỗi nhỏ."]);
+        // Không trích được bài thì không chấm: không ghi "trừ 1 band". Câu tiếng Việt server thêm không che lý do tiếng Anh.
+        const unquoted = await ok({ ...near, answer_text: `${ESSAY} [wg-bad-quote]` });
+        expect([unquoted.criteria[0]!.status, unquoted.criteria[0]!.reason, unquoted.feedback.next_steps.length]).toEqual(["NOT_ASSESSED", "Bài đủ ý, còn vài lỗi nhỏ.", 2]);
+        const llm = await import("../src/llm/gateway.js");
+        const real = llm.streamChat;
+        vi.spyOn(llm, "streamChat").mockImplementation(async (p) => { const r = await real(p); return { ...r, content: r.content.replaceAll("Bài đủ ý, còn vài lỗi nhỏ.", "Covers the task.") }; });
+        const english = await ok(near);
+        expect([english.criteria[0]!.reason, english.confidence]).toEqual([expect.stringMatching(/^Covers the task\. Trừ 1 band/), "MEDIUM"]);
     });
 
     it("ieltsLevel theo hình ielts.org; totalOf giữ trung bình không làm tròn", () => {
@@ -603,6 +625,11 @@ describe("writing-grade: hàm nhỏ", () => {
         expect(givenWordsFound(["carry", "stop", "arrange", "watch"], "He carries bags, stopped, is arranging and watches.")).toEqual({ carry: "carries", stop: "stopped", arrange: "arranging", watch: "watches" });
         expect(givenWordsFound(["car", "star", "write", "as"], "She cares, is staring, wrote a class.")).toEqual({});
         expect(givenWordsFound([], "Any sentence.")).toEqual({});
+        expect(givenWordsFound(["news", "goods", "evening", "shorts", "seed", "ear"], "Even the short man can see a good new earring.")).toEqual({});
+        // Model phải thấy kết quả; không tìm được từ nào, hoặc đề khác, thì không gửi khoá này.
+        const sent = (extra: object) => String(buildWritingMessages({ ...base, rubric: "TOEIC_SW", task_type: "TOEIC_W_PICTURE_SENTENCE", content_points: ["point", "map"], answer_text: "The woman is pointing at a map.", ...extra } as WritingGradeRequestT)[1]?.content);
+        expect(sent({})).toContain('"words_found":{"point":"pointing","map":"map"}');
+        for (const extra of [{ content_points: null }, { content_points: ["write", "go"] }, { task_type: "TOEIC_W_OPINION_ESSAY" }]) expect(sent(extra)).not.toContain('"words_found":{');
     });
 
     it("trích dẫn ghép bằng \"...\": tách từng khúc có thật, trọn từ; khúc bịa thì bỏ, bịa hết vẫn là lỗi mềm", () => {
@@ -614,12 +641,15 @@ describe("writing-grade: hàm nhỏ", () => {
         expect(quotes(["On Saturday… because it is fun, …"])).toEqual([["On Saturday", "because it is fun"], 0]);
         // "ring" nằm trong "bring": không phải trọn từ.
         expect(quotes(["ring... never written"])).toEqual([[], 3]);
+        // Dấu chấm thừa và ngoặc đơn ở mép khúc: bỏ, không thành trích dẫn ".".
+        expect([quotes(["The writer invents this...."]), quotes(["...,..."]), quotes(["Hi Sam...."]), quotes(["'Yesterday'... 'See you'"])]).toEqual([[[], 3], [[], 3], [["Hi Sam"], 0], [["Yesterday", "See you"], 0]]);
     });
 
     it("nhận xét: ý nêu band bị bỏ khi còn ý khác; chữ Hán ở nhận xét, lý do hay giải thích lỗi → làm lại một lần", () => {
         const good = { strengths: ["Em viết rõ."], next_steps: ["Em ôn động từ."], summary: "Em viết tốt." };
         const band = read({ feedback: { ...good, next_steps: ["Để đạt Band 9, em thêm chi tiết.", "Em ôn động từ."] } });
         expect([band.feedback.next_steps, band.soft]).toEqual([["Em ôn động từ."], []]);
+        expect(read({ feedback: { ...good, strengths: ["Bài đạt band 7.", "Em viết rõ."] } }).feedback.strengths).toEqual(["Em viết rõ."]);
         expect(read({ feedback: { ...good, next_steps: ["Để đạt Band 9, em thêm chi tiết."] } }).soft).toHaveLength(1);
         const chinese = [
             { feedback: { ...good, next_steps: ["Em đáp ứng yêu cầu字数 nhé."] } },

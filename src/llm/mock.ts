@@ -513,7 +513,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
                 ? { status: "NOT_RATEABLE", not_rateable_reason: "WRONG_LANGUAGE", corrections: [], criteria: [], flags: [], confidence: "HIGH", feedback: { strengths: [], next_steps: [vi ? "Em viết lại bằng tiếng Anh nhé." : "Write it again in English."], summary: vi ? "Bài cần viết bằng tiếng Anh nên chưa chấm được." : "The answer must be in English." } }
                 : {
                     status: "GRADED", not_rateable_reason: null, corrections,
-                    ...(input.rubric === "IELTS_ACADEMIC" && input.task_type === "IELTS_TASK_1" ? { opening: quote, opening_says: "TOPIC", overview: answer.includes("[wg-no-overview]") ? null : quote } : {}),
+                    ...(input.rubric === "IELTS_ACADEMIC" && input.task_type === "IELTS_TASK_1" ? { opening: quote, opening_says: "TOPIC", overview: answer.includes("[wg-no-overview]") ? null : "a sentence that sums up the picture" } : {}),
                     criteria,
                     flags: offTopic ? ["OFF_TOPIC"] : answer.includes("[wg-flags]") ? ["SENSITIVE_CONTENT", "MADE_UP_FLAG"] : [],
                     confidence: "HIGH",
