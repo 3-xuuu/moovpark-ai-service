@@ -3541,7 +3541,8 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(gridTopicBlocks({ topic: "Robot nhặt xu", objective: "dùng vòng lặp" })).toEqual(["REPEAT"]);
         for (const [topic, want] of [["lắp ráp robot", []], ["Câu lệnh lập trình", []], ["cau lenh lap trinh", []], ["Rèn tư duy nhạy bén", []], ["Đi thẳng, chưa học vòng lặp", []], ["Không dùng khối nhảy", []], ["Check if the robot reaches the flag", []],
             ["HS nêu được các bước để robot đi tới đích", []], ["hs neu duoc cac buoc", []], ["Câu lệnh lặp", ["REPEAT"]], ["cau truc lap", ["REPEAT"]], ["Lặp 3 lần", ["REPEAT"]], ["Rẽ trái/phải", ["TURN_LEFT", "TURN_RIGHT"]], ["turn left/right", ["TURN_LEFT", "TURN_RIGHT"]],
-            ["Nếu gặp vật cản thì nhảy", ["JUMP", "IF_OBSTACLE"]], ["cau lenh neu", ["IF_OBSTACLE"]], ["if statements", ["IF_OBSTACLE"]]] as const) expect(gridTopicBlocks({ topic, objective: null }), topic).toEqual(want);
+            ["Rút gọn các khối không cần thiết bằng vòng lặp", ["REPEAT"]], ["Đi không cần quay phải mà rẽ trái", ["TURN_LEFT"]], ["su dung vong lap", ["REPEAT"]], ["Đi thẳng, không có vòng lặp", []], ["Đừng rẽ trái", []], ["no loops, just move forward", []], ["don't use loops", []],
+            ["Lặp với số lần biết trước", ["REPEAT"]], ["xoay phải", ["TURN_RIGHT"]], ["neu vi du ve robot", []], ["Nếu gặp vật cản thì nhảy", ["JUMP", "IF_OBSTACLE"]], ["cau lenh neu", ["IF_OBSTACLE"]], ["if statements", ["IF_OBSTACLE"]]] as const) expect(gridTopicBlocks({ topic, objective: null }), topic).toEqual(want);
         expect(() => make("rẽ trái", { rows: [">..*"] })).toThrow(expect.objectContaining({ soft: true, message: expect.stringMatching(/teaches TURN_LEFT/) }));
         expect(() => make("quay trái, quay phải", { rows: [">..", "..*"] })).toThrow(/never uses TURN_LEFT: trees must force/);
         expect(() => make("vòng lặp", { rows: [">.*"] })).toThrow(/teaches REPEAT/);
@@ -3561,11 +3562,16 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         for (const task of ["Robot xuất phát từ ô bên trái, hãy đưa robot tới lá cờ.", "Đưa robot đi xuống lá cờ", "Bài này không cần nhặt xu.", "There are no coins on this map."]) {
             expect(make("Robot đi tới đích", { rows: [">....*"], task }), task).toMatchObject({ rows: [">....*"], allowedBlocks: ["FORWARD"] });
         }
+        for (const task of ["Không chạm cây, nhặt hết xu rồi tới cờ.", "Không được bỏ sót xu nào.", "Don't miss any coins!"]) expect(coinsIn(make("robot", { rows: [">....*"], task }).rows as string[]), task).toBe(2);
         expect(coinsIn(make("robot", { rows: [">....*"], task: "Nhặt hết xu rồi tới cờ." }, { instructions: "tối đa 5 khối" }).rows as string[])).toBe(0);
         // Bản đồ trống: không quay robot vào tường để "nếu" có việc. Đề nói trên/dưới kiểu nào cũng không lật.
         expect(() => make("câu lệnh nếu", { rows: [">...*"], task: "Robot nhìn về lá cờ." })).toThrow(/teaches IF_OBSTACLE/);
         expect(() => make("rẽ trái", { rows: [">..", "..*"], task: "Lá cờ ở góc dưới bên phải." })).toThrow(/teaches TURN_LEFT/);
-        expect(() => make("rẽ trái", { rows: [">..", "..*"], task: "The flag is below the robot." })).toThrow(/teaches TURN_LEFT/);
+        for (const task of ["The flag is below the robot.", "Robot đứng ở hàng đầu tiên, lá cờ ở hàng cuối cùng.", "Lá cờ ở hàng 2.", "The flag is in row 2."]) expect(() => make("rẽ trái", { rows: [">..", "..*"], task }), task).toThrow(/teaches TURN_LEFT/);
+        // "chiếc", "phải tới", "chỉ huy" không phải "chỉ được rẽ trái"; "Cố lên!" không phải vị trí.
+        for (const task of ["Giúp chiếc xe rẽ trái để tới lá cờ.", "Robot chỉ có ít pin nên phải tới lá cờ thật nhanh.", "Em hãy chỉ huy robot rẽ trái để tới lá cờ.", "There is only one right way to reach the flag.", "Cố lên!"]) expect(make("rẽ trái", { rows: [">..", "..*"], task }).starBlocks, task).toBe(4);
+        expect(make("Robot chỉ biết rẽ trái", { rows: [">.TT", "T..*"], allowedBlocks: ["FORWARD", "TURN_LEFT"] }).allowedBlocks).not.toContain("TURN_RIGHT");
+        expect(() => make("câu lệnh nếu", { rows: [">B.*"], allowedBlocks: ["FORWARD", "JUMP"], maxBlocks: 3, task: "Tới lá cờ, dùng tối đa 3 khối." })).toThrow(expect.objectContaining({ soft: true }));
         // Quay đầu bằng một chiều cũng ngắn như vậy, hay giáo viên chỉ cho một chiều: không thêm chiều kia.
         expect(make("Robot quay đầu", { rows: ["*", ".", "v"], allowedBlocks: ["FORWARD", "TURN_RIGHT"] }).allowedBlocks).not.toContain("TURN_LEFT");
         expect(make("robot", { rows: [">..", "..*"], allowedBlocks: ["FORWARD", "TURN_LEFT"] }, { instructions: "chỉ cho khối quay trái" }).allowedBlocks).not.toContain("TURN_RIGHT");
@@ -3587,6 +3593,8 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const given = "n = int(input())\narr = list(map(int, input().split()))\n";
         expect(hideSolution(`${given}# Gợi ý: arr.sort()\n# Viết code ở đây`, solution)).toBe(`${given}# Viết code ở đây`);
         expect(hideSolution(`${given}# dùng max(arr) nhé\n`, solution)).toBe(given);
+        expect(hideSolution("a, b = 1, 2\n# Gợi ý: a, b = b, a\n", "a, b = 1, 2\na, b = b, a\nprint(a, b)\n")).toBe("a, b = 1, 2\n");
+        expect(hideSolution("def f():\n    # Viết code, nhớ return kết quả\n", "def f():\n    if x: \n        return\n    return 1\n")).toContain("nhớ return");
         // Nhắc lại phần đã cho, hay gợi ý bằng lời thì giữ.
         for (const keep of ["# Đọc dữ liệu bằng input()\n", "# arr = list(map(int, input().split())) đọc cả dòng\n", "# Gợi ý: sắp xếp rồi in số cuối\n"]) expect(hideSolution(given + keep, solution)).toBe(given + keep);
         expect(hideSolution("const s = readline();\n// s.split('').reverse()\n", "const s = readline();\nconsole.log(s.split('').reverse().join(''));\n")).toBe("const s = readline();\n");
@@ -3599,7 +3607,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(phonetic("xinh xinh", { content_language: "vi", subject: "Tiếng Việt" })).toBeUndefined();
         expect(phonetic("Yellow", { content_language: "vi", subject: "Tiếng Anh" })).toBe("/x/");
         expect(phonetic("Yellow", { content_language: "en", subject: "Tiếng Anh" })).toBe("/x/");
-        expect(phonetic("école", { content_language: "vi", subject: "Tiếng Pháp" })).toBe("/x/");
+        for (const [front, subject] of [["école", "Tiếng Pháp"], ["école", "Pháp văn"], ["schön", "GERMAN"], ["café", "Anh văn"]] as const) expect(phonetic(front, { content_language: "vi", subject }), subject).toBe("/x/");
     });
 
     it("chủ đề gõ không dấu: nhắc model viết lại có dấu trước khi soạn (đo 27/12: hiểu nhầm 10/132 → 1/132)", () => {

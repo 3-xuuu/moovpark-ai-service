@@ -400,7 +400,7 @@ export function nameGridBlocks(text: string, language: string): string {
     return text
         .replace(new RegExp(`(.{0,40}?)(\\s{0,3})\\(["'\`*]*(${ids})["'\`*]*\\)`, "g"), (_all, before: string, gap: string, id: BlockType) => `${before}${has(before, id) ? "" : `${gap}(${w[id]})`}`)
         // Tiếng Anh dùng mã khối làm động từ ("PICK up every coin", "move FORWARD twice"): chỉ hạ chữ thường, thay bằng tên khối thì lặp chữ.
-        .replace(new RegExp(language === "vi" ? "(?!)" : "(?<=\\bmove )FORWARD\\b|\\b(?:JUMP|PICK|WAIT|REPEAT)(?= (?!blocks?\\b|commands?\\b|and\\b|or\\b|to\\b)[a-z])", "g"), (verb) => verb.toLowerCase())
+        .replace(new RegExp(language === "vi" ? "(?!)" : "(?<=\\b(?:[Mm]ov(?:e|es|ing)|[Gg]o(?:es|ing)?) [\"'`*]*)FORWARD\\b|\\b(?:JUMP|PICK|WAIT|REPEAT)(?=[\"'`*]* (?!blocks?\\b|commands?\\b|and\\b|or\\b|to\\b)[a-z0-9])", "g"), (verb) => verb.toLowerCase())
         // Phần giải nghĩa trong ngoặc bắt đầu bằng chính tên khối thì gộp lại: "REPEAT (lặp lại 3 lần)" → "lặp lại 3 lần".
         .replace(new RegExp(`\\b(${ids})\\b(["'\`*]*)(\\s{0,3}\\([^()]{1,60}\\))?`, "g"), (_all, id: BlockType, marks: string, gloss: string | undefined) => {
             const inside = gloss?.trim().slice(1, -1).trim() ?? "";

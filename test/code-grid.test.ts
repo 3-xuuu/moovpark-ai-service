@@ -79,6 +79,7 @@ describe("tự tìm lời giải mẫu", () => {
         expect(nameGridBlocks("Use TURN_LEFT (once)", "en")).toBe("Use turn left (once)");
         expect(nameGridBlocks("Go FORWARDS, REPEATED", "en")).toBe("Go FORWARDS, REPEATED");
         expect(nameGridBlocks("JUMP over the crate, then PICK the coin. PICK up every coin and move FORWARD twice.", "en")).toBe("jump over the crate, then pick the coin. pick up every coin and move forward twice.");
+        expect(nameGridBlocks("**PICK** up the coin, PICK 3 coins, Go FORWARD three cells", "en")).toBe("**pick** up the coin, pick 3 coins, Go forward three cells");
         expect(nameGridBlocks("Use the PICK block, REPEAT and TURN_LEFT.", "en")).toBe("Use the pick up coin block, repeat and turn left.");
         expect(nameGridBlocks("REPEAT (lặp lại 3 lần), **TURN_LEFT** (quay trái tại chỗ, không đi tới ô mới)", "vi")).toBe("lặp lại 3 lần, **quay trái** tại chỗ, không đi tới ô mới");
     });

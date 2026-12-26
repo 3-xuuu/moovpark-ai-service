@@ -591,27 +591,27 @@ const usedBlocks = (nodes: readonly GridNode[]): string[] => nodes.flatMap((n) =
 /** Cụm tiếng Việt gõ có dấu hoặc bỏ dấu cả chữ; "nêu" khác "nếu", "nhạy" khác "nhảy" (dùng `plain` thì lẫn). */
 const viWords = (source: string) => new RegExp(`(?<!\\p{L})(?:${source.replace(/\p{L}+/gu, (w) => (plain(w) === w ? w : `(?:${w}|${plain(w)})`))})(?!\\p{L})`, "iu");
 const side = (one: string, other: string, en: string, enOther: string) =>
-    viWords(`(?:rẽ|quay|quẹo)\\s+(?:sang\\s+)?(?:bên\\s+)?(?:${other}\\s*(?:,|/|-|và|hoặc|hay)?\\s*(?:(?:rẽ|quay)\\s+)?)?${one}|turn(?:ing|s)?\\s+(?:${enOther}\\s*(?:and|or|/|-)\\s*)?${en}`);
+    viWords(`(?:rẽ|quay|quẹo|xoay)\\s+(?:sang\\s+)?(?:bên\\s+)?(?:${other}\\s*(?:,|/|-|và|hoặc|hay)?\\s*(?:(?:rẽ|quay)\\s+)?)?${one}|turn(?:ing|s)?\\s+(?:${enOther}\\s*(?:and|or|/|-)\\s*)?${en}`);
 const GRID_TOPICS: [BlockType, RegExp][] = [
     ["TURN_LEFT", side("trái", "phải", "left", "right")],
     ["TURN_RIGHT", side("phải", "trái", "right", "left")],
-    ["REPEAT", viWords("(?:vòng|lệnh|khối|cấu\\s+trúc)\\s+lặp(?!\\s+(?:trinh|rap|phuong))|lặp\\s+(?:lại|\\d+|n)|loops?|repeat(?:s|ing|ed)?")],
+    ["REPEAT", viWords("(?:vòng|lệnh|khối|cấu\\s+trúc)\\s+lặp(?!\\s+(?:trinh|rap|phuong))|lặp\\s+(?:lại|\\d+|n|nhiều\\s+lần|với\\s+số\\s+lần)|loops?|repeat(?:s|ing|ed)?")],
     ["JUMP", viWords("nhảy|jump(?:s|ing)?")],
-    ["IF_OBSTACLE", viWords("nếu(?!\\s+(?:duoc|cach|ten|ra|len|cac))|điều\\s+kiện|rẽ\\s+nhánh|conditions?|conditionals?|(?<!(?:check|see|know|tell|ask|decide)\\s+)if")],
+    ["IF_OBSTACLE", viWords("nếu(?!\\s+(?:duoc|cach|ten|ra|len|cac|vi\\s+du|y\\s+nghia|quy\\s+tac|khai\\s+niem|dac\\s+diem|tac\\s+dung))|điều\\s+kiện|rẽ\\s+nhánh|conditions?|conditionals?|(?<!(?:check|see|know|tell|ask|decide)\\s+)if")],
 ];
-/** "chưa học vòng lặp", "không dùng nhảy": không phải bài dạy khối đó. */
-const NOT_TAUGHT = new RegExp(`${viWords("(?:không|chưa)\\s+(?:cần\\s+)?(?:dùng|học|cần|sử\\s+dụng)|without").source}[^,.;\\n]{0,30}`, "giu");
+/** "chưa học vòng lặp", "không dùng nhảy": không phải bài dạy khối đó; dừng ở "bằng", "mà", "nhờ" ("bớt khối không cần thiết bằng vòng lặp"). "đừng" chỉ nhận có dấu: bỏ dấu thì trùng "dùng". */
+const NOT_TAUGHT = new RegExp(`(?:${viWords("không|chưa|no|not|don't|without").source}|(?<!\\p{L})đừng(?!\\p{L}))(?:(?!\\s${viWords("mà|nhờ|bằng|để|thì|nếu|but|with|using").source})[^,.;:\\n]){0,30}`, "giu");
 /** Khối mà chủ đề (không đọc lời dặn: "không dùng vòng lặp") của bài CODE_GRID dạy: lời giải phải dùng tới. */
 export function gridTopicBlocks(input: Pick<ActivityGenerateRequestT, "topic" | "objective">): BlockType[] {
     const t = `${input.topic ?? ""} . ${input.objective ?? ""}`.normalize("NFC").replace(NOT_TAUGHT, " ");
     return GRID_TOPICS.flatMap(([block, re]) => (re.test(t) ? [block] : []));
 }
 /** Đề nói vị trí trên/dưới: lật lưới là đề sai. */
-const UP_DOWN = /(?<!\p{L})(?:trên(?!\s+(?:bản đồ|lưới|màn hình|đường))|dưới|lên|xuống|top|bottom|up|down|above|below|under|(?:first|second|last) row)(?!\p{L})/iu;
+const UP_DOWN = /(?<!\p{L})(?:trên(?!\s+(?:bản đồ|lưới|màn hình|đường))|dưới|(?<!cố )lên|xuống|hàng\s+(?:đầu|cuối|thứ|\d)|top|bottom|up|down|above|below|under|(?:first|second|third|last) row|row \d)(?!\p{L})/iu;
 /** Đề có nói tới xu (không phải "không cần nhặt xu"); `\b` của JS coi "xuất phát" có chữ "xu". */
-const MENTIONS_COINS = /(?<!(?:không|chưa|no|not|without|n't)\s[^.\n]{0,20})(?<!\p{L})(?:xu|coins?)(?!\p{L})/iu;
+const MENTIONS_COINS = /(?<!(?:không|chưa|no|not|without|n't)\s(?![^.\n]{0,20}(?:quên|sót|bỏ|miss|forget|leave))[^.,;\n]{0,20})(?<!\p{L})(?:xu|coins?)(?!\p{L})/iu;
 /** Giáo viên hay đề chỉ cho một chiều quay. */
-const ONE_TURN_ONLY = /(?:chỉ|(?<!\p{L})chi|only)[^.\n]{0,30}(?:trái|trai|phải|phai|left|right)/iu;
+const ONE_TURN_ONLY = /(?<!\p{L})(?:chỉ|chi|only)(?!\p{L}|\s+(?:huy|dẫn|dan|đường|duong)(?!\p{L}))[^.\n]{0,20}(?<!\p{L})(?:rẽ|re|quay|quẹo|queo|turns?)\s+(?:sang\s+|bên\s+|ben\s+)?(?:trái|trai|phải|phai|left|right)(?!\p{L})/iu;
 /** Số từ đề đang ghi: "25 words", "**250** words", "about 100 words". */
 const STATED_WORDS = /(?<!\d)(\d{2,4})(?!\d)(?=[^\n\d]{0,12}?\bwords?\b)/gi;
 /** Số từ giáo viên gõ trong lời dặn: "viet 200 tu", "80 chữ", "150 words". */
@@ -623,7 +623,7 @@ export function hideSolution(starter: string, solution: string): string {
     const isComment = (l: string) => /^\s*(?:#|\/\/)/.test(l);
     const given = bare(lines.filter((l) => !isComment(l)).join("\n"));
     const secret = [...solution.split("\n"), ...(solution.match(/[\w.]+\([^()\n]*\)/g) ?? [])].map(bare)
-        .filter((s) => s.length >= 8 && !given.includes(s) && !/^(?:#|\/\/)|^(?:input|print|readline|console\.log|int|str|Number|String)\(/.test(s));
+        .filter((s) => s.length >= 6 && !given.includes(s) && !/^(?:return|break|continue|finally)[;:]?$/.test(s) && !/^(?:#|\/\/)|^(?:input|print|readline|console\.log|int|str|Number|String)\(/.test(s));
     return lines.filter((l) => {
         const text = isComment(l) ? bare(l) : "";
         return !text || !secret.some((s) => text.includes(s));
@@ -2502,7 +2502,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
             const c = obj(x, `cards[${i}]`);
             // V2: phiên âm + câu ví dụ hiện trong Sổ tay từ vựng. `id` để trống: moov-app tự suy từ mặt trước như thẻ giáo viên tự tạo.
             // Phiên âm chỉ cho từ của ngôn ngữ đang học: thẻ tiếng Việt trong khoá tiếng Việt mà ghi IPA thì sai và vô ích (prod 27/12).
-            const phonetic = input.content_language === "vi" && !/tieng (?!viet)|ngoai ngu|english/.test(plain(input.subject ?? "")) && (/[à-ỹđ]/iu.test(String(c.front).normalize("NFC")) || /tieng viet|ngu van/.test(plain(input.subject ?? ""))) ? null : optionalStr(c.phonetic, `cards[${i}].phonetic`, 100);
+            const phonetic = input.content_language === "vi" && !/tieng (?!viet)|ngoai ngu|english/.test(plain(input.subject ?? "")) && (/[ăđơưạ-ỹ]/iu.test(String(c.front).normalize("NFC")) || /tieng viet|ngu van/.test(plain(input.subject ?? ""))) ? null : optionalStr(c.phonetic, `cards[${i}].phonetic`, 100);
             const example = optionalStr(c.example, `cards[${i}].example`, 500);
             return {
                 front: str(c.front, `cards[${i}].front`, 300),
@@ -2740,10 +2740,10 @@ const BUILDERS: Record<SupportedType, Builder> = {
             const other = one === "TURN_LEFT" ? "TURN_RIGHT" : "TURN_LEFT";
             const free = solveGrid(rows, new Set([...allowed, other]));
             const own = solveGrid(rows, allowed);
-            const only = ONE_TURN_ONLY.test(`${teacherInstructions(input.instructions)}\n${String(o.task)}`);
-            if (free?.includes(other) && !only && !(own && own.length <= free.length)) {
+            const only = ONE_TURN_ONLY.test(`${input.topic ?? ""}\n${teacherInstructions(input.instructions)}\n${String(o.task)}`);
+            if (free?.includes(other) && !(own && own.length <= free.length)) {
                 if (taught.includes(one) && !free.includes(one) && !UP_DOWN.test(String(o.task).replace(/pick up|pick them up|pick it up/gi, ""))) rows = flipRows(rows);
-                else allowed.add(other);
+                else if (!only) allowed.add(other);
             }
         }
         if (taught.includes("IF_OBSTACLE")) rows = faceForIf(rows);
@@ -2768,9 +2768,11 @@ const BUILDERS: Record<SupportedType, Builder> = {
         // Lời giải có khối nếu cần ít nhất 4 khối: giáo viên giới hạn ít hơn thì giữ lời giải ngắn, không để thành lỗi cứng.
         const typed = TEACHER_MAX_BLOCKS.exec(teacherInstructions(input.instructions));
         const teacherMax = typed ? Number(typed[1] ?? typed[2]) : null;
+        // Đề tự ghi số khối ("dùng tối đa 3 khối") thì giới hạn là maxBlocks của model.
+        const cap = teacherMax ?? (BLOCK_LIMIT.test(String(o.task)) && typeof o.maxBlocks === "number" ? o.maxBlocks : MAX_BLOCKS);
         const solve = (map: string[]) => {
             const found = taught.includes("IF_OBSTACLE") ? solveWithIf(map) : null;
-            const withIf = found && teacherMax !== null && countBlocks(found) > teacherMax ? null : found;
+            const withIf = found && countBlocks(found) > cap ? null : found;
             return withIf ?? toProgram(solveGrid(map, allowed)!, allowed.has("REPEAT") || taught.includes("REPEAT"));
         };
         let sampleSolution = solve(rows);
