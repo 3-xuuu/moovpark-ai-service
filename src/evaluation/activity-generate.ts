@@ -514,53 +514,66 @@ export const TALK_TASKS: Record<string, { lead: string; prep: number; talk: numb
     "TOEIC_SW/TOEIC_S_RESPOND_WITH_INFO": { lead: "Use the information below to answer the question.", prep: 45, talk: 15 },
     "TOEIC_SW/TOEIC_S_OPINION": { lead: "State your opinion on the question below and support it with reasons or examples.", prep: 45, talk: 60 },
 };
-// "p" theo sau là số chỉ là phút khi dính liền ("1p30"): "ielts 6.5 p2" là phần 2. "the 80s" là thập niên.
-const TALK_TIME = /(?<![\d.,])(?<!\bthe )(\d+(?:[.,]\d+)?)\s*(phut|min(?:ute)?s?|(?<=\d)p|p(?!\s*\d)|giay|sec(?:ond)?s?|s)(?![a-z])(?:\s*(?:va\s|and\s)?\s*(?:(\d+)\s*(?:giay|sec(?:ond)?s?|s)(?![a-z])|(\d+)(?!\s*[a-z\d])|(ruoi)))?/g;
-const SPEAK = "noi|tra loi|speak|talk|answer";
-const NEXT_TIME = "\\s+(?:(?:trong|khoang|toi da|it nhat|for|about|up to)\\s+)*\\d";
-// Mỗi vế là một giờ: "30s chuẩn bị, 1 phút nói", "chuan bi 1 phut noi 2 phut", "noi 1 phut (chuan bi 30s)". "1 phút và 30 giây", "1,5 phút" không cắt.
-const TALK_PARTS = new RegExp(`[;\\n()/]|[,.](?!\\d)|(?<!(?:phut|min|minutes?|\\dp)\\s*)\\s(?:va|and|roi)\\s|\\s(?=(?:chuan bi|suy nghi|${SPEAK})${NEXT_TIME})`);
-const SPEAK_TIME = new RegExp(`\\b(?:${SPEAK})${NEXT_TIME}|(?:phut|minutes?|\\dp)\\s+(?:de\\s+)?(?:${SPEAK})\\b`);
-/** Giờ giáo viên gõ cho bài nói ("noi 1p30s, chuan bi 30 giay"). Đọc bằng code: để model đọc thì 2/6 lượt bỏ qua (đo thật 27/12). */
+// "p" theo sau là số chỉ là phút khi dính liền ("1p30"): "ielts 6.5 p2" là phần 2. "the 80s" là thập niên. "1 phut 5 cau hoi": 5 là số câu, không phải giây.
+const TALK_COUNTED = "(?:cau|y|hs|hoc|ban|em|cap|nhom|nguoi|lan|tu|doan|bai|part|phan|questions?|sentences?|words?|students?)\\b";
+const TALK_TOKENS = new RegExp(
+    `(?<![\\d.,])(?<!\\bthe )(\\d+(?:[.,]\\d+)?)\\s*(phut|min(?:ute)?s?|(?<=\\d)p|p(?!\\s*\\d)|giay|sec(?:ond)?s?|s)(?![a-z])(?:\\s*(?:va\\s|and\\s)?\\s*(\\d+)\\s*(?:giay|sec(?:ond)?s?|s)(?![a-z])|\\s*(\\d+)(?![a-z\\d]|\\s*(?:phut|min|p\\b|${TALK_COUNTED}))|\\s*(ruoi))?` +
+        "|\\b(chuan bi|(?<!\\bnoi (?:ve |len )?)suy nghi|prep(?:are|aration)?|think)\\b|\\b(?:noi|tra loi|speak|talk|answer)\\b", "g");
+/**
+ * Giờ giáo viên gõ cho bài nói ("noi 1p30s, chuan bi 30 giay"). Đọc bằng code: để model đọc thì 2/6 lượt bỏ qua (đo thật 27/12).
+ * Mỗi giờ đi với một chữ "chuẩn bị" hay "nói": câu mở đầu bằng chữ thì giờ theo chữ đứng trước ("noi 1 phut chuan bi 30s"), mở đầu bằng giờ thì theo chữ đứng sau ("30s chuan bi 1 phut noi").
+ */
 export function talkTimes(instructions: string | null | undefined): { prep?: number; talk?: number } {
+    const text = plain(teacherInstructions(instructions)).replace(/\b[ap]\.\s?m\b\.?/g, " ");
+    const tokens = [...text.matchAll(TALK_TOKENS)].map((m) => {
+        const minutes = /^[pm]/.test(m[2] ?? "");
+        const seconds = m[1] ? Math.round(Number(m[1].replace(",", ".")) * (minutes ? 60 : 1)) + (minutes ? (m[5] ? 30 : Number(m[3] ?? m[4] ?? 0)) : 0) : null;
+        return { seconds, kind: m[6] ? ("prep" as const) : ("talk" as const), from: m.index, to: m.index + m[0].length, used: false };
+    });
+    const timeFirst = tokens[0]?.seconds != null;
     const out: { prep?: number; talk?: number } = {};
-    for (const part of plain(teacherInstructions(instructions)).replace(/\b[ap]\.\s?m\b\.?/g, " ").split(TALK_PARTS)) {
-        const m = [...part.matchAll(TALK_TIME)].at(-1);
-        if (!m) continue;
-        const minutes = /^[pm]/.test(m[2]!);
-        const seconds = Math.round(Number(m[1]!.replace(",", ".")) * (minutes ? 60 : 1)) + (minutes ? (m[5] ? 30 : Number(m[3] ?? m[4] ?? 0)) : 0);
-        if (/chuan bi|prep/.test(part) || (/suy nghi|think/.test(part) && !new RegExp(`\\b(?:${SPEAK})\\b`).test(part))) out.prep = Math.min(180, seconds);
-        // Quá 3 phút mà không đi với "nói": giờ của chủ đề ("tập thể dục 30 phút mỗi ngày", "tiết học 45 phút").
-        else if (seconds <= 180 || SPEAK_TIME.test(part)) out.talk = Math.min(180, Math.max(5, seconds));
-    }
+    tokens.forEach((t, i) => {
+        if (t.seconds === null) return;
+        const free = (list: typeof tokens) => list.find((x) => x.seconds === null && !x.used);
+        const before = free(tokens.slice(0, i).reverse());
+        const after = free(tokens.slice(i + 1));
+        const word = timeFirst ? after ?? before : before ?? after;
+        // Không có chữ nào: "1p30" là giờ nói. Đã đủ giờ cho mọi chữ thì số còn lại là chuyện khác ("noi 1 phut roi 30 giay hoi dap").
+        if (!word && tokens.some((x) => x.seconds === null)) return;
+        // Quá 3 phút mà không đứng cạnh chữ "nói": giờ của chủ đề ("noi ve viec tap the duc 30 phut moi ngay", "tiet hoc 45 phut").
+        const gap = word ? text.slice(Math.min(word.to, t.to), Math.max(word.from, t.from)).trim() : "xa xa xa xa";
+        if (t.seconds > 180 && gap.split(/\s+/).length > 3) return;
+        if (word) word.used = true;
+        if (word?.kind === "prep") out.prep ??= Math.min(180, t.seconds);
+        else out.talk ??= Math.min(180, Math.max(5, t.seconds));
+    });
     return out;
 }
 /**
  * Dạng đề của bài TALK: `talk_guide`, không có thì tên kỳ thi giáo viên gõ, rồi trình độ, rồi tuổi (form Studio không gửi tuổi: đoán theo "lớp N").
- * "pet", "ket", "b1" chỉ đọc ở `level` hoặc sau "trình độ", "thi": "my pet", "ket ban" là chủ đề; "sentence starters" không phải kỳ thi Starters.
+ * "pet", "ket", "b1" chỉ đọc ở `level` hoặc sau "trình độ", "thi": "my pet", "ket ban" là chủ đề.
  */
 export function talkTask(input: Pick<ActivityGenerateRequestT, "talk_guide" | "level" | "topic" | "instructions" | "learner_age">): { rubric: string; task_type: string } {
     if (input.talk_guide) return input.talk_guide;
-    const instructions = plain(teacherInstructions(input.instructions)).replace(/\b(?:sentence|conversation)\s+starters?\b/g, " ");
-    const topic = plain(input.topic ?? "").replace(/\b(?:sentence|conversation)\s+starters?\b/g, " ");
+    const instructions = plain(teacherInstructions(input.instructions));
+    const topic = plain(input.topic ?? "");
     const typed = `${plain(input.level ?? "")} ${instructions}`;
     const all = `${typed} ${topic}`;
     if (/\bielts\b/.test(all)) return { rubric: "IELTS_ACADEMIC", task_type: `IELTS_PART_${/\b(?:part|phan|p)\s*([123])\b/.exec(all)?.[1] ?? 2}` };
     if (/\btoeic\b/.test(all)) {
         // Đề ETS: câu 5–7 (phần 3) trả lời câu hỏi, câu 8–10 (phần 4) có trang thông tin, câu 11 (phần 5) nêu ý kiến.
-        const [, q, part] = /\b(?:cau|questions?|q)\s*(\d+)|\b(?:part|phan)\s*(\d)/.exec(all) ?? [];
+        const [, q, part] = /\b(?:cau(?:\s+hoi)?(?:\s+so)?|questions?|q)\s*(\d+)(?!\d|\s*(?:s|giay|p|phut)\b)|\b(?:part|phan)\s*(\d)/.exec(all) ?? [];
         const n = part ? { 3: 5, 4: 8 }[part] ?? 11 : Number(q ?? 11);
         return { rubric: "TOEIC_SW", task_type: n >= 5 && n <= 7 ? "TOEIC_S_RESPOND" : n >= 8 && n <= 10 ? "TOEIC_S_RESPOND_WITH_INFO" : "TOEIC_S_OPINION" };
     }
     const level = `${plain(input.level ?? "")} ${[...instructions.matchAll(/\b(?:trinh do|level|cefr|(?:luyen |de |on )?thi)\s+(?:cambridge\s+)?(a1|a2|b1|b2|ket|pet)\b/g)].map((m) => m[1]).join(" ")}`;
-    const grade = /\b(?:lop|grade)\s*(\d{1,2})\b/.exec(typed)?.[1];
+    const grade = /\b(?:lop|grade)\s*(1[0-2]|[1-9])(?!\d)(?!\s*(?:hs|hoc sinh|em|ban)\b)/.exec(typed)?.[1];
     const age = input.learner_age ?? (grade ? Number(grade) + 5 : 13);
-    const exam = /\bstarters?\b|\bpre[- ]?a1\b/.test(typed) ? "CAMBRIDGE_PRE_A1_STARTERS"
-        : /\bmovers?\b/.test(all) || /\ba1\b/.test(level) ? "CAMBRIDGE_A1_MOVERS"
-        : /\bflyers?\b/.test(all) ? "CAMBRIDGE_A2_FLYERS"
-        : /\b(?:ket|a2)\b/.test(level) ? (age < 12 ? "CAMBRIDGE_A2_FLYERS" : "CAMBRIDGE_A2_KEY")
-        : /\b(?:pet|preliminary|[bc][12])\b/.test(level) ? "CAMBRIDGE_B1_PRELIMINARY"
-        : /\bstarters?\b/.test(topic) || age < 8 ? "CAMBRIDGE_PRE_A1_STARTERS" : age < 10 ? "CAMBRIDGE_A1_MOVERS" : age < 12 ? "CAMBRIDGE_A2_FLYERS" : age < 15 ? "CAMBRIDGE_A2_KEY" : "CAMBRIDGE_B1_PRELIMINARY";
+    // Trình độ ghi rõ thắng chữ gặp trong chủ đề hay lời dặn: "cho vai cau starter", "designing flyers for a school event".
+    const cefr = /\b(?:pet|preliminary|[bc][12])\b/.test(level) ? "CAMBRIDGE_B1_PRELIMINARY" : /\b(?:ket|a2)\b/.test(level) ? (age < 12 || /\bflyers?\b/.test(typed) ? "CAMBRIDGE_A2_FLYERS" : "CAMBRIDGE_A2_KEY") : null;
+    const young = (t: string) => (/\bstarters?\b|\bpre[- ]?a1\b/.test(t) ? "CAMBRIDGE_PRE_A1_STARTERS" : /\bmovers?\b/.test(t) ? "CAMBRIDGE_A1_MOVERS" : /\bflyers?\b/.test(t) ? "CAMBRIDGE_A2_FLYERS" : null);
+    const exam = young(plain(input.level ?? "")) ?? cefr ?? young(instructions) ?? (/\ba1\b/.test(level) ? "CAMBRIDGE_A1_MOVERS" : null) ?? young(topic)
+        ?? (age < 8 ? "CAMBRIDGE_PRE_A1_STARTERS" : age < 10 ? "CAMBRIDGE_A1_MOVERS" : age < 12 ? "CAMBRIDGE_A2_FLYERS" : age < 15 ? "CAMBRIDGE_A2_KEY" : "CAMBRIDGE_B1_PRELIMINARY");
     return { rubric: exam, task_type: /KEY|PRELIMINARY/.test(exam) ? "DISCUSSION" : "ANSWER_QUESTION" };
 }
 /**
@@ -2609,11 +2622,11 @@ const BUILDERS: Record<SupportedType, Builder> = {
             info = `**${noYear(title)}**\n\nDate: ${noYear(date)}\n\nPlace: ${place}\n\n${rows.map((r) => `- ${r}`).join("\n")}`;
             // Người gọi hỏi điều trang không có thì em không trả lời được: mỗi điều hỏi phải kèm dòng có câu trả lời.
             const flat = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
-            const facts = flat([title, date, place, ...rows].join("\n"));
+            const facts = flat(["title", title, "date", date, "place", place, ...rows].join("\n"));
             for (const [i, x] of list(o.answers, "answers", 1, 4).entries()) {
                 const from = str(obj(x, `answers[${i}]`).line, `answers[${i}].line`, 200);
                 // Model gộp hai chỗ của trang vào một dòng ("Friday, October 20, Room 5"): từng phần phải có trên trang.
-                if (!/[\p{L}\p{N}]/u.test(from) || !from.split(/[,;:]/).every((x) => !/[\p{L}\p{N}]/u.test(x) || facts.includes(flat(x)))) throw new Error(`answers[${i}].line "${from.slice(0, 80)}" is not on the page: the caller may only ask for facts written in "info"`);
+                if (!/[\p{L}\p{N}]/u.test(from) || !from.split(/[,;]|:(?!\d)/).every((x) => !/[\p{L}\p{N}]/u.test(x) || facts.includes(flat(x)))) throw new Error(`answers[${i}].line "${from.slice(0, 80)}" is not on the page: the caller may only ask for facts written in "info"`);
             }
         }
         const times = talkTimes(input.instructions);
@@ -3190,7 +3203,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         if (c.taskType === "IELTS_PART_2" ? !/^\W*describe\b/i.test(question) || question.includes("?") : (question.match(/\?/g) ?? []).length > 2) {
             return soft(c.taskType === "IELTS_PART_2" ? '"question" must be the topic line of the card only, starting with "Describe"; the points go in "cues"' : "the learner records one short answer: ask one question, with at most one short follow-up such as \"Why?\"");
         }
-        if (/\b(?:full name|address|phone number|name of your school|(?:which|what) school|where do you go to school)\b/i.test(question) && !c.info) return soft("the answer is recorded: never ask a child for a full name, address, school name or phone number; ask about likes, habits or experiences instead");
+        if (/\b(?:full name|(?:your|home|email) address|phone number|name of your school|(?:which|what) school (?:do|did|are|is)|where do you go to school)\b/i.test(question) && !c.info) return soft("the answer is recorded: never ask a child for a full name, address, school name or phone number; ask about likes, habits or experiences instead");
         if (c.taskType === "TOEIC_S_RESPOND_WITH_INFO" && !question.includes("?")) return soft('"question" must be what the caller says, ending with the question about the schedule');
         // Câu trả lời được bằng "yes" hay một từ mà câu dẫn không đòi lý do ("Do you like pets or wild animals?"): em nói hai giây là hết.
         const lead = (c.prompt as { markdown: string }[])[0]!.markdown;

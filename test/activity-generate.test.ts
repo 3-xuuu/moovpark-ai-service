@@ -3279,6 +3279,14 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(pick({ level: "Grade 4" })).toBe("CAMBRIDGE_A1_MOVERS/ANSWER_QUESTION");
         expect(pick({ level: "Lớp 11" })).toBe("CAMBRIDGE_B1_PRELIMINARY/DISCUSSION");
         expect(pick({ instructions: "trình độ B1" })).toBe("CAMBRIDGE_B1_PRELIMINARY/DISCUSSION");
+        expect(pick({ level: "B1", instructions: "cho vai cau starter" })).toBe("CAMBRIDGE_B1_PRELIMINARY/DISCUSSION");
+        expect(pick({ level: "B1", topic: "designing flyers for a school event" })).toBe("CAMBRIDGE_B1_PRELIMINARY/DISCUSSION");
+        expect(pick({ level: "A2", instructions: "de flyers", learner_age: 13 })).toBe("CAMBRIDGE_A2_FLYERS/ANSWER_QUESTION");
+        expect(pick({ instructions: "lop 30 hs, hoi ve so thich" })).toBe("CAMBRIDGE_A2_KEY/DISCUSSION");
+        expect(pick({ level: "Lớp 5A" })).toBe("CAMBRIDGE_A2_FLYERS/ANSWER_QUESTION");
+        expect(pick({ instructions: "toeic cau hoi 8-10" })).toBe("TOEIC_SW/TOEIC_S_RESPOND_WITH_INFO");
+        expect(pick({ instructions: "toeic câu số 5" })).toBe("TOEIC_SW/TOEIC_S_RESPOND");
+        expect(pick({ level: "TOEIC", instructions: "moi cau 15s, part 3" })).toBe("TOEIC_SW/TOEIC_S_RESPOND");
         expect(pick({ instructions: "luyen thi PET" })).toBe("CAMBRIDGE_B1_PRELIMINARY/DISCUSSION");
         expect(pick({})).toBe("CAMBRIDGE_A2_KEY/DISCUSSION");
     });
@@ -3299,6 +3307,11 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             ["noi khoang 1-2 phut", { talk: 120 }], ["part 2, noi 1p30s", { talk: 90 }], ["5 phut noi", { talk: 180 }],
             ["ielts 6.5 p2", {}], ["ielts band 6 p1", {}], ["unit 3 p2", {}], ["music in the 1990s", {}], ["fashion in the 80s", {}], ["su kien luc 2 p.m.", {}], ["tiet hoc 45 phut", {}],
             ["noi ve viec tap the duc 30 phut moi ngay", {}],
+            ["chuan bi 1 phut va noi lien tuc 2 phut", { prep: 60, talk: 120 }], ["chuan bi 1 phut roi noi trong vong 2 phut", { prep: 60, talk: 120 }], ["chuan bi 1 phut va 2 phut noi", { prep: 60, talk: 120 }],
+            ["noi 1p30 ve gia dinh", { talk: 90 }], ["noi 1 phut 30 moi cau", { talk: 90 }], ["30s chuan bi 1 phut noi", { prep: 30, talk: 60 }], ["45s chuan bi 15s tra loi", { prep: 45, talk: 15 }],
+            ["cho 1 phut suy nghi roi noi 2 phut", { prep: 60, talk: 120 }], ["nói 1 phút về việc chuẩn bị đón Tết", { talk: 60 }], ["noi 1 phut dung prepositions", { talk: 60 }], ["chuan bi bai noi dai 1 phut", { talk: 60 }],
+            ["30 seconds to prepare and 1 minute to speak", { prep: 30, talk: 60 }], ["prepare for 1 minute and speak for 2 minutes", { prep: 60, talk: 120 }], ["noi 1 phut roi 30 giay hoi dap", { talk: 60 }],
+            ["noi 1 phut ve viec tap the duc 30 phut moi ngay", { talk: 60 }], ["ielts part 2 chuan bi 1 phut noi 1-2 phut", { prep: 60, talk: 120 }],
         ];
         for (const [s, want] of cases) expect(talkTimes(s), s).toEqual(want);
     });
@@ -3333,6 +3346,8 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const room = { ...info, rows: [...info.rows.slice(0, 2), "2:00 p.m. Quiz, Room 2024"] };
         const at = (line: string) => make("TOEIC_SW", "TOEIC_S_RESPOND_WITH_INFO", { question, info: room, answers: [{ asks: "room", line }] });
         expect(JSON.stringify(at("Friday, October 20, 2025, Quiz").content)).toContain("Room 2024");
+        expect(() => at("Place: Room 5")).not.toThrow();
+        expect(() => at("9:30 a.m. Workshop")).toThrow(/is not on the page/);
         expect(() => at("Room 2031")).toThrow(/is not on the page/);
         expect(() => at("o")).toThrow(/is not on the page/);
         // Dạng khác thì bỏ cues, info model viết thừa: moov-app từ chối cues ngoài IELTS phần 2.
@@ -3352,7 +3367,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         soft("What is your name and where do you go to school?", /never ask a child/);
         soft("What is it? Where is it? Who has it? Why?", /ask one question/);
         for (const q of ["What pets do you like?", "Do you like pets? Why?", "Did you have a good weekend? What did you do?", "Tell me about your pet.", "Do you like taking photos or drawing pictures? Why?"]) expect(() => ask(q), q).not.toThrow();
-        for (const q of ["Can you tell me about your best friend?", "Do you like football, and why?"]) expect(() => ask(q), q).not.toThrow();
+        for (const q of ["Can you tell me about your best friend?", "Do you like football, and why?", "What school subjects do you like? Why?", "How should governments address traffic problems?"]) expect(() => ask(q), q).not.toThrow();
         soft("Do you like school?\n\nUseful words: teacher, friends", /answered with one word/);
         // Câu dẫn của DISCUSSION đã đòi lý do.
         expect(() => ask("Do you like dolls or cars?", "DISCUSSION")).not.toThrow();
