@@ -55,6 +55,10 @@ export const BLANK_CHECK_PROMPT = stripComments(load("fill-blank-check.system.md
 export const SENSE_CHECK_PROMPT = stripComments(load("fill-sense-check.system.md"));
 /** MCQ: lượt riêng tự làm câu trắc nghiệm (không thấy đáp án) để bắt câu có nhiều lựa chọn đúng hay đánh dấu sai. */
 export const MCQ_CHECK_PROMPT = stripComments(load("mcq-check.system.md"));
+/** MCQ môn Toán, khoa học tự nhiên: lượt riêng giải bài trước rồi mới so với các lựa chọn. */
+export const MCQ_SOLVE_PROMPT = stripComments(load("mcq-solve.system.md"));
+/** Điền đáp số từ lớp 6: lượt riêng giải lại bài (không thấy đáp số), code so hai số. */
+export const NUMERIC_SOLVE_PROMPT = stripComments(load("numeric-solve.system.md"));
 /** Tài liệu có từ khoá bạo lực: lượt riêng hỏi đúng 1 câu "có phải tin bạo lực không" trước khi sinh bài/dàn bài. */
 export const SOURCE_SAFETY_PROMPT = stripComments(load("source-safety.system.md"));
 /** C13: có tài liệu mà chủ đề không có trong đó → lượt riêng hỏi "chủ đề có trong tài liệu không" (prompt sinh bài không giữ được luật này với tiếng Anh). */
