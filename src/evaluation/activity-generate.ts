@@ -12,6 +12,7 @@ import { codeTextProblem } from "./code-text.js";
 import { attachMedia, hasMediaMark, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks, type MediaItem } from "./activity-media.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, padRows, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
+import { poemRules } from "./vi-poem-rules.js";
 import { RHYME_WORDS } from "./vi-rhyme-words.js";
 
 /**
@@ -665,6 +666,10 @@ export function lostPicturesRule(source: string | null | undefined, hasImages: b
     return `source_text comes from pages with pictures the learner cannot see (${lost}). Never ask what a lost picture shows (who is doing what, where something is, its colour, yes/no about the picture) and never use answer-key lines about a picture as facts; use only facts the words of the source state, or practise the words and sentence patterns.`;
 }
 
+/** Lời dặn đã bỏ phần job nối thêm: tên bài trước ("Thơ lục bát") không biến bài "Từ láy" thành bài luật thơ. */
+const lessonPoemRules = (input: { topic?: string | null; objective?: string | null; instructions?: string | null; learner_age?: number | null }) =>
+    poemRules(input.learner_age, input.topic, input.objective, teacherInstructions(input.instructions));
+
 export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWritten: string[] = []): LlmMessage[] {
     const labels = mediaLabels(input.available_media, input.source?.text);
     // writing_guide chỉ có dạng đề không hình; máy chấm chỉ đọc chữ của đề.
@@ -706,7 +711,10 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     const rhymes = bankWords
         ? `This lesson practises the rhymes ${lessonRhymes(input).map((r) => `"${r}"`).join(", ")}. Unless the teacher's instructions ask for other words, another number or another form, choose ${Math.min(4, bankWords)} different words from rhyme_words, covering as many of the rhymes as possible, then write one short, natural sentence for each word in which only that word fits, and blank exactly that word. Write no sentence without a blank.`
         : null;
-    const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes].filter(Boolean).join("\n");
+    const poem = lessonPoemRules(input);
+    // Model hay bịa câu thơ làm ví dụ ("Trăng sáng ngồi bên hiên") rồi phân tích vần sai.
+    const verse = poem && `${poem}\nEverything this activity says about rhyme, tone, lines or syllables must agree with these rules. Show a pattern by line numbers ("dòng 1 vần với dòng 4") or letters (a b b a). Quote no line of verse except the ones above, in source_text or in the teacher's instructions, and make none up unless the teacher asks for verse.`;
+    const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse].filter(Boolean).join("\n");
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
@@ -3184,7 +3192,7 @@ type McqOption = { id: string; text: string; correct: boolean };
  * chỉ đặc điểm của bông hoa?" (thơm, vàng, đẹp đều đúng), "The dog is ___ the bed" (on, under đều được) → học sinh chọn đúng vẫn bị chấm sai.
  * Output kiểm tra hỏng hay đề có ảnh (lượt kiểm không thấy ảnh) → coi như không lệch (không chặn bài vì lỗi của bước kiểm).
  */
-export async function disputedOptions(content: Record<string, unknown>, input: Pick<ActivityGenerateRequestT, "topic" | "objective" | "source" | "learner_age">, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal) {
+export async function disputedOptions(content: Record<string, unknown>, input: Pick<ActivityGenerateRequestT, "topic" | "objective" | "source" | "learner_age"> & { instructions?: string | null }, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal) {
     type Disputed = McqOption & { why: string };
     const c = content as { prompt: { type: string; markdown: string }[]; options: McqOption[] };
     if (computedMcq.has(content)) return [] as Disputed[];
@@ -3200,7 +3208,7 @@ export async function disputedOptions(content: Record<string, unknown>, input: P
         purpose: "activity-generate",
         messages: [
             { role: "system", content: MCQ_CHECK_PROMPT },
-            { role: "user", content: `<data type="mcq_check_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>` },
+            { role: "user", content: [`<data type="mcq_check_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>`, lessonPoemRules(input)].filter(Boolean).join("\n") },
         ],
         thinking: false,
         temperature: 0,
@@ -3237,7 +3245,7 @@ async function undeterminedBlanks(activity: Activity, input: ActivityGenerateReq
         purpose: "activity-generate",
         messages: [
             { role: "system", content: BLANK_CHECK_PROMPT },
-            { role: "user", content: `<data type="blank_check_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>` },
+            { role: "user", content: [`<data type="blank_check_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>`, lessonPoemRules(input)].filter(Boolean).join("\n") },
         ],
         thinking: false,
         temperature: 0,
