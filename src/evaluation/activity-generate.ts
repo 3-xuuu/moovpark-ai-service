@@ -1874,8 +1874,18 @@ function looksMath(expression: string, before = ""): boolean {
     if (!/\\[a-z]+|[\^_=+\-×÷/]/iu.test(expression) && /\b[\p{L}]{2,}\b/u.test(plain)) return false;
     return /\d|\\[a-z]+|[\^_=+\-×÷/]|(?:^|[^\p{L}])\p{L}(?:$|[^\p{L}])/iu.test(plain === expression ? expression : `${expression} ${plain}`);
 }
-// Đường dẫn Windows cũng để nguyên: "C:\\log\\app.txt" có chữ trùng lệnh LaTeX.
-const outsideCode = (text: string, convert: (part: string) => string) => text.split(/(```[\s\S]*?```|`[^`\n]*`|(?<![A-Za-z])[A-Za-z]:(?:\\[^\s\\{}$"'<>|?*]+)+(?![{\w$])|(?<![^\s"'(])\\\\[A-Za-z][\w.-]+\\[^\s{}$]+)/).map((part, i) => (i % 2 ? part : convert(part))).join("");
+const CODE_OR_PATH = /```[\s\S]*?```|`[^`\n]*`|(?<![A-Za-z])[A-Za-z]:(?:\\[^\s\\{}$"'<>|?*]+)+(?![{\w$])|(?<![^\s"'(])\\\\[A-Za-z][\w.-]+\\[^\s{}$]+/g;
+/** Đổi phần nằm ngoài code. Đường dẫn Windows cũng để nguyên ("C:\\log\\app.txt" có chữ trùng lệnh LaTeX), trừ khi nó nằm trong công thức ("$x:\\left(2+3\\right)$": ":" là chia). */
+function outsideCode(text: string, convert: (part: string) => string): string {
+    let out = "", from = 0;
+    for (const m of text.matchAll(CODE_OR_PATH)) {
+        const line = text.slice(text.lastIndexOf("\n", m.index) + 1, m.index), after = text.slice(m.index).split("\n", 1)[0]!;
+        if (!m[0].startsWith("`") && (line.match(/\$\$?/g)?.length ?? 0) % 2 && after.includes("$")) continue;
+        out += convert(text.slice(from, m.index)) + m[0];
+        from = m.index + m[0].length;
+    }
+    return out + convert(text.slice(from));
+}
 
 /** Model đôi khi viết công thức kiểu "\\(…\\)", "\\[…\\]" (prod 27/12: "phân số \\(12/18\\)" hiện nguyên): đổi về dấu $ như các chỗ khác. */
 const dollarMath = (text: string) => text.replace(/\\\(([^\r\n]{1,200}?)\\\)|\\\[([\s\S]{1,400}?)\\\]/g, (span, inline?: string, block?: string) => {
@@ -1885,7 +1895,9 @@ const dollarMath = (text: string) => text.replace(/\\\(([^\r\n]{1,200}?)\\\)|\\\
 });
 export function displayMath(text: string): string {
     // KaTeX không có \\textpercent.
-    return outsideCode(text, (part) => arrows(dollarMath(part).replace(/\\textpercent(?![a-zA-Z])/g, "\\%")).replace(SINGLE_DOLLAR_MATH, (span, expression: string, at: number, whole: string) => (looksMath(expression, whole[at - 1]) ? `$$${expression}$$` : span)));
+    return outsideCode(text, (part) => arrows(dollarMath(part).replace(/\\textpercent(?![a-zA-Z])/g, "\\%")).replace(SINGLE_DOLLAR_MATH, (span, expression: string, at: number, whole: string) => (looksMath(expression, whole[at - 1]) ? `$$${expression}$$` : span))
+        // "10^-3": KaTeX chỉ đưa dấu trừ lên trên.
+        .replace(/\$\$[^$]{1,400}\$\$/g, (math) => math.replace(/([\^_])([-+]\d+)/g, "$1{$2}")));
 }
 /**
  * Mũi tên gõ bằng ký tự ("He play -> He plays", live 18/12) hiện thô trên web: đổi thành →, chỉ khi có khoảng trắng hai bên và chỉ trong khối Markdown
@@ -1999,8 +2011,9 @@ export function displayActivityMath<T>(activity: T): T {
     return visit(activity) as T;
 }
 
-// Model "nghĩ ra miệng" trong lời giải (prod 18/12: "count back: 5, 4, 3... wait, taking away 3 means…"). Không bắt "wait" trơn: tên khối Scratch "wait 1 seconds".
-const THINKING_ALOUD = /(?:\.\.\.|…)\s*(?:wait|hmm+|oops|à|ơ)(?!\p{L})|(?<!\p{L})(?:wait|hold on|oops|hmm+),|(?<!\p{L})actually,? no(?!\p{L})|(?<!\p{L})let me (?:re-?\s?(?:calculate|check|evaluate|do|compute|examine|think)|adjust)|my (?:previous|earlier|first) (?:calculation|answer|draft)|(?<!\p{L})để (?:tôi|mình) (?:tính|kiểm tra|xem|giải) lại(?!\p{L})|(?<!\p{L})(?:tôi|mình) đã tính (?:nhầm|sai)(?!\p{L})|điều chỉnh (?:lại )?(?:các )?(?:lựa chọn|phương án|đáp án)|(?<!\p{L})(?:à (?:không|nhầm)|nhầm rồi)(?!\p{L})/iu;
+// Model "nghĩ ra miệng" trong lời giải (prod 18/12: "count back: 5, 4, 3... wait, taking away 3 means…"). "wait," chỉ bắt ở đầu câu: "move, wait, turn"
+// là tên khối Scratch, "em cộng nhầm rồi" là lời dặn học sinh.
+const THINKING_ALOUD = /(?:\.\.\.|…)\s*(?:wait|hmm+|oops|à|ơ)(?!\p{L})|(?<=(?:^|[.!?…:;—–\n(])\s*)(?:wait|hold on|oops|hmm+),|(?<!\p{L})actually,? no(?!\p{L})|(?<!\p{L})let me (?:re-?\s?(?:calculate|check|evaluate|do|compute|examine|think)|adjust)|my (?:previous|earlier|first) (?:calculation|answer|draft)|(?<!\p{L})để (?:tôi|mình) (?:tính|kiểm tra|xem|giải) lại(?!\p{L})|(?<!\p{L})(?:tôi|mình) đã tính (?:nhầm|sai)(?!\p{L})|điều chỉnh (?:lại )?(?:các )?(?:lựa chọn|phương án|đáp án)|(?<!\p{L})(?:à (?:không|nhầm)|(?:tôi|mình) nhầm rồi)(?!\p{L})|(?<=(?:^|[.!?…:;—–\n(])\s*)nhầm rồi(?!\p{L})/iu;
 
 // Máy chấm phát âm chấm theo đúng câu mẫu: URL, công thức, ký hiệu, emoji không đọc to được (hợp đồng V2 trang 10).
 const UNREADABLE = /https?:\/\/|www\.|\p{Extended_Pictographic}|[=+*/\\^<>{}[\]$#@_|~%]/u;
@@ -3311,7 +3324,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const asked = requestedCount(type, input.instructions);
     const spec = COUNT[type];
     const got = spec ? (repairedPairs.get(c)?.before ?? (c[spec.list] as unknown[]).length) : 0;
-    if (spec && asked && got !== asked) return soft(`the teacher asked for ${asked} ${spec.name}, you wrote ${got}; write exactly ${asked}`);
+    if (spec && asked && got !== asked) return soft(`the teacher asked for ${asked} ${spec.name}, you wrote ${got}${type === "MCQ" ? " different ones" : ""}; write exactly ${asked}`);
     if (type === "ORDER" && got < 3 && asked === null) return soft("an ORDER activity needs at least 3 items forming a real sequence (steps, events in time, stages of a process, words of a sentence); write 3 or more");
     // Bộ TFNG kiểu IELTS luôn có đủ 3 đáp án; model gần như không bao giờ tự viết câu NOT_GIVEN dù giáo viên gõ "khong co thong tin" (test file thật 2026-12-01).
     // Máy chấm phát âm đọc "1969" không chắc ra "nineteen sixty-nine": số phải viết bằng chữ (eval 2026-12-01 lọt 1/3 lần chỉ nhờ prompt).
@@ -3599,7 +3612,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
 
 // Model hay quên nhân đôi "\" của LaTeX trong JSON: "\text" thành tab + "ext" (demo 07/12), "\frac" thành form feed, "\sqrt" làm JSON.parse ném lỗi.
 // Nhân đôi "\" lẻ khi sau nó là lệnh LaTeX trùng ký tự thoát JSON (\t \b \f \n \r), hoặc là ký tự thoát không hợp lệ.
-const LATEX_SLASH = /(?<!\\)((?:\\\\)*)\\(?=(?:text(?:bf|it|rm|percent|degree|asciitilde)?|times|frac|dfrac|tfrac|theta|tau|tan|triangle|to(?=\s*(?:\\|[-+]?\d))|ne(?=\s*[-+]?\d)|beta|binom|boxed|begin|bar|bmod|neq|nabla|notin|forall|rho|right|rightarrow)(?![a-zA-Z])|[^"\\/bfnrtu]|u(?![0-9a-fA-F]{4}))/g;
+const LATEX_SLASH = /(?<!\\)((?:\\\\)*)\\(?=(?:text(?:bf|it|rm|percent|degree|asciitilde)?|times|frac|dfrac|tfrac|theta|tau|tan|triangle|to(?=\s*[-+]?(?:\\|\d))|nu(?=\s*[=_^{}$])|ne(?=\s*[-+]?\d)|beta|binom|boxed|begin|bar|bmod|neq|nabla|notin|forall|rho|right|rightarrow|rightleftharpoons)(?![a-zA-Z])|[^"\\/bfnrtu]|u(?![0-9a-fA-F]{4}))/g;
 
 export function parseJson(text: string): unknown {
     const t = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
@@ -3670,6 +3683,7 @@ const solvedAgain = (input: Pick<ActivityGenerateRequestT, "subject" | "learner_
  * became abnormal"). Lượt đầu không suy nghĩ (~2 giây) cũng có khi tính nhầm (1/110, đời con AaBb × Aabb: 3/8 thành 1/4), nên lệch với bài thì nơi gọi hỏi
  * thêm một lượt có suy nghĩ rồi mới kết luận.
  */
+const THINK_MS = 15_000;
 async function solveAgain<T>(system: string, user: string, thinking: boolean, usage: { promptTokens: number; completionTokens: number }, signal: AbortSignal | undefined, read: (o: Record<string, unknown>, overflow: boolean) => T | undefined): Promise<T | undefined> {
     try {
         const reply = await streamChat({
@@ -3679,8 +3693,8 @@ async function solveAgain<T>(system: string, user: string, thinking: boolean, us
             ...(thinking ? { thinkingBudget: 4000 } : { jsonMode: true }),
             temperature: 0,
             maxTokens: thinking ? 6000 : SOLVE_MAX_TOKENS,
-            // Đề không có đáp án khớp thì model nghĩ tới 50 giây: quá 15 giây coi như lượt này không có ý kiến.
-            signal: thinking ? AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(15_000)]) : signal,
+            // Đề không có đáp án khớp thì model nghĩ tới 50 giây: quá THINK_MS coi như lượt này không có ý kiến.
+            signal: thinking ? AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(THINK_MS)]) : signal,
         });
         usage.promptTokens += reply.usage.promptTokens;
         usage.completionTokens += reply.usage.completionTokens;
@@ -3761,17 +3775,15 @@ export async function disputedOptions(content: Record<string, unknown>, input: P
         const solve = (thinking: boolean) => solveAgain(MCQ_SOLVE_PROMPT, user, thinking, usage, signal, ({ result, correct }, overflow) => (overflow ? { result: "", right: [] }
             : Array.isArray(correct) ? { result: String(result ?? "").slice(0, 120), right: correct.map((id) => String(id).toLowerCase()) } : undefined));
         const key = c.options.filter((o) => o.correct).map((o) => o.id);
-        const same = (a: string[], b: string[]) => a.length === b.length && a.every((id) => b.includes(id));
         const first = await solve(false);
-        if (!first || same(first.right, key)) return [] as Disputed[];
+        if (!first || (first.right.length === key.length && key.every((id) => first.right.includes(id)))) return [] as Disputed[];
         // Không lựa chọn nào khớp thì soạn lại luôn: nghĩ thêm chỉ tốn thời gian.
         const second = first.right.length ? await solve(true) : undefined;
-        if (second && same(second.right, key)) return [] as Disputed[];
-        // Hai lượt giải ra hai lựa chọn khác nhau thì chỉ biết đáp án đánh dấu đáng ngờ, không biết lựa chọn nào đúng.
+        // Đáp án đánh dấu chỉ bị nghi khi không lượt giải nào ra nó; lựa chọn khác chỉ bị coi là đúng khi cả hai lượt cùng ra nó (một lượt thì có thể tính nhầm).
         const { result, right } = second ?? first;
-        const agreed = !!second && same(first.right, second.right);
         const why = right.length ? `working it out gives ${result || "another result"}` : result ? `working it out gives ${result}, which is none of the options` : "working it out does not reach any of the options";
-        return c.options.flatMap((o): Disputed[] => (right.includes(o.id) === o.correct || (!agreed && !o.correct) ? [] : [{ ...o, why }]));
+        const disputed = (o: McqOption) => (o.correct ? !first.right.includes(o.id) && !second?.right.includes(o.id) : first.right.includes(o.id) && !!second?.right.includes(o.id));
+        return c.options.filter(disputed).map((o): Disputed => ({ ...o, why }));
     }
     const result = await streamChat({
         purpose: "activity-generate",

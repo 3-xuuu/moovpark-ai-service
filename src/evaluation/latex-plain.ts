@@ -52,21 +52,29 @@ class Reader {
         while (this.i < this.src.length) {
             if (until && this.src.startsWith(until, this.i)) { this.i += until.length; return out; }
             if (this.src[this.i] === "}") throw new Unknown("}");
-            out = this.join(out, this.atom());
+            const fraction = /^\\[dtc]?frac(?![a-zA-Z])/.test(this.src.slice(this.i));
+            out = this.join(out, this.atom(), fraction);
         }
         if (until) throw new Unknown(until);
         return out;
     }
-    private join = (out: string, next: string) => {
+    private join = (out: string, next: string, fraction: boolean) => {
         // "x\sin y" → "x sin y".
         if (/\p{L}$/u.test(out) && /^(?:sin|cos|tan|cot|sec|csc|arc|log|ln|lg|exp|lim|max|min|gcd|det|dim|mod)/.test(next) && next.length > 1) return `${out} ${next}`;
-        // "2\frac{1}{2}" viết liền thành "21/2": hỗn số cách một khoảng trắng; sau chữ hay ngoặc là phép nhân.
-        if (/^\d[\d.,]*\//.test(next)) return /\d$/.test(out) ? `${out} ${next}` : new RegExp(`[\\p{L})${SMALL}]$`, "u").test(out) ? `${out}·${next}` : out + next;
+        // "2\frac{1}{2}" viết liền thành "21/2": số (hay ô trống) đứng trước phân số của hai số là hỗn số, cách một khoảng trắng; còn lại là phép nhân ("2.\frac{1}{3}" cũng vậy).
+        if (fraction && /[\p{Nd}\p{Co}]$/u.test(out) && /^[\p{Nd}\p{Co}]+\/[\p{Nd}\p{Co}]+$/u.test(next)) return `${out} ${next}`;
+        // "\sin\frac{x}{2}" → "sin(x/2)", không phải (sin x)/2.
+        if (fraction && !next.startsWith("(") && new RegExp(`(?:sin|cos|tan|cot|log|ln|lg|exp)[${SMALL}]* $`, "u").test(out)) return `${out.trimEnd()}(${next})`;
+        if (fraction && /[\p{L}\p{N}\p{Co})]\.$/u.test(out)) return `${out.slice(0, -1)}·${next}`;
+        if (fraction && /^[\p{N}\p{Co}]/u.test(next) && new RegExp(`[${LETTER}\\p{N})${SMALL}]$`, "u").test(out)) return `${out}·${next}`;
         // "2\sqrt[4]{8}" viết liền thành "2⁴√8" (2 mũ 4).
         return new RegExp(`[\\p{L}\\p{N})${SMALL}]$`, "u").test(out) && new RegExp(`^(?:[${SMALL}]|\\([^()]*\\))+√`, "u").test(next) ? `${out}·${next}` : out + next;
     };
     private group(): string {
         this.spaces();
+        // "10^-3" (quên ngoặc nhọn): số mũ là cả "-3".
+        const signed = /^[-+]\p{N}+/u.exec(this.src.slice(this.i))?.[0];
+        if (signed) { this.i += signed.length; return signed; }
         if (this.src[this.i] !== "{") return this.one();
         this.i++;
         return this.seq("}").trim();
@@ -84,7 +92,10 @@ class Reader {
     atom(): string {
         const op = /^\\([a-zA-Z]+)/.exec(this.src.slice(this.i))?.[1] ?? "";
         // "^{14}_{6}C": chỉ số đứng trước ký hiệu nguyên tố.
+        const grouped = this.src[this.i] === "{";
         let out = /[\^_]/.test(this.src[this.i] ?? "") ? "" : this.one();
+        // "{\frac{1}{2}}^n", "\sqrt{2}^3": số mũ áp vào cả phân số, cả căn.
+        if ((/^(?:[dtc]?frac|sqrt)$/.test(op) || (grouped && /[/√+\-−·×]/.test(out))) && /[\^_]/.test(this.src[this.i] ?? "")) out = paren(out);
         for (let ch; (ch = this.src[this.i]) === "^" || ch === "_"; ) {
             this.i++;
             const arg = this.group();
