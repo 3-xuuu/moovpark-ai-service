@@ -177,10 +177,11 @@ export const INITIAL_PHRASES: Record<string, string[]>[] = [
     },
 ];
 const INITIAL = /^(?:ngh|ng|nh|gh|gi|kh|ph|qu|th|tr|ch|[bcdđghklmnprstvx])?/iu;
+export const initialOf = (syllable: string) => INITIAL.exec(syllable)![0].toLowerCase();
 /** Đổi âm đầu đang luyện trong cụm từ: "quyển sách", s → x: "quyển xách". */
 export const misspell = (phrase: string, from: string, to: string) => {
     const syllables = phrase.split(" ");
-    const at = syllables.map((s) => INITIAL.exec(s)![0].toLowerCase()).lastIndexOf(from);
+    const at = syllables.map(initialOf).lastIndexOf(from);
     return syllables.map((s, i) => {
         if (i !== at) return s;
         // "giếng" là gi + iêng, "giềng" viết một chữ i: "riếng", không phải "rếng"; "củ giềng", không phải "giiềng".

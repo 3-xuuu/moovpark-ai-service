@@ -69,6 +69,7 @@ import {
     letterLesson,
     letterExplanation,
     bankedBlanks,
+    refillLetters,
     blankInitials,
     lessonInitials,
     lessonRhymes,
@@ -2190,7 +2191,11 @@ describe("activity output validation", () => {
         expect(sense).toContain('\\"answer\\":\\"chợ\\"');
         expect(sense).toContain("Con trèo đang ngủ.");
         expect(spy).toHaveBeenCalledTimes(2);
-        expect(out.activity.content).toMatchObject({ text: "Mẹ đi {{1}}ợ.", blanks: [{ answers: ["ch"] }], explanation: 'Các chữ đúng: "chợ".' });
+        // Câu bị bỏ thay bằng cụm của kho, âm "tr" còn thiếu.
+        const { text, blanks, explanation } = out.activity.content as { text: string; blanks: { answers: string[] }[]; explanation: string };
+        expect(text).toMatch(/^Mẹ đi \{\{1\}\}ợ\.\n[^{}]*\{\{2\}\}\p{L}+[^{}]*$/u);
+        expect(blanks.map((x) => x.answers[0])).toEqual(["ch", "tr"]);
+        expect(explanation).toMatch(/^Các chữ đúng: "chợ", "tr/);
         spy.mockRestore();
     });
 
@@ -2273,6 +2278,13 @@ describe("activity output validation", () => {
         const fill = [{ answers: ["x"] }, { answers: ["s"] }, { answers: ["x"] }, { answers: ["s"] }];
         const text = "Bé ăn quả {{1}}oài. Mẹ mua {{2}}ữa. Con {{3}}óc leo cây. Em thích {{4}}iro.";
         expect([bankedBlanks(text, fill, ["s", "x"], true), bankedBlanks(text, fill, ["s", "x"], false)]).toEqual([new Set([1]), new Set([1, 2])]);
+        expect(bankedBlanks("Mẹ mua một {{1}}inh sinh nhật.", [{ answers: ["s"] }], ["s", "x"], true).size).toBe(0);
+        // Bỏ câu vô nghĩa thì bù bằng cụm của kho, đủ số ô cũ và đủ các âm.
+        const refilled = refillLetters({ text: "Bé đọc quyển {{1}}ách.", blanks: [{ answers: ["s"] }] }, ["s", "x"], 4);
+        expect(refilled.blanks.map((b) => b.answers[0]).sort()).toEqual(["s", "s", "x", "x"]);
+        expect(refilled.text.split("\n")).toHaveLength(4);
+        expect(bankedBlanks(refilled.text, refilled.blanks, ["s", "x"], true).size).toBe(4);
+        for (const g of INITIAL_PHRASES) expect(refillLetters({ text: "", blanks: [] }, Object.keys(g), 6).blanks, Object.keys(g).join()).toHaveLength(6);
         const blanks = [{ answers: ["xà phòng"] }, { answers: ["cái chổi"] }];
         expect(blankInitials("Mẹ mua {{1}} để rửa tay. Bố dùng {{2}}.", blanks, ["x", "ch"])).toBe("Mẹ mua {{1}}à phòng để rửa tay. Bố dùng cái {{2}}ổi.");
         expect(blanks.map((b) => b.answers)).toEqual([["x"], ["ch"]]);
