@@ -1927,16 +1927,29 @@ describe("activity output validation", () => {
         const bank = (i: ActivityGenerateRequestT) => JSON.parse(/<data type="activity_input">(.*)<\/data>/s.exec(turn(i))![1]!).rhyme_words;
         expect(Object.keys(bank(input))).toEqual(["ao", "au"]);
         expect([...bank(input).ao].sort()).toEqual([...RHYME_WORDS.get("ao")!].sort());
-        expect(turn(input)).toContain('practises the rhymes "ao", "au"');
+        expect(turn(input)).toContain('practises the rhymes "ao", "au". Unless the teacher\'s instructions ask for other words, another number or another form, choose 4 different words');
+        // Vần ít chữ: nêu đủ vần của bài, không đòi nhiều chữ hơn kho có.
+        expect(turn({ ...input, topic: "Vần uya, uynh" })).toContain('practises the rhymes "uya", "uynh". ');
+        expect(turn({ ...input, topic: "Vần uya, uynh" })).toContain("choose 1 different words");
         for (const other of [
             { ...input, topic: "Phép cộng trong phạm vi 10", subject: "Toán" },
             { ...input, topic: "Chính tả: dấu hỏi, dấu ngã" },
             { ...input, source: { text: "Bé có cái áo màu đỏ. Mẹ nấu cháo cho bé ăn." } as ActivityGenerateRequestT["source"] },
             { ...input, requested_type: "MCQ" as const },
+            { ...input, topic: "Thơ sáu chữ: vần liền, vần cách, vần ôm" },
         ]) {
             expect(bank(other), other.topic!).toBeUndefined();
             expect(turn(other)).not.toContain("practises the rhymes");
         }
+    });
+
+    it("đáp án tiếng Việt nhận cả hai kiểu đặt dấu thanh ở oa, oe, uy (moov-app so từng chữ)", () => {
+        for (const [a, b] of [["khỏe", "khoẻ"], ["tòa nhà", "toà nhà"], ["Thủy", "Thuỷ"]] as const) {
+            expect(withTypedForms([a], "vi"), a).toContain(b);
+            expect(withTypedForms([b], "vi"), b).toContain(a);
+        }
+        for (const w of ["của", "quý", "ngoái", "hoa", "mùa"]) expect(withTypedForms([w], "vi"), w).toEqual([w]);
+        expect(withTypedForms(["khỏe"], "en")).toEqual(["khỏe"]);
     });
 
     it("bài luyện vần: model đánh số câu → bỏ số (kẻo bỏ câu nào thì trơ lại số), số trong câu giữ nguyên", async () => {
@@ -1944,9 +1957,9 @@ describe("activity output validation", () => {
         const gateway = await import("../src/llm/gateway.js");
         const reply = (o: object) => ({ content: JSON.stringify(o), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
         const ok = reply({ blanks: [{ n: 1, verdict: "ok" }, { n: 2, verdict: "ok" }] });
-        const draft = reply({ title: "Vần ao, au", text: "1. Mẹ mua 2 quả {{1}} đỏ. 2. Năm nay bé lên 6. 3) Con {{2}} hót hay.", blanks: ["táo", "sáo"].map((x) => ({ answers: [x], caseSensitive: false })), explanation: "Táo, sáo có vần ao." });
+        const draft = reply({ title: "Vần ao, au", text: "Điền chữ: 1. Mẹ mua 2 quả {{1}} đỏ. (2) Năm nay bé lên 6. Câu 3: Con {{2}} hót hay.", blanks: ["táo", "sáo"].map((x) => ({ answers: [x], caseSensitive: false })), explanation: "Táo, sáo có vần ao." });
         const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(draft).mockResolvedValueOnce(ok).mockResolvedValueOnce(ok);
-        expect((await generateActivity(input)).activity.content).toMatchObject({ text: "Mẹ mua 2 quả {{1}} đỏ. Năm nay bé lên 6. Con {{2}} hót hay." });
+        expect((await generateActivity(input)).activity.content).toMatchObject({ text: "Điền chữ: Mẹ mua 2 quả {{1}} đỏ. Năm nay bé lên 6. Con {{2}} hót hay." });
         spy.mockRestore();
     });
 

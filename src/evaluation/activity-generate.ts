@@ -701,9 +701,10 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     const languages = languageLine(input.requested_type, languageName(input.content_language));
     // Bài nghe: học sinh nghe chính lời băng, câu nhắc "chép lời thoại vào câu hỏi, nói Read" làm hỏng bài (review 26/12).
     const script = input.requested_type === "LISTENING" ? null : listeningScriptRule(data.source_text);
-    // Nhắc ở lượt user: để trong system thì model vẫn viết 1–2 câu, chừa ô ở chữ không mang vần (đo 26/12).
-    const rhymes = data.rhyme_words
-        ? `This lesson practises the rhymes ${Object.keys(data.rhyme_words).map((r) => `"${r}"`).join(", ")}. Unless the teacher asks for another number, choose 4 different words from rhyme_words, then write one short, natural sentence for each word in which only that word fits, and blank exactly that word. Write no sentence without a blank.`
+    // Nhắc ở lượt user: để trong system thì model vẫn viết 1–2 câu, chừa ô ở chữ không mang vần (đo 26/12). Vần ít chữ thì chọn ít, không ép đủ 4.
+    const bankWords = Object.values(data.rhyme_words ?? {}).flat().length;
+    const rhymes = bankWords
+        ? `This lesson practises the rhymes ${lessonRhymes(input).map((r) => `"${r}"`).join(", ")}. Unless the teacher's instructions ask for other words, another number or another form, choose ${Math.min(4, bankWords)} different words from rhyme_words, covering as many of the rhymes as possible, then write one short, natural sentence for each word in which only that word fits, and blank exactly that word. Write no sentence without a blank.`
         : null;
     const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes].filter(Boolean).join("\n");
     return [
@@ -1706,6 +1707,16 @@ function plainAnswer(a: string, language: string): string {
 }
 /** Chỉ gồm số và phép tính, có ít nhất một phép tính giữa hai số ("6 + 6", "12:4"); giờ "7:30" không tính. */
 const isExpression = (t: string) => /^[\d\s.,()+\-×xX*·÷:/=]+$/.test(t) && /\d\s*[+\-×xX*·÷:/=]\s*-?\d/.test(t) && !/^\d{1,2}:\d{2}$/.test(t) && !/^\d+\/\d+(?:\/\d+)?$/.test(t);
+/** Hai kiểu đặt dấu thanh ở vần oa, oe, uy: "khỏe" ↔ "khoẻ" (SGK), "thủy" ↔ "thuỷ"; moov-app so từng chữ nên phải nhận cả hai. "của", "quý", "ngoái" không đổi. */
+function tonePlacements(answer: string): string[] {
+    const d = answer.normalize("NFD");
+    const T = "[\\u0300\\u0301\\u0303\\u0309\\u0323]";
+    const end = "(?![\\p{L}\\p{M}])";
+    return [
+        d.replace(new RegExp(`(o)(${T})([ae])${end}|(?<!q)(u)(${T})(y)${end}`, "giu"), (_, a, t, b, u, v, y) => (a ? a + b + t : u + y + v)),
+        d.replace(new RegExp(`(o)([ae])(${T})${end}|(?<!q)(u)(y)(${T})${end}`, "giu"), (_, a, b, t, u, y, v) => (a ? a + t + b : u + v + y)),
+    ].map((x) => x.normalize("NFC"));
+}
 /** Các cách gõ khác của một đáp án (không gồm chính nó). */
 export function typedForms(answer: string, language: string): string[] {
     const forms: string[] = [];
@@ -1713,6 +1724,7 @@ export function typedForms(answer: string, language: string): string[] {
     // "Hà Nội." → "Hà Nội": dấu câu cuối không phải phần đáp án.
     const base = trimmed.replace(/(?<=[\p{L}\p{N})])[.!?;,]+$/u, "").replace(/[−–]/g, "-");
     forms.push(base);
+    if (language === "vi") forms.push(...tonePlacements(base));
     if (isExpression(base)) {
         const tokens = base.match(/(?<=^\s*|[+\-×xX*·÷:/=(]\s*)-\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?|[+\-×xX*·÷:/=()]/g) ?? [];
         const muls = ["×", "x", "*"];
@@ -1824,6 +1836,8 @@ const NOT_RHYME = /(?<!\p{L})(?:không|khong|tránh|đừng|trừ)(?:\s+\p{L}+){
 export function lessonRhymes(input: LessonText): string[] {
     if (input.content_language !== "vi" || lessonInitials(input).length) return [];
     const topic = (input.topic ?? "").normalize("NFC").toLowerCase();
+    // Bài thơ lớp lớn ("vần liền, vần cách, vần ôm"): "ôm" là cách gieo vần, không phải vần đang luyện.
+    if (/vần (?:liền|cách|chân|lưng)|gieo vần/u.test([topic, input.objective, input.instructions].filter(Boolean).join(" ").normalize("NFC").toLowerCase())) return [];
     // Mục tiêu là của cả bài học, job moov-app gửi kèm mọi bài tập, cả bài đọc hiểu (review 26/12): chỉ đọc khi chủ đề trống hay nói về vần.
     const objective = !topic.trim() || /(?<!\p{L})vần(?!\p{L})/u.test(topic) ? input.objective : null;
     const fields = [topic, objective, teacherInstructions(input.instructions)].filter(Boolean).map((f) => f!.normalize("NFC").toLowerCase());
@@ -1947,7 +1961,7 @@ function fitToneLesson(c: { text: string; blanks: { answers: string[] }[]; expla
 function fitRhymeLesson(c: { text: string; blanks: { answers: string[] }[]; explanation?: unknown }, rhymes: string[]): string | null {
     const names = rhymes.map((r) => `"${r}"`).join(" or ");
     // Model hay đánh số câu ("1. Bé rất {{1}}. 2. …"): bỏ số, kẻo bước sau bỏ câu nào thì trơ lại số của câu đó.
-    c.text = c.text.replace(/(^|\n|[.!?]\s+)\d{1,2}[.)]\s+/gu, "$1");
+    c.text = c.text.replace(/(^|\n|[.!?:]\s+)(?:câu\s+)?\(?\d{1,2}[.):/]\s+/giu, "$1");
     const { moved, stuck } = moveBlanks(c, (w) => hasRhyme(w, rhymes));
     if (stuck.length === c.blanks.length) return `this lesson practises the rhymes ${names}, but no blank is a word with ${names}: write natural sentences that each use such a word (see "rhyme_words" when given) and blank that word`;
     const filled = fillInBlanks(c, stuck);
