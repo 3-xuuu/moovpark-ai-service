@@ -17,6 +17,8 @@ import {
     mathValue,
     mulOrderProblem,
     practisedTones,
+    lessonRhymes,
+    hasRhyme,
     validateActivityInput,
     type Activity,
     type ActivityGenerateRequestT,
@@ -164,6 +166,8 @@ for (const t of cases) {
             if (dropEchoes(String(c.text), fb) !== String(c.text)) fail.push("an answer is written again next to its blank");
             const tones = t.content_language === "vi" ? practisedTones(t) : [];
             if (tones.length && fb.some((x) => ![...(x.answers[0] ?? "").normalize("NFD")].some((ch) => tones.includes(ch)))) fail.push("a blank of a tone-mark lesson has no practised tone mark");
+            const rhymes = t.content_language === "vi" && !tones.length ? lessonRhymes(t) : [];
+            if (rhymes.length && fb.some((x) => !hasRhyme(x.answers[0] ?? "", rhymes))) fail.push("a blank of a rhyme lesson has no practised rhyme");
         }
         // Review 09/12 (tính con người): học sinh gõ "6+6+6+6" trên điện thoại; lời giải nói bằng con số, không dẫn sách; dấu nhân là ×.
         const blankAnswers = [...((c.blanks as { answers: string[] }[] | undefined) ?? []).map((x) => x.answers), ...((c.questions as { answers: string[] | null }[] | undefined) ?? []).flatMap((q) => (q.answers ? [q.answers] : []))];
