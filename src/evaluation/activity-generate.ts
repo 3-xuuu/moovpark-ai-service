@@ -12,7 +12,7 @@ import { codeTextProblem } from "./code-text.js";
 import { attachMedia, hasMediaMark, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks, type MediaItem } from "./activity-media.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, padRows, repairGrid, runGrid, setCoins, solveGrid, toProgram, type BlockType } from "./code-grid.js";
-import { poemRules } from "./vi-poem-rules.js";
+import { fixVerseQuestion, poemRules } from "./vi-poem-rules.js";
 import { RHYME_WORDS } from "./vi-rhyme-words.js";
 
 /**
@@ -2206,7 +2206,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const multiple = o.multiple === true;
         const options = choices(o.options, "options", 2, 8, multiple, rng);
         return {
-            prompt: [{ type: "TEXT", markdown: unboldAnswer(str(o.question, "question", 4000), options) }],
+            prompt: [{ type: "TEXT", markdown: unboldAnswer(fixVerseQuestion(str(o.question, "question", 4000), options.filter((x) => x.correct).map((x) => x.text)), options) }],
             options,
             multiple,
             explanation: str(o.explanation, "explanation", 1000),
@@ -3649,7 +3649,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                           ? "mark the option that answers it"
                           : also.length
                             ? "mark one of them and replace the others with options that are clearly wrong"
-                            : "write the right answer as one of the options and mark only it";
+                            : "write the right answer as one of the options and mark only it (when nothing can be right because the question itself states something untrue, ask a different, true question)";
                     lastError = wrong.length
                         ? `the option marked correct, ${list(wrong)}, does not answer the question${also.length ? `, but ${list(also)} could` : ""}; work the question out again, ${remark}, and make the explanation agree`
                         : `a learner could also pick ${list(also)} and be right, but it is marked wrong; ${cure}. Do not write the answer or a hint of it into the question`;
