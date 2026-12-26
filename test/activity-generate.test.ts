@@ -17,6 +17,8 @@ import {
     SOURCE_REF,
     OTHER_QUESTION,
     disputedOptions,
+    needsStoryCheck,
+    unseenStory,
     generateActivity,
     GENERATION_INVALID,
     SOURCE_NO_CONTENT,
@@ -104,10 +106,10 @@ const base: ActivityGenerateRequestT = {
     points: 10, section: null, available_media: [],
 };
 const ofType = (requested_type: ActivityGenerateRequestT["requested_type"], extra: Partial<ActivityGenerateRequestT> = {}) => ({ ...base, requested_type, ...extra });
-/** Chỉ đếm lượt sinh bài: lượt kiểm câu trắc nghiệm (`disputedOptions`) luôn trả "ổn" và không vào `mock.calls`. */
+/** Chỉ đếm lượt sinh bài: lượt kiểm câu trắc nghiệm (`disputedOptions`) và lượt kiểm truyện (`unseenStory`) luôn trả "ổn" và không vào `mock.calls`. */
 const spyWrites = (gateway: typeof import("../src/llm/gateway.js")) => {
     const writes = vi.fn<typeof gateway.streamChat>();
-    const spy = vi.spyOn(gateway, "streamChat").mockImplementation((p) => (p.messages.some((m) => String(m.content).includes('<data type="mcq_check_input">'))
+    const spy = vi.spyOn(gateway, "streamChat").mockImplementation((p) => (p.messages.some((m) => /<data type="(?:mcq_check|unseen_story)_input">/.test(String(m.content)))
         ? Promise.resolve({ content: "{}", usage: { promptTokens: 0, completionTokens: 0 }, model: "test" } as never)
         : writes(p)));
     return Object.assign(writes, { mockRestore: () => spy.mockRestore() });
@@ -140,6 +142,8 @@ const forType = (type: (typeof SUPPORTED_TYPES)[number]) => ofType(type, type ==
 describe("uploaded source references", () => {
     const matches = [
         "Theo tài liệu, Scratch có chín nhóm lệnh.",
+        "Which clothing item does the source text suggest?",
+        "The source shows that US 'apartment' equals UK 'flat'.",
         "Theo đoạn trích, sân khấu là nơi nhân vật hoạt động.",
         "Theo đoạn văn, em chọn nút Chọn nhân vật.",
         "Dựa vào văn bản, hãy cho biết…",
@@ -194,6 +198,7 @@ describe("uploaded source references", () => {
         "Hình vuông có 4 cạnh bằng nhau.",
         "According to the passage above, where does Tom live?",
         "Read the text below and answer.",
+        "Water flows from the source of the river.",
         "Tạo mục lục tự động trong Word.",
         "Trong văn bản, em chèn một bức ảnh.",
         "Phần 2 của trò chơi khó hơn phần 1.",
@@ -1671,6 +1676,228 @@ describe("activity output validation", () => {
         expect(llm.mock.calls.slice(calls).map(([p]) => p.purpose)).toEqual(["source-check", "activity-generate", "source-check", "activity-generate", "source-check"]);
     });
 
+    describe("hỏi về truyện học sinh không thấy (sách Fun for Movers 26/12): lượt kiểm riêng chỉ đọc cái học sinh đọc", () => {
+        const say = (content: unknown) => ({ content: typeof content === "string" ? content : JSON.stringify(content), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const STORY = "Mrs Plant lives on a farm. She has got a new kitten called Sunny and a new puppy called Sausage. Tom played football, bought a present, sent an email and cleaned his bike.";
+        const mcq = (question: string, options = ["*Sunny", "Cloud", "Bike"], over = {}) => say({ title: "Pets", question, answer_expression: null, multiple: false, explanation: "She has a kitten.", options: options.map((o) => ({ text: o.replace("*", ""), correct: o.startsWith("*") })), ...over });
+        const fill = (text: string, answers: string[]) => say({ title: "Tom's day", text, blanks: answers.map((a) => ({ answers: [a], caseSensitive: false })), explanation: "Read each sentence." });
+        const story = (missing = "the name of the kitten", blanks: number[] = []) => say({ why: "x", verdict: "story", missing, blanks });
+        const ok = say({ why: "x", verdict: "ok", missing: "", blanks: [] });
+        const DAY = "Tom {{1}} football. He {{2}} a present. He {{3}} an email.";
+        const VERBS = ["played", "bought", "sent"];
+        /** `turns`: lượt viết và lượt kiểm truyện theo thứ tự; lượt kiểm khác (trắc nghiệm, ô điền, chủ đề) luôn ổn, trừ câu trả lời cho sẵn trong `checks`. */
+        const run = async (over: Partial<ActivityGenerateRequestT>, turns: unknown[], checks: { mcq_check?: unknown; blank_check?: unknown } = {}) => {
+            const gateway = await import("../src/llm/gateway.js");
+            const sent: string[] = [];
+            const outputs: string[] = []; // bài lượt trước gửi lại cho lượt làm lại
+            let turn = 0;
+            const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
+                const user = String(p.messages[1]!.content);
+                const kind = /<data type="(\w+?)_input">/.exec(user)![1]!;
+                if (kind === "activity" && p.messages[2]) outputs.push(String(p.messages[2].content));
+                if (checks[kind as "mcq_check"]) return say(checks[kind as "mcq_check"]);
+                if (kind !== "activity" && kind !== "unseen_story") return say(kind === "topic_check" ? { verdict: "covered" } : {});
+                sent.push(`${kind} ${String(p.messages.at(-1)!.content)}`);
+                const next = turns[turn++];
+                if (!next) throw new Error(`lượt gọi thứ ${turn} không có trong kịch bản`);
+                return next as never;
+            });
+            try {
+                const r = await generateActivity(ofType("MCQ", { subject: "English (foreign language)", content_language: "en", instructions: null, source: { kind: "TEXT", text: STORY }, ...over }));
+                return { sent, outputs, content: r.activity.content as Record<string, never>, turns: turn };
+            } catch (error) {
+                return { sent, outputs, error, turns: turn };
+            } finally {
+                spy.mockRestore();
+            }
+        };
+
+        it("câu hỏi về truyện → làm lại kèm lý do; bài mới ổn thì trả; lượt kiểm không thấy tài liệu", async () => {
+            const r = await run({ topic: "story retry" }, [mcq("What is the name of the new kitten?"), story(), mcq("\"I have a kitten called Sunny.\" What is the kitten called?"), ok]);
+            expect(r).toMatchObject({ turns: 4, content: { prompt: [{ markdown: expect.stringContaining("I have a kitten") }] } });
+            expect(r.sent[1]).toContain('"answer":["Sunny"]');
+            expect(r.sent[1]).not.toContain("farm");
+            expect(r.sent[2]).toMatch(/cannot be answered \(the name of the kitten\)\. Do not repair it, write a new one: put the two to five lines/);
+        });
+
+        it("hai lượt đều hỏi về truyện → 422, không trả câu không ai trả lời được; bài dự phòng lỗi mềm thì kiểm rồi mới dùng", async () => {
+            const bad = mcq("What is the name of the new kitten?");
+            expect(await run({ topic: "story twice" }, [bad, story(), bad, story()])).toMatchObject({ error: { status: 422 }, turns: 4 });
+            // Hàng hình rời, mỗi lựa chọn một hình = lỗi mềm: bài lượt 1 thành bài dự phòng chưa qua kiểm truyện.
+            const soft = mcq("A baby cat is a ...\n🐱 ☁️ 🚲", ["*kitten", "cloud", "bike"]);
+            expect(await run({ topic: "story soft ok" }, [soft, bad, story(), ok])).toMatchObject({ turns: 4, content: { prompt: [{ markdown: expect.stringContaining("A baby cat") }] } });
+            expect(await run({ topic: "story soft bad" }, [soft, bad, story(), story()])).toMatchObject({ error: { status: 422 }, turns: 4 });
+            // Lượt 2 hỏng JSON: bài dự phòng được đem ra cũng phải qua kiểm.
+            expect(await run({ topic: "story soft json" }, [soft, say("not json"), story()])).toMatchObject({ error: { status: 422 }, turns: 3 });
+        });
+
+        it("bài dự phòng chưa qua kiểm (lỗi mềm ở lượt 1) không được trả khi lượt cuối hỏng ở bước khác", async () => {
+            // Trắc nghiệm: lượt cuối hỏng ở bước kiểm lựa chọn → bài dự phòng vẫn phải qua kiểm truyện.
+            const soft = mcq("A baby cat is a ...\n🐱 ☁️ 🚲", ["*kitten", "cloud", "bike"]);
+            const vague = mcq("Which word is an animal?");
+            expect(await run({ topic: "story soft disputed" }, [soft, vague, ok, vague, ok, story()], { mcq_check: { options: ["a", "b", "c"].map((id) => ({ id, why: "x", verdict: "right" })) } })).toMatchObject({ error: { status: 422 }, turns: 6 });
+            // Bài điền: bài dự phòng (đáp án không có trong tài liệu) chưa qua bước kiểm ô điền.
+            const away = fill("Tom {{1}} football. He {{2}} a present. He {{3}} an email. He {{4}} his bike.", ["played", "bought", "sent", "painted"]);
+            expect(await run({ topic: "story soft fill", requested_type: "FILL_BLANK" }, [away, fill("The kitten is called {{1}}.", ["Sunny"]), story("the name", [1]), ok])).toMatchObject({ error: { status: 422 }, turns: 3 });
+        });
+
+        it("bài điền: thêm khung từ (xếp theo chữ cái) thay vì soạn lại", async () => {
+            const r = await run({ topic: "story box", requested_type: "FILL_BLANK" }, [fill(DAY, VERBS), story("what Tom did", [1, 2, 3]), ok]);
+            expect(r).toMatchObject({ turns: 3, content: { text: `Use each word once: bought · played · sent\n\n${DAY}` } });
+            expect((r.content!.blanks as { answers: string[] }[]).map((b) => b.answers[0])).toEqual(VERBS);
+            expect(r.sent[2]).toContain("Use each word once: bought · played · sent");
+        });
+
+        it("có khung mà hai ô đổi chỗ được → điền sẵn một ô, khung còn các từ còn lại; một ô mơ hồ thì điền sẵn ô đó", async () => {
+            const two = await run({ topic: "story swap", requested_type: "FILL_BLANK" }, [fill(DAY, VERBS), story("x", [1, 2]), story("x", [1, 2])]);
+            expect(two.content).toMatchObject({ text: "Use each word once: bought · sent\n\nTom played football. He {{1}} a present. He {{2}} an email.", blanks: [{ answers: ["bought"] }, { answers: ["sent"] }] });
+            const one = await run({ topic: "story one", requested_type: "FILL_BLANK" }, [fill(DAY, VERBS), story("x", [2]), story("x", [2])]);
+            expect(one.content).toMatchObject({ text: "Use each word once: played · sent\n\nTom {{1}} football. He bought a present. He {{2}} an email." });
+        });
+
+        const loose = (verdict: string, ...ns: number[]) => ({ blank_check: { blanks: ns.map((n) => ({ n, verdict, why: "x", answer: "" })) } });
+        const BOXED = `Use each word once: bought · played · sent\n\n${DAY}`;
+        it("bước kiểm ô điền cũng báo mơ hồ → vẫn dựng khung từ đủ ô ngay lượt đầu, không điền sẵn gần hết rồi 422 (review 26/12)", async () => {
+            for (const verdict of ["open", "given"]) {
+                const r = await run({ topic: `story loose ${verdict}`, requested_type: "FILL_BLANK" }, [fill(DAY, VERBS), ok], loose(verdict, 1, 2, 3));
+                expect(r, verdict).toMatchObject({ turns: 2, content: { text: BOXED } });
+            }
+            // Có khung vẫn chỉ còn một ô: soạn lại theo lý do của bước kiểm ô điền như trước.
+            const again = await run({ topic: "story loose again", requested_type: "FILL_BLANK" }, [fill("Sam {{1}} up. Tom {{2}} up.", ["got", "stood"]), story("x", [1, 2]), fill(DAY, VERBS), ok], loose("open", 1, 2));
+            expect(again).toMatchObject({ turns: 4, content: { text: BOXED } });
+            expect(again.sent[2]).toContain("could be several different words");
+        });
+
+        it("ô số thì điền sẵn rồi dựng khung cho các ô chữ; hai ô trong một danh sách đổi chỗ được kể cả có khung nên không đi đường khung", async () => {
+            const r = await run({ topic: "story loose number", requested_type: "FILL_BLANK", source: { kind: "TEXT", text: `${STORY} Tom is 9 years old.` } },
+                [fill("Tom {{1}} football. He {{2}} a present. He is {{3}} years old.", ["played", "bought", "9"]), ok], loose("open", 1, 2, 3));
+            expect(r).toMatchObject({ turns: 2, content: { text: "Use each word once: bought · played\n\nTom {{1}} football. He {{2}} a present. He is 9 years old." } });
+            const pair = fill("Tom likes {{1}} and {{2}}. He {{3}} a present.", ["kitten", "puppy", "bought"]);
+            const listed = await run({ topic: "story loose list", requested_type: "FILL_BLANK" }, [pair, pair, ok], loose("open", 1, 2, 3));
+            expect(listed.content?.text ?? "").not.toMatch(/\{\{1\}\} and \{\{2\}\}/);
+        });
+
+        it("hỏi về truyện, bài dự phòng lại bị chấm sai lựa chọn → lượt 3 nhận đúng bài bị chê chứ không phải bài hỏi về truyện", async () => {
+            const soft = mcq("A baby cat is a ...\n🐱 ☁️ 🚲", ["*kitten", "cloud", "bike"]);
+            const r = await run({ topic: "story third" }, [soft, mcq("What is the name of the new kitten?"), story(), ok, soft, ok], { mcq_check: { options: ["a", "b", "c"].map((id) => ({ id, why: "x", verdict: "right" })) } });
+            const third = r.sent.filter((s) => s.startsWith("activity"))[2]!;
+            expect(third).toContain(`nothing tells "kitten" apart`);
+            expect(r.outputs.at(-1)).toContain("A baby cat");
+        });
+
+        it("bài dự phòng cứu được bằng khung từ thì cứu, không 422", async () => {
+            // Lượt 1 có ô số "given" → bản điền sẵn ô đó thành bài dự phòng, chưa qua kiểm truyện.
+            const first = fill("Tom {{1}} football. He {{2}} a present. He {{3}} an email. He is {{4}} years old.", [...VERBS, "9"]);
+            const r = await run({ topic: "story backup", requested_type: "FILL_BLANK", source: { kind: "TEXT", text: `${STORY} Tom is 9 years old.` } },
+                [first, fill("The kitten is called {{1}}.", ["Sunny"]), story("the name", [1]), story("x", [1, 2, 3]), ok], loose("given", 4));
+            expect(r).toMatchObject({ turns: 5, content: { text: "Use each word once: bought · played · sent\n\nTom {{1}} football. He {{2}} a present. He {{3}} an email. He is 9 years old." } });
+        });
+
+        it("hai ô, một ô không đoán được kể cả có khung → điền sẵn ô đó, giữ ô còn lại", async () => {
+            const r = await run({ topic: "story two", requested_type: "FILL_BLANK" }, [fill("Tom {{1}} a present. In his bag there is a {{2}}.", ["bought", "kitten"]), story("x", [2]), story("x", [2])]);
+            expect(r).toMatchObject({ turns: 3, content: { text: "Tom {{1}} a present. In his bag there is a kitten." } });
+        });
+
+        it("giáo viên dặn số ô mà phải điền sẵn bớt → soạn lại một lần; vẫn vậy thì trả bài ít ô hơn", async () => {
+            const over = { requested_type: "FILL_BLANK" as const, instructions: "Make 3 blanks" };
+            const cut = [fill(DAY, VERBS), story("x", [1, 2]), story("x", [1, 2])];
+            const better = await run({ topic: "story count ok", ...over }, [...cut, fill(DAY, VERBS), ok]);
+            expect(better).toMatchObject({ turns: 5, content: { text: DAY } });
+            expect(better.sent[3]).toContain("1 of its blanks cannot be worked out; keep 3 blanks");
+            expect((await run({ topic: "story count twice", ...over }, [...cut, ...cut])).content!.blanks).toHaveLength(2);
+        });
+
+        it("bài luyện dấu thanh không qua bước này (khung từ in sẵn chữ có dấu); lượt kiểm lỗi mạng → không bỏ bài đã soạn", async () => {
+            const tone = await run({ topic: "Phân biệt dấu hỏi, dấu ngã", subject: "Tiếng Việt", content_language: "vi", requested_type: "FILL_BLANK", source: { kind: "TEXT", text: "Dấu hỏi, dấu ngã: Bé ngủ trưa. Mẹ mở cửa. Nam đội mũ." } },
+                [say({ title: "Dấu hỏi hay dấu ngã?", text: "Bé {{1}} (ngu) trưa. Mẹ mở {{2}} (cua). Nam đội {{3}} (mu).", blanks: ["ngủ", "cửa", "mũ"].map((a) => ({ answers: [a], caseSensitive: false })), explanation: "Đọc to từng chữ." }), story("x", [1, 2, 3])]);
+            expect(tone).toMatchObject({ turns: 1 });
+            expect(tone.content!.text).not.toContain("Dùng mỗi từ một lần");
+            const down = Promise.reject(Object.assign(new Error("429"), { status: 429 }));
+            down.catch(() => {});
+            expect(await run({ topic: "story network" }, [mcq("What do we call a baby cat?", ["*kitten", "cloud", "bike"]), down])).toMatchObject({ turns: 2, content: { options: expect.any(Array) } });
+        });
+
+        it("không dựng được khung (hai ô cùng đáp án, ngôn ngữ chưa có câu nhắc) → điền sẵn các ô phải nhớ truyện; mọi ô đều vậy thì làm lại", async () => {
+            const same = await run({ topic: "story same", requested_type: "FILL_BLANK" }, [fill("Tom {{1}} football. Sam {{2}} tennis. He {{3}} an email.", ["played", "played", "sent"]), story("x", [3])]);
+            expect(same).toMatchObject({ turns: 2, content: { text: "Tom {{1}} football. Sam {{2}} tennis. He sent an email." } });
+            const ja = await run({ topic: "story ja", requested_type: "FILL_BLANK", content_language: "ja" }, [fill(DAY, VERBS), story("x", [1])]);
+            expect(ja.content!.text).toBe("Tom played football. He {{1}} a present. He {{2}} an email.");
+            const all = await run({ topic: "story one blank", requested_type: "FILL_BLANK" }, [fill("The kitten is called {{1}}.", ["Sunny"]), story("the name", [1]), fill("A baby cat is a {{1}}.", ["kitten"]), ok]);
+            expect(all).toMatchObject({ turns: 4, content: { text: "A baby cat is a {{1}}." } });
+        });
+
+        it("lượt kiểm báo mà không nói ô nào → coi như mọi ô; số ô lạ thì bỏ; output hỏng → không chặn bài", async () => {
+            const gateway = await import("../src/llm/gateway.js");
+            const spy = vi.spyOn(gateway, "streamChat");
+            const usage = { promptTokens: 0, completionTokens: 0 };
+            const activity = { type: "FILL_BLANK", title: "t", points: null, section: null, content: { text: "{{1}} {{2}}", blanks: [{ answers: ["a"] }, { answers: ["b"] }] } } as never;
+            const check = async (reply: unknown) => (spy.mockResolvedValueOnce(reply as never), unseenStory(activity, usage));
+            expect(await check(story("x"))).toEqual({ missing: "x", blanks: [1, 2] });
+            expect(await check(story("x", [2, 2, 9, 0]))).toEqual({ missing: "x", blanks: [2] });
+            expect(await check(say("not json"))).toBeNull();
+            expect(await check(ok)).toBeNull();
+            spy.mockRestore();
+        });
+
+        it("chỉ môn ngôn ngữ, có tài liệu, dạng không hiện được bài đọc", async () => {
+            const need = (over: Partial<ActivityGenerateRequestT>) => needsStoryCheck({ subject: "English (foreign language)", requested_type: "MCQ", source: { kind: "TEXT", text: STORY }, ...over });
+            for (const requested_type of ["MCQ", "FILL_BLANK", "MATCH", "ORDER"] as const) expect(need({ requested_type }), requested_type).toBe(true);
+            for (const requested_type of ["DIALOGUE", "PASSAGE", "FLASHCARD", "CONTENT", "LISTENING"] as const) expect(need({ requested_type }), requested_type).toBe(false);
+            expect(need({ subject: "Tiếng Việt" })).toBe(true);
+            expect(need({ subject: "Programming" })).toBe(false);
+            expect(need({ subject: null })).toBe(false);
+            expect(need({ source: null })).toBe(false);
+            expect(need({ source: { kind: "TEXT", text: "  " } })).toBe(false);
+        });
+
+        it("nhắc ở lượt user; tài liệu có lời băng nghe thì giữ câu nhắc lời băng", () => {
+            const user = (over: Partial<ActivityGenerateRequestT>) => String(buildActivityMessages(ofType("MATCH", { subject: "English (foreign language)", source: { kind: "TEXT", text: STORY }, ...over }))[1]!.content);
+            expect(user({})).toMatch(/has not read source_text .* never people with facts about them/);
+            expect(user({ subject: "Math" })).not.toContain("has not read source_text");
+            const script = user({ source: { kind: "TEXT", text: "Fch Hello.\nMch Hi.\nFch How are you?\nMch Fine.\nFch Good.\nMch Bye." } });
+            expect(script).toContain("listening script");
+            expect(script).not.toContain("has not read source_text");
+        });
+    });
+
+    it("đáp án là câu đố còn dấu gạch dưới ('v_t', prod 26/12) → làm lại; tên biến ở bài lập trình thì không", () => {
+        const raw = (answer: string) => ({ title: "Jobs", text: "A {{1}} helps sick animals.", blanks: [{ answers: [answer], caseSensitive: false }], explanation: "vet" });
+        const english = ofType("FILL_BLANK", { subject: "English (foreign language)", source: null, topic: "Jobs", instructions: null, content_language: "en" });
+        for (const puzzle of ["v_t", "r_l_", "_et"]) expect(() => toActivity(english, raw(puzzle)), puzzle).toThrow(/blank 1 is the puzzle/);
+        expect(() => toActivity(english, raw("vet"))).not.toThrow();
+        expect(() => toActivity({ ...english, subject: "Programming" }, raw("my_pet"))).not.toThrow(/puzzle/);
+    });
+
+    it("trắc nghiệm bảo điền vào câu mà không chừa chỗ trống, in luôn đáp án → lỗi mềm", () => {
+        const input = ofType("MCQ", { subject: "English (foreign language)", source: null, topic: "Past simple", instructions: null, content_language: "en" });
+        const ask = (question: string) => () => toActivity(input, { title: "Past", question, answer_expression: null, multiple: false, explanation: "Yesterday is past.", options: [{ text: "went", correct: true }, { text: "goed", correct: false }] });
+        expect(ask("Choose the correct word to complete the sentence.\n\nYesterday, I went to the park.")).toThrow(/has no gap/);
+        expect(ask("Choose the correct word to complete the sentence.\n\nYesterday, I ______ to the park.")).not.toThrow();
+        expect(ask("Complete the sentence: I went home, then I ... to bed.")).not.toThrow();
+        expect(ask("Choose the past form to complete the sentence: Yesterday, I (go) to school.")).not.toThrow();
+        expect(ask('Which word in "I went home" is a verb?')).not.toThrow();
+        expect(ask("Complete the sentence: Yesterday, I \\_\\_\\_ to the park, then went home.")).not.toThrow();
+        expect(ask("Complete the sentence: Yesterday, I (go / went) to the park.")).not.toThrow();
+        // Toán: số đáp án có sẵn ở vế khác của phép tính.
+        const maths = (question: string, right: string) => () => toActivity(ofType("MCQ", { subject: "Toán", source: null, topic: "Số còn thiếu", instructions: null, content_language: "vi" }),
+            { title: "Số còn thiếu", question, answer_expression: null, multiple: false, explanation: "Tính nhẩm.", options: [{ text: right, correct: true }, { text: "9", correct: false }] });
+        expect(maths("Điền số thích hợp vào chỗ trống: 5 + ? = 10", "5")).not.toThrow();
+        expect(maths("Điền số thích hợp vào ô trống: 4 × ☐ = 16", "4")).not.toThrow();
+    });
+
+    it("đáp án điền không có trong tài liệu: khoá tiếng Anh chỉ là lỗi mềm (chia động từ khác tài liệu), khoá tiếng Việt vẫn là lỗi cứng", () => {
+        const attempt = (content_language: string) => {
+            try {
+                toActivity(ofType("FILL_BLANK", { content_language, topic: "Ben", objective: null, instructions: null, source: { kind: "TEXT", text: "Ben got up late. He had a shower. He ran to the bus." } }),
+                    { title: content_language === "vi" ? "Buổi sáng của Ben" : "Ben's morning", text: "Ben {{1}} up late. He {{2}} a shower. He {{3}} the bus.", blanks: ["got", "had", "missed"].map((a) => ({ answers: [a], caseSensitive: false })), explanation: content_language === "vi" ? "Các động từ ở thì quá khứ." : "Past simple." });
+            } catch (e) {
+                return e as { message: string; soft?: boolean };
+            }
+        };
+        expect(attempt("en")).toMatchObject({ message: expect.stringContaining("blank 3 does not appear in source_text"), soft: true });
+        expect(attempt("vi")!.soft).not.toBe(true);
+    });
+
     describe("MCQ nhiều lựa chọn cùng đúng (26/12): lượt kiểm riêng tự làm câu, lệch đáp án đánh dấu thì làm lại", () => {
         type Verdicts = Record<string, "right" | "wrong">;
         const say = (content: unknown) => ({ content: typeof content === "string" ? content : JSON.stringify(content), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
@@ -2920,12 +3147,12 @@ describe("activity output validation", () => {
         expect(purposes(from)).toEqual(["source-check"]);
         from = llm.mock.calls.length;
         await generateActivity({ ...base, source: { kind: "TEXT", text: "Colors. World War II ended in 1945. Millions of people were killed. Quả chuối màu vàng. Bầu trời màu xanh." } });
-        // Sinh bài + lượt kiểm câu trắc nghiệm.
-        expect(purposes(from)).toEqual(["source-check", "activity-generate", "activity-generate"]);
+        // Sinh bài + lượt kiểm truyện (môn tiếng Anh có tài liệu) + lượt kiểm câu trắc nghiệm.
+        expect(purposes(from)).toEqual(["source-check", "activity-generate", "activity-generate", "activity-generate"]);
         // Không có từ khoá (cả "bạn", "màu", "dao động" bỏ dấu) → không tốn lượt kiểm.
         from = llm.mock.calls.length;
         await generateActivity({ ...base, source: { kind: "TEXT", text: "Colors. Bạn Lan thích màu xanh. Quả chuối màu vàng. Con lắc dao động đều." } });
-        expect(purposes(from)).toEqual(["activity-generate", "activity-generate"]);
+        expect(purposes(from)).toEqual(["activity-generate", "activity-generate", "activity-generate"]);
     });
 
     it("screenSource: không dấu, HOA hay tiếng Anh vẫn khớp từ khoá bạo lực → đúng 1 lượt kiểm; từ trông giống thì không tốn lượt", async () => {

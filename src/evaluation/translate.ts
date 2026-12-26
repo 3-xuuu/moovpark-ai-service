@@ -3,7 +3,7 @@ import { Type, type Static } from "@sinclair/typebox";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { TRANSLATE_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
-import { acceptsUnmarked, isTypedFormOf, LISTENING_MAX_CHARS, parseJson, scrub, SUPPORTED_TYPES, withTypedForms } from "./activity-generate.js";
+import { acceptsUnmarked, isTypedFormOf, LISTENING_MAX_CHARS, parseJson, scrub, SUPPORTED_TYPES, withoutWordBox, withTypedForms, withWordBox } from "./activity-generate.js";
 import { blockList, blockNamePairs, blocksOf, namesSprite, withoutBlockList } from "./block-projects.js";
 import { glossaryData } from "../translation/engine.js";
 import { Glossary, glossaryFor, glossaryMisses, glossaryProblem } from "../translation/glossary.js";
@@ -79,6 +79,8 @@ function slotsOf(a: ActivityIn, source: Language): Slot[] {
         each(c.prompt, (p) => p.type === "TEXT" && add(p, "markdown", 4000));
         each(c.options, (o) => add(o, "text", 300, "options"));
     } else if (a.type === "FILL_BLANK") {
+        // Khung từ là các đáp án: không dịch riêng, applyTranslations dựng lại từ đáp án đã dịch.
+        if (typeof c.text === "string") c.text = withoutWordBox(c.text);
         add(c, "text", 1000);
         let n = 0;
         each(c.blanks, (b) => answersOf(b, `answer of blank ${++n}`));
@@ -193,6 +195,7 @@ export function applyTranslations(activity: ActivityIn, translations: unknown, t
     const words = [c.text, ...(Array.isArray(c.blocks) ? c.blocks : []).map((b) => (b as { markdown?: unknown } | null)?.markdown), ...script].filter((t) => typeof t === "string").join("\n");
     const unmarked = acceptsUnmarked({ content_language: target, topic: copy.title }, words, fills.map((x) => x.answers));
     for (const x of fills) if (x.answers.length) x.answers = withTypedForms(x.answers, target, undefined, unmarked);
+    if (activity.type === "FILL_BLANK" && typeof activity.content.text === "string" && withoutWordBox(activity.content.text) !== activity.content.text) copy.content = withWordBox(c, target) ?? c;
     return copy;
 }
 
