@@ -58,7 +58,7 @@ describe("tự tìm lời giải mẫu", () => {
         expect(solveWithIf([">...*"])).toBeNull();
         expect(solveWithIf([">BB.*"])).toBeNull();
         // Tới đích mà còn xu ngoài đường đi thì không nhận.
-        expect(solveWithIf([">.B.*", "..o.."])).toBeNull();
+        expect(solveWithIf([">.B.*", "TTTTT", "o...."])).toBeNull();
         expect(faceForIf(["^..B.*"])).toEqual([">..B.*"]);
         expect(faceForIf(["^BB.*"])).toEqual(["^BB.*"]);
         expect(faceForIf([">...*"])).toEqual([">...*"]);

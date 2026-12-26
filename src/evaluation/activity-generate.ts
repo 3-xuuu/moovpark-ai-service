@@ -3179,7 +3179,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const match = texts.flatMap((text) => [...text.normalize("NFC").matchAll(SOURCE_REF_ALL)].map((m) => m[0])).find((m) => !aboutIt(m) && !(pictured && /picture|image/i.test(m)));
         if (match) return soft(`do not point the learner to the uploaded document (found "${match}"): the learner never sees it or its lesson numbers, sections, pages, figures, table of contents, preface or appendix; state each fact directly`);
         // Mô tả màu/sắc/vị trí chỉ kiểm với khoá tiếng Việt (nguồn giáo trình Việt hay bị mất hình).
-        if (input.source?.text && input.content_language === "vi") {
+        // Bài lưới, sân khấu, app có màn hình riêng học sinh nhìn thấy: "ô bên trái", "nút màu đỏ" không phải hình bị mất của tài liệu.
+        if (input.source?.text && input.content_language === "vi" && !["CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"].includes(type)) {
             // Mô tả ảnh tài liệu gửi kèm (T7) cũng là nguồn: bài gắn ảnh được nói màu/vị trí có trong ảnh.
             const src = [input.source.text, ...mediaLabels(input.available_media, input.source.text).map((l) => l.description ?? "")].join(" ").normalize("NFC").toLowerCase().replace(/\s+/g, " ");
             const seen = texts.flatMap((text) => [...text.normalize("NFC").toLowerCase().matchAll(VISUAL)].map((m) => m[0].replace(/\s+/g, " ")));
