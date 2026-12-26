@@ -3149,34 +3149,53 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
     });
 
     it("WRITING: mức tối thiểu và \"5 từ mới\" không thành trần số từ (prod 27/12)", () => {
-        const max = (instructions: string | null, task = "Write about your family.") =>
-            toActivity(ofType("WRITING", { instructions }), { title: "Viết về gia đình", task, maxWords: 70 }).content.maxWords;
-        for (const minimum of ["viết ít nhất 100 từ", "it nhat 100 tu", "tối thiểu 100 từ", "không dưới 100 từ", "hơn 100 từ", "tren 100 tu", "120 từ trở lên", "at least 60 words", "more than 60 words", "60 words or more"]) {
-            expect([minimum, max(minimum)]).toEqual([minimum, null]);
-        }
-        for (const [text, n] of [["it nhat 50 tu, toi da 100 tu", 100], ["80-100 tu", 100], ["từ 80 từ đến 100 từ", 100], ["viet 100 tu, mo bai khoang 20 tu", 100], ["no more than 90 words", 90], ["không hơn 90 từ", 90], ["dung 5 tu moi, viet 80 tu", 80], ["viết 80 từ, dùng 2 từ nối", 80]] as const) {
-            expect([text, max(text)]).toEqual([text, n]);
-        }
+        const make = (input: object, task: string, title = "Viết về gia đình") => toActivity(ofType("WRITING", input), { title, task, maxWords: 70 }).content;
+        const max = (instructions: string | null, task = "Viết về gia đình em.") => make({ instructions }, task).maxWords;
+        const wrong: unknown[] = [];
+        const check = (n: number | null, texts: (string | null)[]) => { for (const t of texts) if (max(t) !== n) wrong.push([t, max(t), n]); };
+        check(null, [
+            "viết ít nhất 100 từ", "it nhat 100 tu", "ít nhất là 100 từ", "it nhat khoang 100 tu", "tối thiểu: 100 từ", "toi thieu 100 tu", "hơn 100 từ", "viet tren 100 tu", "nhiều hơn 100 từ", "120 từ trở lên",
+            "không dưới 100 từ", "không được dưới 100 từ", "khong duoc duoi 100 tu", "ko duoi 100 tu", "không ít hơn 100 từ",
+            "không ngắn hơn 100 từ", "k duoi 100 tu", "đừng viết dưới 100 từ", "không lan man, viết trên 100 từ",
+            "at least 60 words", "at least about 100 words", "more than 60 words", "60 words or more", "no less than 100 words", "min 100 words", "100 words minimum",
+            // Số nhỏ hơn mức tối thiểu là một phần của bài.
+            "it nhat 100 tu, mo bai khoang 20 tu", "ít nhất 150 từ, mỗi đoạn khoảng 50 từ", "su dung 30 tu vung da hoc, viet it nhat 100 tu",
+        ]);
+        check(100, [
+            "it nhat 50 tu, toi da 100 tu", "it nhat 50 tu toi da 100 tu", "80-100 tu", "từ 80 từ đến 100 từ", "tu 80 den 100 tu", "viet 100 tu, mo bai khoang 20 tu", "it nhat 3 cau, khoang 100 tu", "100 tu tro xuong", "duoi 100 tu", "ít hơn 100 từ",
+            "không hơn 100 từ", "không được hơn 100 từ", "khong duoc hon 100 tu", "khong viet nhieu hon 100 tu", "ko hơn 100 từ", "đừng viết hơn 100 từ", "không quá 100 từ", "no more than 100 words", "do not write more than 100 words", "don't write more than 100 words", "cannot be more than 100 words",
+            "viết ngắn hơn 100 từ", "nho hon 100 tu", "k viết hơn 100 từ", "cấm viết hơn 100 từ", "không nên viết dài hơn 100 từ",
+            // Chữ "không", "ít nhất" nói về chuyện khác.
+            "viết đoạn văn về ô nhiễm không khí dưới 100 từ", "ta khong gian lop hoc duoi 100 tu", "khong can mo bai ket bai viet duoi 100 tu", "viết đoạn văn có ít nhất một phép so sánh khoảng 100 từ", "neu it nhat hai ly do viet duoi 100 tu",
+            "viet 100 tu noi ve gia dinh", "trên lớp viết 100 từ", "write for 15 min about 100 words", "dung 5 tu moi, viet 100 tu", "viết 100 từ, dùng 2 từ nối",
+        ]);
         // Không phải độ dài: giữ số model đặt.
-        for (const text of ["dung 5 tu moi da hoc", "viết 5 câu, dùng 2 từ nối", null]) expect([text, max(text)]).toEqual([text, 70]);
-        // Mức tối thiểu nằm ở chủ đề: đọc từ đề model viết.
-        expect(max(null, "Em hãy viết một đoạn văn (ít nhất **100** từ) về mùa hè.")).toBeNull();
-        expect(max(null, "Em hãy viết một đoạn văn (khoảng 60 từ) về mùa hè.")).toBe(70);
-        expect(max("viet khoang 80 tu", "Viết ít nhất 80 từ.")).toBe(80);
+        check(70, ["dung 5 tu moi da hoc", "viết 5 câu, dùng 2 từ nối", "dung it nhat 20 tu vung", "viết đoạn văn dựa trên 20 từ vựng Unit 3", "dua tren 30 tu da hoc, viet doan van ngan", "dựa vào 20 từ gợi ý viết đoạn văn", null]);
+        expect(wrong).toEqual([]);
+
+        // Đề model viết tự nêu độ dài.
+        expect([max(null, "Viết đoạn văn (ít nhất **100** từ) về mùa hè."), max(null, "Viết đoạn văn (ít nhất 50 từ, không quá 70 từ) về mùa hè."), max(null, "Viết đoạn văn, không viết hơn 70 từ."), max(null, "Viết đoạn văn về ô nhiễm không khí dưới 70 từ.")]).toEqual([null, 70, 70, 70]);
+        // Mức tối thiểu ở chủ đề; lời dặn có trần thì theo lời dặn; mục tiêu "nhớ ít nhất 30 từ" không phải độ dài.
+        const topic = "viết ít nhất 100 từ về gia đình";
+        expect([topic, topic.normalize("NFD")].map((t) => make({ topic: t }, "Viết về gia đình em.").maxWords)).toEqual([null, null]);
+        expect(make({ topic, instructions: "chi can 80 tu" }, "Viết về gia đình em.")).toMatchObject({ maxWords: 80, prompt: [{ markdown: "Viết về gia đình em." }] });
+        expect(make({ objective: "Học sinh nhớ ít nhất 30 từ về gia đình" }, "Viết về gia đình em.")).toMatchObject({ maxWords: 70, prompt: [{ markdown: "Viết về gia đình em." }] });
+
         // Đề quên ghi mức tối thiểu: code thêm một câu; đã ghi thì để nguyên.
-        const task = (input: object, text: string) => (toActivity(ofType("WRITING", input), { title: "content_language" in input && input.content_language === "en" ? "My family" : "Viết về gia đình", task: text, maxWords: 70 }).content.prompt as { markdown: string }[])[0]!.markdown;
-        expect(task({ instructions: "it nhat 60 tu", content_language: "en" }, "Write about your family.")).toBe("Write about your family.\n\nWrite at least 60 words.");
-        expect(task({ topic: "viết ít nhất 60 từ về gia đình", content_language: "vi" }, "Viết đoạn văn về gia đình.")).toBe("Viết đoạn văn về gia đình.\n\nViết ít nhất 60 từ.");
-        expect(task({ instructions: "it nhat 60 tu", content_language: "en" }, "Write about your family (at least **60** words).")).toBe("Write about your family (at least **60** words).");
-        expect(task({ instructions: "viet 60 tu" }, "Write about your family.")).toBe("Write about your family.");
+        const task = (input: object, text: string) => (make({ instructions: "it nhat 60 tu", ...input }, text, "content_language" in input ? "My family" : undefined).prompt as { markdown: string }[])[0]!.markdown;
+        expect(task({ content_language: "en" }, "Write about your family.")).toBe("Write about your family.\n\nWrite at least 60 words.");
+        expect(task({ instructions: "mỗi đoạn ít nhất 50 từ, cả bài ít nhất 150 từ" }, "Viết về gia đình.")).toBe("Viết về gia đình.\n\nViết ít nhất 150 từ.");
+        for (const text of ["Viết về gia đình (ít nhất **60** từ).", `Viết về gia đình.${" a".repeat(1950)}`]) expect(task({}, text)).toBe(text);
+        expect(task({ instructions: "viet 60 tu" }, "Viết về gia đình.")).toBe("Viết về gia đình.");
     });
 
     it("WRITING: dặn mở bài, thân bài, kết bài mà đề không có là lỗi mềm (prod 27/12)", () => {
         const make = (instructions: string, task: string) => toActivity(ofType("WRITING", { instructions, content_language: "vi" }), { title: "Tả con mèo", task, maxWords: 80 });
         const short = "Em hãy viết một đoạn văn (5-7 câu) tả con mèo nhà em.";
-        for (const text of ["mo bai than bai ket bai", "Viết bài văn đủ mở bài, thân bài, kết bài", "MỞ BÀI\nTHÂN BÀI\nKẾT BÀI", "em viết mở bài, thân bài, kết bài", "cần mở bài thân bài kết bài"]) expect(() => make(text, short), text).toThrow(/a whole essay/);
-        for (const text of ["viết ngắn thôi", "chỉ viết thân bài, không cần mở bài, kết bài", "khong viet mo bai ket bai"]) expect(() => make(text, short), text).not.toThrow();
+        for (const text of ["mo bai than bai ket bai", "Viết bài văn đủ mở bài, thân bài, kết bài", "MỞ BÀI\nTHÂN BÀI\nKẾT BÀI", "em viết mở bài, thân bài, kết bài", "cần mở bài thân bài kết bài", "mở bài, thân bài, kết luận"]) expect(() => make(text, short), text).toThrow(/a whole essay/);
+        for (const text of ["viết ngắn thôi", "chỉ viết thân bài, không cần mở bài, kết bài", "khong viet mo bai ket bai", "không có mở bài, kết bài", "khong can phai viet mo bai ket bai", "chưa cần mở bài, kết bài", "không cần  phần mở bài và kết bài", "cho sẵn mở bài và kết bài, em viết thân bài"]) expect(() => make(text, short), text).not.toThrow();
         expect(() => make("mo bai than bai ket bai", "Viết bài văn tả con mèo.\n- **Mở bài**: giới thiệu.\n- **Thân bài**: tả.\n- **Kết bài**: cảm nghĩ.")).not.toThrow();
+        expect(() => make("mo bai than bai ket bai", "Viết bài văn đủ ba phần: mở bài, thân bài, kết luận.")).not.toThrow();
     });
 
     it("WRITING: bảo nhìn tranh mà không có hình là lỗi mềm, câu mẫu sau nhãn ví dụ thì code xoá (moovAI 25/12, tranh Starters Part 5)", () => {
