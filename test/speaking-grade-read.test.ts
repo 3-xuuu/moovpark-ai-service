@@ -48,8 +48,12 @@ describe("speaking readSpeaking", () => {
         const r = readSpeaking(graded("Opening [unclear] in Room A."), ctxOf("Opening ~talk, in Room A."));
         expect(r.criteria[0]).toMatchObject({ score: 3, status: "ASSESSED", evidence: [{ quote: "in Room A.", response_id: "r1" }] });
         expect(r.soft).toEqual([]);
-        // chỉ có dấu [unclear] thì không phải bằng chứng
-        expect(readSpeaking(graded("[unclear]"), ctxOf("Opening ~talk, Room A.")).criteria[0]!.evidence).toEqual([]);
+        // chỉ có dấu [unclear] (kèm dấu câu) thì không phải bằng chứng
+        for (const q of ["[unclear]", "[unclear].", "[unclear],"]) expect(readSpeaking(graded(q), ctxOf("Opening ~talk, Room A.")).criteria[0]!.evidence, q).toEqual([]);
+        // câu sửa còn dấu [unclear] thì không cho em xem
+        const fix = (suggestion: string) => [{ response_id: "r1", original: "He go", suggestion, type: "AGREEMENT", explanation: "x" }];
+        expect(readSpeaking(graded("He go", fix("He goes [unclear]")), ctxOf("He go ~to school.")).corrections).toEqual([]);
+        expect(readSpeaking(graded("He go", fix("He goes")), ctxOf("He go ~to school.")).corrections).toHaveLength(1);
     });
 
     it("máy nghe lặp một từ hàng nghìn lần: tìm trích dẫn không treo tiến trình", () => {

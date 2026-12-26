@@ -357,6 +357,7 @@ function quotesIn(ctx: Ctx, raw: unknown): { quote: string; response_id: string 
         const given = typeof q === "string" ? q : isObj(q) && typeof q.quote === "string" ? q.quote : "";
         // Model thấy từ không chắc là "[unclear]" nên hay chép cả dấu đó: lấy đoạn dài nhất giữa các dấu (prod 26/12: câu ngắn mất điểm cả 3/3 lượt vì không còn trích dẫn nào).
         const quote = given.split(UNCLEAR).map((x) => x.trim()).reduce((a, b) => (b.length > a.length ? b : a));
+        if (!/[\p{L}\p{N}]/u.test(quote)) continue; // "[unclear]." chỉ còn dấu câu: không phải bằng chứng
         const hint = isObj(q) ? q.response_id : undefined;
         // id sai: tìm ở mọi phần, phần nào có trước thì lấy.
         for (const h of [partOf(ctx, hint), ...ctx.graded].filter((x): x is Heard => !!x)) {
@@ -400,7 +401,7 @@ function spokenCorrections(ctx: Ctx, raw: unknown): SpokenCorrection[] {
     const items = (Array.isArray(raw) ? raw : []).filter(isObj);
     return ctx.graded.flatMap((h) => {
         // bỏ loại chỉ có ở chữ viết TRƯỚC khi xếp chỗ: kẻo chiếm chỗ (chặn lỗi ngữ pháp chồng lên) và tính vào trần 20 lỗi
-        const mine = items.filter((c) => partOf(ctx, c.response_id) === h && !WRITTEN_ONLY.has(String(c.type)) && !soundChange(c.original, c.suggestion));
+        const mine = items.filter((c) => partOf(ctx, c.response_id) === h && !WRITTEN_ONLY.has(String(c.type)) && !String(c.suggestion).includes(UNCLEAR) && !soundChange(c.original, c.suggestion));
         // xếp chỗ trên `clear` như trích dẫn, rồi lấy lại chữ gốc; lỗi vẫn chạm từ không chắc (khớp vắt qua chỗ đã xoá) thì bỏ
         return placeCorrections(h.clear, mine)
             .map((c) => ({ ...c, original: h.text.slice(c.start, c.end) }))
