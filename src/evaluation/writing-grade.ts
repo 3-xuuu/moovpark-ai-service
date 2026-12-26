@@ -144,7 +144,7 @@ export function writingGradeIssue(input: WritingGradeRequestT): ApiError | null 
 /** Số từ theo hợp đồng: các cụm cách nhau bằng khoảng trắng có ít nhất một chữ hoặc số. */
 export const countWords = (s: string) => s.split(/\s+/u).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
 
-const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+(?:['’]\p{L}+)?/gu) ?? [];
+export const wordsOf = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+(?:['’]\p{L}+)?/gu) ?? [];
 /** Phần chữ của bài nằm trong cụm 3 từ liền nhau có nguyên trong đề (0–1). */
 export function copiedShare(answer: string, task: string): number {
     const a = wordsOf(answer);

@@ -10,7 +10,6 @@ import {
     clip,
     combine,
     contentBlocked,
-    copiedShare,
     countWords,
     englishReason,
     feedbackProblem,
@@ -25,6 +24,7 @@ import {
     type Correction,
     type CriterionOut,
     type Read,
+    wordsOf,
 } from "./writing-grade.js";
 
 /**
@@ -227,6 +227,15 @@ export function pronBudgets(n: number): number[] {
     return Array.from({ length: n }, (_, i) => (picked.has(i) ? PRON_MIN_PART_S : 0));
 }
 
+/**
+ * Em chỉ đọc lại câu hỏi: lời nói là một khúc nguyên văn của đề VÀ có trọn một câu hỏi (≥ 5 từ). Đáp đúng nhiều khi toàn chữ của đề ("…to the beach or to the mountains?" →
+ * "To the beach.", lịch TOEIC câu 8–10), nên code chỉ báo khi chắc chắn; đọc sai vài chữ hay đọc phần khác của đề thì model xét.
+ */
+function readsQuestion(text: string, task: string): boolean {
+    const flat = (s: string) => ` ${wordsOf(s).join(" ")} `;
+    return flat(task).includes(flat(text)) && (task.match(/[^.?!\n]+\?/g) ?? []).some((q) => wordsOf(q).length >= 5 && flat(text).includes(flat(q)));
+}
+
 function heardOf(input: ResponseIn, speech: SpeechT | null): Heard {
     if (!speech) return { input, speech, text: "", unsure: [], clear: "", marked: "", reason: "NO_CONTENT" };
     let at = 0;
@@ -238,11 +247,10 @@ function heardOf(input: ResponseIn, speech: SpeechT | null): Heard {
     const text = speech.words.map((w) => w.text).join(" ");
     const clear = speech.words.map((w) => (w.unsure ? " ".repeat(w.text.length) : w.text)).join(" ");
     const marked = speech.words.map((w) => (w.unsure ? UNCLEAR : w.text)).filter((t, i, all) => t !== UNCLEAR || all[i - 1] !== UNCLEAR).join(" ");
-    // Em đọc lại câu hỏi (không trả lời): chỉ khi gần như cả bài là chữ của đề; dùng lại chữ của câu hỏi khi trả lời là chuyện thường.
     // Máy nghe không chắc mọi từ: không có gì để chấm (model chỉ thấy "[unclear]") → NO_CONTENT do code.
     const reason = speech.language.non_en_share >= FOREIGN_SHARE ? "WRONG_LANGUAGE"
         : speech.words.every((w) => w.unsure) ? "NO_CONTENT"
-        : copiedShare(text, input.prompt_text) >= 0.85 ? "COPIED_PROMPT" : null;
+        : readsQuestion(text, input.prompt_text) ? "COPIED_PROMPT" : null;
     return { input, speech, text, unsure, clear, marked, reason };
 }
 

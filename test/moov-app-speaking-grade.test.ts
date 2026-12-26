@@ -123,7 +123,7 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect(q1.corrections).toEqual([{ start: 2, end: 9, original: "like go", suggestion: "like going", type: "VERB_FORM", explanation: "Sau like dùng động từ thêm -ing." }]);
         expect(q1.transcript.text.slice(2, 9)).toBe("like go");
         expect(b.feedback.summary).toMatch(/Em/);
-        expect(b.meta).toMatchObject({ rubric_version: "2", prompt_version: "speaking-grade-2", engine: "whisper-large-v3-turbo+moov-gop/gop1-test" });
+        expect(b.meta).toMatchObject({ rubric_version: "2", prompt_version: "speaking-grade-3", engine: "whisper-large-v3-turbo+moov-gop/gop1-test" });
         expect(b.meta.model).toBeTruthy();
         // Gửi máy chấm: khoá dịch vụ, mức chấm chặt âm, ngân sách chấm âm (một phần: 45 giây), hạn trong 5–95 giây.
         expect(seen[0]!.headers["x-pronun-key"]).toBe("svc-key");
@@ -264,6 +264,31 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect(r.body.criteria.map((c: { code: string; score: number | null }) => [c.code, c.score])).toEqual([
             ["GRAMMAR_VOCABULARY", 3], ["DISCOURSE_MANAGEMENT", 3], ["PRONUNCIATION", 5], ["INTERACTIVE_COMMUNICATION", null], ["GLOBAL_ACHIEVEMENT", null],
         ]);
+    });
+
+    it("COPIED_PROMPT do code chỉ khi em đọc nguyên văn trọn câu hỏi và không nói thêm; đáp bằng chữ có sẵn trong đề vẫn được chấm", async () => {
+        on();
+        const reason = async (prompt_text: string, say: string, rubric = "CAMBRIDGE_A2_KEY", task_type = "ANSWER_QUESTION") => {
+            engine.k = speech(say);
+            const r = await send(payload([{ id: "q1", task_type, prompt_text }], { rubric }), { audio_q1: "k" });
+            expect(r.status, JSON.stringify(r.body)).toBe(200);
+            return r.body.not_rateable_reason ?? r.body.status;
+        };
+        const beach = "Listen to the question. Would you like to go to the beach or to the mountains?";
+        const plan = "What is the first session, and which room is it in?\n\nSpring Workshop.\n9:00 Opening talk, Room A (Anna Park).\n10:30 Sales skills, Room B (Mark Lee).";
+        const info = ["TOEIC_SW", "TOEIC_S_RESPOND_WITH_INFO"] as const;
+        expect(await reason(beach, "Would you like to go to the beach or to the mountains?")).toBe("COPIED_PROMPT");
+        expect(await reason(beach, "Listen to the question, would you like to go to the beach or to the mountains")).toBe("COPIED_PROMPT");
+        expect(await reason(plan, "What is the first session and which room is it in?", ...info)).toBe("COPIED_PROMPT");
+        for (const [task, say] of [
+            [beach, "To the beach."],
+            [beach, "Would you like to go to the beach or to the mountains? To the beach."],
+            ["What do you want to do?\n\n- Go to the beach.\n- Go to the mountains.", "Go to the beach."],
+            ["Which snack do you want? An apple? A banana?", "An apple."],
+            ["Is the opening talk in Room A at nine?", "The opening talk is in Room A at nine."],
+            ["Do you think that students should wear a uniform when they go to school every day?", "Do you think that students should wear a uniform when they go to school every day? Yes."],
+        ] as const) expect(await reason(task, say), say).toBe("GRADED");
+        expect(await reason(plan, "9:00 Opening talk, Room A, Anna Park.", ...info)).toBe("GRADED");
     });
 
     it("IELTS (N3): 4 tiêu chí 0–9, phát âm do code theo thang IELTS, total = trung bình + CEFR; model thấy nhịp nói và mục ## IELTS; thiếu phát âm → total null", async () => {
