@@ -902,7 +902,7 @@ export function refillLetters(c: { text: string; blanks: { answers: string[]; ca
 /** "Bảng nhân 5", "bang nhan 5" → 5; bài gộp nhiều bảng ("bảng nhân 2, 3") → null. */
 function timesTable(topic: string): number | null {
     const found = topic.match(/b[ảa]ng\s+nh[âa]n(?!\p{L})/giu) ?? [];
-    const alone = /b[ảa]ng\s+nh[âa]n\s+(?:số\s+)?([2-9])(?!\s*(?:,|và|va|-|–|đến|den|\d))/iu.exec(topic);
+    const alone = /b[ảa]ng\s+nh[âa]n\s+(?:số\s+)?([2-9])(?!\d|\s*(?:[,;&+/.–-]|và|va|hay|hoặc|hoac|đến|den|tới|toi)?\s*\d)/iu.exec(topic);
     return found.length === 1 && alone ? Number(alone[1]) : null;
 }
 
@@ -913,7 +913,7 @@ function toneWords(input: ActivityGenerateRequestT): Record<string, string[]> | 
     // Bài lý thuyết chỉ xét chủ đề, và phải nêu đúng hai dấu hỏi, ngã: "Tập đọc: Cây bàng" dặn "viết đúng dấu hỏi, dấu ngã", "Bài 6: O o, dấu hỏi",
     // "Khi nào dùng dấu hỏi?" là bài khác (review 27/12).
     const theory = input.requested_type === "CONTENT";
-    const marks = practisedTones(theory ? { topic: input.topic } : input);
+    const marks = practisedTones(theory ? { topic: input.topic?.trim() || input.objective } : input);
     if (theory && (marks.length !== 2 || !marks.every((m) => m in TONE_WORDS))) return undefined;
     const banks = Object.entries(TONE_WORDS).filter(([mark]) => marks.includes(mark));
     if (!banks.length) return undefined;
@@ -1020,11 +1020,11 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     // Bài lý thuyết dấu hỏi/ngã: model tả ngược giọng, nói dấu hỏi "thường ở cuối câu hỏi", bịa chữ "cõ" (đo 27/12).
     const tones = input.requested_type === "CONTENT" && data.tone_words ? `${TONE_FACTS} Take every example word from tone_words. Never mention tone_words.` : null;
     // Bảng nhân: thẻ hay viết 1 × 5, 2 × 5… và ví dụ sai ("Bốn ngày có tất cả 24 giờ", "xe đạp 5 chỗ ngồi" — đo 27/12).
-    const table = input.content_language === "vi" ? timesTable(input.topic ?? "") : null;
+    const table = input.content_language === "vi" ? timesTable((input.topic ?? "").normalize("NFC")) : null;
     const times = table
         ? `The multiplication table of ${table} is ${table} × 1, ${table} × 2, ${table} × 3 … ${table} × 10: ${table} always comes first, and ${table} × 3 is ${table} + ${table} + ${table} ("${table} được lấy 3 lần").${
               input.requested_type === "FLASHCARD" || input.requested_type === "CONTENT"
-                  ? ` A real-life example says how many groups there are, that each group has ${table}, and the total, with things that are put in groups ("Có 3 túi kẹo, mỗi túi ${table} cái, tất cả có ${table * 3} cái kẹo"), and its calculation is ${table} × 3, never 3 × ${table}; never with body parts, wheels, hours, days or other things whose number is fixed.`
+                  ? ` A real-life example says how many groups there are, that each group has ${table}, and the total, with things that are put in groups ("Có 3 túi kẹo, mỗi túi ${table} cái, tất cả có ${table * 3} cái kẹo"), and its calculation writes ${table} first, then the number of groups; never with body parts, wheels, hours, days or other things whose number is fixed.`
                   : ""
           }`
         : null;
@@ -1086,8 +1086,8 @@ function sameValue(values: (number | null)[]): string | null {
     return same.length ? `pair ${same.join(", ")} has the same value as an earlier pair, so its items fit that pair too` : null;
 }
 /** Bài ghép cặp mà builder đã bỏ cặp trùng → lời nhắn cho lượt làm lại (toActivity đổi thành lỗi mềm, bản đã bỏ là bài dự phòng)
- *  và số cặp model viết: luật "giáo viên dặn N cặp" đếm số này, thiếu cặp do chính việc bỏ không được che các luật sau nó (review 24/12). */
-const repairedPairs = new WeakMap<object, { note: string; before: number }>();
+ *  (`clash`: không bỏ bớt được, bài còn nguyên cặp nối chéo) và số cặp model viết: luật "giáo viên dặn N cặp" đếm số này, thiếu cặp do chính việc bỏ không được che các luật sau nó (review 24/12). */
+const repairedPairs = new WeakMap<object, { note: string; before: number; clash: boolean }>();
 /** Câu MCQ mà code đã tính ra đúng lựa chọn đánh dấu (wrongMcqAnswer): chắc hơn model → khỏi qua lượt kiểm `disputedOptions`. */
 const computedMcq = new WeakSet<object>();
 
@@ -2029,7 +2029,7 @@ export function displayActivityMath<T>(activity: T): T {
 const THINKING_ALOUD = /(?:\.\.\.|…)\s*(?:wait|hmm+|oops|à|ơ)(?!\p{L})|(?<!\p{L})(?:wait|hold on|oops|hmm+),|(?<!\p{L})actually,? no(?!\p{L})|(?<!\p{L})(?:à (?:không|nhầm)|nhầm rồi)(?!\p{L})/iu;
 
 /** Lời nháp lọt vào cặp nối: "2/3 (sai, cần khác)" (đo 27/12). */
-const DRAFT_NOTE = /\((?:sai|nhầm|trùng|lặp|wrong|duplicate|repeated)(?:\s*[,;:–-]|\s+(?:với|with|of|cặp|pair)(?!\p{L}))[^()]*\)/iu;
+const DRAFT_NOTE = /\((?:sai|nhầm|trùng|lặp|wrong|duplicate|repeated)(?:\s*[,;:–-]|\s+(?:(?:với|with|of)\s+)?(?:cặp|pair)\s*(?:số\s*)?\d)[^()]*\)/iu;
 
 // Máy chấm phát âm chấm theo đúng câu mẫu: URL, công thức, ký hiệu, emoji không đọc to được (hợp đồng V2 trang 10).
 const UNREADABLE = /https?:\/\/|www\.|\p{Extended_Pictographic}|[=+*/\\^<>{}[\]$#@_|~%]/u;
@@ -2113,12 +2113,14 @@ export function lessonInitials(input: LessonText, title = ""): string[] {
     // "phân biệt s x", "l và n", "r, d hoặc gi", "s - x": dấu ngăn mơ hồ nên chỉ nhận khi đứng đầu chủ đề hay ngay sau "phân biệt", "điền"… ("Phân biệt vitamin C, K",
     // "bạn N và L", "chữ hoa L, N" không phải), và các âm phải cùng một nhóm dễ lẫn ("Âm b, c" là bài chữ cái).
     const SEP = String.raw`(?:\s*[/,–-]\s*|\s+(?:(?:hay|hoặc|hoac|và|va|với|voi)\s+)?)`;
+    // "âm ch và âm tr": chữ "âm" lặp lại trước từng âm.
+    const NEXT = String.raw`${SEP}(?:(?:âm|am|chữ|chu)\s+(?:(?:đầu|dau)\s+)?)?`;
     // "giữa", "đọc" cần chữ "âm" hay âm hai chữ cái theo sau: "Hệ thức giữa d và R", "nhiệt độ giữa C và K" là công thức (review 27/12).
     const BETWEEN = String.raw`(?:giữa|giua|đọc|doc)(?=\s+(?:(?:các|cac|cặp|cap|hai)\s+)?(?:(?:phụ|phu)\s+)?(?:âm|am)(?!\p{L})|[^.:;]{0,12}?(?<!\p{L})(?:ch|tr|gi|gh|ngh)(?!\p{L}))`;
-    const BEFORE = String.raw`(?:${cue ? "^|" : ""}(?<!\p{L})(?:phân biệt|phan biet|điền|dien|luyện|luyen|chính tả|chinh ta|quy tắc viết|quy tac viet|cách viết|cach viet|${BETWEEN}|phát âm|phat am|âm đầu|am dau)\s*[:(]?\s*(?<!\p{L}))(?:(?:các|cac|cặp|cap|hai)\s+)?(?:(?:tiếng|tieng|từ|tu|chữ|chu) (?:có|co|bắt đầu bằng|bat dau bang)\s+)?(?:(?:phụ|phu)\s+)?(?:(?:âm|am|chữ|chu)\s+(?:(?:đầu|dau)\s+)?)?`;
+    const BEFORE = String.raw`(?:${cue ? "^|" : ""}(?<!\p{L})(?:(?:phân biệt|phan biet)(?:\s+(?:giữa|giua|(?:cách|cach) (?:đọc|doc)))?|điền|dien|luyện|luyen|chính tả|chinh ta|quy tắc viết|quy tac viet|cách viết|cach viet|${BETWEEN}|phát âm|phat am|âm đầu|am dau)\s*[:(]?\s*(?<!\p{L}))(?:(?:các|cac|cặp|cap|hai)\s+)?(?:(?:tiếng|tieng|từ|tu|chữ|chu) (?:có|co|bắt đầu bằng|bat dau bang)\s+)?(?:(?:phụ|phu)\s+)?(?:(?:âm|am|chữ|chu)\s+(?:(?:đầu|dau)\s+)?)?`;
     const listed = vietnameseLesson(input) ? INITIAL_PHRASES.map((g) => {
         const x = `(?:${Object.keys(g).sort((a, b) => b.length - a.length).join("|")})(?!\\p{L})`;
-        return new RegExp(`${BEFORE}(${x}(?:${SEP}${x})+)(?!\\d|\\s*[=\\d]|${SEP}[bcdđghklmnpqrstvx]{1,3}(?!\\p{L}))`, "u").exec(t)?.[1]!.split(new RegExp(SEP, "u"));
+        return new RegExp(`${BEFORE}(${x}(?:${NEXT}${x})+)(?!\\d|\\s*[=\\d]|${SEP}[bcdđghklmnpqrstvx]{1,3}(?!\\p{L}))`, "u").exec(t)?.[1]!.split(new RegExp(NEXT, "u"));
     }).find(Boolean) : undefined;
     const chained = [...new Set(chains.flatMap((m) => {
         const parts = m[0].split(/\s*(?:\/|hay|hoặc|hoac)\s*/u);
@@ -2698,7 +2700,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
             pairs: pairs.map((p, i) => ({ id: `p${i + 1}`, left: p.left, leftImageMediaId: null, right: p.right })),
             explanation: str(o.explanation, "explanation", 1000),
         };
-        if (repair || clash) repairedPairs.set(content, { note, before: keep.length });
+        if (repair || clash) repairedPairs.set(content, { note, before: keep.length, clash: !repair });
         return content;
     },
     ORDER(o) {
@@ -3935,8 +3937,11 @@ export async function generateActivity(request: ActivityGenerateRequestT, signal
         // Bài điền chữ mà ô nào cũng điền được nhiều từ, điền sẵn xong chỉ còn một ô ("She is a {{1}}.", prod 27/12): viết lại một lần; hỏng, hết giờ
         // hay vẫn một ô thì trả bài đầu. Bài toán một ô số thì bình thường.
         if (out.thin && Date.now() - started < config.chat.activityGenerateDeadlineMs / 2) {
-            const again = await writeActivity(input, usage, writing).catch(() => null);
-            if (again && !again.thin) out = again;
+            const again = await writeActivity(input, usage, writing).catch((error: Error) => {
+                logger.warn({ reason: error.message }, "second pass for a one-blank lesson failed, first lesson returned");
+                return null;
+            });
+            if (again && (again.activity.content.blanks as unknown[]).length > 1) out = again;
         }
         // Bài đã xong mà lượt kiểm còn treo: chờ thêm tối đa 3 giây rồi trả bài (không giữ bài tới hạn 55 giây rồi 502).
         const miss = await Promise.race([absent, new Promise<null>((r) => setTimeout(r, TOPIC_CHECK_GRACE_MS, null).unref())]);
@@ -4044,8 +4049,10 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 // Câu trắc nghiệm đã bị cắt lựa chọn (mất cả lời giải) cũng vậy: lượt làm lại đủ lựa chọn mà chỉ lỗi mềm thì hơn, bước kiểm bên dưới xét tiếp.
                 const trimmed = fallbackSoft && checkedMcq.has(fallback);
                 // Đề nói hỏi về tranh không có thì em không trả lời được: lượt làm lại chỉ lỗi mềm khác thì hơn.
-                const weak = trimmed || (fallback.type === "TALK" && /no picture comes with it/.test(lastError)) || (repaired && (lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
-                activity = (fallbackBanked || weak) && softError.soft && softError.activity ? softError.activity : fallback;
+                const weak = trimmed || (fallback.type === "TALK" && /no picture comes with it/.test(lastError)) || (repaired && (repaired.clash || lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
+                // Lượt làm lại còn nguyên cặp nối chéo thì không hơn bài đã bỏ cặp.
+                const worse = !!repaired && !!softError.activity && !!repairedPairs.get(softError.activity.content)?.clash;
+                activity = (fallbackBanked || weak) && !worse && softError.soft && softError.activity ? softError.activity : fallback;
             } else {
                 if (error instanceof AiActionError) throw error;
                 const softError = error as { soft?: boolean; activity?: Activity };

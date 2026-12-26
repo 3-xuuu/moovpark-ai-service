@@ -799,6 +799,7 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(outcome([["4/6", "2/3"], ["10/12", "5/6 (trùng với cặp 1)"], ["6/8", "3/4"]])).toMatchObject({ soft: expect.stringContaining("trùng với cặp 1") });
         // Không bỏ bớt cặp được (còn 1 cặp) thì vẫn làm lại, hết lượt vẫn trả bài.
         expect(outcome([["1/2", "2/4"], ["3/6", "4/8"], ["5/10", "6/12"]])).toEqual({ soft: `pair 2, 3 has the same value as an earlier pair, so its items fit that pair too${replace}`, lefts: ["1/2", "3/6", "5/10"] });
+        expect(outcome([["Vòng lặp", "Lặp khối bên trong (lặp với số lần biết trước)"], ["Rẽ nhánh", "Chọn một trong hai hướng (trùng với nhau thì chọn hướng đầu)"], ["Biến", "Nơi nhớ một giá trị"]])).toBe("ok");
         expect(outcome([["Từ láy", "Lặp âm (sai chính tả thì sửa)"], ["Từ ghép", "Ghép nghĩa"], ["Từ đơn", "Một tiếng"]])).toBe("ok");
         // Giáo viên dặn 4 cặp: lượt làm lại được báo cặp trùng (gốc của việc thiếu cặp), không phải "you wrote 3".
         expect(outcome([["14 - 3", "11"], ["16 - 5", "11"], ["12 - 4", "8"], ["9 - 2", "7"]], "Tạo 4 cặp phép trừ")).toEqual({ soft: r11 + replace, lefts: ["14 - 3", "12 - 4", "9 - 2"] });
@@ -835,6 +836,16 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(await twoTries(dup, "Ghép phép trừ cùng kết quả (còn 2 cặp)")).toEqual(["17 - 6", "15 - 9", "14 - 4", "16 - 7"]);
         expect(await twoTries(oneDup, "Ghép phép trừ cùng kết quả (thiếu một cặp)")).toEqual(["14 - 3", "12 - 4", "9 - 2"]);
         expect(await twoTries({ ...oneDup, title: "Match the pairs" }, "Ghép phép trừ cùng kết quả (còn lỗi khác)")).toEqual(["17 - 6", "15 - 9", "14 - 4", "16 - 7"]);
+        // Mọi cặp cùng giá trị thì không bỏ bớt được: lượt nào còn sửa được thì lấy lượt đó (review 27/12).
+        const halves = { ...dup, pairs: pairs([["1/2", "2/4"], ["3/6", "4/8"], ["5/10", "6/12"]]) };
+        const repairable = { ...dup, pairs: pairs([["1/2", "2/4"], ["1/3", "2/6"], ["3/4", "6/8"], ["4/8", "1/2"]]) };
+        const twoLeft = { ...dup, pairs: pairs([["1/2", "2/4"], ["1/3", "2/6"], ["4/8", "1/2"]]) };
+        const reply = (value: object) => ({ content: JSON.stringify(value), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        for (const [first, second, left] of [[halves, repairable, ["1/2", "1/3", "3/4"]], [twoLeft, halves, ["1/2", "1/3"]]] as const) {
+            spy.mockReset().mockResolvedValueOnce(reply(first)).mockResolvedValueOnce(reply(second));
+            const out = await generateActivity(ofType("MATCH", { subject: "Toán", content_language: "vi", instructions: null, source: null, topic: `Phân số bằng nhau ${left.length}` }));
+            expect((out.activity.content.pairs as { left: string }[]).map((p) => p.left)).toEqual(left);
+        }
         spy.mockRestore();
     });
 
@@ -2326,7 +2337,7 @@ describe("activity output validation", () => {
         const banked = (over: Partial<ActivityGenerateRequestT>) => bankInitials(ofType("FILL_BLANK", { content_language: "vi", subject: "Tiếng Việt", objective: null, instructions: null, source: null, ...over }));
         expect(banked({ topic: "phan biet s x", objective: "Đọc trôi chảy" })).toEqual(["s", "x"]);
         expect(banked({ topic: null, objective: "Phân biệt s/x" })).toEqual(["s", "x"]);
-        for (const topic of ["Phân biệt tiếng có âm đầu l và n", "Quy tắc viết c và k", "Phân biệt cách viết g và gh", "Chính tả (s, x)", "Phân biệt l và n, ôn tập tuần 3", "Phân biệt s và x, có hình ảnh", "Phân biệt c/k trước i, e, ê", "Giới thiệu sự khác nhau giữa âm đầu ch và tr", "cách đọc âm s và x", "Luyện đọc âm l, n", "Khác nhau giữa hai âm l và n", "khac nhau giua ch va tr"]) expect(banked({ topic }), topic).toHaveLength(2);
+        for (const topic of ["Phân biệt tiếng có âm đầu l và n", "Quy tắc viết c và k", "Phân biệt cách viết g và gh", "Chính tả (s, x)", "Phân biệt l và n, ôn tập tuần 3", "Phân biệt s và x, có hình ảnh", "Phân biệt c/k trước i, e, ê", "Giới thiệu sự khác nhau giữa âm đầu ch và tr", "cách đọc âm s và x", "Luyện đọc âm l, n", "Khác nhau giữa hai âm l và n", "khac nhau giua ch va tr", "Phân biệt giữa s và x", "Phân biệt cách đọc l và n", "Phân biệt âm s và âm x", "Sự khác nhau giữa âm ch và âm tr"]) expect(banked({ topic }), topic).toHaveLength(2);
         // Công thức, đại lượng ở bài không ghi môn (review 27/12).
         for (const topic of ["Hệ thức giữa d và R", "Hệ thức giữa R, r và d", "Mối quan hệ giữa n và l", "Khoảng cách giữa s và x", "Đổi nhiệt độ giữa C và K", "Số tự nhiên nằm giữa n và n + 1", "Các chữ cái đứng giữa l và n"])
             for (const subject of [null, "Tiếng Việt"]) expect(initials(topic, subject), topic).toEqual([]);
@@ -2353,12 +2364,13 @@ describe("activity output validation", () => {
         expect(turn({ topic: "dau hoi dau nga" })).not.toContain("bị ngắt ở giữa");
         for (const over of [{ topic: "Tập đọc: Cây bàng", instructions: "Chú ý viết đúng dấu hỏi, dấu ngã." }, { topic: "Từ chỉ sự vật", objective: "Viết đúng dấu hỏi, dấu ngã" }, { topic: "Bài 6: O o, dấu hỏi" },
             { topic: "Dấu huyền, dấu sắc, dấu hỏi, dấu ngã, dấu nặng" }, { topic: "Khi nào dùng dấu hỏi?" }, { topic: "Dấu hỏi trong câu nghi vấn" }]) expect(turn({ requested_type: "CONTENT", ...over }), over.topic).not.toContain("tone_words");
+        expect(turn({ requested_type: "CONTENT", topic: null, objective: "Phân biệt dấu hỏi và dấu ngã" })).toContain("bị ngắt ở giữa");
         expect(theory("Phân biệt d và gi")).toContain('"d" and "gi" are read exactly alike; the spelling of each word has to be remembered');
         expect(theory("Phân biệt r, d, gi")).toContain("gi: đọc giống d");
         // Bảng nhân: số của bảng đứng trước, ví dụ là các nhóm bằng nhau (đo 27/12: "Bốn ngày có tất cả 24 giờ").
         const table = (over: Partial<ActivityGenerateRequestT>) => /The multiplication table of (\d)/.exec(turn({ requested_type: "FLASHCARD", subject: "Toán", ...over }))?.[1];
-        for (const topic of ["Bảng nhân 5", "bang nhan 5", "Ghi nhớ bảng nhân 5", "Bảng nhân 5 (tiết 2)", "BẢNG NHÂN 5"]) expect(table({ topic }), topic).toBe("5");
-        for (const topic of ["Bảng nhân 2, 3", "Bảng nhân 2 và 5", "Bảng nhân 2 và bảng nhân 5", "Bảng nhân 12", "Bảng chia 5", "Bảng nhân"]) expect(table({ topic }), topic).toBeUndefined();
+        for (const topic of ["Bảng nhân 5", "bang nhan 5", "Ghi nhớ bảng nhân 5", "Bảng nhân 5 (tiết 2)", "BẢNG NHÂN 5", "Bảng nhân 5 - Luyện tập", "Bảng nhân 5 – Tiết 2", "Bảng nhân 5, bảng chia 5", "Bảng nhân 5 và giải toán có lời văn", "Bảng nhân 5".normalize("NFD")]) expect(table({ topic }), topic).toBe("5");
+        for (const topic of ["Bảng nhân 2, 3", "Bảng nhân 2 và 5", "Bảng nhân 2 và bảng nhân 5", "Bảng nhân 2; 5", "Bảng nhân 2/5", "Bảng nhân 2 hoặc 5", "Bảng nhân 2 đến 5", "Bảng nhân 2 tới 5", "Bảng nhân 12", "Bảng chia 5", "Bảng nhân"]) expect(table({ topic }), topic).toBeUndefined();
         expect(table({ topic: "Bảng nhân 5", content_language: "en" })).toBeUndefined();
         expect([turn({ requested_type: "FLASHCARD", topic: "Bảng nhân 5" }), turn({ requested_type: "MCQ", topic: "Bảng nhân 5" })].map((t) => t.includes("tất cả có 15 cái kẹo"))).toEqual([true, false]);
         const lesson = toActivity(ofType("CONTENT", { content_language: "vi", subject: "Tiếng Việt", topic: "tr/ch", objective: null, instructions: null, source: null }), { title: "Âm ch", blocks: ["Chúng ta đi **đi chợ** sớm. Bé có **con chó**."] });
@@ -2728,6 +2740,11 @@ describe("activity output validation", () => {
             for (const reply of [loose, open([1, 2], 3), open([], 1), loose, open([1, 2], 3), open([], 1), good, open([], 3), other, open([], 2)]) spy.mockResolvedValueOnce(reply);
             const fresh = await generateActivity({ ...input, topic: "sounds at home", avoid: [String((JSON.parse((good as { content: string }).content) as { text: string }).text)] });
             expect(fresh.activity.content.text).toBe("A duck says {{1}}. A pig says {{2}}.");
+            // Lần viết lại chỉ có một ô ngay từ đầu thì không hơn bài đầu (review 27/12).
+            const lone = fill("She is a {{1}}.", ["teacher"]);
+            spy.mockReset();
+            for (const reply of [loose, open([1, 2], 3), open([], 1), loose, open([1, 2], 3), open([], 1), lone, open([1], 1), lone, open([1], 1)]) spy.mockResolvedValueOnce(reply);
+            expect((await generateActivity({ ...input, topic: "people and pets" })).activity.content.text).toBe("My dad is a teacher. My mum is a nurse. A cat says {{1}}.");
             // Lượt 1 còn hai ô, lượt 2 còn một → trả bản lượt 1, không thêm lượt.
             const two = fill("My dad is a {{1}}. A dog says {{2}}. A cat says {{3}}.", ["teacher", "woof", "meow"]);
             spy.mockReset();
