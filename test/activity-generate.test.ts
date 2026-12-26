@@ -3167,7 +3167,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             "viết ngắn hơn 100 từ", "nho hon 100 tu", "k viết hơn 100 từ", "cấm viết hơn 100 từ", "không nên viết dài hơn 100 từ",
             // Chữ "không", "ít nhất" nói về chuyện khác.
             "viết đoạn văn về ô nhiễm không khí dưới 100 từ", "ta khong gian lop hoc duoi 100 tu", "khong can mo bai ket bai viet duoi 100 tu", "viết đoạn văn có ít nhất một phép so sánh khoảng 100 từ", "neu it nhat hai ly do viet duoi 100 tu",
-            "viet 100 tu noi ve gia dinh", "trên lớp viết 100 từ", "write for 15 min about 100 words", "dung 5 tu moi, viet 100 tu", "viết 100 từ, dùng 2 từ nối",
+            "viet 100 tu noi ve gia dinh", "viết 100 từ mới được điểm tối đa", "trên lớp viết 100 từ", "write for 15 min about 100 words", "dung 5 tu moi, viet 100 tu", "viết 100 từ, dùng 2 từ nối",
         ]);
         // Không phải độ dài: giữ số model đặt.
         check(70, ["dung 5 tu moi da hoc", "viết 5 câu, dùng 2 từ nối", "dung it nhat 20 tu vung", "viết đoạn văn dựa trên 20 từ vựng Unit 3", "dua tren 30 tu da hoc, viet doan van ngan", "dựa vào 20 từ gợi ý viết đoạn văn", null]);
