@@ -5,7 +5,7 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { SPEAKING_GRADE_PROMPT } from "../prompt/builder.js";
 import { parseJson, scrub, type ApiError } from "./activity-generate.js";
-import { post, PRONUN_PHONE_CAPS } from "./pronunciation-score.js";
+import { post, PRONUN_MAX_AUDIO_BYTES, PRONUN_PHONE_CAPS, scorePronunciation, type PronunciationScoreT } from "./pronunciation-score.js";
 import {
     clip,
     combine,
@@ -28,7 +28,8 @@ import {
 } from "./writing-grade.js";
 
 /**
- * Chấm nói tự do (hợp đồng BE 23/12 mục 3.2, 3.3, 4.3): Cambridge (N2), IELTS Part 1–3 và TOEIC câu 3–11 (N3, một câu mỗi lần gọi); một câu luyện hoặc cả bài thi nhiều phần.
+ * Chấm nói tự do (hợp đồng BE 23/12 mục 3.2, 3.3, 4.3): Cambridge (N2), IELTS Part 1–3 và TOEIC câu 1–11 (N3, một câu mỗi lần gọi); một câu luyện hoặc cả bài thi nhiều phần.
+ * TOEIC câu 1–2 (đọc to đoạn văn) không gọi model: xem `gradeReadAloud`.
  * Máy chấm tự chạy (`config.pronun`, POST /speech: Whisper nghe chữ đúng như em nói + wav2vec2/GOP chấm âm, không API key ngoài) trả bản chữ,
  * mốc thời gian, số đo lời nói, điểm âm từng từ và từ máy nghe không chắc. Model chỉ chấm tiêu chí ngôn ngữ trên bản chữ; PRONUNCIATION do code
  * quy từ điểm âm (TOEIC không có tiêu chí này: model thấy điểm âm máy ước trong HOLISTIC); INTERACTION/INTERACTIVE_COMMUNICATION/GLOBAL_ACHIEVEMENT luôn NOT_ASSESSED
@@ -37,7 +38,7 @@ import {
  */
 
 /** Đổi bảng tiêu chí (tiêu chí, điểm tối đa, cách quy phát âm) thì tăng số này. */
-export const SPEAKING_RUBRIC_VERSION = "2";
+export const SPEAKING_RUBRIC_VERSION = "3";
 export const SPEAKING_MAX_FILES = 12;
 export const SPEAKING_MAX_BYTES = 20_000_000;
 const MAX_TOTAL_MS = 600_500; // hợp đồng 4.3: tổng tối đa 10 phút (máy chấm cũng chặn từng file 10 phút)
@@ -89,8 +90,8 @@ const IELTS: SpeakingRubric = {
     delivery: true,
     criteria: [["FLUENCY_COHERENCE", 9], ["LEXICAL_RESOURCE", 9], ["GRAMMAR", 9], ["PRONUNCIATION", 9]],
 };
-/** TOEIC Speaking câu 3–11: một câu mỗi lần gọi, một tiêu chí HOLISTIC (câu 11 thang 0–5, còn lại 0–3); máy chấm âm chỉ là dữ liệu gửi model (độ dễ nghe nằm trong điểm chung). */
-const TOEIC_MAX: Record<string, number> = { TOEIC_S_DESCRIBE_PICTURE: 3, TOEIC_S_RESPOND: 3, TOEIC_S_RESPOND_WITH_INFO: 3, TOEIC_S_OPINION: 5 };
+/** TOEIC Speaking: một câu mỗi lần gọi, một tiêu chí HOLISTIC (câu 11 thang 0–5, còn lại 0–3); câu 3–11 máy chấm âm chỉ là dữ liệu gửi model (độ dễ nghe nằm trong điểm chung). */
+const TOEIC_MAX: Record<string, number> = { TOEIC_S_READ_ALOUD: 3, TOEIC_S_DESCRIBE_PICTURE: 3, TOEIC_S_RESPOND: 3, TOEIC_S_RESPOND_WITH_INFO: 3, TOEIC_S_OPINION: 5 };
 export const SPEAKING_RUBRICS: Record<string, SpeakingRubric> = {
     CAMBRIDGE_PRE_A1_STARTERS: YLE("VOCABULARY"),
     CAMBRIDGE_A1_MOVERS: YLE("VOCABULARY_GRAMMAR"),
@@ -145,7 +146,6 @@ export function speakingGradeIssue(input: SpeakingGradeRequestT): ApiError | nul
     const { tasks } = SPEAKING_RUBRICS[input.rubric]!;
     if (input.rubric === "TOEIC_SW" && input.responses.length !== 1) return { code: "INVALID_REQUEST", message: "TOEIC_SW: mỗi lần gọi chỉ gửi một câu (responses có đúng 1 phần)." };
     for (const r of input.responses) {
-        if (input.rubric === "TOEIC_SW" && r.task_type === "TOEIC_S_READ_ALOUD") return { code: "RUBRIC_NOT_SUPPORTED", message: "TOEIC câu 1–2 (đọc to đoạn văn) chưa chấm được ở bản này." };
         if (!tasks.includes(r.task_type)) return { code: "INVALID_REQUEST", message: `responses ${r.id}: task_type ${r.task_type} không thuộc ${input.rubric}. Nhận: ${tasks.join(", ")}.` };
         if (PICTURE_TASKS.has(r.task_type) && !r.visual_facts?.trim()) return { code: "INVALID_REQUEST", message: `responses ${r.id}: visual_facts bắt buộc với ${r.task_type} (giáo viên tả tranh để AI biết tranh có gì).` };
         if ((r.visual_facts?.length ?? 0) > 2000) return { code: "INVALID_REQUEST", message: `responses ${r.id}: visual_facts tối đa 2.000 ký tự.` };
@@ -566,12 +566,152 @@ function spoken(h: Heard, status: SpokenResponse["status"], reason: string | nul
     };
 }
 
+type Graded = { result: SpeakingGradeResult; model: string | null; usage: Usage; engine: string | null };
+
+/**
+ * TOEIC câu 1–2: điểm 0–100 của máy chấm đọc to → HOLISTIC 0–3 (ETS: phát âm + ngữ điệu/trọng âm). Điểm máy chấm không bao giờ cao hơn phần đọc đủ (từ sót tính 0),
+ * nên đọc dưới nửa bài tự rơi xuống 1.
+ * shortcut: mốc tự đặt theo số đo 26/12 (giọng Google đọc đúng 77–79, bỏ một câu 62, đọc 3/7 câu 35; người học đọc kém 38–54) và máy chưa chấm ngữ điệu; có bài giáo viên chấm thì chỉnh lại.
+ */
+const READ_BANDS: [number, number][] = [[72, 3], [55, 2]];
+/** Máy chấm không nghe ra đoạn văn (OFF_SCRIPT) mà bản chữ có từ mức này số từ ≥ 4 chữ cái của đoạn: đọc đúng bài nhưng rất khó nghe (1 điểm), không phải đọc bài khác (0). */
+const READ_OVERLAP = 0.5;
+/** Hạn lượt nghe chữ (đi trước chấm âm): Whisper trên card đồ hoạ ~1 giây cho 45 giây, chờ lượt máy chấm ≤ 20 giây; phần hạn còn lại cho chấm âm. */
+const SPEECH_DEADLINE_S = 30;
+
+/** Phần từ dài (≥ 4 chữ cái, không tính "the", "and"… mà bài nào cũng có) của đoạn văn có trong bản chữ máy nghe rõ. */
+function passageOverlap(passage: string, h: Heard): number {
+    const said = new Set(h.speech!.words.filter((w) => !w.unsure).map((w) => spokenWord(w.text)));
+    const want = [...new Set(passage.split(/\s+/).map(spokenWord).filter((w) => w.length >= 4))];
+    return want.length ? want.filter((w) => said.has(w)).length / want.length : 0;
+}
+
+/** Trích dẫn (hợp đồng 3.3): cụm 5 từ của bản chữ quanh từ máy chấm thấp nhất (điểm < 3) hay cao nhất; không tìm thấy trong bản chữ thì từ rõ đầu tiên. */
+function readEvidence(h: Heard, scored: PronunciationScoreT["words"], weakest: boolean): CriterionOut["evidence"] {
+    const ws = h.speech!.words;
+    const order = scored.filter((w) => w.error_type !== "OMISSION").sort((a, b) => (weakest ? a.score - b.score : b.score - a.score));
+    let i = -1;
+    for (const g of order) {
+        const want = spokenWord(g.text);
+        if (want && (i = ws.findIndex((w) => !w.unsure && spokenWord(w.text) === want)) >= 0) break;
+    }
+    if (i < 0) i = Math.max(0, ws.findIndex((w) => !w.unsure));
+    return [{ quote: clip(ws.slice(Math.max(0, i - 2), i + 3).map((w) => w.text).join(" "), 200), response_id: h.input.id }];
+}
+
+const readOnScreen = (input: SpeakingGradeRequestT) =>
+    input.feedback_language === "vi" ? `${address(input) === "em" ? "Em" : "Bạn"} đọc to, rõ đoạn văn tiếng Anh trên màn hình nhé.` : "Read the English passage on the screen aloud and clearly.";
+
+/** Nhận xét do code (không gọi model): không nêu điểm; người lớn "bạn", trẻ "em" như các câu khác; câu nào cũng khớp đúng chỗ sót/từ khó máy chấm thấy. */
+function readAloudFeedback(input: SpeakingGradeRequestT, band: number, read: PronunciationScoreT | null, hard: string[]): Feedback {
+    const vi = input.feedback_language === "vi";
+    const you = address(input) === "em" ? "Em" : "Bạn";
+    if (!read) {
+        const summary = band ? (vi ? "Máy khó nghe ra đoạn văn trong bản ghi." : "The passage is hard to make out in the recording.") : vi ? "Máy chưa nghe ra đoạn văn của đề trong bản ghi." : "The machine could not find the passage in the recording.";
+        return { strengths: [], next_steps: [band ? (vi ? `${you} đọc chậm, rõ từng từ của đoạn văn nhé.` : "Read the passage slowly and say each word clearly.") : readOnScreen(input)], summary };
+    }
+    const words = read.words;
+    const omitted = words.some((w) => w.error_type === "OMISSION");
+    const gaps = [hard.length > 0 && (vi ? "vài từ chưa rõ" : "a few unclear words"), omitted && (vi ? "vài chỗ bị bỏ sót" : "some parts left out")].filter((x): x is string => !!x);
+    const summary = [
+        "",
+        vi ? `Đoạn văn còn nhiều chỗ khó nghe${omitted ? " hoặc bị bỏ sót" : ""}.` : `Much of the passage is hard to follow${omitted ? " or was left out" : ""}.`,
+        gaps.length ? (vi ? `${you} đọc được phần lớn đoạn văn, còn ${gaps.join(" và ")}.` : `You read most of the passage, with ${gaps.join(" and ")}.`)
+            : vi ? `${you} đọc đủ đoạn văn, nhiều từ cần đọc rõ hơn nữa.` : "You read the whole passage; many words could be clearer.",
+        omitted ? (vi ? `${you} đọc rõ ràng, còn sót vài từ.` : "You read clearly, with a few words left out.") : vi ? `${you} đọc rõ ràng và đủ cả đoạn văn.` : "You read the whole passage clearly.",
+    ][band]!;
+    const strengths = [
+        !omitted && (vi ? "Đọc đủ cả đoạn, không bỏ sót câu nào." : "You read the whole passage without leaving anything out."),
+        read.accuracy >= 80 && (vi ? "Phần lớn các từ đọc rõ, đúng âm." : "Most words are pronounced clearly."),
+        read.fluency >= 75 && (vi ? "Đọc liền mạch, ít ngắt quãng." : "You read smoothly with few breaks."),
+    ].filter((x): x is string => !!x);
+    // câu sót = từ 3 từ bỏ liền nhau (máy chấm bỏ cả câu nó không nghe ra); trích tối đa 5 từ đầu của chỗ sót
+    const run = words.findIndex((_, i) => i + 3 <= words.length && words.slice(i, i + 3).every((x) => x.error_type === "OMISSION"));
+    const stop = words.findIndex((x, j) => j > run && x.error_type !== "OMISSION");
+    const start = run >= 0 ? words.slice(run, Math.min(run + 5, stop < 0 ? words.length : stop)).map((w) => w.text).join(" ") : "";
+    const quoted = hard.map((w) => `“${w}”`).join(", ");
+    const steps = [
+        start ? (vi ? `Đọc theo từng câu để không bỏ sót, ví dụ đoạn “${start}…”.` : `Follow the text sentence by sentence so nothing is skipped, for example “${start}…”.`)
+            : omitted && (vi ? "Đọc đủ từng từ, kể cả các từ ngắn." : "Say every word, including the short ones."),
+        hard.length > 0 && (vi ? `Luyện lại cách đọc các từ ${quoted}.` : `Practise saying ${quoted}.`),
+        vi ? "Luyện ngữ điệu: hạ giọng cuối câu kể, lên giọng ở câu hỏi có/không, nhấn vào từ mang ý chính." : "Practise intonation: fall at the end of statements, rise on yes/no questions, and stress the key words.",
+    ].filter((x): x is string => !!x);
+    return { strengths, next_steps: steps.slice(0, 2), summary };
+}
+
+/**
+ * TOEIC câu 1–2 (đọc to đoạn văn trong `prompt_text`), không gọi model: `/speech` (ngân sách chấm âm 0: chỉ nghe chữ) cho bản chữ có mốc thời gian (hợp đồng 4.3) và thứ tiếng,
+ * rồi máy chấm đọc to (`/score`, đường bài dài: tự cắt câu, bắt câu sót) chấm âm trên đoạn văn. Nghe chữ đi trước vì rẻ (card đồ hoạ, vài giây): nó báo bận hay im lặng thì
+ * khỏi giữ lượt bài đọc dài của máy chấm (CPU, tới ~25 giây).
+ */
+async function gradeReadAloud(input: SpeakingGradeRequestT, audio: Map<string, Buffer>, endAt: number, signal: AbortSignal): Promise<Graded> {
+    const r = input.responses[0]!;
+    const buf = audio.get(r.audio_field)!;
+    // route nhận file tới 20 MB, máy chấm đọc to chỉ 2 MB (file lớn hơn nó cắt kết nối giữa chừng → 502 khó hiểu)
+    if (buf.length > PRONUN_MAX_AUDIO_BYTES) throw fail(400, "INVALID_REQUEST", "Bản ghi đọc to lớn hơn 2 MB.");
+    const lang = input.feedback_language;
+    const usage = { promptTokens: 0, completionTokens: 0 };
+    const speech = await listen(r, buf, 0, Math.min(SPEECH_DEADLINE_S, Math.max(5, Math.floor((endAt - Date.now()) / 1000) - 2)), signal);
+    if (!speech) throw fail(422, "NO_SPEECH", NO_SPEECH);
+    // Đoạn văn máy chưa đọc được (chữ số, từ lạ, > 1.000 ký tự/150 từ) → 400 TEXT_NOT_SUPPORTED; im lặng, bận, file hỏng: chuyển nguyên lỗi máy chấm.
+    const read = await scorePronunciation(r.prompt_text, buf, signal, endAt - Date.now()).catch((e: unknown) => {
+        if (!(e instanceof AiActionError) || (e.body as { error?: { code?: string } }).error?.code !== "OFF_SCRIPT") throw e;
+        return null; // máy chấm không nghe ra đoạn văn: đọc bài khác, hay đọc đúng bài mà rất khó nghe (xét bản chữ)
+    });
+    const h = heardOf(r, speech);
+    const engine = `${speech.meta.asr}+${(read ?? speech).meta.engine}/${(read ?? speech).meta.engine_version}`;
+    const wordCount = countWords(h.text);
+    const flags = speech.words.length >= 4 && speech.words.filter((w) => w.unsure).length >= LOW_ASR_SHARE * speech.words.length ? ["LOW_ASR_CONFIDENCE"] : [];
+    // Máy chấm âm đã khớp được đoạn văn thì em đã đọc nó: không xét thứ tiếng máy nghe đoán hay bản chữ không chắc. Đọc đúng đề thì bản chữ chính là đề: bỏ "đọc lại câu hỏi".
+    if (!read && (h.reason === "WRONG_LANGUAGE" || h.reason === "NO_CONTENT")) {
+        const reason = h.reason;
+        const result: SpeakingGradeResult = {
+            status: "NOT_RATEABLE", not_rateable_reason: reason, word_count: wordCount, criteria: [], total: null, cefr: null,
+            // NO_CONTENT ở đây = máy nghe ra tiếng mà không chắc từ nào (im lặng đã là 422): như đường chính, giáo viên nên nghe lại
+            confidence: reason === "WRONG_LANGUAGE" ? "MEDIUM" : "LOW",
+            flags: reason === "NO_CONTENT" ? ["LOW_ASR_CONFIDENCE"] : [],
+            responses: [spoken(h, "NOT_RATEABLE", reason, [])],
+            feedback: { ...canned(input, reason), next_steps: [readOnScreen(input)] },
+        };
+        return { result, model: null, usage, engine };
+    }
+    const close = !read && passageOverlap(r.prompt_text, h) >= READ_OVERLAP;
+    const score = read ? (READ_BANDS.find(([min]) => read.score >= min)?.[1] ?? 1) : close ? 1 : 0;
+    const hard = read ? [...new Set(read.words.filter((w) => w.error_type === "MISPRONUNCIATION").sort((a, b) => a.score - b.score).map((w) => bareWord(w.text).toLowerCase()).filter(Boolean))].slice(0, 3) : [];
+    const omitted = read?.words.filter((w) => w.error_type === "OMISSION").length ?? 0;
+    const quoted = hard.map((w) => `"${w}"`).join(", ");
+    const reason = read
+        ? lang === "vi"
+            ? `Máy chấm âm ước ${read.score}/100, đọc đủ ${read.completeness}% đoạn văn${omitted ? ` (sót ${omitted} từ)` : ""}.${quoted ? ` Từ khó nghe nhất: ${quoted}.` : ""} Máy chưa chấm ngữ điệu và trọng âm câu.`
+            : `Machine estimate ${read.score}/100, ${read.completeness}% of the passage read${omitted ? ` (${omitted} words left out)` : ""}.${quoted ? ` Hardest words: ${quoted}.` : ""} Intonation and sentence stress are not machine-scored yet.`
+        : close
+            ? lang === "vi" ? "Máy không nghe ra đoạn văn dù bản chữ có nhiều từ của đề: đọc đúng bài nhưng rất khó nghe." : "The machine could not follow the passage, although the transcript has many of its words: hard to understand."
+            : lang === "vi" ? "Máy không nghe ra đoạn văn của đề trong bản ghi." : "The machine could not find the passage in the recording.";
+    const criteria: CriterionOut[] = [{ code: "HOLISTIC", status: "ASSESSED", score, max: TOEIC_MAX[r.task_type]!, evidence: score > 0 ? readEvidence(h, read?.words ?? [], score < 3) : [], reason: clip(reason, 300) }];
+    const result: SpeakingGradeResult = {
+        status: "GRADED",
+        not_rateable_reason: null,
+        word_count: wordCount,
+        criteria,
+        ...totalOf(criteria, { scale: "TOEIC_ITEM", level: null }),
+        // Máy chấm âm ổn định nhưng chưa chấm ngữ điệu (nửa tiêu chí của ETS) → MEDIUM. Máy không khớp được đoạn văn (đoạn ngắn thiếu nhiều từ cũng bị báo vậy) hay bản chữ
+        // nhiều chỗ không chắc → LOW, giáo viên nên nghe lại.
+        confidence: !read || flags.length ? "LOW" : "MEDIUM",
+        flags: score === 0 ? ["OFF_TOPIC", ...flags] : flags,
+        responses: [spoken(h, "GRADED", null, [])],
+        feedback: readAloudFeedback(input, score, read, hard),
+    };
+    return { result, model: null, usage, engine };
+}
+
 export async function gradeSpeaking(
     input: SpeakingGradeRequestT,
     audio: Map<string, Buffer>,
     endAt: number,
     signal: AbortSignal,
-): Promise<{ result: SpeakingGradeResult; model: string | null; usage: Usage; engine: string | null }> {
+): Promise<Graded> {
+    // TOEIC_SW chỉ nhận một câu mỗi lần gọi (speakingGradeIssue)
+    if (input.responses[0]!.task_type === "TOEIC_S_READ_ALOUD") return gradeReadAloud(input, audio, endAt, signal);
     const rubric = SPEAKING_RUBRICS[input.rubric]!;
     const lang = input.feedback_language;
     const usage = { promptTokens: 0, completionTokens: 0 };
