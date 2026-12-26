@@ -2118,6 +2118,39 @@ describe("activity output validation", () => {
         }
     });
 
+    it("bài về cách gieo vần, luật thơ: lượt soạn và cả hai lượt kiểm đáp án đều nhận luật thơ", async () => {
+        const RULE = "Tiếng thứ 6 dòng lục vần với tiếng thứ 6 dòng bát";
+        const turn = (over: Partial<ActivityGenerateRequestT>) => String(buildActivityMessages(ofType("MCQ", { content_language: "vi", source: null, objective: null, instructions: null, ...over }))[1]?.content);
+        for (const topic of ["Thơ sáu chữ: vần liền, vần cách, vần ôm", "Tập làm thơ lục bát", "Thất ngôn tứ tuyệt Đường luật", "Cách GIEO VẦN trong thơ".normalize("NFD"), "Tục ngữ: vần lưng, vần cách", "Thơ sáu chữ, thơ bảy chữ", "Tập làm một bài thơ bốn chữ", "Luật bằng - trắc"]) expect(turn({ topic, learner_age: 13 }), topic).toContain(RULE);
+        expect(turn({ topic: "Quê hương", objective: "Nhận biết thể thơ" })).toContain(RULE);
+        expect(turn({ topic: "Quê hương", instructions: "Viết phần tóm tắt bằng thơ lục bát" })).toMatch(new RegExp(`${RULE}[^]*make none up unless the teacher asks for verse`));
+        // Tên bài job đã soạn trước nối vào lời dặn, bé đang học vần: không phải bài luật thơ.
+        expect(turn({ topic: "Từ láy", instructions: 'Dễ hiểu. These activities already exist in this set: "Thơ lục bát".' })).not.toContain("Vần chân");
+        expect(turn({ topic: "Trò chơi gieo vần eo, ao", learner_age: 6 })).not.toContain("Vần chân");
+        // Bài vần lớp 1 và bài đọc thơ thường không nhận luật thơ.
+        for (const topic of ["Vần ôm, ơm", "Bài 40: uôi, ươi", "Đọc hiểu bài thơ Mẹ", "Luật giao thông đường bộ", "Cơ thể thơm tho", "Đánh vần liền mạch", null]) expect(turn({ topic }), String(topic)).not.toContain("Vần chân");
+
+        const gateway = await import("../src/llm/gateway.js");
+        const checks: string[] = [];
+        const lesson = {
+            MCQ: { title: "Lục bát", question: "Tiếng thứ 6 dòng lục vần với tiếng nào?", answer_expression: null, multiple: false, explanation: "Theo luật thơ.", options: [{ text: "Tiếng thứ 6 dòng bát", correct: true }, { text: "Tiếng thứ 8 dòng bát", correct: false }] },
+            FILL_BLANK: { title: "Lục bát", text: "Dòng bát có {{1}} tiếng.", blanks: [{ answers: ["8"] }], explanation: "Theo luật thơ." },
+        };
+        const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
+            const user = String(p.messages[1]!.content);
+            const type = /requested_type":"(MCQ|FILL_BLANK)"/.exec(user)?.[1] as keyof typeof lesson | undefined;
+            if (!type) checks.push(user);
+            return { content: JSON.stringify(type ? lesson[type] : {}), usage: { promptTokens: 1, completionTokens: 1 }, model: "test" } as never;
+        });
+        try {
+            for (const type of ["MCQ", "FILL_BLANK"] as const) await generateActivity(ofType(type, { content_language: "vi", source: null, objective: null, instructions: null, topic: "Luật thơ lục bát" }));
+        } finally {
+            spy.mockRestore();
+        }
+        expect(checks.map((c) => /type="(\w+)"/.exec(c)?.[1])).toEqual(["mcq_check_input", "blank_check_input"]);
+        for (const c of checks) expect(c).toContain(RULE);
+    });
+
     it("đáp án tiếng Việt nhận cả hai kiểu đặt dấu thanh ở oa, oe, uy (moov-app so từng chữ)", () => {
         for (const [a, b] of [["khỏe", "khoẻ"], ["tòa nhà", "toà nhà"], ["Thủy", "Thuỷ"]] as const) {
             expect(withTypedForms([a], "vi"), a).toContain(b);
