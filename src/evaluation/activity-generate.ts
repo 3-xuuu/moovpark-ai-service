@@ -1755,6 +1755,89 @@ export function letterLesson(input: LessonText, title = ""): boolean {
     if (input.content_language !== "vi") return false;
     return /chính tả|chinh ta|âm đầu|am dau|phụ âm|phu am/u.test(lessonText(input, title)) || lessonInitials(input, title).length > 0;
 }
+// Vần tiếng Việt viết không thanh điệu: nguyên âm (kể cả ă â ê ô ơ ư) + âm cuối. Dấu mũ/móc/trăng là chữ, không phải thanh điệu.
+const VI_RHYME = /^[aăâeêioôơuưy]{1,3}(?:ch|nh|ng|[cmnpt])?$/u;
+// Ngăn giữa các vần ghi rõ: dấu phẩy/gạch/chéo hoặc "và/hay/hoặc"; chỉ khoảng trắng thì cũng được ("Vần ăn ăt").
+const RHYME_OR = String.raw`(?:và|va|hay|hoặc|hoac)`;
+const RHYME_MARKS = String.raw`[,;/|+&\-–—]`;
+const RHYME_MARK = new RegExp(String.raw`^(?:\s*${RHYME_MARKS}\s*|\s+${RHYME_OR}\s+)`, "u");
+// Hết cụm sau một vần: hết ô chữ, dấu câu, ngoặc không mở đầu bằng vần ("Vần ai, ay, ây (tiết 1)"; "Vần ai (ay)", "Vần ai (ay và ây)" thì chưa hết),
+// hay "và/hay…" nối sang ý khác.
+const RHYME_OR_NEXT = new RegExp(String.raw`^\s+${RHYME_OR}(?!\p{L})`, "u");
+const RHYME_IN_PAREN = String.raw`\s*(?=\p{L}{2})${VI_RHYME.source.slice(1, -1)}(?:\s*(?:\)|${RHYME_MARKS})|\s+${RHYME_OR}(?!\p{L}))`;
+const RHYME_END = new RegExp(String.raw`^(?:\s*$|\s*[^\p{L}\s(]|\s*\((?!${RHYME_IN_PAREN})|\s+${RHYME_OR}(?!\p{L}))`, "u");
+// "uo", "ie", "ye" không mũ/móc không có trong vần nào (uôi/ươi, iê, yê): giáo viên gõ không dấu ("Bai 40: uoi, uoi"), không biết là vần gì.
+const isRhyme = (w: string) => w.length >= 2 && VI_RHYME.test(w) && !/uo|ie|ye/u.test(w);
+// Chữ thường ngày trông như vần (review 26/12: "Vần ao, em đọc to" ra vần "em", "Ôn vần ông và bà" ra "ông"); cả chủ đề chỉ gồm các chữ này
+// ("Anh, em") hay danh sách chỉ cách bằng khoảng trắng ("Học vần anh em") không phải bài vần.
+const RHYME_LOOKALIKES = new Set("em anh ai ông ăn yêu im".split(" "));
+// Trong danh sách sau chữ "vần" còn tiếng gọi/than "ơi, ôi" ("Vần ao, ơi các con…"); danh sách "ôi, ơi" vẫn là bài vần SGK.
+const LIST_LOOKALIKES = new Set([...RHYME_LOOKALIKES, "ơi", "ôi"]);
+/**
+ * Danh sách vần ngay đầu `text` (sau chữ "vần"): dài nhất mà hết cụm (dấu câu, hết ô chữ, "và/hay…" nối sang ý khác; chữ trông như vần nối "và"
+ * thì chưa hết: "Vần ao, em và bạn"). Còn đọc được chữ dạng vần quá chỗ hết cụm ("Vần ao, em đọc to": "em" là vần hay người? "Vần ươu - Ôn tập":
+ * "ôn" là vần hay "ôn tập"?) hay vần lặp thì không chắc: đã có vần thì trả null (cả bài để nguyên như bài thường), vì danh sách sai dời mất ô đúng
+ * (review 26/12 vòng 3–5: "Vần iêu, yêu và luyện đọc" từng ra mỗi "iêu"); chưa có vần nào thì rỗng (chỗ nhắc này không nêu vần).
+ */
+function rhymesAt(text: string): string[] | null {
+    const found: string[] = [];
+    const marks: boolean[] = []; // marks[k]: chỗ ngăn sau found[k] ghi rõ (dấu hay "và/hay…"), không chỉ khoảng trắng
+    let ended: string[] = [];
+    for (let at = 0; ;) {
+        const w = /^\p{L}+/u.exec(text.slice(at));
+        if (!w || !isRhyme(w[0])) break;
+        found.push(w[0]);
+        at += w[0].length;
+        const rest = text.slice(at);
+        if (RHYME_END.test(rest) && !(LIST_LOOKALIKES.has(w[0]) && RHYME_OR_NEXT.test(rest))) ended = [...found];
+        const sep = RHYME_MARK.exec(rest) ?? /^\s+/u.exec(rest);
+        if (!sep) break;
+        marks.push(RHYME_MARK.test(rest));
+        at += sep[0].length;
+    }
+    if (found.length > ended.length || new Set(ended).size < ended.length) return ended.length ? null : [];
+    if (ended.length >= 2 && ended.every((x) => RHYME_LOOKALIKES.has(x)) && !marks.slice(0, ended.length - 1).some(Boolean)) return [];
+    return ended;
+}
+// Vần giáo viên loại ra ("Tránh vần eo", "không dùng vần eo") không phải vần đang luyện.
+const NOT_RHYME = /(?<!\p{L})(?:không|khong|tránh|đừng|trừ)(?:\s+\p{L}+){0,2}\s*$/u;
+/**
+ * Vần bài đang luyện: danh sách đi sau chữ "vần" ("Vần ao, au", "luyện vần an và at", "Vần ăn ăt"), hoặc cả chủ đề bài Tiếng Việt (bỏ "Bài N")
+ * là danh sách vần ("Bài 40: uôi, ươi"). Vần ≥ 2 chữ cái, không thanh điệu: "a, b", "o, ô" là bài chữ cái; "đánh vần các tiếng" không phải danh sách vần.
+ * Xét riêng từng ô chữ (review 26/12: nối chủ đề "Vần ao, au" với mục tiêu "Em đọc…" thì ra vần "em"). Bài gộp âm đầu ("phân biệt ch/tr, vần ao/au")
+ * để đường bài âm đầu lo: dời ô sang chữ mang vần thì mất ô âm đầu.
+ */
+export function lessonRhymes(input: LessonText): string[] {
+    if (input.content_language !== "vi" || lessonInitials(input).length) return [];
+    const topic = (input.topic ?? "").normalize("NFC").toLowerCase();
+    // Mục tiêu là của cả bài học, job moov-app gửi kèm mọi bài tập, cả bài đọc hiểu (review 26/12): chỉ đọc khi chủ đề trống hay nói về vần.
+    const objective = !topic.trim() || /(?<!\p{L})vần(?!\p{L})/u.test(topic) ? input.objective : null;
+    const fields = [topic, objective, teacherInstructions(input.instructions)].filter(Boolean).map((f) => f!.normalize("NFC").toLowerCase());
+    const named: string[] = [];
+    for (const f of fields) {
+        for (const m of f.matchAll(/(?<!\p{L})vần\s*:?\s*/gu)) {
+            const list = NOT_RHYME.test(f.slice(0, m.index)) ? null : rhymesAt(f.slice(m.index + m[0].length));
+            if (!list) return [];
+            named.push(...list);
+        }
+    }
+    const parts = topic.replace(/^\s*(?:bài|bai)\s*\d+\s*[:.\-–]?\s*/u, "").replace(/[.!?…]+\s*$/u, "").trim().split(new RegExp(String.raw`\s*${RHYME_MARKS}\s*`, "u"));
+    const whole = /tiếng việt|tieng viet/u.test((input.subject ?? "").normalize("NFC").toLowerCase()) && parts.length >= 2 && new Set(parts).size === parts.length && parts.every(isRhyme) && parts.some((x) => !RHYME_LOOKALIKES.has(x)) ? parts : [];
+    return [...new Set([...named, ...whole])];
+}
+// Âm đầu khi tách vần: "qu" theo SGK ("quả" = qu + a, không phải q + ua), không có "q" đứng riêng.
+const RHYME_INITIALS = new Set([...VI_INITIALS, "qu"].filter((x) => x !== "q"));
+/**
+ * Chữ `w` có tiếng mang một vần trong `rhymes`; thử mọi cách tách âm đầu, bỏ thanh điệu. "gi" trước nguyên âm là âm đầu ("già" = gi + a); chỉ
+ * tách g + i… khi sau "gi" là phụ âm hay "ê" ("gìn" = g + in, "giếng" = g + iêng).
+ */
+export function hasRhyme(w: string, rhymes: string[]): boolean {
+    return w.split(/[^\p{L}\p{M}]+/u).some((syllable) => {
+        const s = syllable.normalize("NFD").replace(/[\u0300\u0301\u0303\u0309\u0323]/g, "").normalize("NFC").toLowerCase();
+        const splits = (k: number) => k === 0 || (RHYME_INITIALS.has(s.slice(0, k)) && !(k === 1 && s.startsWith("gi") && /[aăâeioôơuưy]/u.test(s[2] ?? "")));
+        return [0, 1, 2, 3].some((k) => k < s.length && splits(k) && rhymes.includes(s.slice(k)));
+    });
+}
 /**
  * Ô cả chữ trong bài âm đầu (live 21/12: "Con {{1}} đang gặm cỏ" đáp án "trâu", bé điền "bò" cũng hợp) → chỉ để trống âm đầu như SGK:
  * "Con {{1}}âu đang gặm cỏ", đáp án "tr". Chỉ chữ một tiếng bắt đầu bằng âm đầu đang luyện, ngay sau là nguyên âm.
@@ -1838,8 +1921,30 @@ function fitToneLesson(c: { text: string; blanks: { answers: string[] }[]; expla
     const filled = fillInBlanks(c, stuck);
     if (filled) Object.assign(c, filled);
     if ((stuck.length && !filled) || c.text.length > 1000) return `the text is too long: write at most 800 characters of natural sentences, each using a word written with ${names}`;
+    inReadingOrder(c);
     c.explanation = toneExplanation(c, tones, instructionLanguage);
     return null;
+}
+/**
+ * Bài luyện vần (prod 26/12: 5/12 bài "Vần ao, au", "Vần an, at", "uôi, ươi" ra ô "cơm", "chơi", "cà chua", còn chữ mang vần thì viết sẵn trong câu):
+ * như bài luyện dấu, ô không mang vần thì dời sang chữ mang vần trong cùng câu ("Nhà em có bàn {{1}}" đáp án "ghế" → ô ở "bàn"), câu không có chữ
+ * nào mang vần thì điền sẵn, đổi gì thì server viết lời giải. Không ô nào luyện đúng vần → lỗi cứng.
+ */
+function fitRhymeLesson(c: { text: string; blanks: { answers: string[] }[]; explanation?: unknown }, rhymes: string[]): string | null {
+    const names = rhymes.map((r) => `"${r}"`).join(" or ");
+    const { moved, stuck } = moveBlanks(c, (w) => hasRhyme(w, rhymes));
+    if (stuck.length === c.blanks.length) return `this lesson practises the rhymes ${names}, but no blank is a word with ${names}: write natural sentences that each use such a word and blank that word`;
+    const filled = fillInBlanks(c, stuck);
+    if (filled) Object.assign(c, filled);
+    if (stuck.length && !filled) return `the text is too long: write at most 800 characters of natural sentences, each blanking a word with ${names}`;
+    inReadingOrder(c);
+    if (moved.length || stuck.length) c.explanation = letterExplanation(c);
+    return null;
+}
+/** Dời ô có thể làm ô sau đứng trước ô trước trong câu ("Bé Mai cùng {{2}} {{1}}."): đánh số lại theo thứ tự đọc (review 26/12; như `dropSentences`, gộp khoảng trắng thừa). */
+function inReadingOrder(c: { text: string; blanks: { answers: string[] }[] }): void {
+    const ordered = dropSentences(c, []);
+    if (ordered) Object.assign(c, ordered);
 }
 /** Bỏ các câu chứa ô `ns` (câu vô nghĩa), đánh số lại ô còn lại; không còn ô nào thì null. */
 export function dropSentences(c: { text: string; blanks: { answers: string[] }[] }, ns: number[]): { text: string; blanks: { answers: string[] }[] } | null {
@@ -1867,26 +1972,38 @@ export function dropSentences(c: { text: string; blanks: { answers: string[] }[]
 export function fitToneBlanks(c: { text: string; blanks: { answers: string[] }[] }, tones: string[]): { moved: { n: number; from: string; to: string }[]; stuck: number[] } {
     const has = (w: string) => [...w.normalize("NFD")].some((ch) => tones.includes(ch));
     const bare = (w: string) => [...w.normalize("NFD")].filter((ch) => !tones.includes(ch)).join("").normalize("NFC");
+    // Mọi ô chỉ ghi chữ bỏ dấu như SGK: bỏ chữ trong ngoặc model tự ghi sau ô (web prod 09/12: "{{3}} (làm cho sạch)" đáp án "sửa").
+    c.text = c.text.normalize("NFC").replace(/(\{\{\d+\}\})[ \t]*\([^()\n]*\)/g, "$1");
+    const result = moveBlanks(c, has);
+    c.text = c.blanks.reduce((t, b, i) => (has(b.answers[0] ?? "") ? t.replace(`{{${i + 1}}}`, `{{${i + 1}}} (${bare(b.answers[0]!)})`) : t), c.text);
+    return result;
+}
+/** Ô nào đáp án không `has` thì dời ô sang chữ `has` đầu tiên trong cùng câu; trả các ô đã dời và các ô không dời được (câu không có chữ nào). */
+function moveBlanks(c: { text: string; blanks: { answers: string[] }[] }, has: (w: string) => boolean): { moved: { n: number; from: string; to: string }[]; stuck: number[] } {
     const moved: { n: number; from: string; to: string }[] = [];
     const stuck: number[] = [];
-    // Chữ dạng NFD ("ve" + dấu ngã rời) thì \p{L}+ cắt mất dấu → chuẩn hoá trước khi dò. Bỏ chữ trong ngoặc model tự ghi sau ô
-    // (web prod 09/12: "{{3}} (làm cho sạch)" đáp án "sửa"): mọi ô chỉ ghi chữ bỏ dấu như SGK.
-    c.text = c.text.normalize("NFC").replace(/(\{\{\d+\}\})[ \t]*\([^()\n]*\)/g, "$1");
+    // Chữ dạng NFD ("ve" + dấu ngã rời) thì \p{L}+ cắt mất dấu → chuẩn hoá trước khi dò.
+    c.text = c.text.normalize("NFC");
     c.blanks.forEach((b, i) => {
         const tag = `{{${i + 1}}}`;
+        if (has(b.answers[0] ?? "") || !c.text.includes(tag)) return;
+        // Ô sắp dời: bỏ chữ model tự ghi trong ngoặc sau nó (review 26/12: bài vần "Mẹ {{1}} (bạn) rửa bát" dời ô thì ngoặc sót lại giữa câu).
+        // Ô đứng yên giữ gợi ý ("Bé thích ăn {{1}} (quả dài, màu vàng).").
+        c.text = c.text.replace(new RegExp(String.raw`(\{\{${i + 1}\}\})[ \t]*\([^()\n]*\)`), "$1");
         const at = c.text.indexOf(tag);
-        if (has(b.answers[0] ?? "") || at < 0) return;
         const [start, end] = sentenceAround(c.text, at);
         const sentence = c.text.slice(start, end);
+        // Bỏ câu lệnh trước dấu ":" (review 26/12: "Điền vần ao hay au: Bé có {{1}} mới." không được dời ô vào chữ "au" của câu lệnh).
         // Chữ trong ngoặc là chữ gợi ý model tự ghi, không dời ô vào đó.
-        const word = [...sentence.matchAll(/\p{L}+/gu)].find((m) => has(m[0]) && !/^[^()]*\)/.test(sentence.slice(m.index + m[0].length)));
+        const from = sentence.lastIndexOf(":", at - start) + 1;
+        // Tên vần ngay sau chữ "vần" ("Tiếng có vần ao là {{1}}.") không phải chữ để điền.
+        const word = [...sentence.matchAll(/\p{L}+/gu)].find((m) => m.index >= from && has(m[0]) && !/(?<!\p{L})vần\s+$/u.test(sentence.slice(0, m.index)) && !/^[^()]*\)/.test(sentence.slice(m.index + m[0].length)));
         if (!word) return void stuck.push(i + 1);
         const swapped = (sentence.slice(0, word.index) + "\u0000" + sentence.slice(word.index + word[0].length)).replace(tag, b.answers[0] ?? "").replace("\u0000", tag);
         c.text = c.text.slice(0, start) + swapped + c.text.slice(end);
         moved.push({ n: i + 1, from: b.answers[0] ?? "", to: word[0] });
         c.blanks[i] = { ...b, answers: [word[0]] };
     });
-    c.text = c.blanks.reduce((t, b, i) => (has(b.answers[0] ?? "") ? t.replace(`{{${i + 1}}}`, `{{${i + 1}}} (${bare(b.answers[0]!)})`) : t), c.text);
     return { moved, stuck };
 }
 /** Bỏ hết dấu tiếng Việt ("lục lạp" → "luc lap", "đ" → "d"): học sinh không có bộ gõ tiếng Việt vẫn gõ được. */
@@ -3248,9 +3365,11 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
     const tones = input.requested_type === "FILL_BLANK" && input.content_language === "vi" ? practisedTones(input) : [];
     // Bài chính tả âm đầu (ch/tr, s/x) cũng qua lượt kiểm nghĩa (tester 21/12: "Con trèo đang ngủ", "con trò").
     const letters = input.requested_type === "FILL_BLANK" && !tones.length && letterLesson(input);
+    // Bài luyện vần ("Vần ao, au"): ô phải là chữ mang vần, cũng qua lượt kiểm nghĩa.
+    const rhymes = input.requested_type === "FILL_BLANK" && !tones.length ? lessonRhymes(input) : [];
     const checkTone = async (a: Activity): Promise<{ activity: Activity } | { error: string }> => {
         const content = structuredClone(a.content) as { text: string; blanks: { answers: string[] }[]; explanation?: unknown };
-        const problem = tones.length ? fitToneLesson(content, tones, input.content_language) : null;
+        const problem = tones.length ? fitToneLesson(content, tones, input.content_language) : rhymes.length ? fitRhymeLesson(content, rhymes) : null;
         if (problem) return { error: problem };
         const odd = await oddToneBlanks(content, usage, signal);
         const kept = odd.length ? dropSentences(content, odd.map((v) => v.n)) : content;
@@ -3318,7 +3437,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
         // Lặp câu vừa sinh cho cùng đề (web prod 08/12): làm lại 1 lần, lần 2 vẫn lặp thì vẫn trả bài.
         // Bài điền có ô học sinh không suy ra được (prod 09/12) → làm lại; lượt cuối điền sẵn các ô sửa được.
         // Đặt trước bước kiểm trùng để bài nào giữ làm dự phòng cũng đã qua kiểm; bài dự phòng chưa kiểm thì kiểm lúc dùng.
-        if (activity.type === "FILL_BLANK" && (tones.length || letters) && !checkedBlanks.has(activity)) {
+        if (activity.type === "FILL_BLANK" && (tones.length || letters || rhymes.length) && !checkedBlanks.has(activity)) {
             const checked = await checkTone(activity);
             if ("activity" in checked) activity = checked.activity;
             else if (attempt < last) {

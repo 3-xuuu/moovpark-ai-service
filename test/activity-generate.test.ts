@@ -59,6 +59,8 @@ import {
     letterExplanation,
     blankInitials,
     lessonInitials,
+    lessonRhymes,
+    hasRhyme,
     emojiStats,
     practisedTones,
     fitToneBlanks,
@@ -1841,6 +1843,12 @@ describe("activity output validation", () => {
             blanks: [{ answers: ["vẽ"] }, { answers: ["nghỉ"] }],
             explanation: 'Đáp án: "vẽ" (dấu ngã), "nghỉ" (dấu hỏi).',
         });
+        // Dời ô xong thì đánh số lại theo thứ tự đọc (review 26/12).
+        expect(toActivity(input, raw("Mẹ {{1}} cơm xong thì {{2}} ngơi rồi đi ngủ.", ["nấu", "nghỉ"])).content).toMatchObject({
+            text: "Mẹ nấu cơm xong thì {{1}} (nghi) ngơi rồi đi {{2}} (ngu).",
+            blanks: [{ answers: ["nghỉ"] }, { answers: ["ngủ"] }],
+            explanation: 'Đáp án: "nghỉ" (dấu hỏi), "ngủ" (dấu hỏi).',
+        });
         // Kho chữ hỏi/ngã chỉ gửi khi không có tài liệu (có tài liệu thì đáp án lấy từ tài liệu).
         const toneWords = (i: ActivityGenerateRequestT) => JSON.parse(/<data type="activity_input">(.*)<\/data>/s.exec(String(buildActivityMessages(i)[1]?.content))![1]!).tone_words;
         expect(Object.keys(toneWords(input))).toEqual(["dấu hỏi", "dấu ngã"]);
@@ -1905,6 +1913,110 @@ describe("activity output validation", () => {
         expect(sense).toContain("Con trèo đang ngủ.");
         expect(spy).toHaveBeenCalledTimes(3);
         expect(out.activity.content).toMatchObject({ text: "Mẹ đi {{1}}ợ.", blanks: [{ answers: ["ch"] }], explanation: 'Các chữ đúng: "chợ".' });
+        spy.mockRestore();
+    });
+
+    it("bài luyện vần (prod 26/12: \"Vần an, at\" ra ô \"ghế\", \"sạch\", chữ mang vần viết sẵn): dời ô sang chữ mang vần, câu không có thì điền sẵn", async () => {
+        const rhymes = (topic: string, extra: Record<string, string> = {}) => lessonRhymes({ content_language: "vi", subject: "Tiếng Việt", topic, ...extra });
+        expect(rhymes("Vần ao, au")).toEqual(["ao", "au"]);
+        expect(rhymes("Bài 40: uôi, ươi")).toEqual(["uôi", "ươi"]);
+        expect(rhymes("Vần ăn ăt")).toEqual(["ăn", "ăt"]);
+        expect(rhymes("Vần ao.")).toEqual(["ao"]);
+        expect(rhymes("Luyện đọc", { instructions: "luyện vần an và at" })).toEqual(["an", "at"]);
+        expect(rhymes("Bài 40 uôi, ươi.")).toEqual(["uôi", "ươi"]);
+        // Review 26/12: mỗi ô chữ xét riêng (nối chủ đề với mục tiêu "Em đọc…" thì ra vần "em"); vần đứng riêng trước dấu câu vẫn tính.
+        for (const objective of ["Em đọc to các tiếng", "anh chị đọc mẫu", "ai đọc đúng được khen", "Ăn uống đúng giờ"]) expect(rhymes("Vần ao, au", { objective }), objective).toEqual(["ao", "au"]);
+        expect(rhymes("Vần ao", { objective: "Em đọc to" })).toEqual(["ao"]);
+        expect(rhymes("Ôn tập vần", { objective: "Tìm tiếng chứa vần ao, các tiếng chứa vần au." })).toEqual(["ao", "au"]);
+        expect(rhymes("Ôn tập vần", { objective: "Đọc vần ao và các tiếng có vần au." })).toEqual(["ao", "au"]);
+        expect(rhymes("", { objective: "Đọc đúng các tiếng có vần ao, au." })).toEqual(["ao", "au"]);
+        // Review 26/12: mục tiêu của cả bài học chỉ đọc khi chủ đề trống hay nói về vần (bài đọc hiểu trong bài học vần không phải bài vần).
+        expect(rhymes("Đọc hiểu bài: Chú mèo con", { objective: "Đọc đúng các tiếng có vần ao, au; trả lời câu hỏi về bài đọc." })).toEqual([]);
+        // Chữ thường ngày trông như vần ("em", "anh", "ai", "ông", "ơi") sau một vần: "em" là vần hay người? Không đoán (review 26/12 vòng 2–4:
+        // nhận "em" thì ô "kẹo" dời sang chữ "Em"; bỏ chữ trông như vần thì "Vần iêu, yêu và luyện đọc" ra mỗi "iêu", dời mất ô "yêu").
+        for (const topic of ["Vần ao, em đọc to", "Vần ao - em đọc to", "Vần ao; em đọc to", "Vần ao, anh chị đọc mẫu", "Vần oa, ai đọc đúng được khen", "Ôn vần ao, au, em chú ý đọc to", "Vần ao, au em đọc to", "Vần ao, em và bạn cùng đọc", "Vần ao, ơi các con đọc to", "Vần oa, anh và chị đọc mẫu", "Vần iêu, yêu và luyện đọc", "Vần oi, ôi, ơi trong bài", "Vần ang, anh và luyện viết"]) expect(rhymes(topic), topic).toEqual([]);
+        expect(rhymes("Vần", { objective: "Đọc, viết được vần oi, ôi, ơi và các tiếng có vần đó" })).toEqual([]);
+        // Một chỗ nhắc vần không chắc thì cả bài để nguyên, kể cả khi chủ đề rõ.
+        expect(rhymes("Vần ao", { objective: "Nhận biết vần ao, em đọc đúng các tiếng có vần ao" })).toEqual([]);
+        // Chỗ nhắc vần không đọc được vần nào thì bỏ qua.
+        expect(rhymes("Vần ao, au", { objective: "Ôn các vần em đã học" })).toEqual(["ao", "au"]);
+        for (const topic of ["Vần ai — ay", "Vần ai; ay", "Vần ai + ay", "Vần ai & ay", "Vần ai | ay", "Vần ai hay ay"]) expect(rhymes(topic), topic).toEqual(["ai", "ay"]);
+        expect(rhymes("Vần em, êm")).toEqual(["em", "êm"]);
+        expect(rhymes("Đánh vần oa, oe")).toEqual(["oa", "oe"]);
+        expect(rhymes("Bài 61: ong, ông, ung, ưng")).toEqual(["ong", "ông", "ung", "ưng"]);
+        // Review 26/12 vòng 3: hai cách đọc cùng ra ≥ 2 vần mà khác nhau ("ong bay" là vần hay chữ thường?) → không đoán.
+        for (const topic of ["Ôn vần ao, au, ong bay vào vườn", "Vần ai, ay, ây cho bé"]) expect(rhymes(topic), topic).toEqual([]);
+        // Ngoặc không chứa vần thì hết danh sách ("(tiết 1)"); chữ thường ngày đứng cuối danh sách trước ngoặc vẫn là vần.
+        expect(rhymes("Vần ai, ay, ây (tiết 1)")).toEqual(["ai", "ay", "ây"]);
+        expect(rhymes("Vần oi, ôi, ơi (SGK trang 40)")).toEqual(["oi", "ôi", "ơi"]);
+        expect(rhymes("Vần iêu, yêu (tiết 1)")).toEqual(["iêu", "yêu"]);
+        // Danh sách chỉ gồm chữ trông như vần mà có dấu ngăn vẫn là bài vần ("ôi, ơi" trong bài SGK "oi, ôi, ơi"); ngoặc có vần thì chưa hết danh sách.
+        for (const [topic, list] of [["Vần ôi, ơi", ["ôi", "ơi"]], ["Vần ôi và ơi", ["ôi", "ơi"]], ["Bài 40: ôi, ơi", ["ôi", "ơi"]], ["Vần em, im", ["em", "im"]], ["Vần ai, ay, ây (a)", ["ai", "ay", "ây"]]] as const) expect(rhymes(topic), topic).toEqual(list);
+        for (const topic of ["Vần ai (ay và ây)", "Vần ai (ay - ây)"]) expect(rhymes(topic), topic).toEqual([]);
+        // Review 26/12 vòng 5: vần cách bằng dấu chạy quá chỗ hết cụm ("ôn" là vần hay "ôn tập"?), vần gõ không dấu không có thật ("uoi"), vần lặp,
+        // vần giáo viên loại ra → không đoán.
+        for (const topic of ["Vần ươu và ôn tập", "Vần ươu - Ôn tập", "Vần ươu, ôn tập", "Vần ao - Ôn tập (tiết 2)", "Vần ao và au trong tiếng Việt", "bai 40: uoi, uoi", "Bài 40: uôi, uôi", "Vần uôi, uôi", "Vần uoi", "Vần ăn ăt, ôn tập", "Luyện vần ao, au, không dùng vần eo"]) expect(rhymes(topic), topic).toEqual([]);
+        expect(rhymes("", { objective: "Nhận biết vần ia, ôn lại vần ua, ưa" })).toEqual([]);
+        expect(rhymes("Vần ach", { instructions: "vần ach, êm ái" })).toEqual([]);
+        expect(rhymes("Vần ao, au", { instructions: "Tránh vần eo" })).toEqual([]);
+        // Không phải bài vần: đánh vần, chữ cái một chữ, chủ đề thường, vần đứng riêng giữa câu, bài gộp âm đầu (đường bài âm đầu lo), môn khác, khoá tiếng Anh.
+        for (const topic of ["Tập đánh vần các tiếng", "Ao hồ", "o, ô, ơ", "Anh em", "Em và anh", "Ôn các vần em đã học", "Ôn các vần em thường gặp", "Đọc các vần em ôn tập", "Đánh vần ông và bà", "Tập đánh vần em và bạn", "Ôn vần ông và bà", "Vần ai (ay)", "Anh, em", "Ai, em", "Bài 7: Anh, em, ông", "Học vần anh em", "Phân biệt ch/tr", "Chính tả: phân biệt ch/tr, vần ao/au", "Từ chỉ đặc điểm"]) expect(rhymes(topic), topic).toEqual([]);
+        expect(lessonRhymes({ content_language: "vi", subject: "Toán", topic: "Bài 40: uôi, ươi" })).toEqual([]);
+        expect(lessonRhymes({ content_language: "en", subject: "Tiếng Việt", topic: "Vần ao, au" })).toEqual([]);
+        // Vần bỏ thanh điệu, thử mọi cách tách âm đầu ("giếng" = g + iêng, "quạt" = qu + at).
+        for (const [w, r] of [["cau", "au"], ["đào", "ao"], ["Sáo", "ao"], ["quạt", "at"], ["giếng", "iêng"], ["bưởi", "ươi"], ["cây cau", "au"], ["Ông", "ông"], ["gìn", "in"], ["già", "a"], ["quả", "a"]] as const) expect(hasRhyme(w, [r]), w).toBe(true);
+        // "q" không đứng riêng làm âm đầu ("quả" không mang vần "ua"); "gi" trước nguyên âm là âm đầu ("già" không mang vần "ia").
+        for (const [w, r] of [["cà chua", "au"], ["cao", "au"], ["chơi", "at"], ["ngoan", "an"], ["quả", "ua"], ["quốc", "uôc"], ["quý", "uy"], ["già", "ia"]] as const) expect(hasRhyme(w, [r]), w).toBe(false);
+        // Chữ trong câu lệnh trước dấu ":" không nhận ô dời tới (review 26/12; dùng chung với bài luyện dấu).
+        expect(fitToneBlanks({ text: "Điền dấu hỏi hay ngã: Mẹ đi {{1}}.", blanks: [{ answers: ["chợ"] }] }, ["\u0309", "\u0303"])).toEqual({ moved: [], stuck: [1] });
+        // Bài luyện dấu: ô đứng yên cũng chỉ ghi chữ bỏ dấu, chữ model tự ghi trong ngoặc bị bỏ.
+        const tone = { text: "Mẹ {{1}} (làm cho sạch) áo.", blanks: [{ answers: ["sửa"] }] };
+        fitToneBlanks(tone, ["\u0309", "\u0303"]);
+        expect(tone.text).toBe("Mẹ {{1}} (sưa) áo.");
+
+        const b = (...answers: string[]) => answers.map((a) => ({ answers: [a] }));
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (o: unknown) => ({ content: JSON.stringify(o), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const ok = (...ns: number[]) => reply({ blanks: ns.map((n) => ({ n, verdict: "ok" })) });
+        const input = ofType("FILL_BLANK", { content_language: "vi", subject: "Tiếng Việt", topic: "Vần an, at", objective: null, instructions: null, source: null });
+        const draft = reply({ title: "Vần an, at", explanation: "Ghế và cà chua.", text: "Nhà em có bàn {{1}}. Mẹ mua một quả {{2}} chín. Con {{3}} kêu quạc quạc.", blanks: b("ghế", "cà chua", "ngan") });
+        let spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(draft).mockResolvedValueOnce(ok(1, 2)).mockResolvedValueOnce(ok(1, 2));
+        const out = await generateActivity(input);
+        // Lượt kiểm nghĩa thấy câu đã dời ô ("Nhà em có bàn ghế."); vẫn qua lượt kiểm "suy ra được".
+        expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).toContain('\\"answer\\":\\"bàn\\"');
+        expect(spy).toHaveBeenCalledTimes(3);
+        expect(out.activity.content).toMatchObject({ text: "Nhà em có {{1}} ghế. Mẹ mua một quả cà chua chín. Con {{2}} kêu quạc quạc.", blanks: [{ answers: ["bàn"] }, { answers: ["ngan"] }], explanation: 'Các chữ đúng: "bàn", "ngan".' });
+        spy.mockRestore();
+        // Dời ô xong thì đánh số lại theo thứ tự đọc; câu lệnh trước dấu ":" không nhận ô.
+        const mixed = reply({ title: "Vần an, at", explanation: "Giải thích.", text: "Mẹ {{1}} cơm cho {{2}} rồi đi hát. Điền vần an hay at: Nhà em có bàn {{3}}.", blanks: b("nấu", "bạn", "ghế") });
+        spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(mixed).mockResolvedValueOnce(ok(1, 2, 3)).mockResolvedValueOnce(ok(1, 2, 3));
+        expect((await generateActivity(input)).activity.content).toMatchObject({ text: "Mẹ nấu cơm cho {{1}} rồi đi {{2}}. Điền vần an hay at: Nhà em có {{3}} ghế.", blanks: [{ answers: ["bạn"] }, { answers: ["hát"] }, { answers: ["bàn"] }], explanation: 'Các chữ đúng: "bạn", "hát", "bàn".' });
+        spy.mockRestore();
+        // Tên vần ngay sau chữ "vần" không nhận ô; chữ model ghi trong ngoặc sau ô bị bỏ, kẻo dời ô thì ngoặc sót giữa câu (review 26/12).
+        const named = reply({ title: "Vần an, at", explanation: "Giải thích.", text: "Tiếng có vần an là {{1}}. Mẹ {{2}} (rửa) bát.", blanks: b("mèo", "rửa") });
+        spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(named).mockResolvedValueOnce(ok(1)).mockResolvedValueOnce(ok(1));
+        expect((await generateActivity(input)).activity.content).toMatchObject({ text: "Tiếng có vần an là mèo. Mẹ rửa {{1}}.", blanks: [{ answers: ["bát"] }], explanation: 'Các chữ đúng: "bát".' });
+        spy.mockRestore();
+        // Ô không dời giữ chữ gợi ý trong ngoặc (review 26/12 vòng 3); ô dời thì bỏ.
+        const hinted = reply({ title: "Vần an, at", explanation: "Giải thích.", text: "Bé thích {{1}} (một bài) ở lớp. Mẹ {{2}} (rửa) bát.", blanks: b("hát", "rửa") });
+        spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(hinted).mockResolvedValueOnce(ok(1, 2)).mockResolvedValueOnce(ok(1, 2));
+        expect((await generateActivity(input)).activity.content).toMatchObject({ text: "Bé thích {{1}} (một bài) ở lớp. Mẹ rửa {{2}}.", blanks: [{ answers: ["hát"] }, { answers: ["bát"] }] });
+        spy.mockRestore();
+        // Ô nào cũng mang vần: giữ nguyên lời giải của model.
+        const good = reply({ title: "Vần an, at", explanation: "Bàn có vần an, hát có vần at.", text: "Nhà em có {{1}} ghế. Em bé thích {{2}}.", blanks: b("bàn", "hát") });
+        spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(good).mockResolvedValueOnce(ok(1, 2)).mockResolvedValueOnce(ok(1, 2));
+        expect((await generateActivity(input)).activity.content).toMatchObject({ text: "Nhà em có {{1}} ghế. Em bé thích {{2}}.", explanation: "Bàn có vần an, hát có vần at." });
+        spy.mockRestore();
+        // Không ô nào, không câu nào có chữ mang vần → làm lại kèm lý do; lượt 2 vẫn vậy → 422.
+        const none = reply({ title: "Vần an, at", explanation: "Giải thích.", text: "Mẹ nấu {{1}} rất ngon. Con mèo ngồi {{2}} trên ghế.", blanks: b("cơm", "chơi") });
+        spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(none).mockResolvedValueOnce(none);
+        await expect(generateActivity({ ...input, topic: "Vần an và at" })).rejects.toThrow(/make no sense/);
+        expect(JSON.stringify(spy.mock.calls[1]![0].messages.at(-1))).toContain('practises the rhymes \\"an\\" or \\"at\\"');
+        spy.mockRestore();
+        // Bài thường không qua bước này.
+        const plain = reply({ title: "Từ chỉ sự vật", explanation: "Ghế là đồ vật.", text: "Nhà em có bàn {{1}}.", blanks: b("ghế") });
+        spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(plain).mockResolvedValueOnce(ok(1));
+        expect((await generateActivity({ ...input, topic: "Từ chỉ sự vật" })).activity.content).toMatchObject({ text: "Nhà em có bàn {{1}}.", blanks: [{ answers: ["ghế"] }] });
         spy.mockRestore();
     });
 
