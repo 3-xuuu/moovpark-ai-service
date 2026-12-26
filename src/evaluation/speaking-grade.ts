@@ -309,6 +309,38 @@ interface Ctx {
 /** Bản chữ của phần có id này; id lạ/thiếu mà chỉ có một phần thì lấy phần đó. */
 const partOf = (ctx: Ctx, id: unknown) => ctx.graded.find((h) => h.input.id === id) ?? (ctx.graded.length === 1 ? ctx.graded[0] : undefined);
 
+const FILLERS = new Set(["um", "umm", "er", "erm", "uh", "uhm", "ah", "eh", "hmm", "mm"]);
+const spokenWord = (s: string) => s.toLowerCase().replace(/[‘’]/g, "'").replace(/[^\p{L}\p{N}']/gu, "").replace(/^'+|'+$/g, "");
+
+/**
+ * Trích dẫn model đã bỏ tiếng ậm ừ/từ lặp ("the girl is running" cho "Um, the, the girl is, er, running") → vị trí trên bản chữ gốc:
+ * khớp theo từ, bỏ qua tiếng đệm và từ lặp liền nhau, không vắt qua từ máy nghe không chắc. Trẻ nói ngập ngừng là chuyện thường;
+ * không khớp thì tiêu chí bị NOT_ASSESSED dù bài nói được.
+ */
+function looseLocate(h: Heard, quote: string): [number, number] | null {
+    const want = quote.split(/\s+/).map(spokenWord).filter((w) => w && !FILLERS.has(w));
+    if (!want.length) return null;
+    const toks: { w: string; start: number; end: number }[] = [];
+    let at = 0;
+    for (const word of h.speech?.words ?? []) {
+        const w = word.unsure ? "\u0000" : spokenWord(word.text);
+        if (w && !FILLERS.has(w)) toks.push({ w, start: at, end: at + word.text.length });
+        at += word.text.length + 1;
+    }
+    for (let i = 0; i < toks.length; i++) {
+        // máy nghe lặp một từ hàng nghìn lần: chỉ thử từ đầu của đoạn lặp (khớp được từ giữa đoạn thì khớp được từ đầu), kẻo O(n²) treo tiến trình
+        if (i > 0 && toks[i]!.w === toks[i - 1]!.w) continue;
+        let [k, j] = [0, i];
+        while (j < toks.length && k < want.length) {
+            if (toks[j]!.w === want[k]) [k, j] = [k + 1, j + 1];
+            else if (k > 0 && toks[j]!.w === want[k - 1]) j++;
+            else break;
+        }
+        if (k === want.length) return [toks[i]!.start, toks[j - 1]!.end];
+    }
+    return null;
+}
+
 /** Trích dẫn có thật trong bản chữ (≤ 3, ≤ 200 ký tự, cắt từ bản chữ gốc); model ghi `{response_id, quote}` hoặc chuỗi trơn. */
 function quotesIn(ctx: Ctx, raw: unknown): { quote: string; response_id: string }[] {
     const out: { quote: string; response_id: string }[] = [];
@@ -319,8 +351,10 @@ function quotesIn(ctx: Ctx, raw: unknown): { quote: string; response_id: string 
         // id sai: tìm ở mọi phần, phần nào có trước thì lấy.
         for (const h of [partOf(ctx, hint), ...ctx.graded].filter((x): x is Heard => !!x)) {
             // tìm trên `clear` (từ không chắc đã xoá, cùng độ dài): cụm lặp lại không khớp nhầm vào bản nằm ở chỗ máy nghe không chắc
-            const at = locate(h.clear, quote) ?? locate(h.clear, unquote(quote));
-            if (!at || at[1] === at[0]) continue;
+            // `locate` cho khoảng trắng co giãn nên cụm hai bên một từ đã xoá vẫn khớp vắt qua nó: bỏ chỗ đó, tìm tiếp chỗ sau
+            const ok = (x: [number, number] | null) => (x && x[1] > x[0] && !h.unsure.some(([a, b]) => x[0] < b && a < x[1]) ? x : null);
+            const at = ok(locate(h.clear, quote)) ?? ok(locate(h.clear, unquote(quote))) ?? looseLocate(h, unquote(quote));
+            if (!at) continue;
             const piece = clip(h.text.slice(at[0], at[1]), 200);
             if (!out.some((o) => o.quote === piece && o.response_id === h.input.id)) out.push({ quote: piece, response_id: h.input.id });
             break;
@@ -329,12 +363,34 @@ function quotesIn(ctx: Ctx, raw: unknown): { quote: string; response_id: string 
     return out;
 }
 
+const HOMOPHONES = new Map(
+    ["there their they're", "to too two", "your you're", "its it's", "know no", "hear here", "right write", "by buy bye", "for four", "one won",
+        "where wear", "whose who's", "sea see", "son sun", "eight ate", "new knew", "would wood", "which witch", "week weak", "meet meat", "our hour",
+        "passed past", "whole hole", "weather whether", "piece peace", "blue blew", "threw through", "pair pear"]
+        .flatMap((g, i) => g.split(" ").map((w) => [w, i] as const)),
+);
+/**
+ * Lỗi đọc lên nghe y hệt: "homophone" = đổi từ đồng âm ("there dog" → "their dog"), "same" = chỉ hoa/thường/dấu câu/'s; lỗi thật → null.
+ * Chữ do máy nghe chọn, em nói đúng âm (model vẫn bắt dù prompt cấm).
+ */
+function soundChange(original: unknown, suggestion: unknown): "same" | "homophone" | null {
+    if (typeof original !== "string" || typeof suggestion !== "string") return null;
+    const [x, y] = [original, suggestion].map((s) => s.split(/\s+/).map(spokenWord).filter(Boolean));
+    // "dogs name" → "dog's name" cũng chỉ khác ở chữ viết ("we're"/"were" thì đọc khác nên không bỏ mọi dấu nháy)
+    const plain = (w: string) => w.replace(/'s$/, "s");
+    const swapped = (w: string, i: number) => w !== y![i] && HOMOPHONES.has(w) && HOMOPHONES.get(w) === HOMOPHONES.get(y![i]!);
+    if (x!.length !== y!.length || !x!.every((w, i) => plain(w) === plain(y![i]!) || swapped(w, i))) return null;
+    return x!.some(swapped) ? "homophone" : "same";
+}
+// Không chứa bản chữ (lỗi mềm cuối cùng vào log). Đo 26/12: model sửa "there dog" ở 6/6 lượt và trừ 1 điểm vì nó; nhắc lại thì 6/6 bỏ lỗi, 5/6 trả điểm và thôi nhắc trong nhận xét.
+const HOMOPHONE_FIX = 'the transcript is written by a speech recogniser, so words that sound the same (such as "there" and "their") are not the speaker\'s mistake: remove any correction of homophones, do not mention them in the feedback or reasons, and do not lower a score for them';
+
 /** Lỗi từng phần: vị trí trên bản chữ của phần đó; bỏ loại chỉ có ở chữ viết và lỗi chạm từ máy nghe không chắc (hợp đồng 4.3). */
 function spokenCorrections(ctx: Ctx, raw: unknown): SpokenCorrection[] {
     const items = (Array.isArray(raw) ? raw : []).filter(isObj);
     return ctx.graded.flatMap((h) => {
         // bỏ loại chỉ có ở chữ viết TRƯỚC khi xếp chỗ: kẻo chiếm chỗ (chặn lỗi ngữ pháp chồng lên) và tính vào trần 20 lỗi
-        const mine = items.filter((c) => partOf(ctx, c.response_id) === h && !WRITTEN_ONLY.has(String(c.type)));
+        const mine = items.filter((c) => partOf(ctx, c.response_id) === h && !WRITTEN_ONLY.has(String(c.type)) && !soundChange(c.original, c.suggestion));
         // xếp chỗ trên `clear` như trích dẫn, rồi lấy lại chữ gốc; lỗi vẫn chạm từ không chắc (khớp vắt qua chỗ đã xoá) thì bỏ
         return placeCorrections(h.clear, mine)
             .map((c) => ({ ...c, original: h.text.slice(c.start, c.end) }))
@@ -366,6 +422,7 @@ export function readSpeaking(raw: unknown, ctx: Ctx): Read {
         return { code, status: score === null ? "NOT_ASSESSED" : "ASSESSED", score: score as number | null, max, evidence, reason: clip(typeof c.reason === "string" ? c.reason.normalize("NFC").trim() : "", 300) };
     });
     if (englishReason(criteria, ctx.lang) && !soft.length) soft.push('write every "reason" in Vietnamese');
+    if ((Array.isArray(o.corrections) ? o.corrections : []).some((c) => isObj(c) && soundChange(c.original, c.suggestion) === "homophone")) soft.push(HOMOPHONE_FIX);
     return { status: "GRADED", reason: null, criteria, corrections: spokenCorrections(ctx, o.corrections), flags, confidence, feedback, soft };
 }
 

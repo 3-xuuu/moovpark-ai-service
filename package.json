@@ -32,6 +32,7 @@
     "eval:buddy": "tsx evals/run-eval-buddy.ts",
     "eval:parent-pulse": "tsx evals/run-eval-parent-pulse.ts",
     "eval:writing-grade": "tsx evals/run-eval-writing-grade.ts",
+    "eval:speaking-grade": "tsx evals/run-eval-speaking-grade.ts",
     "eval:course-outline-range": "tsx evals/run-eval-course-outline-range.ts",
     "course:build": "tsx evals/course-build.ts build",
     "course:check": "tsx evals/course-build.ts check",
