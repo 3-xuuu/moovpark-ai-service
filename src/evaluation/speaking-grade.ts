@@ -833,6 +833,9 @@ export async function gradeSpeaking(
     const byCode = new Map(read.criteria.map((c) => [c.code, c]));
     const criteria = all.map(([code, max]): CriterionOut =>
         code === "PRONUNCIATION" ? pronunciationCriterion(graded, lang, rubric.pron, max) : ONE_WAY[code] ? { code, status: "NOT_ASSESSED", score: null, max, evidence: [], reason: ONE_WAY[code][lang] } : byCode.get(code)!);
+    // Không tiêu chí nào có điểm (TOEIC chỉ có HOLISTIC mà model không trích được; Cambridge câu ngắn chưa chấm âm): AI chấm hỏng, không phải em
+    // không nói → 502 như model hỏng sau lượt làm lại (moov-app hoàn lượt, em bấm chấm lại được), đừng trả GRADED rỗng (app trừ lượt mà chỉ hiện "Chưa chấm").
+    if (criteria.every((c) => c.score === null)) throw Object.assign(new AiActionError(502, { error: WRITING_AI_FAILED }, "speaking grade has no assessed criterion"), { usage });
     const shaky = reads.length < SAMPLES || reads.some((r) => r.status !== read.status) || read.soft.length > 0 || englishReason(read.criteria, lang);
     // thang TOEIC hẹp (0–3, 0–5): các lượt lệch nhau 2 điểm đã là hai cách chấm khác hẳn (như chấm viết)
     const low = capped || unquoted || read.spread >= (rubric.scale === "TOEIC_ITEM" ? 2 : 3) || flags.includes("LOW_ASR_CONFIDENCE");
