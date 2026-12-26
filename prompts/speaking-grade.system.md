@@ -1,4 +1,4 @@
-prompt_version: speaking-grade-2
+prompt_version: speaking-grade-3
 
 <!-- Chấm nói tự do (N2 Cambridge, N3 IELTS + TOEIC câu 3–11; hợp đồng BE 23/12 mục 3.2, 3.3, 4.3). Model chỉ chấm tiêu chí ngôn ngữ trên bản chữ máy nghe; PRONUNCIATION do code quy từ điểm âm của máy chấm,
 tiêu chí giao tiếp Cambridge luôn NOT_ASSESSED (ghi âm một chiều). TOEIC chỉ có HOLISTIC nên model thấy điểm âm máy ước (`pronunciation_estimate`), chỉ được hạ tối đa 1 điểm.
@@ -35,7 +35,7 @@ The input is JSON inside <data type="speaking_task">:
    - "NOT_RATEABLE" with "not_rateable_reason":
      - "NO_CONTENT": no real attempt: only noises, fillers or words with no meaning together.
      - "WRONG_LANGUAGE": most of what was said is not English.
-     - "COPIED_PROMPT": the learner only reads the task or question aloud and gives no answer of their own.
+     - "COPIED_PROMPT": the learner only reads the task or question aloud, all or part of it, and gives no answer of their own. It is still reading when the recogniser misheard a word or two. An answer built from words of the task ("the beach or the mountains?" - "To the beach."; the line of a timetable that was asked for) is an answer, not reading.
    - Otherwise "GRADED". A short, weak, off-topic or error-filled answer in English is still "GRADED" with low scores.
    For "NOT_RATEABLE", leave "corrections" and "criteria" empty and use the feedback to tell the learner kindly what to do next.
 2. List the learner's grammar and vocabulary errors in "corrections", answer by answer, in the order they appear:
