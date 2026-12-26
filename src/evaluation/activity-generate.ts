@@ -2300,9 +2300,9 @@ export function practisedTones(input: { topic?: string | null; objective?: strin
     ].map((m) => m[0]);
     return [...new Set(lists.flatMap((l) => l.match(new RegExp(`(?<!\\p{L})(?:${TONE})(?!\\p{L})`, "gu")) ?? []).map((w) => TONES[w]!))];
 }
-/** Câu chứa vị trí `at`: [đầu, vị trí dấu hết câu). Hết câu: . ! ? xuống dòng; dấu chấm giữa hai chữ số ("2.5") không tính. */
+/** Câu chứa vị trí `at`: [đầu, vị trí dấu hết câu). Hết câu: . ! ? xuống dòng; dấu chấm giữa hai chữ số ("2.5"), sau "Mr", "Dr" hay trong "7 a.m." không tính. */
 function sentenceAround(text: string, at: number): [number, number] {
-    const stop = (k: number) => /[!?\n]/.test(text[k]!) || (text[k] === "." && !/\d/.test(text[k + 1] ?? ""));
+    const stop = (k: number) => /[!?\n]/.test(text[k]!) || (text[k] === "." && !/\d/.test(text[k + 1] ?? "") && !/(?<!\p{L})(?:Mrs?|Ms|Dr|[ap]|[ap]\.m)$/u.test(text.slice(Math.max(0, k - 4), k)));
     let start = at;
     while (start > 0 && !stop(start - 1)) start--;
     let end = at;
@@ -2362,14 +2362,19 @@ export function dropSentences<B extends { answers: string[] }>(c: { text: string
     const spans = ns.flatMap((n) => {
         const at = c.text.indexOf(`{{${n}}}`);
         if (at < 0) return [];
-        const [start, stop] = sentenceAround(c.text, at);
-        let end = stop;
+        let [start, end] = sentenceAround(c.text, at);
+        // Số thứ tự đứng trước câu ("2. He {{2}} it.", "b.", "Câu 2.") đi theo câu, kẻo còn trơ lại.
+        start -= /(?:^|\n|[.!?:]\s+)((?:(?:câu|question)\s+)?(?:\d{1,2}|[a-h])[.)]\s*)$/iu.exec(c.text.slice(0, start))?.[1]?.length ?? 0;
         // Bỏ cả dấu câu và ngoặc đóng đi sau ("tranh...", "cây.”").
         while (/^[.!?…"”’'»)]$/.test(c.text[end + 1] ?? "")) end++;
+        // Câu đầu của lượt thoại mà lượt đó còn câu sau ("Tom: I have got a {{3}}. It hurts."): giữ tên người nói.
+        if (/^[^\n]*\S/.test(c.text.slice(end + 1))) start += /^\s*\p{Lu}[\p{L} ]{0,20}:\s+/u.exec(c.text.slice(start, end))?.[0].length ?? 0;
         return [[start, end] as [number, number]];
     }).sort((a, b) => b[0] - a[0]);
     let text = c.text;
     for (const [i, [start, end]] of spans.entries()) if (i === 0 || start !== spans[i - 1]![0]) text = text.slice(0, start) + text.slice(end + 1);
+    // Bỏ trọn một dòng thì không để lại dòng trống giữa danh sách.
+    if (spans.length && !/\n[ \t]*\n/.test(c.text)) text = text.replace(/\n[ \t]*(?=\n)/g, "");
     text = text.replace(/[ \t]{2,}/g, " ").trim();
     const keep = [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
     if (!keep.length) return null;
@@ -2650,6 +2655,15 @@ const BUILDERS: Record<SupportedType, Builder> = {
             let k = 0;
             text = text.replace(/\{\{\d+\}\}/g, () => `{{${++k}}}`);
             blanks.splice(0, blanks.length, ...all.map((n) => ({ ...blanks[n - 1]!, answers: [...blanks[n - 1]!.answers] })));
+        }
+        // Đáp án khai thừa, không ô nào trỏ tới ("{{1}} {{2}} {{4}} {{5}} {{6}}" mà blanks có 6; sách Fun for Movers 26/12, làm lại vẫn vậy → 422): bỏ đáp án thừa, đánh số lại.
+        // Quá một phần ba bị thừa thì là viết hỏng chứ không phải sót → báo model. Lượt kiểm bài điền đứng sau vẫn soát từng đáp án với ô của nó.
+        const placed = placeholders();
+        if (new Set(placed).size === placed.length && placed.every((n) => n >= 1 && n <= blanks.length) && placed.length < blanks.length && placed.length * 3 >= blanks.length * 2
+            // Ô viết hỏng ("{{ 3 }}", "{3}", "___") mới là chỗ của đáp án thừa → báo model, kẻo học sinh thấy ký hiệu đó (review 27/12).
+            && !/[{}]/.test(text.replace(/\{\{\d+\}\}/g, "")) && !GAP.test(text.replace(/\{\{\d+\}\}/g, "x"))) {
+            text = text.replace(/\{\{(\d+)\}\}/g, (_, k: string) => `{{${placed.indexOf(Number(k)) + 1}}}`);
+            blanks.splice(0, blanks.length, ...placed.map((n) => blanks[n - 1]!));
         }
         const used = placeholders();
         const expected = blanks.map((_, i) => i + 1);
@@ -4213,11 +4227,31 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
         const blankCount = (a: Activity) => (a.type === "FILL_BLANK" ? (a.content.blanks as unknown[]).length : 0);
         const written = blankCount(activity);
         if (activity.type === "FILL_BLANK" && !checkedBlanks.has(activity)) {
-            const fill = activity.content as { text: string; blanks: { answers: string[]; caseSensitive: boolean }[] };
+            let fill = activity.content as { text: string; blanks: { answers: string[]; caseSensitive: boolean }[] };
             // Phán của lượt kiểm đứng trước: ô vừa "đổi chỗ được" vừa "đáp án sai" phải giữ "sai" (repairBlanks không điền sẵn đáp án sai).
-            const sure = letters ? bankedBlanks(fill.text, fill.blanks, bankLetters) : new Set<number>();
-            const checked = sure.size === fill.blanks.length ? [] : (await undeterminedBlanks(activity, input, usage, signal)).filter((v) => !sure.has(v.n));
-            const loose = [...checked, ...listedBlanks(fill.text, fill.blanks).filter((x) => !checked.some((v) => v.n === x.n))];
+            const checkBlanks = async () => {
+                const sure = letters ? bankedBlanks(fill.text, fill.blanks, bankLetters) : new Set<number>();
+                const checked = sure.size === fill.blanks.length ? [] : (await undeterminedBlanks(activity, input, usage, signal)).filter((v) => !sure.has(v.n));
+                return [...checked, ...listedBlanks(fill.text, fill.blanks).filter((x) => !checked.some((v) => v.n === x.n))];
+            };
+            let loose = await checkBlanks();
+            // Môn ngôn ngữ, hết lượt soạn lại mà không quá nửa số ô sai ("a tired stomach-ache"): bỏ câu có ô đó rồi kiểm lại, thay vì bỏ cả bài (sách Fun for Movers 26/12: 5/45 bài điền 422 kiểu này → 0/46).
+            // Bài toán thì câu sau tính theo câu trước nên không bỏ; bài âm đầu có kho thì thay câu ở bước dưới.
+            const bad = loose.filter((v) => v.verdict === "wrong").map((v) => v.n);
+            if (bad.length && bad.length * 2 <= fill.blanks.length && subjectKind(input.subject) === "language" && !bankLetters.length && (attempt >= last || activity === fallback)
+                && !(fallback && fallback !== activity && checkedBlanks.has(fallback))) {
+                const kept = dropSentences(fill, bad);
+                // Câu bỏ đi có khi chứa cả ô đúng: còn dưới nửa số ô thì coi như hỏng.
+                if (kept && kept.blanks.length * 2 >= fill.blanks.length) {
+                    logger.warn({ loose }, "FILL_BLANK sentences with a wrong answer dropped");
+                    // Lời giải viết cho cả câu đã bỏ → bỏ luôn như câu TFNG.
+                    const trimmed = { ...activity, content: { ...activity.content, ...kept, explanation: null } };
+                    if (activity === fallback) fallback = trimmed;
+                    activity = trimmed;
+                    fill = kept;
+                    loose = await checkBlanks();
+                }
+            }
             checkedBlanks.add(activity);
             // Môn ngôn ngữ, chỉ có ô chữ mơ hồ ("He {{1}} a present"): thử khung từ trước, giữ được đủ ô. Điền sẵn gần hết ô rồi mới kiểm truyện thì còn một ô,
             // không dựng được khung nữa → 422 oan (review 26/12). Ô số thì điền sẵn trước; hai ô trong một danh sách ("{{1}} and {{2}}") có khung vẫn đổi chỗ được nên để bước dưới lo.
