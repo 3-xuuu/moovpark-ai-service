@@ -2,6 +2,7 @@ import Fastify from "fastify";
 import { fixVerseQuestion } from "../src/evaluation/vi-poem-rules.js";
 import { RHYME_WORDS } from "../src/evaluation/vi-rhyme-words.js";
 import { coinsIn } from "../src/evaluation/code-grid.js";
+import { markTerms, THANH_NGU, TU_GHEP, TU_LAY, TUC_NGU } from "../src/evaluation/vi-word-banks.js";
 import { describe, expect, it, vi } from "vitest";
 import {
     tablesToLists,
@@ -2216,6 +2217,46 @@ describe("activity output validation", () => {
             expect(bank(other), other.topic!).toBeUndefined();
             expect(turn(other)).not.toContain("practises the rhymes");
         }
+    });
+
+    it("kho thành ngữ, tục ngữ, từ láy, từ ghép: đúng loại, không trùng; chỉ gửi cho bài Tiếng Việt về đúng chủ đề, không có tài liệu", () => {
+        const phrases = [...THANH_NGU, ...TUC_NGU].map(([p]) => p);
+        expect(new Set(phrases).size).toBe(phrases.length);
+        for (const [p, meaning] of [...THANH_NGU, ...TUC_NGU]) expect(meaning && !/[=:]/.test(p + meaning), p).toBe(true);
+        const structure = Object.values({ ...TU_LAY, ...TU_GHEP }).flat();
+        expect(new Set(structure).size).toBe(structure.length);
+        const onset = (s: string) => /^(?:ngh|ch|gh|gi|kh|ng|nh|ph|qu|th|tr|[^aeiouy])?/.exec(s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d1"))![0];
+        for (const w of TU_LAY["từ láy âm đầu"]!) expect(onset(w.split(" ")[0]!), w).toBe(onset(w.split(" ")[1]!));
+        const input = ofType("MCQ", { content_language: "vi", subject: "Tiếng Việt", topic: "Thành ngữ về lòng kiên trì", objective: null, instructions: null, source: null });
+        const turn = (over: Partial<ActivityGenerateRequestT>) => String(buildActivityMessages({ ...input, ...over })[1]?.content);
+        const kinds = (over: Partial<ActivityGenerateRequestT>) => Object.keys(JSON.parse(/<data type="activity_input">(.*)<\/data>/s.exec(turn(over))![1]!).word_bank ?? {});
+        expect(kinds({})).toEqual(["thành ngữ", "tục ngữ"]);
+        expect(turn({})).toMatch(/word_bank holds correct examples, sorted by kind \("thành ngữ", "tục ngữ"\)/);
+        expect(turn({})).toContain('"Ăn quả nhớ kẻ trồng cây":"biết ơn');
+        expect(kinds({ topic: "tu lay" })).toEqual([...Object.keys(TU_LAY), ...Object.keys(TU_GHEP)]);
+        expect(kinds({ topic: "Từ ghép".normalize("NFD") })).toEqual(Object.keys(TU_GHEP));
+        for (const other of [
+            { topic: "Phép cộng", instructions: "Học sinh tự lấy ví dụ" },
+            { topic: "Đọc hiểu", objective: "Hoàn thành ngữ liệu" },
+            { topic: "Idioms: thành ngữ tiếng Anh" },
+            { subject: "Tiếng Anh" },
+            { content_language: "en" as const },
+            { source: { text: "Có công mài sắt, có ngày nên kim." } as ActivityGenerateRequestT["source"] },
+        ]) {
+            expect(kinds(other), JSON.stringify(other)).toEqual([]);
+            expect(turn(other)).not.toContain("word_bank holds");
+        }
+    });
+
+    it("chủ đề gõ không dấu: thuật ngữ nhà trường được code thêm dấu trước khi soạn; cụm có nghĩa khác thì để nguyên", async () => {
+        for (const [typed, marked] of [["chu ngu vi ngu", "chủ ngữ vị ngữ"], ["Trang ngu", "Trạng ngữ"], ["THANH NGU", "THÀNH NGỮ"], ["mo bai gian tiep", "mở bài gián tiếp"], ["tuc nuoc vo bo", "tức nước vỡ bờ"], ["thu cung", "thú cưng"], ["dau cham phay", "dấu chấm phẩy"],
+            ["dai tu", "đại từ"]] as const) expect(markTerms(typed)).toBe(marked);
+        for (const same of ["hoat dong tu do", "chieu dai tu 5cm den 9cm", "hoan thanh ngu lieu", "so tu nhien", "cau don gian", "gia tri cau don vi", "phep nhan hoa hoc", "van uong", "my pet", "Từ láy va tu ghep", "", null, undefined]) expect(markTerms(same), String(same)).toBe(same);
+        const gateway = await import("../src/llm/gateway.js");
+        const spy = vi.spyOn(gateway, "streamChat").mockRejectedValue(new Error("stop"));
+        await expect(generateActivity(ofType("CONTENT", { content_language: "vi", topic: "chu ngu vi ngu", objective: "tim trang ngu", instructions: null, source: null }))).rejects.toThrow();
+        expect(JSON.stringify(spy.mock.calls[0]![0].messages)).toContain('\\"topic\\":\\"chủ ngữ vị ngữ\\",\\"objective\\":\\"tim trạng ngữ\\"');
+        spy.mockRestore();
     });
 
     it("bài về cách gieo vần, luật thơ: lượt soạn và cả hai lượt kiểm đáp án đều nhận luật thơ", async () => {

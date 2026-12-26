@@ -14,6 +14,7 @@ import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-acti
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, faceForIf, flipRows, nameGridBlocks, padRows, repairGrid, runGrid, setCoins, solveGrid, solveWithIf, toProgram, type BlockType, type GridNode } from "./code-grid.js";
 import { fixVerseQuestion, poemRules } from "./vi-poem-rules.js";
 import { RHYME_WORDS } from "./vi-rhyme-words.js";
+import { markTerms, THANH_NGU, TU_GHEP, TU_LAY, TUC_NGU } from "./vi-word-banks.js";
 
 /**
  * activity-generate — sinh 1 Activity cho Moov App Studio theo hợp đồng dữ liệu V2
@@ -766,7 +767,7 @@ const TONE_WORDS: Record<string, string[]> = {
     "\u0303": "vẽ nghĩ ngã sữa gỗ mũ cũ giữ dễ rõ ngõ bão mũi vững chữ ngỗng võng muỗi nhãn lưỡi đũa bãi".split(" "),
 };
 /** Bắt đầu ở vị trí ngẫu nhiên để các bài trong một job không cùng chọn mấy chữ đầu. */
-const rotated = (words: readonly string[]): string[] => {
+const rotated = <T>(words: readonly T[]): T[] => {
     const k = Math.floor(Math.random() * words.length);
     return [...words.slice(k), ...words.slice(0, k)];
 };
@@ -775,6 +776,24 @@ function rhymeWords(input: ActivityGenerateRequestT): Record<string, string[]> |
     if (input.requested_type !== "FILL_BLANK" || scrubSource(input.source?.text)?.trim() || practisedTones(input).length) return undefined;
     const banks = lessonRhymes(input).flatMap((r) => (RHYME_WORDS.has(r) ? [[r, rotated(RHYME_WORDS.get(r)!)] as const] : []));
     return banks.length ? Object.fromEntries(banks) : undefined;
+}
+/** Kho thành ngữ, tục ngữ, từ láy, từ ghép theo chủ đề của bài Tiếng Việt; có tài liệu thì ví dụ lấy từ tài liệu nên không gửi. */
+export function wordBank(input: ActivityGenerateRequestT): Record<string, string[] | Record<string, string>> | undefined {
+    if (input.content_language !== "vi" || scrubSource(input.source?.text)?.trim()) return undefined;
+    const t = `${input.topic ?? ""} . ${input.objective ?? ""} . ${teacherInstructions(input.instructions)}`.normalize("NFC");
+    if (/tieng (?:anh|phap|nhat|trung|han)|english|idiom/.test(plain(`${t} ${input.subject ?? ""}`))) return undefined;
+    // Có dấu thì phải đúng dấu: "học sinh tự lấy ví dụ", "hoàn thành ngữ liệu" không phải bài từ láy, thành ngữ.
+    const about = (re: string) => new RegExp(`(?<!\\p{L})(?<!(?:hoàn|hoan) )(?:${re})(?!\\p{L})`, "iu").test(t);
+    const idioms = about("(?:thành|thanh|tục|tuc) (?:ngữ|ngu)");
+    // Cặp câu → nghĩa, không nối thành một chuỗi: model chép luôn cả nghĩa vào lựa chọn (đo 27/12).
+    const say = (list: [string, string][]) => Object.fromEntries(rotated(list));
+    const bank = {
+        // Bài về một loại vẫn cần loại kia: để hỏi phân biệt và để model không gọi nhầm tên.
+        ...(idioms ? { "thành ngữ": say(THANH_NGU), "tục ngữ": say(TUC_NGU) } : {}),
+        ...(about("(?:từ|tu) (?:láy|lay)") ? TU_LAY : {}),
+        ...(about("(?:từ|tu) (?:láy|lay|ghép|ghep)") ? TU_GHEP : {}),
+    };
+    return Object.keys(bank).length ? bank : undefined;
 }
 /** Kho chữ cho bài điền luyện dấu hỏi/ngã. */
 function toneWords(input: ActivityGenerateRequestT): Record<string, string[]> | undefined {
@@ -837,6 +856,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         avoid: input.avoid?.length ? input.avoid.map((q) => scrub(q)) : undefined,
         tone_words: toneWords(input),
         rhyme_words: rhymeWords(input),
+        word_bank: wordBank(input),
         writing_guide: input.writing_guide
             ? {
                   exam: input.writing_guide.rubric,
@@ -859,7 +879,10 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     const poem = lessonPoemRules(input);
     // Model hay bịa câu thơ làm ví dụ ("Trăng sáng ngồi bên hiên") rồi phân tích vần sai.
     const verse = poem && `${poem}\nEverything this activity says about rhyme, tone, lines or syllables must agree with these rules. Show a pattern by line numbers ("dòng 1 vần với dòng 4") or letters (a b b a). Quote no line of verse except the ones above, in source_text or in the teacher's instructions, and make none up unless the teacher asks for verse.`;
-    const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse].filter(Boolean).join("\n");
+    const bank = data.word_bank
+        ? `word_bank holds correct examples, sorted by kind (${Object.keys(data.word_bank).map((k) => `"${k}"`).join(", ")}). Take the examples and the options of this activity from it, preferring those that fit the topic, copied exactly, and call each one by the kind it is listed under: a "tục ngữ" is a whole sentence and is never called "thành ngữ". Do not write one from memory. Never mention word_bank.`
+        : null;
+    const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank].filter(Boolean).join("\n");
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
@@ -3699,7 +3722,8 @@ export function sameIdea(a: string, b: string): boolean {
     return common / Math.max(1, x.size + y.size - common) >= 0.55;
 }
 
-export async function generateActivity(input: ActivityGenerateRequestT, signal?: AbortSignal) {
+export async function generateActivity(request: ActivityGenerateRequestT, signal?: AbortSignal) {
+    const input = { ...request, topic: markTerms(request.topic), objective: markTerms(request.objective) };
     const usage = { promptTokens: 0, completionTokens: 0 };
     // Lượt kiểm C13 chạy song song với lượt sinh bài (giáo viên không chờ thêm); "không có" → huỷ lượt sinh bài, trả 422.
     const stop = new AbortController();

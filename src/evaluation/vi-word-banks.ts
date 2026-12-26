@@ -1,0 +1,137 @@
+/**
+ * Kho thành ngữ, tục ngữ, từ láy, từ ghép viết đúng cho bài Tiếng Việt không có tài liệu. Model nhớ sai các thứ này (đọc 44 bài 27/12): gọi "Ăn quả nhớ kẻ trồng cây"
+ * là thành ngữ, viết "Máu chảy … sống", xếp "nhút nhát" vào láy vần, lấy "Chuột chạy cùng sào" làm ca dao.
+ * Chỉ ghi câu sách tiểu học và THCS xếp rõ một loại; câu có nơi gọi thành ngữ, có nơi gọi tục ngữ hay ca dao ("Máu chảy ruột mềm", "Nước chảy đá mòn", "Lời nói chẳng mất
+ * tiền mua…") thì để ngoài. Thêm câu thì giữ đúng chữ quen dùng, nghĩa ngắn một vế.
+ */
+const pairs = (text: string) => text.trim().split("\n").map((l) => l.split(" = ").map((s) => s.trim()) as [string, string]);
+const words = (text: string) => text.trim().split(/\s*,\s*/);
+
+export const THANH_NGU = pairs(`
+Đầu voi đuôi chuột = lúc đầu to tát, cuối cùng chẳng ra gì
+Nước đổ lá khoai = dạy bảo mãi mà không nghe, không vào
+Chậm như rùa = rất chậm
+Nhanh như cắt = rất nhanh
+Khoẻ như voi = rất khoẻ
+Nhát như cáy = rất nhút nhát
+Cưỡi ngựa xem hoa = làm qua loa, không tìm hiểu kĩ
+Ếch ngồi đáy giếng = hiểu biết ít mà tưởng mình biết nhiều
+Chân lấm tay bùn = làm ruộng vất vả
+Một nắng hai sương = làm việc vất vả từ sớm đến tối
+Chịu thương chịu khó = cần cù, không ngại vất vả
+Thức khuya dậy sớm = làm việc chăm chỉ, vất vả
+Đồng sức đồng lòng = cùng góp sức, cùng một ý chí
+Kề vai sát cánh = luôn ở bên nhau cùng làm việc
+Nhường cơm sẻ áo = giúp đỡ nhau lúc khó khăn
+Chia ngọt sẻ bùi = cùng chia sẻ vui buồn với nhau
+Ba chìm bảy nổi = cuộc sống long đong, vất vả
+Lên thác xuống ghềnh = trải qua nhiều gian nan
+Gan vàng dạ sắt = gan dạ, không nao núng trước khó khăn
+Vào sinh ra tử = trải qua nhiều nguy hiểm, kề bên cái chết
+Đẹp như tiên = rất đẹp
+Hiền như bụt = rất hiền lành
+Trắng như tuyết = rất trắng
+Đen như cột nhà cháy = rất đen
+Thẳng như ruột ngựa = tính tình thẳng thắn, nghĩ gì nói nấy
+Mắt thấy tai nghe = tự mình chứng kiến
+Vườn không nhà trống = không để lại gì cho giặc sử dụng
+Chuột sa chĩnh gạo = gặp may, rơi vào nơi đầy đủ
+Mèo mù vớ cá rán = gặp may tình cờ
+Đàn gảy tai trâu = nói điều hay với người không hiểu
+Múa rìu qua mắt thợ = khoe tài trước người giỏi hơn mình
+Nuôi ong tay áo = giúp đỡ kẻ sau này hại lại mình
+Cõng rắn cắn gà nhà = đưa kẻ xấu về hại người của mình
+Như cá gặp nước = gặp hoàn cảnh rất hợp với mình
+Ăn không ngồi rồi = không chịu làm việc gì
+Đứng núi này trông núi nọ = không bằng lòng với cái mình đang có
+Cày sâu cuốc bẫm = chăm chỉ làm ruộng
+Muôn người như một = mọi người đoàn kết một lòng
+Dám nghĩ dám làm = mạnh dạn, có sáng kiến và dám thực hiện
+Quê cha đất tổ = nơi tổ tiên, ông bà đã sinh sống
+Non xanh nước biếc = cảnh thiên nhiên tươi đẹp
+Sơn hào hải vị = món ăn ngon, quý và hiếm
+Đứng mũi chịu sào = gánh vác phần việc nặng nhất
+Kính trên nhường dưới = tôn trọng người lớn, nhường nhịn người nhỏ
+Tôn sư trọng đạo = kính trọng thầy, coi trọng việc học
+Học rộng tài cao = hiểu biết nhiều và có tài
+Vắt cổ chày ra nước = rất keo kiệt
+`);
+export const TUC_NGU = pairs(`
+Có công mài sắt, có ngày nên kim = kiên trì thì việc khó cũng thành công
+Có chí thì nên = có ý chí thì làm được việc
+Thua keo này, bày keo khác = thất bại thì làm lại, không nản lòng
+Chớ thấy sóng cả mà rã tay chèo = gặp khó khăn không được nản lòng
+Lửa thử vàng, gian nan thử sức = khó khăn cho thấy sức mạnh của con người
+Thất bại là mẹ thành công = rút kinh nghiệm từ thất bại thì sẽ thành công
+Kiến tha lâu cũng đầy tổ = góp từng chút một, lâu ngày thành nhiều
+Ăn quả nhớ kẻ trồng cây = biết ơn người tạo ra thứ mình đang hưởng
+Uống nước nhớ nguồn = nhớ ơn những người đi trước
+Lá lành đùm lá rách = người đủ đầy giúp đỡ người khó khăn
+Thương người như thể thương thân = yêu thương người khác như chính mình
+Một con ngựa đau, cả tàu bỏ cỏ = một người gặp nạn, cả tập thể cùng lo
+Một miếng khi đói bằng một gói khi no = giúp đúng lúc khó khăn thì rất quý
+Chị ngã em nâng = anh chị em giúp đỡ nhau lúc khó khăn
+Bán anh em xa, mua láng giềng gần = nên sống hoà thuận với hàng xóm
+Gần mực thì đen, gần đèn thì sáng = bạn bè, môi trường sống ảnh hưởng đến tính nết
+Tốt gỗ hơn tốt nước sơn = phẩm chất bên trong quý hơn vẻ ngoài
+Cái nết đánh chết cái đẹp = tính nết tốt quý hơn sắc đẹp
+Đói cho sạch, rách cho thơm = dù nghèo khó vẫn sống trong sạch
+Giấy rách phải giữ lấy lề = dù khó khăn vẫn giữ nền nếp, phẩm giá
+Cây ngay không sợ chết đứng = người ngay thẳng không sợ bị nói xấu
+Ở hiền gặp lành = sống tốt thì sẽ gặp điều tốt
+Thuốc đắng dã tật, sự thật mất lòng = lời nói thật khó nghe nhưng có ích
+Không thầy đố mày làm nên = đề cao công ơn dạy dỗ của người thầy
+Học thầy không tày học bạn = nên học hỏi cả từ bạn bè
+Muốn biết phải hỏi, muốn giỏi phải học = phải chịu khó hỏi và học
+Học ăn, học nói, học gói, học mở = phải học cách cư xử từ việc nhỏ
+Đi một ngày đàng, học một sàng khôn = đi nhiều nơi thì hiểu biết thêm nhiều
+Trăm hay không bằng tay quen = thực hành nhiều quan trọng hơn chỉ biết lí thuyết
+Ăn trông nồi, ngồi trông hướng = cư xử phải ý tứ, biết để ý xung quanh
+Tay làm hàm nhai, tay quai miệng trễ = chăm làm thì có ăn, lười biếng thì đói
+Có làm thì mới có ăn = muốn có ăn thì phải lao động
+Con có cha như nhà có nóc = người cha là chỗ dựa vững chắc của con
+Tấc đất tấc vàng = đất đai rất quý
+Người ta là hoa đất = con người là thứ quý giá nhất
+Nhất nước, nhì phân, tam cần, tứ giống = bốn điều quan trọng khi trồng lúa
+Chuồn chuồn bay thấp thì mưa, bay cao thì nắng, bay vừa thì râm = nhìn chuồn chuồn để đoán thời tiết
+Mau sao thì nắng, vắng sao thì mưa = nhìn sao trên trời để đoán thời tiết
+Ráng mỡ gà, có nhà thì giữ = trời có ráng vàng là sắp có bão
+Đêm tháng năm chưa nằm đã sáng, ngày tháng mười chưa cười đã tối = tháng năm đêm ngắn, tháng mười ngày ngắn (âm lịch)
+`);
+export const TU_LAY: Record<string, string[]> = {
+    "từ láy âm đầu": words(`lung linh, long lanh, lấp lánh, xinh xắn, nhỏ nhắn, gọn gàng, sạch sẽ, vội vàng, nhanh nhẹn, chăm chỉ, vui vẻ, buồn bã, mập mạp, mềm mại, dễ dàng, thật thà, rực rỡ, róc rách, rì rào, xào xạc, phập phồng,
+        thẳng thắn, ngay ngắn, sẵn sàng, run rẩy, khúc khích, nhút nhát, mát mẻ, lạnh lẽo, nhẹ nhàng, dịu dàng`),
+    "từ láy vần": words("lao xao, chót vót, lom khom, liêu xiêu, lon ton, lưa thưa, loanh quanh, lác đác, lấm tấm, bồn chồn, lim dim, bối rối, cheo leo, bỡ ngỡ, lơ mơ, chênh vênh, khéo léo, chơi vơi, lộp độp, bâng khuâng"),
+    "từ láy cả tiếng": words("xinh xinh, xanh xanh, xa xa, ào ào, ầm ầm, luôn luôn, khăng khăng, đều đều, nho nhỏ, đo đỏ, trăng trắng, tim tím, đăm đăm"),
+    "từ ghép (không phải từ láy)": words("tươi tốt, mặt mũi, đi đứng, buôn bán, nhỏ nhẹ"),
+};
+export const TU_GHEP: Record<string, string[]> = {
+    "từ ghép tổng hợp": words("quần áo, sách vở, bánh kẹo, nhà cửa, ruộng đồng, làng xóm, núi non, bàn ghế, ăn uống, xe cộ, cha mẹ, anh em, ông bà, giày dép, hoa quả, bát đĩa, màu sắc, hình dạng, gò đống, bờ bãi"),
+    "từ ghép phân loại": words("xe đạp, xe máy, tàu hoả, đường sắt, bánh rán, bánh chưng, hoa hồng, cá rô, bút chì, núi lửa, nước ngọt, nhà sàn, cây cam, xanh ngắt, đỏ rực, áo mưa, ghế đá, máy bay"),
+};
+
+/**
+ * Chủ đề gõ không dấu: model tự đoán dấu sai ở cả chủ đề rất hay gặp ("chu ngu vi ngu" → bài về chữ N và M, "trang ngu" → dấu gạch ngang, "thu cung" → thư hỏi mua quà),
+ * nên code thêm dấu sẵn cho các cụm chỉ có một cách đọc trong nhà trường. Cụm đọc được hai cách ("van uong" = uông/ương, "so tu" = số từ/số tự nhiên, "luong tu" = lượng từ/lượng tử, "noi qua" = nói quá/nói qua) không ghi vào đây.
+ */
+const TERMS = `chủ ngữ, vị ngữ, trạng ngữ, bổ ngữ, định ngữ, khởi ngữ, thành ngữ, tục ngữ, quán ngữ, điệp ngữ, ngữ pháp, danh từ, động từ, tính từ, đại từ, phó từ, thán từ, trợ từ,
+    tình thái từ, quan hệ từ, kết từ, cụm từ, từ láy, từ ghép, từ đơn, từ phức, từ tượng hình, từ tượng thanh, từ mượn, từ Hán Việt, từ đồng nghĩa, từ trái nghĩa, từ đồng âm, từ nhiều nghĩa, từ đa nghĩa, từ vựng,
+    từ chỉ sự vật, từ chỉ hoạt động, từ chỉ đặc điểm, từ chỉ trạng thái, từ ngữ, câu ghép, câu đơn, câu phức, câu khiến, câu cầu khiến, câu cảm, câu cảm thán, câu kể, câu trần thuật, câu hỏi, câu nghi vấn, câu phủ định,
+    câu ghép chính phụ, câu ghép đẳng lập, câu bị động, câu chủ động, câu rút gọn, câu đặc biệt, dấu chấm, dấu phẩy, dấu hỏi, dấu ngã, dấu hai chấm, dấu chấm phẩy, dấu chấm hỏi, dấu chấm than, dấu chấm lửng,
+    dấu gạch ngang, dấu gạch nối, dấu ngoặc kép, dấu ngoặc đơn, nhân hoá, so sánh, ẩn dụ, hoán dụ, nói giảm nói tránh, liệt kê, tương phản, biện pháp tu từ, chính tả, tập làm văn, tập đọc, kể chuyện,
+    luyện từ và câu, mở rộng vốn từ, mở bài, thân bài, kết bài, trực tiếp, gián tiếp, đoạn văn, bài văn, văn bản, văn miêu tả, văn tự sự, văn biểu cảm, văn nghị luận, văn thuyết minh, nghị luận xã hội, nghị luận văn học,
+    tả cảnh, tả người, tả con vật, tả đồ vật, tả cây cối, viết thư, thơ lục bát, truyện ngắn, truyện cổ tích, truyện ngụ ngôn, truyện cười, truyền thuyết, ca dao, dân ca, câu đố,
+    truyện Kiều, lão Hạc, tức nước vỡ bờ, tắt đèn, chí Phèo, vợ chồng A Phủ, tấm Cám, thánh Gióng, dế Mèn phiêu lưu kí, chiếc lược ngà, lặng lẽ Sa Pa, bình Ngô đại cáo, nam quốc sơn hà,
+    bảng chữ cái, nguyên âm, phụ âm, âm đầu, vần, thanh điệu, thú cưng, đồ ăn nhanh, làm thêm giờ, cá voi, cá heo, cá mập, ô nhiễm môi trường, bảo vệ môi trường, biến đổi khí hậu`;
+const unmark = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D");
+const TERM_OF = new Map(TERMS.split(/\s*,\s*/).filter((t) => t.includes(" ")).map((t) => [unmark(t).toLowerCase(), t]));
+// Cụm dài trước ("câu ghép chính phụ" trước "câu ghép"); chữ đứng trước làm cụm thành nghĩa khác: "hoat dong tu do", "chieu dai tu", "hoan thanh ngu"; chữ đứng sau cũng vậy: "cau don gian", "phep nhan hoa hoc".
+const TERM_RE = new RegExp(`(?<![\\p{L}\\p{M}])(?<!\\b(?:hoat|hanh|chuyen|cong|lao|chieu|hoan|gia|tu|phep) )(?:${[...TERM_OF.keys()].sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}\\p{M}]| (?:gian(?! tiep)|hoc|hong|vi(?! ngu))(?!\\p{L}))`, "giu");
+/** Thêm dấu cho thuật ngữ nhà trường gõ không dấu; chủ đề đã có dấu (người gõ có bộ gõ tiếng Việt) thì để nguyên. */
+export function markTerms<T extends string | null | undefined>(text: T): T | string {
+    if (!text || unmark(text) !== text.normalize("NFC")) return text;
+    return text.replace(TERM_RE, (hit) => {
+        const term = TERM_OF.get(hit.toLowerCase())!;
+        return hit === hit.toUpperCase() ? term.toUpperCase() : /^\p{Lu}/u.test(hit) ? term[0]!.toUpperCase() + term.slice(1) : term;
+    });
+}
