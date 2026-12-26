@@ -855,28 +855,41 @@ describe("activity contract shape (trang 3–6)", () => {
             return { rows: (content.pairs as { left: string; right: string }[]).map((p) => [p.left, p.right]), explanation: content.explanation };
         };
         const divide = match([["12 : 3", "4"], ["20 : 5", "4"], ["18 : 2", "9"], ["24 : 6", "4"]], { instructions: "Tạo 4 cặp phép chia" });
-        expect(divide.rows).toEqual([["12 : 3", "4"], ["25 : 5", "5"], ["18 : 2", "9"], ["18 : 6", "3"]]);
-        expect(divide.explanation).toBe("Em tính từng phép rồi nối với kết quả. 12 : 3 = 4; 25 : 5 = 5; 18 : 2 = 9; 18 : 6 = 3.");
-        // Mọi cặp cùng đáp số cũng cứu được (trước đây 422); giữ có nhớ, số chữ số, và cách viết của bài.
-        for (const [rows, op] of [[[["28 + 5", "33"], ["26 + 7", "33"], ["19 + 14", "33"]], "+"], [[["42 - 8", "34"], ["40 - 6", "34"], ["51 - 17", "34"]], "-"]] as [[string, string][], string][]) {
-            const out = match(rows).rows;
-            expect(new Set(out.map((r) => r[1])).size).toBe(3);
-            for (const [at, [left, right]] of out.entries()) {
-                const [x, y] = left!.split(` ${op} `).map(Number) as [number, number];
-                expect(op === "+" ? x + y : x - y, left).toBe(Number(right));
-                expect(op === "+" ? (x % 10) + (y % 10) >= 10 : x % 10 < y % 10, left).toBe(true);
-                expect(left).toHaveLength(rows[at]![0].length);
-            }
-        }
-        expect(match([["20 + 9", "29"], ["25 + 4", "29"], ["31 + 6", "37"]]).rows[1]).toEqual(["25 + 3", "28"]);
-        expect(match([["$12 \\div 3$", "$4$"], ["$8 \\div 2$", "$4$"], ["$9 \\div 3$", "$3$"]]).rows.map((r) => r[1])).toEqual(["$4$", "$5$", "$3$"]);
-        // Bảng nhân 5: giữ thừa số thứ nhất.
-        expect(match([["5 × 2", "10"], ["5 × 4", "20"], ["5 × 2", "10"]]).rows.every(([left]) => left!.startsWith("5 × "))).toBe(true);
+        expect(divide.rows).toEqual([["12 : 3", "4"], ["15 : 5", "3"], ["18 : 2", "9"], ["12 : 6", "2"]]);
+        expect(divide.explanation).toBe("Tính từng phép rồi nối với kết quả: 12 : 3 = 4; 15 : 5 = 3; 18 : 2 = 9; 12 : 6 = 2.");
+        // Điều gì đúng với cả bài thì phép mới cũng giữ: phạm vi số, có nhớ, bảng nhân viết hai chiều, số tròn chục/trăm, nhân không nhớ (review 27/12).
+        const calcs = (text: string) => text.split("; ").map((c): [string, string] => { const [left, right] = c.split(" = "); return [left!, right!]; });
+        for (const [before, after] of [
+            ["1 + 2 = 3; 4 + 5 = 9; 6 + 3 = 9; 7 + 2 = 9", "1 + 2 = 3; 4 + 5 = 9; 6 + 2 = 8; 5 + 2 = 7"],
+            ["8 + 2 = 10; 6 + 4 = 10; 3 + 4 = 7", "8 + 2 = 10; 6 + 3 = 9; 3 + 4 = 7"],
+            ["9 + 4 = 13; 8 + 5 = 13; 7 + 6 = 13; 9 + 3 = 12", "9 + 4 = 13; 8 + 3 = 11; 7 + 7 = 14; 9 + 3 = 12"],
+            ["28 + 5 = 33; 26 + 7 = 33; 19 + 4 = 23", "28 + 5 = 33; 26 + 6 = 32; 19 + 4 = 23"],
+            ["20 + 9 = 29; 25 + 4 = 29; 31 + 6 = 37", "20 + 9 = 29; 25 + 3 = 28; 31 + 6 = 37"],
+            ["42 - 8 = 34; 40 - 6 = 34; 31 - 7 = 24", "42 - 8 = 34; 40 - 7 = 33; 31 - 7 = 24"],
+            ["5 × 4 = 20; 4 × 5 = 20; 5 × 6 = 30", "5 × 4 = 20; 5 × 5 = 25; 5 × 6 = 30"],
+            ["4 : 2 = 2; 6 : 3 = 2; 8 : 4 = 2; 10 : 5 = 2", "4 : 2 = 2; 9 : 3 = 3; 16 : 4 = 4; 25 : 5 = 5"],
+            ["5 × 2 = 10; 5 × 4 = 20; 5 × 2 = 10", "5 × 2 = 10; 5 × 4 = 20; 5 × 3 = 15"],
+            ["50 + 40 = 90; 60 + 30 = 90; 20 + 10 = 30", "50 + 40 = 90; 60 + 20 = 80; 20 + 10 = 30"],
+            ["200 + 300 = 500; 100 + 400 = 500; 600 + 100 = 700", "200 + 300 = 500; 100 + 500 = 600; 600 + 100 = 700"],
+            ["60 : 3 = 20; 80 : 4 = 20; 90 : 3 = 30", "60 : 3 = 20; 40 : 4 = 10; 90 : 3 = 30"],
+            ["12 × 3 = 36; 24 × 2 = 48; 12 × 4 = 48", "12 × 3 = 36; 24 × 2 = 48; 12 × 2 = 24"],
+            ["$12 \\div 3$ = $4$; $8 \\div 2$ = $4$; $9 \\div 3$ = $3$", "$12 \\div 3$ = $4$; $10 \\div 2$ = $5$; $9 \\div 3$ = $3$"],
+        ] as const) expect(match(calcs(before)).rows.map((r) => r.join(" = ")).join("; "), before).toBe(after);
+        // Số giáo viên dặn hay tài liệu cho, bài mà mọi phép cùng một kết quả: không tự đổi.
+        const twenty = calcs("12 : 3 = 4; 20 : 5 = 4; 18 : 6 = 3");
+        for (const over of [{ instructions: "Dùng đúng các phép tính: 12:3, 20:5, 18:6" }, { source: { kind: "TEXT" as const, text: "Nối phép tính: 12 : 3; 20 : 5; 18 : 6" } }]) expect(() => match(twenty, over)).toThrow(/pairs right must not repeat/);
+        const tens = calcs("1 + 9 = 10; 2 + 8 = 10; 3 + 7 = 10");
+        for (const topic of ["Các số có tổng bằng 10", "Tách số 10", "Các phép cộng có cùng kết quả"]) expect(() => match(tens, { topic }), topic).toThrow(/pairs right must not repeat/);
+        expect(match(tens, { topic: "Phép cộng" }).rows.map((r) => r.join(" = ")).join("; ")).toBe("1 + 9 = 10; 2 + 7 = 9; 3 + 5 = 8");
+        // "Trong phạm vi 20": phép chia cũng không vượt.
+        const quarters = calcs("20 : 5 = 4; 16 : 4 = 4; 12 : 3 = 4; 8 : 2 = 4");
+        for (const [left] of match(quarters, { topic: "Phép chia trong phạm vi 20" }).rows) expect(Number(left!.split(" : ")[0]), left).toBeLessThanOrEqual(20);
         // Không phải phép tính với số nguyên thì vẫn làm lại như cũ.
         expect(() => match([["0,4 + 0,2", "0,6"], ["0,5 + 0,1", "0,6"], ["0,2 + 0,2", "0,4"]])).toThrow(expect.objectContaining({ soft: true }));
-        // Đổi số xong lời giải không nhắc phép tính cũ, bài không đổi gì thì giữ nguyên lời giải.
+        // Bài không đổi gì thì giữ nguyên lời giải.
         expect(match([["12 : 3", "4"], ["10 : 2", "5"], ["18 : 2", "9"]]).explanation).toBe("Em tính từng phép rồi nối với kết quả. Ví dụ 12 : 3 = 4.");
-        for (const leak of ["Tính diện tích. Sửa lại đề bài để không trùng đáp án.", "Đổi lại cặp 3 cho khác.", "Các số phải không trùng kết quả."]) expect(() => match([["12 : 3", "4"], ["10 : 2", "5"], ["18 : 2", "9"]], {}, leak), leak).toThrow(/explanation/);
+        for (const leak of ["Tính diện tích. Sửa lại đề bài để không trùng đáp án.", "Đổi lại cặp 3 cho khác.", "Các số chọn sao cho không trùng kết quả."]) expect(() => match([["12 : 3", "4"], ["10 : 2", "5"], ["18 : 2", "9"]], {}, leak), leak).toThrow(/explanation/);
+        for (const fine of ["Mỗi phép tính có một kết quả riêng, không trùng kết quả nào.", "Em thử lại bằng phép nhân, nếu sai thì sửa lại đáp án."]) expect(match([["12 : 3", "4"], ["10 : 2", "5"], ["18 : 2", "9"]], {}, fine).explanation).toBe(fine);
     });
 
     it("MATCH có các cặp nối chéo vẫn đúng (27/12: \"đẹp ↔ Tính từ\", \"nhanh nhẹn ↔ Từ chỉ đặc điểm\") → làm lại; lượt cuối giữ mỗi nhóm một cặp", async () => {
@@ -949,6 +962,7 @@ describe("activity contract shape (trang 3–6)", () => {
             expect(await groups([[1], [2], [3], []])).toEqual({ crossed: [], untrue: [3], keep: [0, 1, 2] });
             // Chuỗi 1–2–3: bỏ cặp giữa là đủ; cặp sai không kéo cặp đúng cùng nhóm đi theo (review 27/12).
             expect(await groups([[2, 1], [1, 2, 3], [3, 2], [4]])).toEqual({ crossed: [[0, 1, 2]], untrue: [], keep: [0, 2, 3] });
+            expect(await groups([[1, 2, 3, 4], [2, 1], [3, 1], [4, 1]])).toEqual({ crossed: [[0, 1, 2, 3]], untrue: [], keep: [1, 2, 3] });
             expect(await groups([[2], [1, 2], [3], [4]])).toEqual({ crossed: [], untrue: [0], keep: [1, 2, 3] });
             // Lượt kiểm đoán lộn xộn (quá nửa cặp "sai" mà còn nối thành vòng) thì bỏ cả phán xét; chữ ngoài a–j ("a verb") không phải chữ cái.
             expect(await groups([[2], [1], [4], [4]])).toEqual(fine);

@@ -1088,29 +1088,47 @@ function sameValue(values: (number | null)[]): string | null {
 const CALC = /^(\D*?)(\d+)(\s*(?:[+\-−–×x*:÷]|\\times|\\cdot|\\div)\s*)(\d+)(\D*)$/;
 /**
  * Bài ghép phép tính với kết quả mà có các phép tính trùng kết quả (27/12, "Nối phép chia với kết quả": 7/8 lượt, làm lại vẫn trùng): đổi số của các cặp
- * trùng (`keep` = false) để mỗi kết quả chỉ có một phép tính. Giữ phép tính, số chia, số đứng trước của bảng nhân, số chữ số và việc có nhớ/có mượn.
- * Có cặp không phải "a phép tính b" (số tự nhiên), hay hết số để đổi → null, đi đường bỏ cặp như cũ.
+ * trùng (`keep` = false) để mỗi kết quả chỉ có một phép tính. Phép mới giữ số chia, thừa số chung (bảng nhân 5), việc có nhớ/có mượn, mọi điều đúng với cả
+ * bài (số tròn chục, số chữ số, nhân không nhớ), và không ra số lớn hơn số lớn nhất của bài ("phép cộng trong phạm vi 10"; review 27/12);
+ * hết số như vậy thì nới thêm một chút, không quá `max` (phạm vi chủ đề nêu). Có cặp không phải "a phép tính b" (số tự nhiên) hay hết số để đổi → null, đi đường bỏ cặp như cũ.
  */
-export function refillCalcs(pairs: { left: string; right: string }[], keep: boolean[]): { left: string; right: string }[] | null {
+export function refillCalcs(pairs: { left: string; right: string }[], keep: boolean[], max = Infinity): { left: string; right: string }[] | null {
     const parts = pairs.map((p) => ({ left: CALC.exec(p.left), right: /^(\D*)(\d+)(\D*)$/.exec(p.right) }));
     if (parts.some((p) => !p.left || !p.right)) return null;
-    const calcs = parts.map((p) => ({ a: Number(p.left![2]), op: p.left![3]!.trim(), b: Number(p.left![4]) }));
-    const value = ({ a, op, b }: { a: number; op: string; b: number }) => (/[:÷]|div/.test(op) ? a / b : /[×x*]|times|cdot/.test(op) ? a * b : op === "+" ? a + b : a - b);
+    type Calc = { a: number; op: string; b: number };
+    const calcs = parts.map((p): Calc => ({ a: Number(p.left![2]), op: p.left![3]!.trim(), b: Number(p.left![4]) }));
+    const divides = (op: string) => /[:÷]|div/.test(op), times = (op: string) => /[×x*]|times|cdot/.test(op);
+    const value = ({ a, op, b }: Calc) => (divides(op) ? a / b : times(op) ? a * b : op === "+" ? a + b : a - b);
     if (calcs.some((c, i) => value(c) !== Number(parts[i]!.right![2]))) return null;
-    const sameSecond = calcs.every((c) => c.b === calcs[0]!.b);
-    const used = new Set(parts.flatMap((p, i) => (keep[i] ? [Number(p.right![2])] : [])));
+    // Phép nhân thì xét thừa số, bảng nhân luôn có tới 10.
+    const size = (c: Calc) => (times(c.op) ? Math.max(c.a, c.b, 10) : Math.max(c.a, c.b, value(c)));
+    const biggest = Math.max(...calcs.map(size));
+    const carries = (c: Calc) => (c.op === "+" ? value(c) > 10 && (c.a % 10) + (c.b % 10) >= 10 : c.a % 10 < c.b % 10);
+    const shared = [calcs[0]!.b, calcs[0]!.a].find((x) => calcs.every((c) => c.a === x || c.b === x));
+    // Điều nào ra cùng một giá trị (khác false) ở mọi phép tính của bài thì phép mới cũng phải vậy.
+    const sameResult = new Set(calcs.map(value)).size === 1;
+    const round = [10, 100].flatMap((unit) => [(c: Calc) => c.a % unit === 0, (c: Calc) => c.b % unit === 0, (c: Calc) => !times(c.op) && !sameResult && value(c) % unit === 0]);
+    const traits = [...round, (c: Calc) => c.a >= 100 && String(c.a).length, (c: Calc) => times(c.op) && (c.a % 10) * (c.b % 10) < 10]
+        .filter((trait) => trait(calcs[0]!) && calcs.every((c) => trait(c) === trait(calcs[0]!)));
+    // Hết số thì nới: phép chia tới thương 10, cộng trừ tới tròn chục gần nhất (13 → 20: "cộng có nhớ"), không quá phạm vi chủ đề nêu.
+    const wider = (c: Calc) => (divides(c.op) ? (value(c) <= 10 ? max : 0) : Number.isFinite(max) ? max : Math.ceil(biggest / 10) * 10);
+    const steps = [1, 10, 100].flatMap((unit) => Array.from({ length: 9 }, (_, k) => (k + 1) * unit).flatMap((d) => [d, -d]));
+    const used = new Set(calcs.flatMap((c, i) => (keep[i] ? [value(c)] : [])));
     const out = [...pairs];
-    for (const [i, { a, op, b }] of calcs.entries()) {
+    for (const [i, calc] of calcs.entries()) {
         if (keep[i]) continue;
-        const near = (v: number, max: number) => Array.from({ length: max }, (_, k) => k + 1).flatMap((d) => [v + d, v - d]).filter((x) => x >= 2 && x <= max);
-        const change = (max: (v: number) => number) => (sameSecond ? near(a, max(a)).map((x) => ({ a: x, op, b })) : near(b, max(b)).map((x) => ({ a, op, b: x })));
-        const carries = (c: { a: number; b: number }) => (op === "+" ? (c.a % 10) + (c.b % 10) >= 10 : c.a % 10 < c.b % 10);
-        const tries = /[:÷]|div/.test(op)
-            ? near(a / b, Math.max(10, a / b)).map((q) => ({ a: b * q, op, b }))
-            : /[×x*]|times|cdot/.test(op)
-              ? change((v) => Math.max(10, v))
-              : change((v) => 10 ** String(v).length - 1).filter((c) => String(c.a).length === String(a).length && String(c.b).length === String(b).length && value(c) > 0 && carries(c) === carries({ a, b }));
-        const found = tries.find((c) => !used.has(value(c)));
+        const { a, op, b } = calc;
+        const second = steps.map((d) => ({ a, op, b: b + d })), first = steps.map((d) => ({ a: a + d, op, b }));
+        const tries: Calc[] = divides(op) ? steps.map((d) => ({ a: b * (a / b + d), op, b }))
+            : shared !== undefined ? (a === shared ? second : first)
+              : times(op) ? second : [...second, ...first];
+        const fits = (c: Calc) => {
+            if (c.a < 1 || c.b < 1 || value(c) < 1 || used.has(value(c)) || traits.some((trait) => trait(c) !== trait(calcs[0]!))) return false;
+            // Nhân, chia với 1 dễ quá, chỉ giữ khi bài đã có.
+            if (divides(op) || times(op)) return value(c) > 1 && (c.a > 1 && c.b > 1 || a === 1 || b === 1);
+            return String(c.a).length === String(a).length && String(c.b).length === String(b).length && carries(c) === carries(calc);
+        };
+        const found = tries.find((c) => fits(c) && size(c) <= biggest) ?? tries.find((c) => fits(c) && size(c) <= wider(c));
         if (!found) return null;
         used.add(value(found));
         const { left, right } = parts[i]!;
@@ -1118,13 +1136,15 @@ export function refillCalcs(pairs: { left: string; right: string }[], keep: bool
     }
     return out;
 }
-/** Lời giải bài ghép cặp sau khi bỏ hay đổi cặp `gone`: còn nhắc cặp đó (hay cặp có số, lời giải thường viết phép tính theo kiểu khác) thì liệt kê các cặp đúng. */
-function pairsExplanation(pairs: { left: string; right: string }[], explanation: string, gone: { left: string; right: string }[], decimalComma: boolean): string {
-    const said = plain(explanation);
-    if (!gone.some((p) => /\d/.test(p.left) || said.includes(plain(p.left)))) return explanation;
-    // Câu đầu không có số ("Thực hiện phép chia để tìm thương.") vẫn đúng với cặp mới.
-    const intro = /^[^\d.!?]+[.!](?=\s|$)/.exec(explanation)?.[0] ?? "";
-    const rows = pairs.map((p) => `${p.left.replace(/\s*=\s*\??\s*$/, "")} ${mathValue(p.left, decimalComma) === null || mathValue(p.right, decimalComma) === null ? "→" : "="} ${p.right}`).join("; ");
+/** Lời giải sau khi bỏ hay đổi số vài cặp (`gone`): câu mở đầu rồi đúng các cặp còn lại, vì lời giải cũ hay còn dạy cặp đã bỏ. */
+function pairsExplanation(pairs: { left: string; right: string }[], explanation: string, gone: { left: string; right: string }[], vi: boolean): string {
+    if (!gone.length) return explanation;
+    const equal = (p: { left: string; right: string }) => mathValue(p.left, vi) !== null && mathValue(p.right, vi) !== null;
+    // Câu đầu không có số và không nhắc cặp đã bỏ thì giữ, trừ bài phép tính ("Hai phép chia đầu có cùng kết quả" sai với số mới). Không giữ được thì mở bằng câu
+    // tiếng Việt: chỉ toàn phép tính là bị báo "lời giải không phải tiếng Việt" rồi làm lại (đo 27/12, 6/32 bài).
+    const first = /^[^\d.!?]+[.!](?=\s|$)/.exec(explanation)?.[0] ?? "";
+    const intro = first && !gone.some((p) => CALC.test(p.left) || plain(first).includes(plain(p.left))) ? first : !vi ? "" : pairs.every(equal) ? "Tính từng phép rồi nối với kết quả:" : "Các cặp đúng:";
+    const rows = pairs.map((p) => `${p.left.replace(/\s*=\s*\??\s*$/, "")} ${equal(p) ? "=" : "→"} ${p.right}`).join("; ");
     return `${intro} ${rows}.`.trim().slice(0, 1000);
 }
 /** Bài ghép cặp mà builder đã bỏ cặp trùng → lời nhắn cho lượt làm lại (toActivity đổi thành lỗi mềm, bản đã bỏ là bài dự phòng)
@@ -2068,7 +2088,7 @@ export function displayActivityMath<T>(activity: T): T {
 }
 
 // Model "nghĩ ra miệng" trong lời giải (prod 18/12: "count back: 5, 4, 3... wait, taking away 3 means…"). Không bắt "wait" trơn: tên khối Scratch "wait 1 seconds".
-const THINKING_ALOUD = /(?:\.\.\.|…)\s*(?:wait|hmm+|oops|à|ơ)(?!\p{L})|(?<!\p{L})(?:wait|hold on|oops|hmm+),|(?<!\p{L})actually,? no(?!\p{L})|(?<!\p{L})(?:à (?:không|nhầm)|nhầm rồi|(?:sửa|đổi|chỉnh) lại (?:đề|cặp|đáp án)|không trùng (?:đáp án|kết quả))(?!\p{L})/iu;
+const THINKING_ALOUD = /(?:\.\.\.|…)\s*(?:wait|hmm+|oops|à|ơ)(?!\p{L})|(?<!\p{L})(?:wait|hold on|oops|hmm+),|(?<!\p{L})actually,? no(?!\p{L})|(?<!\p{L})(?:à (?:không|nhầm)|nhầm rồi|(?:sửa|đổi|chỉnh) lại (?:đề|cặp)|(?:để|cho) không trùng (?:đáp án|kết quả))(?!\p{L})/iu;
 
 /** Lời nháp lọt vào cặp nối: "2/3 (sai, cần khác)" (đo 27/12). */
 const DRAFT_NOTE = /\((?:sai|nhầm|trùng|lặp|wrong|duplicate|repeated)(?:\s*[,;:–-]|\s+(?:(?:với|with|of)\s+)?(?:cặp|pair)\s*(?:số\s*)?\d)[^()]*\)/iu;
@@ -2727,7 +2747,16 @@ const BUILDERS: Record<SupportedType, Builder> = {
             return l !== null && r !== null && Math.abs(l - r) > 1e-9;
         };
         const gone = pairs.filter((_, i) => !keep[i]);
-        const refilled = gone.length && !pairs.some(miscalculated) ? refillCalcs(pairs, keep) : null;
+        // Phép tính giáo viên dặn hay tài liệu cho thì không tự đổi số.
+        const squash = (t: string) => t.replace(/\s+/g, "").replace(/[x*]/g, "×").replace(/÷/g, ":");
+        const given = squash([input.topic, input.objective, input.instructions, input.source?.text].join("\n"));
+        // Mọi phép cùng một kết quả mà chủ đề nêu đúng số đó hay nói "cùng kết quả" ("Các số có tổng bằng 10") thì đó là ý của bài. AI cũng hay tự viết
+        // "4 : 2, 6 : 3, 8 : 4, 10 : 5" đều bằng 2 (đo 27/12: 18/24 bài chia lớp 1): đổi được.
+        const asked = plain([input.topic, input.objective, input.instructions].filter(Boolean).join("\n"));
+        const total = new Set(pairs.map((p) => choiceKey(p.right))).size === 1 ? pairs[0]!.right.match(/\d+/)?.[0] : undefined;
+        const meant = gone.some((p) => given.includes(squash(p.left))) || (total && (new RegExp(`(?<!\\d)${total}(?!\\d)`).test(asked) || /cung (?:mot )?(?:ket qua|dap so|gia tri|tong|hieu|tich|thuong)|bang nhau|same/.test(asked)));
+        const range = Number(/pham vi (\d+)/.exec(asked)?.[1] ?? Infinity);
+        const refilled = gone.length && !meant && !pairs.some(miscalculated) ? refillCalcs(pairs, keep, range) : null;
         if (refilled) [pairs, keep] = [refilled, keep.map(() => true)];
         const dropped = keep.filter((k) => !k).length;
         const numeric = pairs.every((p) => mathValue(p.left, vi) !== null && mathValue(p.right, vi) !== null);
@@ -3839,7 +3868,10 @@ export async function crossedPairs(content: Record<string, unknown>, title: stri
             return at.map((i) => at.filter((j) => j === i || (reached.get(i)!.has(j) && reached.get(j)!.has(i)))).filter((g, i) => g.length > 1 && g[0] === at[i]);
         };
         const sure = fine.keep.filter((i) => !untrue.includes(i));
-        const keep = sure.reduce<number[]>((kept, i) => (crossedIn([...kept, i]).length ? kept : [...kept, i]), []);
+        // Cặp 1 đổi chỗ được với từng cặp 2, 3, 4 mà ba cặp đó không đổi chỗ cho nhau: xét từ dưới lên giữ được nhiều hơn.
+        const keepFrom = (at: number[]) => at.reduce<number[]>((kept, i) => (crossedIn([...kept, i]).length ? kept : [...kept, i]), []);
+        const [down, up] = [keepFrom(sure), keepFrom([...sure].reverse())];
+        const keep = up.length > down.length ? up.reverse() : down;
         return { crossed: crossedIn(sure), untrue, keep };
     } catch (e) {
         if (signal?.aborted) throw e;
