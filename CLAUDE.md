@@ -366,6 +366,7 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   thì chép lại), rubric kiểm bằng code, `BLOCK_NAMES`/`APP_NAMES` = tên in trên khối cho gợi ý. Dàn bài chỉ cho BLOCK_STAGE với khoá Scratch 3,
   BLOCK_JR với khoá ScratchJr. Gợi ý thêm APP_BUILDER/BLOCK_STAGE/BLOCK_JR (moov-app gửi `checks` đã chấm, không có file dự án), MATCH, ORDER,
   PASSAGE (`focus_question_id`), DIALOGUE: server chọn một chỗ sai, `findLeak` theo từng loại, câu mẫu theo loại khi model hỏng 2 lần.
+  MCQ đề chép sẵn lựa chọn đúng (từ loại Tiếng Việt: "Trong câu \"Mẹ nấu cơm\"…"): `mentions` bỏ qua chữ có trong đề nên mù → `namesCopiedOption` (26/12) tính chữ riêng của lựa chọn đúng viết ngoài đoạn chép lại đề; MCQ có câu mẫu từ đó (trước 422).
   ScratchJr: `right`/`left` là XOAY, đi sang phải là `forward` (model hay nhầm).
   **2026-12-12 chiều — test bài khối + gợi ý kiểu người thật (nhánh `fix/block-hint-battery`)**: bộ 34 ca sinh bài khối, 55 ca gợi ý, 5 ca dịch.
   Đề bài khối KHÔNG nêu tên khối: server gắn dòng "Em cần dùng các khối: …" / "Use these blocks: …" (tên in trên khối, theo rubric) SAU `contentProblem`;
