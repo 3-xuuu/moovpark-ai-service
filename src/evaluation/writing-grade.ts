@@ -378,7 +378,7 @@ function enforce(criteria: CriterionOut[], flags: string[]): boolean {
     return capped;
 }
 
-export function totalOf(criteria: CriterionOut[], rubric: Rubric) {
+export function totalOf(criteria: CriterionOut[], rubric: Pick<Rubric, "scale" | "level">) {
     if (!criteria.length || criteria.some((c) => c.score === null)) return { total: null, cefr: null };
     const score = criteria.reduce((a, c) => a + c.score!, 0);
     const mean = score / criteria.length;

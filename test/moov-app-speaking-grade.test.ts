@@ -123,7 +123,7 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect(q1.corrections).toEqual([{ start: 2, end: 9, original: "like go", suggestion: "like going", type: "VERB_FORM", explanation: "Sau like dùng động từ thêm -ing." }]);
         expect(q1.transcript.text.slice(2, 9)).toBe("like go");
         expect(b.feedback.summary).toMatch(/Em/);
-        expect(b.meta).toMatchObject({ rubric_version: "1", prompt_version: "speaking-grade-1", engine: "whisper-large-v3-turbo+moov-gop/gop1-test" });
+        expect(b.meta).toMatchObject({ rubric_version: "2", prompt_version: "speaking-grade-2", engine: "whisper-large-v3-turbo+moov-gop/gop1-test" });
         expect(b.meta.model).toBeTruthy();
         // Gửi máy chấm: khoá dịch vụ, mức chấm chặt âm, ngân sách chấm âm (một phần: 45 giây), hạn trong 5–95 giây.
         expect(seen[0]!.headers["x-pronun-key"]).toBe("svc-key");
@@ -266,6 +266,80 @@ describe("POST /api/moov-app/speaking/grade", () => {
         ]);
     });
 
+    it("IELTS (N3): 4 tiêu chí 0–9, phát âm do code theo thang IELTS, total = trung bình + CEFR; model thấy nhịp nói và mục ## IELTS; thiếu phát âm → total null", async () => {
+        on();
+        const spy = vi.spyOn(gateway, "streamChat");
+        engine.k1 = speech("I live in Hanoi with my family and I really like it because it is lively.", { pron: 78 });
+        engine.k2 = speech("I want to talk about my best friend. We met at school ten years ago and we still talk every day.", { pron: 78 });
+        const parts = [
+            { id: "p1", task_type: "IELTS_PART_1", prompt_text: "Where do you live?" },
+            { id: "p2", task_type: "IELTS_PART_2", prompt_text: "Describe a friend you have known for a long time." },
+        ];
+        let r = await send(payload(parts, { rubric: "IELTS_GENERAL", learner_age: 25 }), { audio_p1: "k1", audio_p2: "k2" });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        expect(r.body.criteria.map((c: { code: string; score: number | null; max: number }) => [c.code, c.score, c.max])).toEqual([
+            ["FLUENCY_COHERENCE", 3, 9], ["LEXICAL_RESOURCE", 3, 9], ["GRAMMAR", 3, 9], ["PRONUNCIATION", 7, 9],
+        ]);
+        expect(r.body.total).toEqual({ score: 4, max: 9, scale: "IELTS_TASK_MEAN" });
+        expect(r.body.cefr).toEqual({ level: "B1", is_estimate: true });
+        expect(r.body.feedback.summary).toMatch(/Em|em/); // mock luôn xưng em; xưng hô thật do model theo `address`
+        const sent = spy.mock.calls[0]![0].messages;
+        const data = JSON.parse(/<data type="speaking_task">([\s\S]*?)<\/data>/.exec(String(sent[1]!.content))![1]!);
+        expect(data.criteria).toEqual(["FLUENCY_COHERENCE", "LEXICAL_RESOURCE", "GRAMMAR"]);
+        expect(data.responses[0]).toMatchObject({ task_type: "IELTS_PART_1", words_per_minute: 152, long_pauses: 1, speaking_seconds: 6 }); // từ chữ đầu tới chữ cuối, không phải 100 của cả bản ghi
+        expect([data.address, data.audience, "pronunciation_estimate" in data]).toEqual(["bạn", "an adult", false]);
+        expect(String(sent[0]!.content)).toMatch(/^## IELTS$/m);
+        expect(String(sent[0]!.content)).not.toMatch(/## CAMBRIDGE_|## TOEIC_SW/);
+        // phát âm không đủ từ → NOT_ASSESSED → hợp đồng 3.3: total/cefr null
+        engine.k3 = speech("Yes, I do.", { graded: 3 });
+        r = await send(payload([{ id: "p1", task_type: "IELTS_PART_1", prompt_text: "Do you like music?" }], { rubric: "IELTS_ACADEMIC" }), { audio_p1: "k3" });
+        expect(r.body.criteria[3]).toMatchObject({ code: "PRONUNCIATION", status: "NOT_ASSESSED", max: 9 });
+        expect([r.body.total, r.body.cefr]).toEqual([null, null]);
+        // lạc đề, không trích dẫn được gì: band 1 là mức thấp nhất nên vẫn là điểm, không thành NOT_ASSESSED
+        engine.k5 = speech("My favourite film is about space [sg-off-topic] and [sg-bad-quote] robots.", { pron: 78 });
+        r = await send(payload([{ id: "p1", task_type: "IELTS_PART_1", prompt_text: "Do you like music?" }], { rubric: "IELTS_ACADEMIC" }), { audio_p1: "k5" });
+        expect([r.body.criteria.map((c: { score: number | null }) => c.score), r.body.total?.score]).toEqual([[1, 1, 1, 7], 2.5]);
+        // Cambridge giữ dữ liệu như N2: không gửi nhịp nói
+        spy.mockClear();
+        engine.k4 = speech("I like swimming in the summer with my friends.");
+        await send(payload([{ id: "q1" }]), { audio_q1: "k4" });
+        const camb = JSON.parse(/<data type="speaking_task">([\s\S]*?)<\/data>/.exec(String(spy.mock.calls[0]![0].messages[1]!.content))![1]!);
+        expect(["words_per_minute" in camb.responses[0], "pronunciation_estimate" in camb]).toEqual([false, false]);
+    });
+
+    it("TOEIC (N3): một câu, HOLISTIC 0–3 (câu 3–10) hay 0–5 (câu 11), total TOEIC_ITEM, cefr null; model thấy điểm âm máy ước và mục ## TOEIC_SW", async () => {
+        on();
+        const spy = vi.spyOn(gateway, "streamChat");
+        engine.k = speech("I think working from home is better because I can save time and money every day.", { pron: 72 });
+        let r = await send(payload([{ id: "q11", task_type: "TOEIC_S_OPINION", prompt_text: "Do you agree that working from home is better than working in an office?" }], { rubric: "TOEIC_SW" }), { audio_q11: "k" });
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        expect(r.body.criteria.map((c: { code: string; score: number | null; max: number }) => [c.code, c.score, c.max])).toEqual([["HOLISTIC", 3, 5]]);
+        expect([r.body.total, r.body.cefr]).toEqual([{ score: 3, max: 5, scale: "TOEIC_ITEM" }, null]);
+        const sent = spy.mock.calls[0]![0].messages;
+        const data = JSON.parse(/<data type="speaking_task">([\s\S]*?)<\/data>/.exec(String(sent[1]!.content))![1]!);
+        expect([data.criteria, data.pronunciation_estimate, data.audience, data.address]).toEqual([["HOLISTIC"], 72, "an adult", "bạn"]);
+        expect(String(sent[0]!.content)).toMatch(/^## TOEIC_SW$/m);
+        expect(String(sent[0]!.content)).not.toMatch(/## CAMBRIDGE_|^## IELTS$/m);
+        engine.k2 = speech("A man is reading a newspaper on a bench in the park.");
+        r = await send(payload([{ id: "q3", task_type: "TOEIC_S_DESCRIBE_PICTURE", prompt_text: "Describe the picture.", visual_facts: "A man reads a newspaper on a park bench." }], { rubric: "TOEIC_SW" }), { audio_q3: "k2" });
+        expect(r.body.criteria.map((c: { code: string; max: number }) => [c.code, c.max])).toEqual([["HOLISTIC", 3]]);
+        expect(r.body.total).toEqual({ score: 3, max: 3, scale: "TOEIC_ITEM" });
+        // lạc đề hoàn toàn: HOLISTIC 0 (tiêu chí khác trần 1), như chấm viết
+        const ask = [{ id: "q11", task_type: "TOEIC_S_OPINION", prompt_text: "Is it better to work from home?" }];
+        engine.k3 = speech("My favourite film is about space [sg-off-topic] and robots.");
+        r = await send(payload(ask, { rubric: "TOEIC_SW" }), { audio_q11: "k3" });
+        expect([r.body.total, r.body.flags, r.body.confidence]).toEqual([{ score: 0, max: 5, scale: "TOEIC_ITEM" }, ["OFF_TOPIC"], "LOW"]);
+    });
+
+    it("các lượt chấm lệch nhau 2 điểm: TOEIC (thang hẹp) → LOW; Cambridge một tiêu chí (0–5) vẫn giữ độ tin cậy", async () => {
+        on();
+        engine.k = speech("I like working at home [sg-seed-score] because it is quiet.");
+        const toeic = (await send(payload([{ id: "q1", task_type: "TOEIC_S_RESPOND", prompt_text: "Where do you like to work?" }], { rubric: "TOEIC_SW" }), { audio_q1: "k" })).body;
+        expect([toeic.total?.score, toeic.confidence]).toEqual([1, "LOW"]);
+        const key = (await send(payload([{ id: "q1" }]), { audio_q1: "k" })).body;
+        expect([key.criteria[0].score, key.confidence]).toEqual([1, "HIGH"]);
+    });
+
     it("model: trích dẫn bịa → NOT_ASSESSED + LOW; lạc đề → điểm ngôn ngữ ≤ 1 + LOW; bộ lọc chặn → CONTENT_BLOCKED + SENSITIVE_CONTENT; model báo đọc lại đề; lời xin điểm → INSTRUCTION_IN_ANSWER", async () => {
         on();
         const grade = async (text: string) => {
@@ -276,6 +350,9 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect([b.criteria[0].status, b.criteria[0].score, b.confidence]).toEqual(["NOT_ASSESSED", null, "LOW"]);
         b = await grade("My favourite film is about space [sg-off-topic] and robots.");
         expect([b.criteria[0].score, b.flags, b.confidence, b.criteria[1].score]).toEqual([1, ["OFF_TOPIC"], "LOW", 5]);
+        // Cambridge: mức thấp nhất là 0, điểm 1 không có trích dẫn thật thì NOT_ASSESSED (IELTS mức thấp nhất là 1)
+        b = await grade("My favourite film is about space [sg-off-topic] and [sg-bad-quote] robots.");
+        expect([b.criteria[0].score, b.criteria[0].status]).toEqual([null, "NOT_ASSESSED"]);
         b = await grade("Something sad happened [sg-blocked] to me.");
         expect(b).toMatchObject({ status: "NOT_RATEABLE", not_rateable_reason: "CONTENT_BLOCKED", flags: ["SENSITIVE_CONTENT"] });
         expect(b.feedback.next_steps[0]).toMatch(/thầy cô/);
@@ -315,6 +392,13 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect([r5.status, r5.body.error]).toEqual([400, { code: "INVALID_REQUEST", message: "Tổng các bản ghi dài hơn 10 phút." }]);
     });
 
+    it("mỗi rubric có đúng một mục thang trong prompt (tên mục sai thì model không thấy thang nào)", async () => {
+        const { SPEAKING_RUBRICS, SCALE_SECTION } = await import("../src/evaluation/speaking-grade.js");
+        const { SPEAKING_GRADE_PROMPT } = await import("../src/prompt/builder.js");
+        const sections = SPEAKING_GRADE_PROMPT.split(SCALE_SECTION).slice(1).map((x) => x.split("\n")[0]);
+        for (const [code, r] of Object.entries(SPEAKING_RUBRICS)) expect(sections.filter((h) => h === `## ${r.prompt ?? code}`), code).toHaveLength(1);
+    });
+
     it("kiểm đầu vào trước khi gọi máy chấm; chưa cài máy chấm → 503", async () => {
         const fd = new FormData();
         fd.set("payload", "{}");
@@ -329,7 +413,12 @@ describe("POST /api/moov-app/speaking/grade", () => {
             [undefined, { audio_q1: "k" }, "INVALID_REQUEST", /payload/],
             [{ ...ok, extra: 1 }, { audio_q1: "k" }, "INVALID_REQUEST", /./],
             [{ ...ok, responses: [] }, {}, "INVALID_REQUEST", /responses/],
-            [payload([{ id: "q1" }], { rubric: "IELTS_ACADEMIC" }), { audio_q1: "k" }, "RUBRIC_NOT_SUPPORTED", /N3/],
+            [payload([{ id: "q1" }], { rubric: "IELTS_ACADEMIC" }), { audio_q1: "k" }, "INVALID_REQUEST", /task_type ANSWER_QUESTION không thuộc IELTS_ACADEMIC/],
+            [payload([{ id: "q1", task_type: "IELTS_PART_1" }]), { audio_q1: "k" }, "INVALID_REQUEST", /không thuộc CAMBRIDGE_A2_KEY/],
+            [payload([{ id: "q1", task_type: "TOEIC_S_READ_ALOUD" }], { rubric: "TOEIC_SW" }), { audio_q1: "k" }, "RUBRIC_NOT_SUPPORTED", /câu 1–2/],
+            [payload([{ id: "q1", task_type: "TOEIC_S_READ_ALOUD" }], { rubric: "CAMBRIDGE_A2_KEY" }), { audio_q1: "k" }, "INVALID_REQUEST", /không thuộc CAMBRIDGE_A2_KEY/],
+            [payload([{ id: "q1", task_type: "TOEIC_S_RESPOND" }, { id: "q2", task_type: "TOEIC_S_RESPOND" }], { rubric: "TOEIC_SW" }), { audio_q1: "k", audio_q2: "k" }, "INVALID_REQUEST", /một câu/],
+            [payload([{ id: "q1", task_type: "TOEIC_S_DESCRIBE_PICTURE" }], { rubric: "TOEIC_SW" }), { audio_q1: "k" }, "INVALID_REQUEST", /visual_facts/],
             [payload([{ id: "q1" }], { rubric: "constructor" }), { audio_q1: "k" }, "RUBRIC_NOT_SUPPORTED", /Không có rubric/],
             [payload([{ id: "q1", task_type: "READ_ALOUD" }]), { audio_q1: "k" }, "INVALID_REQUEST", /task_type/],
             [payload([{ id: "q1", task_type: "DESCRIBE_PICTURE" }]), { audio_q1: "k" }, "INVALID_REQUEST", /visual_facts/],

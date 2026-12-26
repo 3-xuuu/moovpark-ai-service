@@ -14,11 +14,13 @@ import {
     countWords,
     englishReason,
     feedbackProblem,
+    ieltsLevel,
     locate,
     MODEL_FLAGS,
     placeCorrections,
     readFeedback,
     TO_MARKER,
+    totalOf,
     WRITING_AI_FAILED,
     type Correction,
     type CriterionOut,
@@ -26,15 +28,16 @@ import {
 } from "./writing-grade.js";
 
 /**
- * Chấm nói tự do theo thang Cambridge (việc N2, hợp đồng BE 23/12 mục 3.2, 3.3, 4.3): một câu luyện hoặc cả bài thi nhiều phần.
+ * Chấm nói tự do (hợp đồng BE 23/12 mục 3.2, 3.3, 4.3): Cambridge (N2), IELTS Part 1–3 và TOEIC câu 3–11 (N3, một câu mỗi lần gọi); một câu luyện hoặc cả bài thi nhiều phần.
  * Máy chấm tự chạy (`config.pronun`, POST /speech: Whisper nghe chữ đúng như em nói + wav2vec2/GOP chấm âm, không API key ngoài) trả bản chữ,
  * mốc thời gian, số đo lời nói, điểm âm từng từ và từ máy nghe không chắc. Model chỉ chấm tiêu chí ngôn ngữ trên bản chữ; PRONUNCIATION do code
- * quy từ điểm âm; INTERACTION/INTERACTIVE_COMMUNICATION/GLOBAL_ACHIEVEMENT luôn NOT_ASSESSED (ghi âm một chiều) nên total/cefr luôn null.
+ * quy từ điểm âm (TOEIC không có tiêu chí này: model thấy điểm âm máy ước trong HOLISTIC); INTERACTION/INTERACTIVE_COMMUNICATION/GLOBAL_ACHIEVEMENT luôn NOT_ASSESSED
+ * (ghi âm một chiều) nên Cambridge total/cefr luôn null; IELTS/TOEIC tính total như chấm viết khi mọi tiêu chí chấm được.
  * Không lưu, không log giọng nói hay bản chữ (log chỉ mã, cỡ, số token).
  */
 
 /** Đổi bảng tiêu chí (tiêu chí, điểm tối đa, cách quy phát âm) thì tăng số này. */
-export const SPEAKING_RUBRIC_VERSION = "1";
+export const SPEAKING_RUBRIC_VERSION = "2";
 export const SPEAKING_MAX_FILES = 12;
 export const SPEAKING_MAX_BYTES = 20_000_000;
 const MAX_TOTAL_MS = 600_500; // hợp đồng 4.3: tổng tối đa 10 phút (máy chấm cũng chặn từng file 10 phút)
@@ -57,28 +60,57 @@ const LOW_ASR_SHARE = 0.25;
 /** Phần lời nói máy nghe ra thứ tiếng khác từ mức này: WRONG_LANGUAGE. */
 const FOREIGN_SHARE = 0.5;
 
-type Who = "a young child" | "a teenager";
+type Who = "a young child" | "a teenager" | "an adult";
 interface SpeakingRubric {
     criteria: [code: string, max: number][];
     reader: Who;
+    /** task_type nhận được (hợp đồng 4.3). */
+    tasks: string[];
+    /** Mục `## …` của prompt chứa thang này; mặc định là mã rubric. */
+    prompt?: string;
+    /** Điểm âm 0–100 → thang PRONUNCIATION (bậc từ cao xuống, dưới bậc cuối là 1). */
+    pron: [number, number][];
+    /** Có thì mọi tiêu chí chấm được → `total` như chấm viết (hợp đồng 3.3); Cambridge luôn có tiêu chí ghi âm một chiều NOT_ASSESSED nên không có. */
+    scale?: "IELTS_TASK_MEAN" | "TOEIC_ITEM";
+    /** Gửi model nhịp nói (IELTS, TOEIC chấm cả độ trôi chảy); Cambridge giữ dữ liệu như N2. */
+    delivery?: boolean;
 }
-const YLE = (first: string): SpeakingRubric => ({ reader: "a young child", criteria: [[first, 5], ["PRONUNCIATION", 5], ["INTERACTION", 5]] });
+const CAMBRIDGE_TASKS = ["ANSWER_QUESTION", "DESCRIBE_PICTURE", "TELL_STORY", "DISCUSSION"];
+const YLE = (first: string): SpeakingRubric => ({ reader: "a young child", tasks: CAMBRIDGE_TASKS, pron: PRON_BANDS, criteria: [[first, 5], ["PRONUNCIATION", 5], ["INTERACTION", 5]] });
 const KEY: [string, number][] = [["GRAMMAR_VOCABULARY", 5], ["PRONUNCIATION", 5], ["INTERACTIVE_COMMUNICATION", 5], ["GLOBAL_ACHIEVEMENT", 5]];
+/** shortcut: điểm âm → band IELTS tự đặt cùng mốc với PRON_BANDS (giọng Google đọc đúng ~79 → 7, sai âm ~71 → 6); máy chưa chấm trọng âm/ngữ điệu; có bài giám khảo chấm thì chỉnh lại. */
+const IELTS_PRON: [number, number][] = [[85, 9], [80, 8], [75, 7], [70, 6], [65, 5], [58, 4], [50, 3], [40, 2]];
+const IELTS: SpeakingRubric = {
+    reader: "a teenager",
+    tasks: ["IELTS_PART_1", "IELTS_PART_2", "IELTS_PART_3"],
+    prompt: "IELTS",
+    pron: IELTS_PRON,
+    scale: "IELTS_TASK_MEAN",
+    delivery: true,
+    criteria: [["FLUENCY_COHERENCE", 9], ["LEXICAL_RESOURCE", 9], ["GRAMMAR", 9], ["PRONUNCIATION", 9]],
+};
+/** TOEIC Speaking câu 3–11: một câu mỗi lần gọi, một tiêu chí HOLISTIC (câu 11 thang 0–5, còn lại 0–3); máy chấm âm chỉ là dữ liệu gửi model (độ dễ nghe nằm trong điểm chung). */
+const TOEIC_MAX: Record<string, number> = { TOEIC_S_DESCRIBE_PICTURE: 3, TOEIC_S_RESPOND: 3, TOEIC_S_RESPOND_WITH_INFO: 3, TOEIC_S_OPINION: 5 };
 export const SPEAKING_RUBRICS: Record<string, SpeakingRubric> = {
     CAMBRIDGE_PRE_A1_STARTERS: YLE("VOCABULARY"),
     CAMBRIDGE_A1_MOVERS: YLE("VOCABULARY_GRAMMAR"),
     CAMBRIDGE_A2_FLYERS: YLE("VOCABULARY_GRAMMAR"),
-    CAMBRIDGE_A2_KEY: { reader: "a teenager", criteria: KEY },
-    CAMBRIDGE_B1_PRELIMINARY: { reader: "a teenager", criteria: [KEY[0]!, ["DISCOURSE_MANAGEMENT", 5], ...KEY.slice(1)] },
+    CAMBRIDGE_A2_KEY: { reader: "a teenager", tasks: CAMBRIDGE_TASKS, pron: PRON_BANDS, criteria: KEY },
+    CAMBRIDGE_B1_PRELIMINARY: { reader: "a teenager", tasks: CAMBRIDGE_TASKS, pron: PRON_BANDS, criteria: [KEY[0]!, ["DISCOURSE_MANAGEMENT", 5], ...KEY.slice(1)] },
+    IELTS_ACADEMIC: IELTS,
+    IELTS_GENERAL: IELTS,
+    TOEIC_SW: { reader: "an adult", tasks: Object.keys(TOEIC_MAX), pron: PRON_BANDS, scale: "TOEIC_ITEM", delivery: true, criteria: [["HOLISTIC", 3]] },
 };
+/** Tiêu chí của lượt này: TOEIC theo câu (một câu mỗi lần gọi), còn lại theo rubric. */
+const criteriaOf = (input: SpeakingGradeRequestT): [string, number][] =>
+    input.rubric === "TOEIC_SW" ? [["HOLISTIC", TOEIC_MAX[input.responses[0]!.task_type]!]] : SPEAKING_RUBRICS[input.rubric]!.criteria;
+const PICTURE_TASKS = new Set(["DESCRIBE_PICTURE", "TOEIC_S_DESCRIBE_PICTURE"]);
 /** Tiêu chí không đo được qua ghi âm một chiều (hợp đồng 3.2): lý do theo ngôn ngữ nhận xét. */
 const ONE_WAY: Record<string, { vi: string; en: string }> = {
     INTERACTION: { vi: "Ghi âm một chiều, không có người đối thoại.", en: "One-way recording with no conversation partner." },
     INTERACTIVE_COMMUNICATION: { vi: "Ghi âm một chiều, không có người đối thoại.", en: "One-way recording with no conversation partner." },
     GLOBAL_ACHIEVEMENT: { vi: "Cần giám khảo đánh giá cả buổi thi.", en: "Needs an examiner to judge the whole test." },
 };
-const TASK_TYPES = new Set(["ANSWER_QUESTION", "DESCRIBE_PICTURE", "TELL_STORY", "DISCUSSION"]);
-const N3_RUBRICS = new Set(["IELTS_ACADEMIC", "IELTS_GENERAL", "TOEIC_SW"]);
 
 const Nullable = <T extends TSchema>(t: T) => Type.Optional(Type.Union([t, Type.Null()]));
 export const SpeakingGradeRequest = Type.Object(
@@ -109,11 +141,13 @@ type ResponseIn = SpeakingGradeRequestT["responses"][number];
 
 /** Lỗi đầu vào (400) mà schema không nói rõ được; null = chấm được. */
 export function speakingGradeIssue(input: SpeakingGradeRequestT): ApiError | null {
-    if (N3_RUBRICS.has(input.rubric)) return { code: "RUBRIC_NOT_SUPPORTED", message: `Chấm nói ${input.rubric} chưa có (việc N3). Bản này chấm: ${Object.keys(SPEAKING_RUBRICS).join(", ")}.` };
     if (!Object.hasOwn(SPEAKING_RUBRICS, input.rubric)) return { code: "RUBRIC_NOT_SUPPORTED", message: `Không có rubric ${input.rubric}. Bản này chấm: ${Object.keys(SPEAKING_RUBRICS).join(", ")}.` };
+    const { tasks } = SPEAKING_RUBRICS[input.rubric]!;
+    if (input.rubric === "TOEIC_SW" && input.responses.length !== 1) return { code: "INVALID_REQUEST", message: "TOEIC_SW: mỗi lần gọi chỉ gửi một câu (responses có đúng 1 phần)." };
     for (const r of input.responses) {
-        if (!TASK_TYPES.has(r.task_type)) return { code: "INVALID_REQUEST", message: `responses ${r.id}: task_type ${r.task_type} không thuộc ${input.rubric}. Nhận: ${[...TASK_TYPES].join(", ")}.` };
-        if (r.task_type === "DESCRIBE_PICTURE" && !r.visual_facts?.trim()) return { code: "INVALID_REQUEST", message: `responses ${r.id}: visual_facts bắt buộc với DESCRIBE_PICTURE (giáo viên tả tranh để AI biết tranh có gì).` };
+        if (input.rubric === "TOEIC_SW" && r.task_type === "TOEIC_S_READ_ALOUD") return { code: "RUBRIC_NOT_SUPPORTED", message: "TOEIC câu 1–2 (đọc to đoạn văn) chưa chấm được ở bản này." };
+        if (!tasks.includes(r.task_type)) return { code: "INVALID_REQUEST", message: `responses ${r.id}: task_type ${r.task_type} không thuộc ${input.rubric}. Nhận: ${tasks.join(", ")}.` };
+        if (PICTURE_TASKS.has(r.task_type) && !r.visual_facts?.trim()) return { code: "INVALID_REQUEST", message: `responses ${r.id}: visual_facts bắt buộc với ${r.task_type} (giáo viên tả tranh để AI biết tranh có gì).` };
         if ((r.visual_facts?.length ?? 0) > 2000) return { code: "INVALID_REQUEST", message: `responses ${r.id}: visual_facts tối đa 2.000 ký tự.` };
     }
     if (new Set(input.responses.map((r) => r.id)).size < input.responses.length) return { code: "INVALID_REQUEST", message: "responses: id không được trùng." };
@@ -212,7 +246,7 @@ function heardOf(input: ResponseIn, speech: SpeechT | null): Heard {
     return { input, speech, text, unsure, clear, marked, reason };
 }
 
-const audience = (input: SpeakingGradeRequestT): Who | "an adult" => {
+const audience = (input: SpeakingGradeRequestT): Who => {
     const age = input.learner_age;
     return age == null ? SPEAKING_RUBRICS[input.rubric]!.reader : age < 12 ? "a young child" : age < 18 ? "a teenager" : "an adult";
 };
@@ -225,21 +259,28 @@ function hardWords(graded: Heard[], n: number): string[] {
     return [...new Set(all.map((w) => bareWord(w.text).toLowerCase()).filter(Boolean))].slice(0, n);
 }
 
-/** PRONUNCIATION do code: trung bình điểm âm (theo số giây được chấm) → 0–5; trích dẫn = cụm 5 từ quanh từ yếu nhất (điểm ≤ 3) hay tốt nhất. */
-function pronunciationCriterion(graded: Heard[], lang: "vi" | "en"): CriterionOut {
+/** Điểm âm máy ước cả bài: trung bình theo số giây được chấm; null khi ít hơn PRON_MIN_WORDS từ nghe rõ có điểm âm. */
+function pronEstimate(graded: Heard[]): { pct: number; words: number; parts: Heard[] } | null {
     const parts = graded.filter((h) => h.speech?.pronunciation && h.speech.pronunciation.words_graded > 0);
     const words = parts.reduce((n, h) => n + h.speech!.pronunciation!.words_graded, 0);
     const secs = parts.reduce((n, h) => n + h.speech!.pronunciation!.seconds_graded, 0);
-    if (words < PRON_MIN_WORDS || secs <= 0) {
-        return { code: "PRONUNCIATION", status: "NOT_ASSESSED", score: null, max: 5, evidence: [], reason: lang === "vi" ? "Máy chưa nghe đủ từ rõ để chấm phát âm." : "Too few clearly heard words to judge pronunciation." };
+    if (words < PRON_MIN_WORDS || secs <= 0) return null;
+    return { pct: Math.round(parts.reduce((n, h) => n + h.speech!.pronunciation!.score * h.speech!.pronunciation!.seconds_graded, 0) / secs), words, parts };
+}
+
+/** PRONUNCIATION do code: điểm âm máy ước → thang của rubric (`bands`); trích dẫn = cụm 5 từ quanh từ yếu nhất (điểm ≤ 60% thang) hay tốt nhất. */
+function pronunciationCriterion(graded: Heard[], lang: "vi" | "en", bands: [number, number][], max: number): CriterionOut {
+    const est = pronEstimate(graded);
+    if (!est) {
+        return { code: "PRONUNCIATION", status: "NOT_ASSESSED", score: null, max, evidence: [], reason: lang === "vi" ? "Máy chưa nghe đủ từ rõ để chấm phát âm." : "Too few clearly heard words to judge pronunciation." };
     }
-    const pct = Math.round(parts.reduce((n, h) => n + h.speech!.pronunciation!.score * h.speech!.pronunciation!.seconds_graded, 0) / secs);
-    const score = PRON_BANDS.find(([min]) => pct >= min)?.[1] ?? 1;
+    const { pct, words, parts } = est;
+    const score = bands.find(([min]) => pct >= min)?.[1] ?? 1;
     // Từ đứng làm bằng chứng: điểm thấp thì từ yếu nhất, điểm cao thì từ tốt nhất (cụm từ là chuỗi con của bản chữ vì bản chữ = các từ nối bằng dấu cách).
     let [h, i, best] = [parts[0]!, -1, 0];
     for (const part of parts) {
         for (const [j, w] of part.speech!.words.entries()) {
-            if (w.pron !== null && (i < 0 || (score <= 3 ? w.pron < best : w.pron > best))) [h, i, best] = [part, j, w.pron];
+            if (w.pron !== null && (i < 0 || (score <= max * 0.6 ? w.pron < best : w.pron > best))) [h, i, best] = [part, j, w.pron];
         }
     }
     const quote = clip(h.speech!.words.slice(Math.max(0, i - 2), i + 3).map((w) => w.text).join(" "), 200);
@@ -247,7 +288,7 @@ function pronunciationCriterion(graded: Heard[], lang: "vi" | "en"): CriterionOu
     const reason = lang === "vi"
         ? `Máy chấm âm ước ${pct}/100 trên ${words} từ nghe rõ.${hard ? ` Từ khó nghe nhất: ${hard}.` : ""}`
         : `Machine estimate ${pct}/100 over ${words} clearly heard words.${hard ? ` Hardest words: ${hard}.` : ""}`;
-    return { code: "PRONUNCIATION", status: "ASSESSED", score, max: 5, evidence: [{ quote, response_id: h.input.id }], reason: clip(reason, 300) };
+    return { code: "PRONUNCIATION", status: "ASSESSED", score, max, evidence: [{ quote, response_id: h.input.id }], reason: clip(reason, 300) };
 }
 
 const REASONS = new Set(["WRONG_LANGUAGE", "COPIED_PROMPT", "NO_CONTENT"]);
@@ -328,8 +369,18 @@ export function readSpeaking(raw: unknown, ctx: Ctx): Read {
     return { status: "GRADED", reason: null, criteria, corrections: spokenCorrections(ctx, o.corrections), flags, confidence, feedback, soft };
 }
 
+/** Mục thang chấm trong prompt (sau phần chung): `## CAMBRIDGE_…`, `## IELTS`, `## TOEIC_SW`. */
+export const SCALE_SECTION = /^(?=## (?:CAMBRIDGE_|IELTS$|TOEIC_))/m;
+
+/** Nhịp nói đo từ chữ đầu tới chữ cuối: im lặng đầu/cuối bản ghi (TOEIC ghi đủ 30/60 giây) không kéo tụt tốc độ. */
+function delivery(s: SpeechT) {
+    const ms = s.words.length ? Math.max(0, s.words.at(-1)!.end_ms - s.words[0]!.start_ms) : 0;
+    return { speaking_seconds: Math.round(ms / 1000), words_per_minute: ms > 0 ? Math.round((s.words.length / ms) * 60_000) : 0, long_pauses: s.long_pause_count };
+}
+
 export function buildSpeakingMessages(input: SpeakingGradeRequestT, graded: Heard[], codes: string[]): LlmMessage[] {
     const lang = input.feedback_language === "vi" ? "Vietnamese" : "English";
+    const rubric = SPEAKING_RUBRICS[input.rubric]!;
     // SĐT/email trong bản chữ, đề, mô tả tranh che trước khi tới model (bất biến PII); trích dẫn [phone]/[email] vẫn khớp nhờ `locate`.
     const data = {
         rubric: input.rubric,
@@ -342,16 +393,20 @@ export function buildSpeakingMessages(input: SpeakingGradeRequestT, graded: Hear
             picture: h.input.visual_facts?.trim() ? scrub(h.input.visual_facts.trim()) : null,
             transcript: scrub(h.marked) ?? "",
             seconds: Math.round(h.speech!.duration_ms / 1000),
+            // nhịp nói máy đo (IELTS, TOEIC chấm cả độ trôi chảy); bản chữ không cho thấy chỗ ngừng
+            ...(rubric.delivery ? delivery(h.speech!) : {}),
         })),
         hard_words: hardWords(graded, 5),
+        // rubric không có tiêu chí PRONUNCIATION riêng (TOEIC): độ dễ nghe nằm trong điểm chung nên model cần điểm âm máy ước
+        ...(rubric.criteria.some(([c]) => c === "PRONUNCIATION") ? {} : { pronunciation_estimate: pronEstimate(graded)?.pct ?? null }),
         feedback_language: lang,
         audience: audience(input),
         address: input.feedback_language === "vi" ? address(input) : null,
     };
-    const rubric = new RegExp(`^## ${input.rubric}$`, "m");
-    const [common = "", ...sections] = SPEAKING_GRADE_PROMPT.split(/^(?=## CAMBRIDGE_)/m);
+    const heading = new RegExp(`^## ${rubric.prompt ?? input.rubric}$`, "m");
+    const [common = "", ...sections] = SPEAKING_GRADE_PROMPT.split(SCALE_SECTION);
     return [
-        { role: "system", content: `${common.trim()}\n\n${sections.find((s) => rubric.test(s))?.trim() ?? ""}` },
+        { role: "system", content: `${common.trim()}\n\n${sections.find((s) => heading.test(s))?.trim() ?? ""}` },
         { role: "user", content: `<data type="speaking_task">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nGrade the spoken answers on the ${input.rubric} scale. Write every "reason", every "explanation" and all of "feedback" in ${lang}. Return only the JSON object.` },
     ];
 }
@@ -423,8 +478,8 @@ export interface SpeakingGradeResult {
     not_rateable_reason: string | null;
     word_count: number;
     criteria: CriterionOut[];
-    total: null;
-    cefr: null;
+    total: ReturnType<typeof totalOf>["total"];
+    cefr: ReturnType<typeof totalOf>["cefr"];
     confidence: Confidence;
     flags: string[];
     responses: SpokenResponse[];
@@ -490,7 +545,8 @@ export async function gradeSpeaking(
     if (graded.some((h) => TO_MARKER.some((re) => re.test(h.text)))) codeFlags.push("INSTRUCTION_IN_ANSWER");
     const words = graded.flatMap((h) => h.speech!.words);
     if (words.length >= 4 && words.filter((w) => w.unsure).length >= LOW_ASR_SHARE * words.length) codeFlags.push("LOW_ASR_CONFIDENCE");
-    const codes = rubric.criteria.filter(([c]) => c !== "PRONUNCIATION" && !ONE_WAY[c]);
+    const all = criteriaOf(input);
+    const codes = all.filter(([c]) => c !== "PRONUNCIATION" && !ONE_WAY[c]);
     const ctx: Ctx = { lang, codes, graded };
     const messages = buildSpeakingMessages(input, graded, codes.map(([c]) => c));
     const settled = await Promise.allSettled(Array.from({ length: SAMPLES }, (_, i) => sampleSpeaking(ctx, messages, i + 1, usage, signal)));
@@ -518,18 +574,23 @@ export async function gradeSpeaking(
         // Model thấy cả bài không chấm được (chỉ tiếng ồn/chữ vô nghĩa, đọc lại đề…): giữ nhận xét của model, các phần đã nghe cùng lý do.
         return { result: { ...notRateable(read.reason as Reason, read.confidence, flags).result, feedback: read.feedback }, model, usage, engine: engineName };
     }
-    // Bài lạc đề hoàn toàn không ăn điểm ngôn ngữ nhờ bài học thuộc (như chấm viết); phát âm không phụ thuộc đề nên giữ.
+    // Bài lạc đề hoàn toàn không ăn điểm ngôn ngữ nhờ bài học thuộc (như chấm viết); phát âm không phụ thuộc đề nên giữ. HOLISTIC (TOEIC) lạc đề là 0, như chấm viết.
     let capped = false;
-    if (flags.includes("OFF_TOPIC")) for (const c of read.criteria) if (c.score !== null && c.score > 1) [c.score, capped] = [1, true];
+    if (flags.includes("OFF_TOPIC"))
+        for (const c of read.criteria) {
+            const cap = c.code === "HOLISTIC" ? 0 : 1;
+            if (c.score !== null && c.score > cap) [c.score, capped] = [cap, true];
+        }
     // Hợp đồng 3.3: điểm trên mức thấp nhất phải có trích dẫn thật; lượt làm lại vẫn không có thì NOT_ASSESSED.
     let unquoted = false;
-    for (const c of read.criteria) if (c.score !== null && c.score > 0 && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
+    const lowest = rubric.scale === "IELTS_TASK_MEAN" ? 1 : 0; // mức thấp nhất của IELTS là band 1
+    for (const c of read.criteria) if (c.score !== null && c.score > lowest && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
     const byCode = new Map(read.criteria.map((c) => [c.code, c]));
-    const pron = pronunciationCriterion(graded, lang);
-    const criteria = rubric.criteria.map(([code, max]): CriterionOut =>
-        code === "PRONUNCIATION" ? pron : ONE_WAY[code] ? { code, status: "NOT_ASSESSED", score: null, max, evidence: [], reason: ONE_WAY[code][lang] } : byCode.get(code)!);
+    const criteria = all.map(([code, max]): CriterionOut =>
+        code === "PRONUNCIATION" ? pronunciationCriterion(graded, lang, rubric.pron, max) : ONE_WAY[code] ? { code, status: "NOT_ASSESSED", score: null, max, evidence: [], reason: ONE_WAY[code][lang] } : byCode.get(code)!);
     const shaky = reads.length < SAMPLES || reads.some((r) => r.status !== read.status) || read.soft.length > 0 || englishReason(read.criteria, lang);
-    const low = capped || unquoted || read.spread >= 3 || flags.includes("LOW_ASR_CONFIDENCE");
+    // thang TOEIC hẹp (0–3, 0–5): các lượt lệch nhau 2 điểm đã là hai cách chấm khác hẳn (như chấm viết)
+    const low = capped || unquoted || read.spread >= (rubric.scale === "TOEIC_ITEM" ? 2 : 3) || flags.includes("LOW_ASR_CONFIDENCE");
     const confidence: Confidence = low ? "LOW" : shaky && read.confidence === "HIGH" ? "MEDIUM" : read.confidence;
     return {
         result: {
@@ -537,9 +598,8 @@ export async function gradeSpeaking(
             not_rateable_reason: null,
             word_count: wordCount,
             criteria,
-            // Cambridge nói luôn có tiêu chí NOT_ASSESSED (ghi âm một chiều): hợp đồng 3.3 → total/cefr null.
-            total: null,
-            cefr: null,
+            // Hợp đồng 3.3: còn tiêu chí NOT_ASSESSED (Cambridge luôn có, ghi âm một chiều) → total/cefr null; IELTS/TOEIC tính như chấm viết.
+            ...(rubric.scale ? totalOf(criteria, { scale: rubric.scale, level: rubric.scale === "IELTS_TASK_MEAN" ? ieltsLevel : null }) : { total: null, cefr: null }),
             confidence,
             flags,
             responses: responses("GRADED", null, read.corrections as SpokenCorrection[]),
