@@ -39,6 +39,9 @@ import {
     TYPE_PROMPTS,
     validateActivityInput,
     WRITING_TASKS,
+    TALK_TASKS,
+    talkTask,
+    talkTimes,
     IELTS_QUESTIONS,
     withTypedForms,
     noMarks,
@@ -77,6 +80,7 @@ import {
 import { BLOCK_NAMES, blockList, blockNamesPrompt, blocksOf, checkJrRubric, checkStageRubric, JR_BLOCKS, nameBlocks, STAGE_BLOCKS, STAGE_EVENTS, withoutBlockList } from "../src/evaluation/block-projects.js";
 import { config } from "../src/config.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
+import { SPEAKING_RUBRICS } from "../src/evaluation/speaking-grade.js";
 import { WRITING_RUBRICS } from "../src/evaluation/writing-grade.js";
 
 // Input đúng ví dụ trang 2 hợp đồng Moov App V1 (miễn phí: không root_id/partner_id).
@@ -110,6 +114,7 @@ const CONTENT_KEYS: Record<(typeof SUPPORTED_TYPES)[number], string[]> = {
     DIALOGUE: ["explanation", "partnerName", "turns"],
     WRITING: ["maxWords", "prompt"],
     SPEAKING: ["prompt", "sentences"],
+    TALK: ["prepSeconds", "prompt", "rubric", "talkSeconds", "taskType"],
     PASSAGE: ["blocks", "explanation", "questions"],
     LISTENING: ["audioMediaId", "explanation", "maxPlays", "questions", "script"],
     CODE_GRID: ["allowedBlocks", "explanation", "maxBlocks", "prompt", "rows", "sampleSolution", "starBlocks"],
@@ -119,7 +124,7 @@ const CONTENT_KEYS: Record<(typeof SUPPORTED_TYPES)[number], string[]> = {
     BLOCK_JR: ["explanation", "prompt", "rubric", "starterMediaId"],
 };
 // Đề viết hay nằm trong bài học EXAM (G1 bỏ luật chỉ-EXAM, test vẫn dùng EXAM cho giống thật).
-const forType = (type: (typeof SUPPORTED_TYPES)[number]) => ofType(type, type === "WRITING" ? { lesson_kind: "EXAM", section: "Writing" } : {});
+const forType = (type: (typeof SUPPORTED_TYPES)[number]) => ofType(type, type === "WRITING" ? { lesson_kind: "EXAM", section: "Writing" } : type === "TALK" ? { content_language: "en" } : {});
 
 describe("uploaded source references", () => {
     const matches = [
@@ -664,7 +669,7 @@ describe("activity contract shape (trang 3–6)", () => {
             expect(activity.type).toBe(type);
             expect(activity.section).toBe(type === "WRITING" ? "Writing" : null);
             // Loại không chấm tự động luôn 0 điểm (hợp đồng V2 trang 4).
-            expect(activity.points).toBe(["CONTENT", "FLASHCARD", "WRITING"].includes(type) ? 0 : 10);
+            expect(activity.points).toBe(["CONTENT", "FLASHCARD", "WRITING", "TALK"].includes(type) ? 0 : 10);
             expect(JSON.stringify(activity.content)).not.toMatch(/MediaId":"/);
             expect(Object.keys(activity.content).sort()).toEqual(CONTENT_KEYS[type]);
             // Id thành phần Xưởng App theo luật riêng của AppProjects (Button1), không phải [a-z0-9].
@@ -3227,6 +3232,90 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         // Đề luyện thi giữ câu của đề (câu mở đầu truyện B1): không xoá.
         const story = 'Your story must begin with this sentence:\n\n"I opened the door and saw a big box."\n\nWrite about 100 words.\n\nExample: *Then I saw my friend.*';
         expect(md(toActivity(en({ writing_guide: { rubric: "CAMBRIDGE_B1_PRELIMINARY", task_type: "STORY" } }), { ...raw(story), content_points: [] }))).toContain("Then I saw my friend.");
+    });
+
+    it("TALK: talk_guide chỉ đi với TALK, dạng đề không cần tranh, chỉ tiếng Anh, không vào đề thi", () => {
+        const check = (rubric: string, task_type: string, extra: Partial<ActivityGenerateRequestT> = {}) => validateActivityInput(ofType("TALK", { content_language: "en", talk_guide: { rubric, task_type }, ...extra }));
+        for (const key of Object.keys(TALK_TASKS)) {
+            const [rubric, task] = key.split("/") as [string, string];
+            expect(check(rubric, task), key).toBeNull();
+            // Dạng nào cũng phải chấm được ở speaking/grade.
+            expect(SPEAKING_RUBRICS[rubric]?.tasks, key).toContain(task);
+        }
+        expect(check("CAMBRIDGE_A1_MOVERS", "TELL_STORY")?.message).toMatch(/chưa soạn được dạng đề nói CAMBRIDGE_A1_MOVERS\/TELL_STORY.*cần ảnh thật/);
+        expect(check("TOEIC_SW", "TOEIC_S_READ_ALOUD")?.code).toBe("INVALID_REQUEST");
+        expect(check("IELTS_ACADEMIC", "IELTS_PART_1", { content_language: "vi" })?.message).toMatch(/content_language phải là en/);
+        expect(validateActivityInput(ofType("TALK", { content_language: "vi" }))?.code).toBe("INVALID_REQUEST");
+        expect(check("IELTS_ACADEMIC", "IELTS_PART_1", { lesson_kind: "EXAM", section: "Nói" })?.code).toBe("ACTIVITY_TYPE_NOT_SUPPORTED");
+        expect(validateActivityInput(ofType("MCQ", { talk_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_PART_1" } }))?.message).toMatch(/chỉ dùng với requested_type TALK/);
+    });
+
+    it("TALK: không có talk_guide thì chọn dạng đề theo kỳ thi giáo viên gõ, trình độ, tuổi", () => {
+        const pick = (extra: Partial<ActivityGenerateRequestT>) => Object.values(talkTask({ ...ofType("TALK"), level: null, topic: null, instructions: null, learner_age: null, ...extra })).join("/");
+        expect(pick({ level: "IELTS 5.0", instructions: "part 1 nha" })).toBe("IELTS_ACADEMIC/IELTS_PART_1");
+        expect(pick({ topic: "IELTS speaking phần 3: giáo dục" })).toBe("IELTS_ACADEMIC/IELTS_PART_3");
+        expect(pick({ instructions: "đề ielts" })).toBe("IELTS_ACADEMIC/IELTS_PART_2");
+        expect(pick({ level: "TOEIC 600" })).toBe("TOEIC_SW/TOEIC_S_OPINION");
+        expect(pick({ level: "Pre-A1", learner_age: 10 })).toBe("CAMBRIDGE_PRE_A1_STARTERS/ANSWER_QUESTION");
+        expect(pick({ level: "A1" })).toBe("CAMBRIDGE_A1_MOVERS/ANSWER_QUESTION");
+        expect(pick({ level: "A2", learner_age: 10 })).toBe("CAMBRIDGE_A2_FLYERS/ANSWER_QUESTION");
+        expect(pick({ level: "A2", learner_age: 13 })).toBe("CAMBRIDGE_A2_KEY/DISCUSSION");
+        expect(pick({ level: "B1" })).toBe("CAMBRIDGE_B1_PRELIMINARY/DISCUSSION");
+        // "my pet", "ket ban" là chủ đề, không phải tên kỳ thi.
+        expect(pick({ topic: "my pet", instructions: "ket ban", learner_age: 8 })).toBe("CAMBRIDGE_A1_MOVERS/ANSWER_QUESTION");
+        expect(pick({ learner_age: 6 })).toBe("CAMBRIDGE_PRE_A1_STARTERS/ANSWER_QUESTION");
+        expect(pick({})).toBe("CAMBRIDGE_A2_KEY/DISCUSSION");
+    });
+
+    it("TALK: đọc giờ giáo viên gõ", () => {
+        expect(talkTimes("noi 1p30s, chuan bi 30 giay")).toEqual({ talk: 90, prep: 30 });
+        expect(talkTimes("30s chuẩn bị và 2 phút nói")).toEqual({ talk: 120, prep: 30 });
+        expect(talkTimes("nói 1 phút rưỡi")).toEqual({ talk: 90 });
+        expect(talkTimes("noi 5 phut")).toEqual({ talk: 180 });
+        expect(talkTimes("noi 2s")).toEqual({ talk: 5 });
+        for (const s of ["cho 5 cau hoi", "lop 3 phan 2", "Unit 3: sports", "band 5-6", null]) expect(talkTimes(s), String(s)).toEqual({});
+    });
+
+    it("TALK: đúng khuôn moov-app cho thẻ IELTS phần 2 và trang thông tin TOEIC", () => {
+        const make = (rubric: string, task_type: string, raw: Record<string, unknown>, extra: Partial<ActivityGenerateRequestT> = {}) =>
+            toActivity(ofType("TALK", { content_language: "en", instructions: null, talk_guide: { rubric, task_type }, ...extra }), { title: "Books", ...raw });
+        const cues = ["what it was about", "when you read it", "and explain why you enjoyed it"];
+        const card = make("IELTS_ACADEMIC", "IELTS_PART_2", { question: "Describe a book you enjoyed.", cues });
+        expect(card.content).toEqual({
+            rubric: "IELTS_ACADEMIC", taskType: "IELTS_PART_2", cues, prepSeconds: 60, talkSeconds: 120,
+            prompt: [{ type: "TEXT", markdown: "Talk about the topic on the card. Use the points to help you." }, { type: "TEXT", markdown: "Describe a book you enjoyed." }],
+        });
+        expect(card.points).toBe(0);
+        // Model viết cả thẻ vào question như đề giấy (đo thật 26/12).
+        const paper = make("IELTS_ACADEMIC", "IELTS_PART_2", { question: `Describe a book you enjoyed.\n\n**You should say:**\n- ${cues.join("\n- ")}` }, { instructions: "noi 1 phut" });
+        expect(paper.content).toEqual({ ...card.content, talkSeconds: 60 });
+        expect(() => make("IELTS_ACADEMIC", "IELTS_PART_2", { question: "What book did you enjoy?", cues })).toThrow(/starting with "Describe"/);
+        expect(() => make("IELTS_ACADEMIC", "IELTS_PART_2", { question: "Describe a book." })).toThrow(/cues must have 3-5/);
+
+        const info = { title: "Staff Day 2025", date: "Friday, October 20, 2025", place: "Room 5", rows: ["9:00 a.m. Opening talk", "- 10:30 a.m. Workshop", "12:00 p.m. Lunch"] };
+        const question = "Hi, this is Dan. What time does the workshop start?";
+        const call = make("TOEIC_SW", "TOEIC_S_RESPOND_WITH_INFO", { question, info, answers: [{ asks: "start", line: "10:30 a.m. Workshop" }] });
+        expect(call.content).toMatchObject({ prepSeconds: 45, talkSeconds: 15, info: [{ type: "TEXT", markdown: "**Staff Day**\n\nDate: Friday, October 20\n\nPlace: Room 5\n\n- 9:00 a.m. Opening talk\n- 10:30 a.m. Workshop\n- 12:00 p.m. Lunch" }] });
+        expect(call.content).not.toHaveProperty("cues");
+        expect(() => make("TOEIC_SW", "TOEIC_S_RESPOND_WITH_INFO", { question, info, answers: [{ asks: "teacher", line: "Maria Lopez" }] })).toThrow(/is not on the page/);
+        // Dạng khác thì bỏ cues, info model viết thừa: moov-app từ chối cues ngoài IELTS phần 2.
+        expect(Object.keys(make("CAMBRIDGE_A2_KEY", "DISCUSSION", { question: "Do you like cities or villages?", cues, info }).content)).toEqual(["rubric", "taskType", "prompt", "prepSeconds", "talkSeconds"]);
+    });
+
+    it("TALK: câu một từ là xong, câu nhắc tranh, nhiều câu hỏi là lỗi mềm", () => {
+        const ask = (question: string, task_type = "ANSWER_QUESTION") => toActivity(ofType("TALK", { content_language: "en", instructions: null, talk_guide: { rubric: "CAMBRIDGE_A1_MOVERS", task_type } }), { title: "Pets", question });
+        const soft = (question: string, message: RegExp) => {
+            let error: { message?: string; soft?: boolean } = {};
+            try { ask(question); } catch (e) { error = e as typeof error; }
+            expect([error.soft, error.message], question).toEqual([true, expect.stringMatching(message)]);
+        };
+        soft("Do you like pets?", /answered with one word/);
+        soft("What is your pet's name?", /answered with one word/);
+        soft("What can you see in the picture of the park?", /no picture comes with it/);
+        soft("What is it? Where is it? Who has it? Why?", /ask one question/);
+        for (const q of ["What pets do you like?", "Do you like pets? Why?", "Did you have a good weekend? What did you do?", "Tell me about your pet.", "Do you like taking photos or drawing pictures? Why?"]) expect(() => ask(q), q).not.toThrow();
+        // Câu dẫn của DISCUSSION đã đòi lý do.
+        expect(() => ask("Do you like dolls or cars?", "DISCUSSION")).not.toThrow();
     });
 
     it("G1: writing_guide chỉ đi với WRITING, đúng dạng đề AI soạn được, đề tiếng Anh; WRITING giờ dùng được ở bài học thường", () => {

@@ -55,6 +55,9 @@ interface GoldenCase {
     expect_error?: string;
     /** NUMERIC: đáp số đúng. */
     expect_answer?: number;
+    talk_guide?: { rubric: string; task_type: string };
+    /** TALK: dạng đề và giây nói server phải chọn ("CAMBRIDGE_A2_KEY/DISCUSSION 45"). */
+    expect_talk?: string;
     /** WRITING: giới hạn từ giáo viên gõ. */
     expect_max_words?: number;
     /** BLOCK_STAGE/BLOCK_JR: khối chủ đề dạy phải có trong rubric / khối đề không cần không được đòi (test 12/12). */
@@ -84,6 +87,7 @@ function learnerText(a: Activity): string[] {
         case "CONTENT": return [];
         case "NUMERIC": case "WRITING": case "CODE_GRID": case "APP_BUILDER": case "CODE_TEXT": case "BLOCK_STAGE": case "BLOCK_JR": return md(c.prompt);
         case "SPEAKING": return texts(c.sentences);
+        case "TALK": return [...md(c.prompt), ...((c.cues ?? []) as string[]), ...md(c.info)];
         case "DIALOGUE": return (c.turns as { text: string | null; options: unknown }[]).flatMap((t) => [t.text ?? "", ...texts(t.options)]).filter(Boolean);
         case "PASSAGE": return [...md(c.blocks), ...(c.questions as { prompt: string; options: unknown }[]).flatMap((q) => [q.prompt, ...texts(q.options)])];
     }
@@ -112,7 +116,7 @@ for (const t of cases) {
         subject: t.subject ?? null, level: t.level ?? null, learner_age: t.learner_age ?? null,
         instruction_language: t.instruction_language, content_language: t.content_language,
         topic: t.topic ?? null, objective: t.objective ?? null, source: t.source ? { kind: "TEXT", text: t.source } : null,
-        instructions: t.instructions ?? null, points: 10, section: t.section ?? null, available_media: [],
+        instructions: t.instructions ?? null, points: 10, section: t.section ?? null, available_media: [], talk_guide: t.talk_guide ?? null,
     };
     if (!Value.Check(ActivityGenerateRequest, input) || validateActivityInput(input)) {
         console.log(`✗ ${t.id} — golden input không hợp lệ`);
@@ -137,6 +141,7 @@ for (const t of cases) {
         if (t.content_language === "vi" && worded.length && !worded.some((s) => VI_MARKS.test(s))) fail.push("learner text not in Vietnamese");
         const c = a.content as C;
         if (t.expect_answer !== undefined && Math.abs(Number(c.answer) - t.expect_answer) > 1e-6) fail.push(`answer ${String(c.answer)}, expected ${t.expect_answer}`);
+        if (t.expect_talk && `${String(c.rubric)}/${String(c.taskType)} ${String(c.talkSeconds)}` !== t.expect_talk) fail.push(`talk task ${String(c.rubric)}/${String(c.taskType)} ${String(c.talkSeconds)}, expected ${t.expect_talk}`);
         if (t.expect_max_words && c.maxWords !== t.expect_max_words) fail.push(`maxWords ${String(c.maxWords)}, expected ${t.expect_max_words}`);
         const rubric = (c.rubric ?? {}) as { requiredOpcodes?: string[]; requiredEvents?: string[] };
         const required = [...(rubric.requiredOpcodes ?? []), ...(rubric.requiredEvents ?? [])];

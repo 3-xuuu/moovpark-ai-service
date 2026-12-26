@@ -30,7 +30,7 @@ import { RHYME_WORDS } from "./vi-rhyme-words.js";
 
 const Nullable = <T extends TSchema>(schema: T) => Type.Optional(Type.Union([schema, Type.Null()]));
 
-export const SUPPORTED_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD", "CONTENT", "NUMERIC", "DIALOGUE", "WRITING", "SPEAKING", "PASSAGE", "LISTENING", "CODE_GRID", "APP_BUILDER", "CODE_TEXT", "BLOCK_STAGE", "BLOCK_JR"] as const;
+export const SUPPORTED_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD", "CONTENT", "NUMERIC", "DIALOGUE", "WRITING", "SPEAKING", "TALK", "PASSAGE", "LISTENING", "CODE_GRID", "APP_BUILDER", "CODE_TEXT", "BLOCK_STAGE", "BLOCK_JR"] as const;
 type SupportedType = (typeof SUPPORTED_TYPES)[number];
 // Đủ 14 loại của hợp đồng V2; loại nào chưa làm thì để ngoài SUPPORTED_TYPES (trả ACTIVITY_TYPE_NOT_SUPPORTED).
 const ALL_TYPES = SUPPORTED_TYPES;
@@ -153,6 +153,8 @@ export const ActivityGenerateRequest = Type.Object(
         section: Nullable(Type.String({ maxLength: 60 })),
         // G1 (giao việc chấm viết 23/12): đề viết theo dạng đề thi, bài trả thêm `content.aiGuide` (WritingGuide của moov-app) để AI chấm nháp.
         writing_guide: Nullable(Type.Object({ rubric: Type.String(), task_type: Type.String() }, { additionalProperties: false })),
+        // Dạng đề của bài nói tự do (TALK), cặp trong `TalkTasks` của moov-app. Vắng: server chọn theo trình độ và tuổi (`talkTask`).
+        talk_guide: Nullable(Type.Object({ rubric: Type.String(), task_type: Type.String() }, { additionalProperties: false })),
         // T7: ảnh của tài liệu (kind IMAGE) để gắn vào bài (`activity-media.ts`). `source_ref` = "img-k" của dấu "[ẢNH img-k]" trong source.text (thêm vào hợp đồng, không bắt buộc).
         available_media: Type.Optional(
             Type.Array(
@@ -493,6 +495,59 @@ export const WRITING_TASKS: Record<string, number | null> = {
 };
 const writingTaskKey = (g: { rubric: string; task_type: string }) => `${g.rubric}/${g.task_type}`;
 /**
+ * TALK (nói tự do): dạng đề không cần tranh, kèm câu dẫn tiếng Anh và giây chuẩn bị/nói, cùng số với `PracticeTemplates` của moov-app.
+ * DESCRIBE_PICTURE, TELL_STORY, TOEIC_S_DESCRIBE_PICTURE cần ảnh thật và lời tả tranh của giáo viên nên không có.
+ * Mỗi khoá phải có trong `SPEAKING_RUBRICS` của speaking-grade.ts (test kiểm; không import để khỏi vòng lặp module).
+ */
+export const TALK_TASKS: Record<string, { lead: string; prep: number; talk: number }> = {
+    ...Object.fromEntries(["CAMBRIDGE_PRE_A1_STARTERS", "CAMBRIDGE_A1_MOVERS"].map((r) => [`${r}/ANSWER_QUESTION`, { lead: "Read the question and say your answer.", prep: 0, talk: 20 }])),
+    "CAMBRIDGE_A2_FLYERS/ANSWER_QUESTION": { lead: "Answer the question. Say as much as you can.", prep: 0, talk: 20 },
+    "CAMBRIDGE_A2_KEY/ANSWER_QUESTION": { lead: "Answer the question about you in full sentences.", prep: 0, talk: 20 },
+    "CAMBRIDGE_B1_PRELIMINARY/ANSWER_QUESTION": { lead: "Answer the question and add a reason or an example.", prep: 0, talk: 30 },
+    ...Object.fromEntries(["CAMBRIDGE_PRE_A1_STARTERS", "CAMBRIDGE_A1_MOVERS", "CAMBRIDGE_A2_FLYERS"].map((r) => [`${r}/DISCUSSION`, { lead: "Say what you think and why.", prep: 0, talk: 30 }])),
+    "CAMBRIDGE_A2_KEY/DISCUSSION": { lead: "Say what you think about the question below and explain why.", prep: 0, talk: 45 },
+    "CAMBRIDGE_B1_PRELIMINARY/DISCUSSION": { lead: "Give your opinion on the question below and explain your reasons.", prep: 0, talk: 45 },
+    "IELTS_ACADEMIC/IELTS_PART_1": { lead: "Answer the question about your own life and experience.", prep: 0, talk: 30 },
+    "IELTS_ACADEMIC/IELTS_PART_2": { lead: "Talk about the topic on the card. Use the points to help you.", prep: 60, talk: 120 },
+    "IELTS_ACADEMIC/IELTS_PART_3": { lead: "Discuss the question below. Give your view and support it with reasons and examples.", prep: 0, talk: 60 },
+    "TOEIC_SW/TOEIC_S_RESPOND": { lead: "Answer the question below. Use the whole speaking time.", prep: 3, talk: 15 },
+    "TOEIC_SW/TOEIC_S_RESPOND_WITH_INFO": { lead: "Use the information below to answer the question.", prep: 45, talk: 15 },
+    "TOEIC_SW/TOEIC_S_OPINION": { lead: "State your opinion on the question below and support it with reasons or examples.", prep: 45, talk: 60 },
+};
+const TALK_TIME = /(\d+)\s*(phut|min(?:ute)?s?|p|giay|sec(?:ond)?s?|s)(?![a-z])(?:\s*(\d+|ruoi)(?![a-z]*\d)\s*(?:giay|s)?(?![a-z]))?/g;
+const PREP = /chuan bi|suy nghi|prep|think/;
+/** Giờ giáo viên gõ cho bài nói ("noi 1p30s, chuan bi 30 giay"). Đọc bằng code: để model đọc thì 2/6 lượt bỏ qua (đo thật 27/12). */
+export function talkTimes(instructions: string | null | undefined): { prep?: number; talk?: number } {
+    const out: { prep?: number; talk?: number } = {};
+    // Mỗi vế giữa hai dấu phẩy là một giờ: "30s chuẩn bị, 1 phút nói".
+    for (const part of plain(teacherInstructions(instructions)).split(/[,;.\n]|\s(?:va|and|roi)\s/)) {
+        const m = [...part.matchAll(TALK_TIME)].at(-1);
+        if (!m) continue;
+        const minutes = /^[pm]/.test(m[2]!);
+        const seconds = Number(m[1]) * (minutes ? 60 : 1) + (minutes && m[3] ? (m[3] === "ruoi" ? 30 : Number(m[3])) : 0);
+        if (PREP.test(part)) out.prep = Math.min(180, seconds);
+        else out.talk = Math.min(180, Math.max(5, seconds));
+    }
+    return out;
+}
+/** Dạng đề của bài TALK: `talk_guide`, không có thì tên kỳ thi giáo viên gõ, rồi trình độ, rồi tuổi ("pet", "ket", "b1" chỉ đọc ở `level`: "my pet", "ket ban" là chủ đề). */
+export function talkTask(input: Pick<ActivityGenerateRequestT, "talk_guide" | "level" | "topic" | "instructions" | "learner_age">): { rubric: string; task_type: string } {
+    if (input.talk_guide) return input.talk_guide;
+    const level = plain(input.level ?? "");
+    const typed = `${level} ${plain(teacherInstructions(input.instructions))}`;
+    const all = `${typed} ${plain(input.topic ?? "")}`;
+    if (/\bielts\b/.test(all)) return { rubric: "IELTS_ACADEMIC", task_type: `IELTS_PART_${/\b(?:part|phan|p)\s*([123])\b/.exec(all)?.[1] ?? 2}` };
+    if (/\btoeic\b/.test(all)) return { rubric: "TOEIC_SW", task_type: "TOEIC_S_OPINION" };
+    const age = input.learner_age ?? 13;
+    const exam = /\bstarters?\b|\bpre[- ]?a1\b/.test(typed) ? "CAMBRIDGE_PRE_A1_STARTERS"
+        : /\bmovers?\b/.test(typed) || /\ba1\b/.test(level) ? "CAMBRIDGE_A1_MOVERS"
+        : /\bflyers?\b/.test(typed) ? "CAMBRIDGE_A2_FLYERS"
+        : /\b(?:ket|a2)\b/.test(level) ? (age < 12 ? "CAMBRIDGE_A2_FLYERS" : "CAMBRIDGE_A2_KEY")
+        : /\b(?:pet|preliminary|[bc][12])\b/.test(level) ? "CAMBRIDGE_B1_PRELIMINARY"
+        : age < 8 ? "CAMBRIDGE_PRE_A1_STARTERS" : age < 10 ? "CAMBRIDGE_A1_MOVERS" : age < 12 ? "CAMBRIDGE_A2_FLYERS" : age < 15 ? "CAMBRIDGE_A2_KEY" : "CAMBRIDGE_B1_PRELIMINARY";
+    return { rubric: exam, task_type: /KEY|PRELIMINARY/.test(exam) ? "DISCUSSION" : "ANSWER_QUESTION" };
+}
+/**
  * "(e.g. …)", ", such as …" trong ý bắt buộc: ví dụ do model tự nghĩ, máy chấm sẽ đòi đúng các ví dụ đó (đo thật 24/12: 6/18 đề, đều là ngoặc
  * hoặc đuôi câu). Chỉ cắt ngoặc không lồng ngoặc, hoặc đuôi ý tới hết ý / tới ", and <động từ>" (yêu cầu thật sau ví dụ giữ lại).
  * shortcut: ví dụ giữa câu có dấu chấm ("such as Mr. Smith, about the trip") hay ngoặc lồng thì để nguyên (máy chấm đòi thêm ví dụ, không vỡ chữ); gặp nhiều thì cho model viết lại.
@@ -547,6 +602,17 @@ export function validateActivityInput(input: ActivityGenerateRequestT): ApiError
             };
         }
         if (!/^en(?![a-z])/i.test(input.content_language)) return { code: "INVALID_REQUEST", message: "writing_guide là đề thi tiếng Anh: content_language phải là en." };
+    }
+    const talk = input.talk_guide;
+    if (talk && input.requested_type !== "TALK") return { code: "INVALID_REQUEST", message: "talk_guide chỉ dùng với requested_type TALK." };
+    if (talk && !Object.hasOwn(TALK_TASKS, writingTaskKey(talk))) {
+        return {
+            code: "INVALID_REQUEST",
+            message: `AI chưa soạn được dạng đề nói ${writingTaskKey(talk).slice(0, 100)}. Soạn được: ${Object.keys(TALK_TASKS).join(", ")}. Dạng đề có tranh cần ảnh thật: giáo viên tự chọn ảnh và tả tranh.`,
+        };
+    }
+    if (input.requested_type === "TALK" && !/^en(?![a-z])/i.test(input.content_language)) {
+        return { code: "INVALID_REQUEST", message: "Bài nói tự do (TALK) là đề nói tiếng Anh, máy chấm nói chỉ chấm tiếng Anh: content_language phải là en." };
     }
     // Đề thi chỉ gồm các loại moov-app cho vào đề (`allowedFor`, BE 12/12 mục 7): bài lập trình, dự án khối, thẻ, trang lý thuyết, hội thoại,
     // đọc to chỉ ở bài học STANDARD.
@@ -612,6 +678,7 @@ export const TYPE_PROMPTS = new Map(PROMPT_SECTIONS.map((s) => [s.slice(3, s.ind
 function languageLine(type: string, content: string): string {
     if (type === "CONTENT") return `the title, the explanations, the words and examples being learned all in ${content}`;
     if (type === "SPEAKING") return `the sentences, the title and the instruction all in ${content}`;
+    if (type === "TALK") return `the question and the title in ${content}`;
     if (type === "WRITING" || type === "CODE_GRID") return `the task and the title in ${content}`;
     if (type === "FLASHCARD") return `the title, both sides of every card and the examples in ${content} (the back explains the front in simple ${content} words, never a translation into another language)`;
     if (type === "MATCH") return `the title, both sides of every pair and the explanation in ${content} (never a translation into another language)`;
@@ -676,6 +743,7 @@ const lessonPoemRules = (input: { topic?: string | null; objective?: string | nu
 export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWritten: string[] = []): LlmMessage[] {
     const labels = mediaLabels(input.available_media, input.source?.text);
     // writing_guide chỉ có dạng đề không hình; máy chấm chỉ đọc chữ của đề.
+    const talk = input.requested_type === "TALK" ? talkTask(input) : null;
     const images = input.writing_guide ? null : imagesForModel(input.requested_type, labels);
     const data = {
         requested_type: input.requested_type,
@@ -705,6 +773,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
                   reply_tasks: input.writing_guide.task_type === "TOEIC_W_WRITTEN_REQUEST" ? toeicReplyTasks(input) : undefined,
               }
             : undefined,
+        talk_guide: talk ? { exam: talk.rubric, task_type: talk.task_type, talk_seconds: talkTimes(input.instructions).talk ?? TALK_TASKS[writingTaskKey(talk)]!.talk } : undefined,
     };
     const languages = languageLine(input.requested_type, languageName(input.content_language));
     // Bài nghe: học sinh nghe chính lời băng, câu nhắc "chép lời thoại vào câu hỏi, nói Read" làm hỏng bài (review 26/12).
@@ -2498,6 +2567,45 @@ const BUILDERS: Record<SupportedType, Builder> = {
             sentences: sentences.map((text, i) => ({ id: `s${i + 1}`, text, audioMediaId: null })),
         };
     },
+    TALK(o, _rng, input) {
+        const guide = talkTask(input);
+        const spec = TALK_TASKS[writingTaskKey(guide)]!;
+        let question = dropSampleSentences(str(o.question, "question", 1200));
+        if (!/\p{L}/u.test(question)) throw new Error('"question" must ask something, not only give an example');
+        const card = guide.task_type === "IELTS_PART_2";
+        // Model có lúc viết cả thẻ vào "question" như đề giấy: tách ra. moov-app tự in "You should say:" trên các ý.
+        const [topic = "", points] = card ? question.split(/\s*\**you should say:?\**:?\s*/i) : [];
+        if (points) question = topic.trim();
+        const cues = card
+            ? list(Array.isArray(o.cues) && o.cues.length ? o.cues : points?.split("\n").filter((l) => /\p{L}/u.test(l)), "cues", 3, 5).map((x, i) => str(x, `cues[${i}]`, 200).replace(/^[-*•–\s]+/, ""))
+            : [];
+        unique(cues, "cues");
+        let info: string | null = null;
+        if (guide.task_type === "TOEIC_S_RESPOND_WITH_INFO") {
+            // Server dựng trang thông tin: model tự viết thì có trang không ghi phòng mà người gọi lại hỏi phòng (đo thật 26/12).
+            const page = obj(o.info, "info");
+            const line = (v: unknown, field: string) => str(v, `info.${field}`, 160).replace(/^[-*•–\s]+/, "").replace(/\*\*/g, "").replace(/,?\s*\b20\d\d\b/, "");
+            const rows = list(page.rows, "info.rows", 3, 8).map((x, i) => line(x, `rows[${i}]`));
+            unique(rows, "info.rows");
+            info = `**${line(page.title, "title")}**\n\nDate: ${line(page.date, "date")}\n\nPlace: ${line(page.place, "place")}\n\n${rows.map((r) => `- ${r}`).join("\n")}`;
+            // Người gọi hỏi điều trang không có thì em không trả lời được: mỗi điều hỏi phải kèm dòng có câu trả lời.
+            const flat = (t: string) => t.toLowerCase().replace(/\b20\d\d\b/g, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+            for (const [i, x] of list(o.answers, "answers", 1, 4).entries()) {
+                const from = str(obj(x, `answers[${i}]`).line, `answers[${i}].line`, 200);
+                if (!flat(from) || !flat(info).includes(flat(from))) throw new Error(`answers[${i}].line "${from.slice(0, 80)}" is not on the page: the caller may only ask for facts written in "info"`);
+            }
+        }
+        const times = talkTimes(input.instructions);
+        return {
+            rubric: guide.rubric,
+            taskType: guide.task_type,
+            prompt: [{ type: "TEXT", markdown: spec.lead }, { type: "TEXT", markdown: question }],
+            ...(card ? { cues } : {}),
+            ...(info ? { info: [{ type: "TEXT", markdown: info }] } : {}),
+            prepSeconds: times.prep ?? spec.prep,
+            talkSeconds: times.talk ?? spec.talk,
+        };
+    },
     PASSAGE(o, rng, input) {
         const blocks = textBlocks(o.passage, "passage", 30);
         const questions = readingQuestions(o.questions, rng, input, blocks.map((b) => b.markdown).join("\n"), "passage", 15);
@@ -2680,6 +2788,7 @@ function learnerTexts(type: SupportedType, c: C): string[] {
         case "CONTENT": return [];
         case "NUMERIC": case "WRITING": case "CODE_GRID": case "APP_BUILDER": case "CODE_TEXT": case "BLOCK_STAGE": case "BLOCK_JR": return markdown(c.prompt);
         case "SPEAKING": return texts(c.sentences);
+        case "TALK": return [...markdown(c.prompt).slice(1), ...((c.cues ?? []) as string[]), ...markdown(c.info)];
         case "DIALOGUE": return (c.turns as { text: string | null; options: unknown }[]).flatMap((t) => [t.text ?? "", ...texts(t.options)]);
         case "LISTENING": return [
             ...(c.script as { text: string }[]).map((l) => l.text),
@@ -3053,6 +3162,19 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const missing = missingPicture(question, String(c.explanation ?? ""), options, blocks.some((b) => b.type === "IMAGE") || hasMediaMark(question));
         if (missing) return soft(missing);
     }
+    if (type === "TALK") {
+        const question = (c.prompt as { markdown: string }[]).at(-1)!.markdown;
+        if (writingPicture(question) || /\b(?:the|this|these|following)\s+(?:\w+\s+)?(?:picture|photo|image|drawing)s?\b/i.test(question)) return soft("the question asks the learner to look at a picture, but no picture comes with it: ask about the learner's own life, experience or opinion instead");
+        if (c.taskType === "IELTS_PART_2" ? !/^\W*describe\b/i.test(question) || question.includes("?") : (question.match(/\?/g) ?? []).length > 2) {
+            return soft(c.taskType === "IELTS_PART_2" ? '"question" must be the topic line of the card only, starting with "Describe"; the points go in "cues"' : "the learner records one short answer: ask one question, with at most one short follow-up such as \"Why?\"");
+        }
+        if (c.taskType === "TOEIC_S_RESPOND_WITH_INFO" && !question.includes("?")) return soft('"question" must be what the caller says, ending with the question about the schedule');
+        // Câu trả lời được bằng "yes" hay một từ mà câu dẫn không đòi lý do ("Do you like pets or wild animals?"): em nói hai giây là hết.
+        const lead = (c.prompt as { markdown: string }[])[0]!.markdown;
+        if (!/reason|why|information|interview|speaking time/i.test(lead) && /(?:^|[.!?\n]\s*)(?:do|does|did|is|are|was|were|have|has|can|could|would|will|should)\s[^.?!]*\?\W*$|\bwhat(?:'s|\s+is|\s+are)\s[^.?!]*\bnames?\s*\?\W*$/i.test(question)) {
+            return soft('the question can be answered with one word: make it an open question ("What …", "How …", "Tell me about …") or add a short "Why?" after it');
+        }
+    }
     if (type === "WRITING") {
         const blocks = (Array.isArray(c.prompt) ? c.prompt : []) as { type?: string; markdown?: string }[];
         const task = blocks.map((b) => b.markdown ?? "").join("\n");
@@ -3077,7 +3199,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     // Prompt chưa ngăn được cụm này; xóa trực tiếp rẻ hơn gọi model thử lại.
     if (type !== "PASSAGE" && type !== "LISTENING") {
         if (typeof content.explanation === "string") content.explanation = stripLeadRef(content.explanation);
-        const fields = ["MCQ", "NUMERIC", "WRITING", "CODE_GRID", "APP_BUILDER", "CODE_TEXT", "BLOCK_STAGE", "BLOCK_JR"].includes(type) ? ["prompt"] : type === "CONTENT" ? ["blocks"] : [];
+        const fields = ["MCQ", "NUMERIC", "WRITING", "TALK", "CODE_GRID", "APP_BUILDER", "CODE_TEXT", "BLOCK_STAGE", "BLOCK_JR"].includes(type) ? ["prompt"] : type === "CONTENT" ? ["blocks"] : [];
         for (const field of fields) {
             for (const block of content[field] as { markdown: string }[]) block.markdown = stripLeadRef(block.markdown);
         }
@@ -3124,7 +3246,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
         type,
         title,
         // Loại không chấm tự động: hợp đồng V2 luôn lưu 0. null = BE dùng điểm mặc định của setting.
-        points: type === "CONTENT" || type === "FLASHCARD" || type === "WRITING" ? 0 : (input.points ?? null),
+        points: type === "CONTENT" || type === "FLASHCARD" || type === "WRITING" || type === "TALK" ? 0 : (input.points ?? null),
         section: input.section ?? null,
         content,
     };
@@ -3400,6 +3522,7 @@ function recentKey(input: ActivityGenerateRequestT): string {
 function questionOf(activity: Activity): string | null {
     const c = activity.content;
     if (activity.type === "FILL_BLANK") return String(c.text);
+    if (activity.type === "TALK") return (c.prompt as { markdown: string }[]).at(-1)!.markdown;
     if (activity.type === "MCQ" || activity.type === "NUMERIC") return (c.prompt as { markdown: string }[]).map((b) => b.markdown).join(" ");
     return null;
 }

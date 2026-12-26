@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v37
+prompt_version: activity-generate-v38
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -146,6 +146,25 @@ Sentences the learner reads aloud; a machine scores the pronunciation of each on
 - Natural, complete sentences at the learner's level that practise the topic (its words, sounds or structures). With "source_text", take the sentences or their words from it.
 - Only words and normal punctuation: no URLs, math, symbols, emoji, Markdown or abbreviations; write numbers as words.
 - "instruction" is one short direction for the learner in content_language, or null. No explanation.
+
+## TALK
+One free-speaking question of an English exam ("talk_guide": exam, task_type, talk_seconds). The learner reads it on the screen, prepares, then records one spoken answer; a machine marks what they say:
+{"title": "...", "question": "What do you like doing after school? Why?"}
+- "question" (Markdown, at most 1200 characters) holds only the question itself, in the style of that exam task (below) and at that exam's level. The app already shows the directions and the time: no "Answer the question", no part or question number, no seconds. No sample answer and no model sentence. Only when the teacher asks for help with words ("goi y tu vung", "co tu goi y") end it with a line "Useful words: ..." of 4-6 single words or short phrases.
+- One question for one recording, even when the teacher asks for several (each one is its own activity).
+- The learner must be able to talk for about "talk_seconds" from their own life, experience or opinion, without special knowledge, about things a person of "learner_age" has really done (a child has never had a job): open questions, never one answered with a single word, yes or no unless a short "Why?" or "Why not?" follows. Learners are often children: never ask for a full name, address, school name, phone number or anything private or upsetting.
+- With "source_text", use its topic, words and structures; the learner never sees it, so never ask what it says.
+- There is no picture and no listening: never mention one.
+- "title" names the topic in 2-6 words.
+- By task_type:
+  - ANSWER_QUESTION: one personal question. CAMBRIDGE_PRE_A1_STARTERS: at most 8 very easy words ("What's your favourite toy?"). CAMBRIDGE_A1_MOVERS and CAMBRIDGE_A2_FLYERS: short everyday words about home, school, friends, food, animals, hobbies or last weekend. CAMBRIDGE_A2_KEY: daily life ("Tell me about your best friend."). CAMBRIDGE_B1_PRELIMINARY: habits, plans or past events, with room for a reason.
+  - DISCUSSION: one opinion question; for young learners a choice between two everyday things and why; CAMBRIDGE_A2_KEY concrete things people do; CAMBRIDGE_B1_PRELIMINARY a more general question about people's lives.
+  - IELTS_PART_1: one short question about the learner's own life or habits.
+  - IELTS_PART_2: "question" is the topic line only, starting with "Describe" ("Describe a book that you enjoyed reading."); add "cues": 4 points without "You should say", three short ones ("what the book was about") and a last one starting with "and explain" ("and explain why you enjoyed it").
+  - IELTS_PART_3: one more abstract question about society, change, causes or comparisons, linked to the topic.
+  - TOEIC_S_RESPOND: one sentence that sets up a phone interview or a talk with a friend or colleague ("Imagine that a marketing company is doing a survey about ..."), then one question about the learner's own habits, preferences or opinion, never about the time, place or details of an event.
+  - TOEIC_S_RESPOND_WITH_INFO: the learner has one page (a schedule, programme, itinerary or booking) in front of them and answers a phone call about it. Add "info": {"title": "Staff Training Day", "date": "Friday, October 20", "place": "Room 5, Main Building", "rows": ["9:00 a.m. Opening talk, Maria Lopez", "10:30 a.m. Customer service workshop, Room 7"]} with 4-7 rows; invent the names; no year, phone number, e-mail or web address. "question" is exactly what the caller, who does not have the page, says to the learner: a greeting with a name, why they call, and one question about one or two facts on the page ("Hi, this is Daniel from the sales team. I'd like to come to the training day. What time does it start, and where is it held?"). The caller asks about the event, never about the learner's own wishes, and never "Imagine you are calling". Add "answers": for each fact the caller asks, {"asks": "where it is held", "line": "Room 5, Main Building"}, "line" copied word for word from "info"; when no line answers it, ask something else.
+  - TOEIC_S_OPINION: one question asking for an opinion or a choice on work, study or everyday life.
 
 ## PASSAGE
 A reading passage with several questions about it (reading comprehension, IELTS or TOEIC style):
