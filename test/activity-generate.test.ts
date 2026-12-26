@@ -1,4 +1,5 @@
 import Fastify from "fastify";
+import { fixVerseQuestion } from "../src/evaluation/vi-poem-rules.js";
 import { RHYME_WORDS } from "../src/evaluation/vi-rhyme-words.js";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -1740,7 +1741,7 @@ describe("activity output validation", () => {
             const two = await run("mcq sai, hai câu khác đúng", [mcq(q, key), flower, mcq(q, CLEAN), clean]);
             expect(two.sent[2]).toContain("mark one of them and replace the others with options that are clearly wrong");
             const none = await run("mcq sai, không câu nào đúng", [mcq(q, ["*Bông hoa nở.", "Mẹ nấu cơm."]), { "Bông hoa nở.": "wrong", "Mẹ nấu cơm.": "wrong" }, mcq(q, CLEAN), clean]);
-            expect(none.sent[2]).toContain("write the right answer as one of the options and mark only it");
+            expect(none.sent[2]).toContain("write the right answer as one of the options and mark only it (when nothing can be right because the question itself states something untrue, ask a different, true question)");
             const many = await run("mcq nhiều đáp án, không câu nào đúng", [mcq(q, ["*Bông hoa nở.", "Mẹ nấu cơm."], { multiple: true }), { "Bông hoa nở.": "wrong", "Mẹ nấu cơm.": "wrong" }, mcq(q, CLEAN), clean]);
             expect(many.sent[2]).toContain("mark exactly the options that answer it (write them in if none does)");
         });
@@ -2213,6 +2214,7 @@ describe("activity output validation", () => {
         const turn = (over: Partial<ActivityGenerateRequestT>) => String(buildActivityMessages(ofType("MCQ", { content_language: "vi", source: null, objective: null, instructions: null, ...over }))[1]?.content);
         for (const topic of ["Thơ sáu chữ: vần liền, vần cách, vần ôm", "Tập làm thơ lục bát", "Thất ngôn tứ tuyệt Đường luật", "Cách GIEO VẦN trong thơ".normalize("NFD"), "Tục ngữ: vần lưng, vần cách", "Thơ sáu chữ, thơ bảy chữ", "Tập làm một bài thơ bốn chữ", "Luật bằng - trắc"]) expect(turn({ topic, learner_age: 13 }), topic).toContain(RULE);
         expect(turn({ topic: "Quê hương", objective: "Nhận biết thể thơ" })).toContain(RULE);
+        expect(turn({ topic: "Thơ lục bát" })).toContain("Tiếng thứ 6 dòng bát chỉ vần với dòng lục ngay trên nó");
         expect(turn({ topic: "Quê hương", instructions: "Viết phần tóm tắt bằng thơ lục bát" })).toMatch(new RegExp(`${RULE}[^]*make none up unless the teacher asks for verse`));
         // Tên bài job đã soạn trước nối vào lời dặn, bé đang học vần: không phải bài luật thơ.
         expect(turn({ topic: "Từ láy", instructions: 'Dễ hiểu. These activities already exist in this set: "Thơ lục bát".' })).not.toContain("Vần chân");
@@ -2239,6 +2241,39 @@ describe("activity output validation", () => {
         }
         expect(checks.map((c) => /type="(\w+)"/.exec(c)?.[1])).toEqual(["mcq_check_input", "blank_check_input"]);
         for (const c of checks) expect(c).toContain(RULE);
+    });
+
+    it("câu lục bát hỏi nhầm tiếng thứ 6 dòng bát với dòng lục tiếp theo → đổi thành tiếng thứ 8; câu đúng và câu bẫy giữ nguyên", () => {
+        const next = ["Tiếng thứ 6 của dòng lục tiếp theo"];
+        // Câu thật model viết 26/12.
+        for (const [q, fixed] of [
+            ["Trong thể thơ **lục bát**, tiếng thứ 6 của dòng bát (dòng 8 tiếng) thường **vần** với vị trí nào ở dòng lục tiếp theo?", "tiếng thứ 8 của dòng bát (dòng 8 tiếng)"],
+            ["Trong thơ lục bát, tiếng thứ 6 của dòng bát (8 tiếng) thường **vần** với tiếng nào ở dòng lục (6 tiếng) tiếp theo?", "tiếng thứ 8 của dòng bát (8 tiếng)"],
+            ["Tiếng thứ **sáu** ở câu bát gieo vần với tiếng thứ mấy của câu lục sau?", "Tiếng thứ **8** ở câu bát"],
+            ["Trong thơ lục bát, tiếng thứ 6 của dòng bát (dòng 8 tiếng) sẽ gieo vần với tiếng nào ở dòng tiếp theo?", "tiếng thứ 8 của dòng bát (dòng 8 tiếng)"],
+            ["Tiếng thứ 6 của dòng bát vần với tiếng nào ở dòng lục tiếp theo?".normalize("NFD"), "Tiếng thứ 8 của dòng bát"],
+        ] as const) expect(fixVerseQuestion(q, next), q).toContain(fixed);
+        for (const [q, answers] of [
+            ["Tiếng thứ 8 của dòng bát vần với tiếng nào ở dòng lục tiếp theo?", next],
+            ["Tiếng thứ 6 của dòng lục vần với tiếng nào ở dòng bát tiếp theo?", ["Tiếng thứ 6"]],
+            ["Tiếng thứ 6 của dòng bát vần với tiếng nào ở dòng lục ngay trước đó?", ["Tiếng thứ 6"]],
+            ["Tiếng thứ 6 của dòng bát có vần với tiếng thứ 6 của dòng lục tiếp theo không?", ["Có, vần với tiếng thứ 6"]],
+            ["Tiếng thứ 6 của dòng bát vần với tiếng nào ở dòng lục tiếp theo?", ["Không vần với tiếng nào"]],
+            ["Tiếng thứ 6 của dòng bát vần với tiếng nào, và dòng lục tiếp theo có mấy tiếng?", ["Tiếng thứ 6; 6 tiếng"]],
+            // Review 26/12: câu đúng mà mẫu lỏng đổi nhầm.
+            ['Tiếng thứ 6 của câu bát vần với tiếng nào trong câu lục sau: "Trăm năm trong cõi người ta"?', ["Tiếng thứ 6"]],
+            ["Tiếng thứ 6 của câu bát vần với tiếng nào của câu lục sau đây?", ["Tiếng thứ 6"]],
+            ["Tiếng thứ 6 của dòng bát vần với tiếng nào ở dòng lục kế trên?", ["Tiếng thứ 6"]],
+            ["Nếu tiếng thứ 6 của dòng bát vần với dòng lục trên thì tiếng thứ 8 vần với tiếng nào ở dòng lục tiếp theo?", ["Tiếng thứ 6"]],
+            ["Tiếng thứ 6 của dòng bát vần với tiếng nào ở dòng lục phía trên chứ không phải dòng lục tiếp theo?", ["Tiếng thứ 6"]],
+            ["Tiếng thứ 6 của dòng bát không vần với tiếng nào ở dòng lục tiếp theo?", ["Tiếng thứ 6"]],
+            ["Tiếng thứ 6 của dòng bát vần với tiếng nào ở dòng lục tiếp theo?", ["Không tiếng nào, vì tiếng thứ 6 dòng bát chỉ vần với dòng lục ngay trên nó"]],
+            ["Tiếng thứ 6 của dòng bát vần với tiếng nào ở dòng lục tiếp theo?", ["Tiếng thứ 6 của dòng lục ngay trên, không phải dòng lục tiếp theo"]],
+            ["Cafe\u0301: 3 + 3 = ?", ["6"]],
+            ["Tiếng thứ 6 của dòng bát vần với tiếng nào ở dòng lục tiếp theo?", ["Tiếng thứ 6", "Tiếng thứ 8"]],
+        ] as [string, string[]][]) expect(fixVerseQuestion(q, answers), q).toBe(q);
+        const lesson = { title: "Lục bát", question: "Tiếng thứ 6 của dòng bát vần với vị trí nào ở dòng lục tiếp theo?", answer_expression: null, multiple: false, explanation: "Theo luật thơ.", options: [{ text: "Tiếng thứ 6", correct: true }, { text: "Tiếng thứ 2", correct: false }] };
+        expect(toActivity(ofType("MCQ", { content_language: "vi", source: null }), lesson).content.prompt).toMatchObject([{ markdown: "Tiếng thứ 8 của dòng bát vần với vị trí nào ở dòng lục tiếp theo?" }]);
     });
 
     it("đáp án tiếng Việt nhận cả hai kiểu đặt dấu thanh ở oa, oe, uy (moov-app so từng chữ)", () => {
