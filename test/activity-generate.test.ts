@@ -868,6 +868,7 @@ describe("activity contract shape (trang 3–6)", () => {
                 expect(left).toHaveLength(rows[at]![0].length);
             }
         }
+        expect(match([["20 + 9", "29"], ["25 + 4", "29"], ["31 + 6", "37"]]).rows[1]).toEqual(["25 + 3", "28"]);
         expect(match([["$12 \\div 3$", "$4$"], ["$8 \\div 2$", "$4$"], ["$9 \\div 3$", "$3$"]]).rows.map((r) => r[1])).toEqual(["$4$", "$5$", "$3$"]);
         // Bảng nhân 5: giữ thừa số thứ nhất.
         expect(match([["5 × 2", "10"], ["5 × 4", "20"], ["5 × 2", "10"]]).rows.every(([left]) => left!.startsWith("5 × "))).toBe(true);
@@ -951,7 +952,7 @@ describe("activity contract shape (trang 3–6)", () => {
             expect(await groups([[2], [1, 2], [3], [4]])).toEqual({ crossed: [], untrue: [0], keep: [1, 2, 3] });
             // Lượt kiểm đoán lộn xộn (quá nửa cặp "sai" mà còn nối thành vòng) thì bỏ cả phán xét; chữ ngoài a–j ("a verb") không phải chữ cái.
             expect(await groups([[2], [1], [4], [4]])).toEqual(fine);
-            expect(await groups(crossed, (items) => ({ items: (items as { n: number; fits: string[] }[]).map((x) => ({ n: String(x.n), fits: x.n === 1 ? [...x.fits, "a verb"] : x.fits })) }))).toEqual({ crossed: [[1, 3]], untrue: [], keep: [0, 1, 2] });
+            expect(await groups(crossed, (items) => ({ items: (items as { n: number; fits: string[] }[]).map((x) => ({ n: String(x.n), fits: x.n % 2 ? [...x.fits, "a verb", "bc", "c?", "d) x"] : x.fits })) }))).toEqual({ crossed: [[1, 3]], untrue: [], keep: [0, 1, 2] });
             expect(await groups([[1], [], [], []])).toEqual(fine);
             // Bài toàn số, bài có ảnh, bài lấy từ kho chữ: không gọi lượt kiểm.
             spy.mockReset();
