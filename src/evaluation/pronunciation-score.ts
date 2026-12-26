@@ -10,8 +10,14 @@ import { logger } from "../logger.js";
  * Không lưu, không log câu hay giọng nói: chỉ log mã HTTP/mã lỗi của máy chấm.
  */
 
-export const PRONUN_MAX_AUDIO_BYTES = 1_000_000;
-export const PRONUN_MAX_TEXT = 200;
+export const PRONUN_MAX_AUDIO_BYTES = 2_000_000;
+export const PRONUN_MAX_TEXT = 1000;
+/**
+ * Bài đọc dài (đoạn TOEIC câu 1–2, tới 60 giây / 1.000 ký tự / 150 từ; BE đồng ý 26/12, hộp thư #12): máy chấm tự cắt câu, chấm từng
+ * câu rồi gộp, cùng khuôn kết quả. Chấm lâu hơn câu ngắn (~0,4 giây mỗi giây bản ghi) nên dùng hạn `PRONUN_LONG_DEADLINE_MS`.
+ * Câu ngắn (≤ 200 ký tự, ≤ 60 từ) giữ hạn 12 giây như cũ.
+ */
+export const isLongReading = (text: string) => [...text].length > 200 || (text.match(/\p{L}+(?:['’]\p{L}+)*/gu) ?? []).length > 60;
 /**
  * Chấm chặt âm (máy chấm `phone_caps`, cài 25/12): âm máy nghe rõ ra âm khác (đối thủ hơn cách đọc chuẩn ≥ 3 / ≥ 5 đơn vị
  * log) mà là lỗi quen của người Việt (θ→t, v→b, ʃ→s, mất âm cuối…) bị kẹp điểm xuống 70 ("tạm") / 55 ("chưa tốt").
@@ -23,7 +29,7 @@ export const PRONUN_PHONE_CAPS = [[-3, 70], [-5, 55]];
 const Score = Type.Number({ minimum: 0, maximum: 100 });
 const Str = Type.String({ maxLength: 200 });
 
-/** Trần moov-app: 60 từ, 20 âm mỗi từ, 10 mẹo, mỗi chuỗi 200 ký tự. */
+/** Trần: 150 từ (bài đọc dài; câu ngắn ≤ 60), 20 âm mỗi từ, 10 mẹo, mỗi chuỗi 200 ký tự. moov-app phải nhận tới 150 từ. */
 export const PronunciationScore = Type.Object({
     score: Score,
     accuracy: Score,
@@ -36,15 +42,15 @@ export const PronunciationScore = Type.Object({
             error_type: Type.Union([Type.Literal("NONE"), Type.Literal("OMISSION"), Type.Literal("MISPRONUNCIATION")]),
             phonemes: Type.Array(Type.Object({ ipa: Str, score: Score }), { maxItems: 20 }),
         }),
-        { minItems: 1, maxItems: 60 },
+        { minItems: 1, maxItems: 150 },
     ),
-    extra_words: Type.Array(Str, { maxItems: 60 }),
+    extra_words: Type.Array(Str, { maxItems: 150 }),
     tips: Type.Array(Type.Object({ word: Str, ipa: Str, text: Str }), { maxItems: 10 }),
     meta: Type.Object({ engine: Str, engine_version: Str }),
 });
 export type PronunciationScoreT = Static<typeof PronunciationScore>;
 
-/** Kiểm câu lúc giáo viên soạn: chữ ≤ 2.000 ký tự (dài hơn 200 thì trả "không chấm được" ngay, không gọi máy chấm). */
+/** Kiểm câu lúc giáo viên soạn: chữ ≤ 2.000 ký tự (dài hơn 1.000 thì trả "không chấm được" ngay, không gọi máy chấm). */
 export const PronunciationCheckRequest = Type.Object({ text: Type.String({ maxLength: 2000 }), language: Type.Optional(Type.String({ maxLength: 10 })) });
 export type PronunciationCheckRequestT = Static<typeof PronunciationCheckRequest>;
 
@@ -114,8 +120,11 @@ function unwrap<T extends TSchema>(schema: T, { status, body }: Upstream): Stati
     throw new Error(`pronun upstream ${status}`);
 }
 
-export async function scorePronunciation(text: string, audio: Buffer, signal: AbortSignal): Promise<PronunciationScoreT> {
-    return unwrap(PronunciationScore, await post("/score", { text, audio_b64: audio.toString("base64"), phone_caps: PRONUN_PHONE_CAPS }, signal));
+/** deadlineMs: thời gian ai-service còn chờ; máy chấm nhận `deadline_s` (5–95) để thôi giữ lượt khi chấm xong cũng không còn ai nhận. */
+export async function scorePronunciation(text: string, audio: Buffer, signal: AbortSignal, deadlineMs: number): Promise<PronunciationScoreT> {
+    // chừa 1–2 giây cho đường truyền (máy chấm tính hạn từ lúc nhận request): máy chấm báo bận kịp trước khi ai-service thôi chờ
+    const deadline_s = Math.min(95, Math.max(5, Math.floor(deadlineMs / 1000) - 1));
+    return unwrap(PronunciationScore, await post("/score", { text, audio_b64: audio.toString("base64"), phone_caps: PRONUN_PHONE_CAPS, deadline_s }, signal));
 }
 
 export async function checkPronunciationText(text: string, signal: AbortSignal): Promise<PronunciationTextCheckT> {

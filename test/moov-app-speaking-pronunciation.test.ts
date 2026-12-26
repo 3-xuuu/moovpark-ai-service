@@ -14,7 +14,7 @@ let url = "";
 let upstream: Server;
 let upstreamUrl = "";
 let next: { status: number; body: unknown; delayMs?: number } = { status: 200, body: {} };
-let seen: { path?: string; headers: IncomingMessage["headers"]; body: { text?: string; audio_b64?: string; phone_caps?: unknown } } | undefined;
+let seen: { path?: string; headers: IncomingMessage["headers"]; body: { text?: string; audio_b64?: string; phone_caps?: unknown; deadline_s?: number } } | undefined;
 const KEY = { "X-AI-Service-Key": process.env.AI_SERVICE_KEY ?? "" };
 
 const RESULT = {
@@ -60,7 +60,7 @@ afterAll(async () => {
 });
 afterEach(() => {
     vi.restoreAllMocks();
-    Object.assign(config.pronun, { url: "", key: "", deadlineMs: 12_000 });
+    Object.assign(config.pronun, { url: "", key: "", deadlineMs: 12_000, longDeadlineMs: 50_000 });
     next = { status: 200, body: {} };
     seen = undefined;
 });
@@ -96,7 +96,8 @@ describe("POST /api/moov-app/speaking/pronunciation", () => {
         expect(r.body).toEqual(RESULT);
         expect(seen?.headers["x-pronun-key"]).toBe("svc-key");
         // phone_caps: mức chấm chặt âm user chốt 25/12 (máy chấm kẹp điểm âm đọc thành âm khác)
-        expect(seen?.body).toEqual({ text: "I like apples", audio_b64: Buffer.from([1, 2, 3, 4]).toString("base64"), phone_caps: [[-3, 70], [-5, 55]] });
+        // deadline_s: máy chấm thôi giữ lượt khi ai-service sắp hết chờ (12 giây còn chưa tới 12 → 11, trừ 1 giây đường truyền)
+        expect(seen?.body).toEqual({ text: "I like apples", audio_b64: Buffer.from([1, 2, 3, 4]).toString("base64"), phone_caps: [[-3, 70], [-5, 55]], deadline_s: 10 });
     });
 
     it("gate key; kiểm đầu vào trước khi gọi máy chấm", async () => {
@@ -111,7 +112,7 @@ describe("POST /api/moov-app/speaking/pronunciation", () => {
             [{ ...ok, language: "vi" }, /tiếng Anh/],
             [{ text: ok.text, language: "en" }, /Thiếu file audio/],
             [{ ...ok, audioField: "file" }, /Thiếu file audio/],
-            [{ ...ok, audio: new Uint8Array(1_000_001) }, /lớn hơn 1 MB/],
+            [{ ...ok, audio: new Uint8Array(2_000_001) }, /lớn hơn 2 MB/],
             [{ ...ok, extraFile: true }, /multipart không hợp lệ/],
         ];
         for (const [parts, msg] of bad) {
@@ -120,16 +121,16 @@ describe("POST /api/moov-app/speaking/pronunciation", () => {
             expect(r.body.error.message).toMatch(msg);
         }
         // Câu quá dài là lỗi của câu giáo viên soạn (giống chữ số, từ lạ), không phải của bản ghi.
-        const long = await send({ ...ok, text: "a".repeat(201) });
-        expect([long.status, long.body]).toEqual([400, { error: { code: "TEXT_NOT_SUPPORTED", message: "Câu dài hơn 200 ký tự.", unsupported_words: [] } }]);
+        const long = await send({ ...ok, text: "a".repeat(1001) });
+        expect([long.status, long.body]).toEqual([400, { error: { code: "TEXT_NOT_SUPPORTED", message: "Bài đọc dài hơn 1.000 ký tự.", unsupported_words: [] } }]);
         expect(seen).toBeUndefined();
-        // Đúng 200 ký tự (chữ có dấu tính một ký tự) và thiếu language (mặc định en) vẫn qua.
+        // Đúng 1.000 ký tự (chữ có dấu tính một ký tự) và thiếu language (mặc định en) vẫn qua.
         next = { status: 200, body: RESULT };
-        expect((await send({ text: "é".repeat(200), audio: ok.audio })).status).toBe(200);
-        expect((await send({ ...ok, audio: new Uint8Array(1_000_000) })).status).toBe(200);
+        expect((await send({ text: "é".repeat(1000), audio: ok.audio })).status).toBe(200);
+        expect((await send({ ...ok, audio: new Uint8Array(2_000_000) })).status).toBe(200);
     });
 
-    it("thứ tự phần trong multipart không quan trọng; file quá 1 MB đứng trước các trường khác vẫn trả 400", async () => {
+    it("thứ tự phần trong multipart không quan trọng; file quá 2 MB đứng trước các trường khác vẫn trả 400", async () => {
         on();
         next = { status: 200, body: RESULT };
         const post = async (fd: FormData) => {
@@ -143,11 +144,28 @@ describe("POST /api/moov-app/speaking/pronunciation", () => {
         expect((await post(first)).status).toBe(200);
         expect(seen?.body.text).toBe(ok.text);
         const big = new FormData();
-        big.set("audio", new Blob([new Uint8Array(1_500_000)]), "rec.wav");
+        big.set("audio", new Blob([new Uint8Array(2_500_000)]), "rec.wav");
         big.set("text", ok.text);
         big.set("language", "en");
         const r = await post(big);
-        expect([r.status, r.body.error.code, r.body.error.message]).toEqual([400, "INVALID_REQUEST", "Bản ghi lớn hơn 1 MB."]);
+        expect([r.status, r.body.error.code, r.body.error.message]).toEqual([400, "INVALID_REQUEST", "Bản ghi lớn hơn 2 MB."]);
+    });
+
+    it("bài đọc dài (> 200 ký tự hoặc > 60 từ): hạn chờ 50 giây, máy chấm nhận deadline_s 48; kết quả tới 150 từ", async () => {
+        on();
+        const words = (n: number) => Array.from({ length: n }, (_, i) => ({ text: `w${i}`, score: 80, error_type: "NONE", phonemes: [{ ipa: "w", score: 80 }] }));
+        next = { status: 200, body: { ...RESULT, words: words(150) } };
+        const passage = "Good morning everyone. ".repeat(10).trim(); // 229 ký tự, 30 từ
+        const r = await send({ ...ok, text: passage });
+        expect([r.status, r.body.words.length]).toEqual([200, 150]);
+        expect(seen?.body.deadline_s).toBe(48);
+        await send({ ...ok, text: "a ".repeat(61).trim() }); // 121 ký tự nhưng 61 từ
+        expect(seen?.body.deadline_s).toBe(48);
+        await send({ ...ok, text: "a ".repeat(60).trim() });
+        expect(seen?.body.deadline_s).toBe(10);
+        next = { status: 200, body: { ...RESULT, words: words(151) } };
+        const over = await send({ ...ok, text: passage });
+        expect([over.status, over.body.error.code]).toEqual([502, "AI_FAILED"]);
     });
 
     it("không log câu hay bản ghi của học sinh, ở mọi đường", async () => {
@@ -240,13 +258,13 @@ describe("POST /api/moov-app/speaking/pronunciation", () => {
             expect(await check({ text: "hi" })).toEqual({ status: 400, body: { error: { code: "INVALID_REQUEST", message: "Cần JSON {text} hợp lệ." } } });
         });
 
-        it("kiểm đầu vào; câu quá 200 ký tự trả ngay không gọi máy chấm; chưa cài → 503; máy chấm lỗi → 502", async () => {
+        it("kiểm đầu vào; bài quá 1.000 ký tự trả ngay không gọi máy chấm; chưa cài → 503; máy chấm lỗi → 502", async () => {
             expect((await check({ text: "hi" }, {})).status).toBe(401);
             for (const body of [{}, { text: 5 }, { text: "x".repeat(2001) }, { text: "  " }, { text: "hi", language: "vi" }]) {
                 const r = await check(body);
                 expect([r.status, r.body.error.code], JSON.stringify(body)).toEqual([400, "INVALID_REQUEST"]);
             }
-            expect(await check({ text: "a ".repeat(150) })).toEqual({ status: 200, body: { supported: false, message: "Câu dài hơn 200 ký tự.", unsupported_words: [] } });
+            expect(await check({ text: "a ".repeat(501) })).toEqual({ status: 200, body: { supported: false, message: "Bài đọc dài hơn 1.000 ký tự.", unsupported_words: [] } });
             expect(seen).toBeUndefined();
             const off = await check({ text: "hi" });
             expect([off.status, off.body.error.code]).toEqual([503, "NOT_CONFIGURED"]);

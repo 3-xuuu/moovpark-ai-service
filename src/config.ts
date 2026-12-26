@@ -223,6 +223,8 @@ export const config = {
         key: str("PRONUN_KEY", ""),
         /** Hợp đồng 4.2: ai-service dừng sau 12 giây, moov-app chờ 15 giây. */
         deadlineMs: num("PRONUN_DEADLINE_MS", 12_000),
+        // bài đọc dài (> 200 ký tự / > 60 từ): bản ghi 60 giây chấm ~25 giây trên máy GPU; moov-app chờ 55 giây
+        longDeadlineMs: num("PRONUN_LONG_DEADLINE_MS", 50_000),
     },
 
     chat: {
