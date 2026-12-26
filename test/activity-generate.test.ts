@@ -4,7 +4,7 @@ import { RHYME_WORDS } from "../src/evaluation/vi-rhyme-words.js";
 import { coinsIn } from "../src/evaluation/code-grid.js";
 import { INITIAL_PHRASES, markTerms, misspell, THANH_NGU, TU_GHEP, TU_LAY, TUC_NGU } from "../src/evaluation/vi-word-banks.js";
 import { describe, expect, it, vi } from "vitest";
-import {
+import { crossedPairs,
     tablesToLists,
     listedOptions,
     blankInMath,
@@ -847,6 +847,59 @@ describe("activity contract shape (trang 3–6)", () => {
             expect((out.activity.content.pairs as { left: string }[]).map((p) => p.left)).toEqual(left);
         }
         spy.mockRestore();
+    });
+
+    it("MATCH có các cặp nối chéo vẫn đúng (27/12: \"đẹp ↔ Tính từ\", \"nhanh nhẹn ↔ Từ chỉ đặc điểm\") → làm lại; lượt cuối giữ mỗi nhóm một cặp", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const reply = (value: object) => ({ content: JSON.stringify(value), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const lesson = (rows: string[][]) => ({ title: "Nối từ với loại từ", explanation: "Mỗi từ thuộc một loại.", pairs: rows.map(([left, right]) => ({ left, right })) });
+        const vague = lesson([["chạy", "Động từ"], ["đẹp", "Tính từ"], ["học sinh", "Danh từ"], ["nhanh nhẹn", "Từ chỉ đặc điểm"]]);
+        const clear = lesson([["chạy", "Động từ"], ["đẹp", "Tính từ"], ["học sinh", "Danh từ"]]);
+        const lefts = (r: { activity: { content: Record<string, unknown> } }) => (r.activity.content.pairs as { left: string }[]).map((p) => p.left);
+        // Lượt kiểm giả: `fits` theo số thứ tự cặp, đổi ra chữ cái theo thứ tự xáo mà code gửi đi.
+        const judge = (fits: number[][], shape: (items: unknown) => unknown = (items) => ({ items })) => ((req: { messages: { content: unknown }[] }) => {
+            const data = JSON.parse(/<data type="match_check_input">(.*)<\/data>/s.exec(String(req.messages[1]!.content))![1]!) as { left: { text: string }[]; right: { id: string; text: string }[] };
+            const pairs = [...vague.pairs, ...clear.pairs];
+            const id = (n: number) => data.right.find((r) => r.text === pairs.find((p) => p.left === data.left[n - 1]!.text)!.right)!.id;
+            return Promise.resolve(reply(shape(fits.map((f, i) => ({ n: i + 1, fits: f.map(id) }))) as object));
+        }) as never;
+        const input = ofType("MATCH", { subject: "Tiếng Việt", content_language: "vi", instructions: null, source: null, objective: null, topic: "Phân loại từ" });
+        const crossed = [[1], [2, 4], [3], [4, 2]];
+        const spy = vi.spyOn(gateway, "streamChat");
+        try {
+            spy.mockResolvedValueOnce(reply(vague)).mockImplementationOnce(judge(crossed)).mockResolvedValueOnce(reply(clear)).mockImplementationOnce(judge([[1], [2], [3]]));
+            expect(lefts(await generateActivity(input))).toEqual(["chạy", "đẹp", "học sinh"]);
+            expect(spy).toHaveBeenCalledTimes(4);
+            expect(String(spy.mock.calls[2]![0].messages.at(-1)!.content)).toContain('"đẹp" – "Tính từ" and "nhanh nhẹn" – "Từ chỉ đặc điểm": these pairs can be crossed');
+            // Hai lượt đều mơ hồ → bỏ bớt một cặp của nhóm.
+            spy.mockReset().mockResolvedValueOnce(reply(vague)).mockImplementationOnce(judge(crossed)).mockResolvedValueOnce(reply(vague)).mockImplementationOnce(judge(crossed));
+            expect(lefts(await generateActivity({ ...input, topic: "Phân loại từ (tiết 2)" }))).toEqual(["chạy", "đẹp", "học sinh"]);
+            // Lượt làm lại hỏng → trả bản đã bỏ cặp của lượt đầu, không kiểm lại.
+            spy.mockReset().mockResolvedValueOnce(reply(vague)).mockImplementationOnce(judge(crossed)).mockResolvedValueOnce(reply({ title: "Nối" }));
+            expect(lefts(await generateActivity({ ...input, topic: "Phân loại từ (tiết 3)" }))).toEqual(["chạy", "đẹp", "học sinh"]);
+            expect(spy).toHaveBeenCalledTimes(3);
+            // Giáo viên dặn 4 cặp: không bỏ bớt.
+            spy.mockReset().mockResolvedValueOnce(reply(vague)).mockImplementationOnce(judge(crossed)).mockResolvedValueOnce(reply(vague)).mockImplementationOnce(judge(crossed));
+            expect(lefts(await generateActivity({ ...input, instructions: "Tạo 4 cặp" }))).toHaveLength(4);
+            // Vế phải chung chung hợp cả vế trái khác mà không đổi chỗ được ("đẹp" không phải động từ) thì còn suy ra được; vòng ba cặp thì không.
+            const groups = async (fits: number[][], shape?: (items: unknown) => unknown) => {
+                spy.mockReset().mockImplementationOnce(judge(fits, shape));
+                return crossedPairs({ pairs: vague.pairs.map((p) => ({ ...p, leftImageMediaId: null })) }, "Nối từ", input, { promptTokens: 0, completionTokens: 0 });
+            };
+            expect(await groups([[1, 2], [2], [3], [4]])).toEqual([]);
+            expect(await groups([[1, 2], [2, 3], [3, 1], [4]])).toEqual([[0, 1, 2]]);
+            expect(await groups([[1, 2], [2, 1], [3, 4], [4, 3]])).toEqual([[0, 1], [2, 3]]);
+            for (const broken of [() => ({}), () => ({ items: "x" }), () => ({ items: [null, { n: 1, fits: "a" }, { n: 2, fits: ["z", 5, null] }] })]) expect(await groups(crossed, broken)).toEqual([]);
+            // Bài toàn số, bài có ảnh, bài lấy từ kho chữ: không gọi lượt kiểm.
+            spy.mockReset();
+            const none = (pairs: object[], over: Partial<ActivityGenerateRequestT> = {}) => crossedPairs({ pairs }, "Nối", { ...input, ...over }, { promptTokens: 0, completionTokens: 0 });
+            expect(await none([{ left: "2 + 3", right: "5", leftImageMediaId: null }, { left: "4 + 4", right: "8", leftImageMediaId: null }])).toEqual([]);
+            expect(await none([{ left: "", right: "5", leftImageMediaId: "m1" }, { left: "a", right: "8", leftImageMediaId: null }])).toEqual([]);
+            expect(await none(vague.pairs.map((p) => ({ ...p, leftImageMediaId: null })), { topic: "Từ láy" })).toEqual([]);
+            expect(spy).not.toHaveBeenCalled();
+        } finally {
+            spy.mockRestore();
+        }
     });
 
     it("FILL_BLANK: đáp án lấy đúng chữ của chủ đề khi đoạn nguồn bị cắt (Stage 1 24/12 bài 30.4); đáp án không dấu vẫn phải có trong tài liệu", () => {

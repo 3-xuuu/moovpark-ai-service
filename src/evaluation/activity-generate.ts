@@ -3,7 +3,7 @@ import { config } from "../config.js";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { maskPii, VN_PHONE_DIGITS } from "../chat/pii.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
-import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, MCQ_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, SOURCE_TOPICS_PROMPT, TFNG_CHECK_PROMPT, TOPIC_COVERAGE_PROMPT } from "../prompt/builder.js";
+import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, MATCH_CHECK_PROMPT, MCQ_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, SOURCE_TOPICS_PROMPT, TFNG_CHECK_PROMPT, TOPIC_COVERAGE_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
@@ -3742,6 +3742,58 @@ export async function disputedOptions(content: Record<string, unknown>, input: P
 }
 
 /**
+ * MATCH: một lượt model riêng tự nối lại (không thấy cặp), ghi mọi vế phải đúng với từng vế trái. Trả các nhóm cặp nối chéo được cho nhau
+ * (27/12: "đẹp ↔ Tính từ" và "nhanh nhẹn ↔ Từ chỉ đặc điểm"): học sinh nối đúng mà app chấm sai. Vế phải hợp nhiều vế trái nhưng không đổi chỗ được
+ * thì vẫn suy ra được, không tính. Bài toàn số (code đã xét), bài lấy cặp từ kho chữ, bài có ảnh, output kiểm hỏng → coi như ổn.
+ */
+export async function crossedPairs(content: Record<string, unknown>, title: string, input: ActivityGenerateRequestT, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal): Promise<number[][]> {
+    const pairs = content.pairs as { left: string; leftImageMediaId: string | null; right: string }[];
+    const vi = input.content_language === "vi";
+    if (wordBank(input) || pairs.some((p) => p.leftImageMediaId) || pairs.every((p) => mathValue(p.left, vi) !== null && mathValue(p.right, vi) !== null)) return [];
+    const order = shuffle(pairs.map((_, i) => i), Math.random);
+    const data = {
+        title,
+        source_text: scrubSource(input.source?.text)?.normalize("NFC") ?? null,
+        left: pairs.map((p, i) => ({ n: i + 1, text: p.left })),
+        right: order.map((at, i) => ({ id: String.fromCharCode(97 + i), text: pairs[at]!.right })),
+    };
+    const result = await streamChat({
+        purpose: "activity-generate",
+        messages: [
+            { role: "system", content: MATCH_CHECK_PROMPT },
+            { role: "user", content: `<data type="match_check_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>` },
+        ],
+        thinking: false,
+        temperature: 0,
+        maxTokens: 800,
+        jsonMode: true,
+        signal,
+    });
+    usage.promptTokens += result.usage.promptTokens;
+    usage.completionTokens += result.usage.completionTokens;
+    try {
+        const items = (parseJson(result.content) as { items?: { n?: unknown; fits?: unknown }[] }).items ?? [];
+        // fits[i]: các cặp có vế phải đúng với vế trái i.
+        const fits = pairs.map((_, i) => {
+            const letters = items.find((x) => x?.n === i + 1)?.fits;
+            return Array.isArray(letters) ? letters.flatMap((x) => order[String(x).toLowerCase().charCodeAt(0) - 97] ?? []) : [];
+        });
+        // Đi từ i qua các vế phải hợp được mà về lại i → cả nhóm đổi chỗ được cho nhau.
+        const reach = (from: number) => {
+            const seen = new Set<number>();
+            const next = [from];
+            while (next.length) for (const j of fits[next.pop()!]!) if (!seen.has(j)) { seen.add(j); next.push(j); }
+            return seen;
+        };
+        const reached = pairs.map((_, i) => reach(i));
+        const groups = pairs.map((_, i) => pairs.flatMap((__, j) => (j === i || (reached[i]!.has(j) && reached[j]!.has(i)) ? [j] : [])));
+        return groups.filter((g, i) => g.length > 1 && g[0] === i);
+    } catch {
+        return [];
+    }
+}
+
+/**
  * Bài điền: ô học sinh không suy ra được từ chữ nhìn thấy và chủ đề (prod 09/12, 5/8 bài điền toán): số liệu đề cho bị khoét
  * ("Một bao gạo nặng {{1}} kg…"), hay số nào cũng đúng ("{{1}} × 4 nghĩa là lấy số {{2}}…") → học sinh nghĩ đúng vẫn bị chấm sai.
  * Một lượt model riêng xét từng ô; output hỏng thì coi như mọi ô ổn (không chặn bài vì lỗi của bước kiểm).
@@ -3968,6 +4020,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
     let fallbackBanked = false;
     const checkedBlanks = new WeakSet<Activity>();
     const checkedMcq = new WeakSet<Activity>();
+    const checkedMatch = new WeakSet<Activity>();
     let model = "";
     // Trùng đáp số được làm lại tới 2 lần (prod 09/12: làm lại 1 lần vẫn còn 2 đáp số trùng trong 1 job 5 câu); lỗi khác 1 lần như cũ.
     let last = 2;
@@ -4199,6 +4252,25 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                     lastError = "MCQ options still disputed after retry";
                     break;
                 }
+            }
+        }
+        // Bài ghép cặp có các cặp nối chéo vẫn đúng → làm lại; lượt cuối giữ mỗi nhóm một cặp. Còn dưới 3 cặp, hay giáo viên dặn đúng số cặp, thì trả nguyên.
+        if (activity.type === "MATCH" && !checkedMatch.has(activity)) {
+            const groups = await crossedPairs(activity.content, activity.title, input, usage, signal);
+            checkedMatch.add(activity);
+            if (groups.length) {
+                const pairs = activity.content.pairs as { left: string; right: string }[];
+                const kept = pairs.filter((_, i) => !groups.some((g) => g.indexOf(i) > 0));
+                const fixed = kept.length >= 3 && requestedCount("MATCH", input.instructions) === null ? { ...activity, content: { ...activity.content, pairs: kept } } : activity;
+                checkedMatch.add(fixed);
+                logger.warn({ attempt, groups: groups.map((g) => g.map((i) => pairs[i])) }, "MATCH pairs can be crossed");
+                if (activity !== fallback && attempt < last) {
+                    lastError = `${groups.map((g) => g.map((i) => `"${pairs[i]!.left}" – "${pairs[i]!.right}"`).join(" and ")).join("; ")}: these pairs can be crossed and are still true, so a learner who joins them the other way is marked wrong. Replace pairs so that each right item is true for only one left item: one kind, one side or one meaning may appear only once, never reworded as a second right item`;
+                    lastOutput = result.content;
+                    if (!fallback || fallbackSoft) [fallback, fallbackSoft] = [fixed, true];
+                    continue;
+                }
+                activity = fixed;
             }
         }
         const fresh = activity !== fallback;
