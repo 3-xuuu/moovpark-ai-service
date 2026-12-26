@@ -11,8 +11,8 @@ import { CJK, parseJson, scrub, VI_MARKS, type ApiError } from "./activity-gener
  * Không lưu, không log bài của học sinh (log chỉ mã, cỡ, số token).
  */
 
-/** Đổi bảng tiêu chí (tiêu chí, điểm tối đa, số từ, cách quy CEFR) thì tăng số này. 2: thêm IELTS (W2). 3: thêm TOEIC Writing (W3). */
-export const WRITING_RUBRIC_VERSION = "3";
+/** Đổi bảng tiêu chí (tiêu chí, điểm tối đa, số từ, cách quy CEFR) thì tăng số này. 2: thêm IELTS (W2). 3: thêm TOEIC Writing (W3). 4: CEFR IELTS theo band làm tròn 0,5. */
+export const WRITING_RUBRIC_VERSION = "4";
 
 type Level = "A1" | "A2" | "B1" | "B2" | "C1" | "C2";
 interface TaskRule {
@@ -229,9 +229,9 @@ export function clip(s: string, max: number): string {
     return (space > 0 ? cut.slice(0, space) : cut.replace(/[\uD800-\uDBFF]$/, "")).trimEnd();
 }
 /** Lý do cắt giữa câu thì có "…": trước đó giáo viên thấy câu cụt ("…(ví dụ: xác nhận ngày giờ cụ thể, số lượng", chấm thử 27/12). */
-const clipReason = (s: string) => {
-    const cut = clip(s, 299);
-    return s.length <= 300 ? s : /[.!?]$/.test(cut) ? cut : `${cut}…`;
+const clipReason = (s: string, max = 300) => {
+    const cut = clip(s, max - 1);
+    return s.length <= max ? s : /[.!?]$/.test(cut) ? cut : `${cut}…`;
 };
 const text = (v: unknown) => (typeof v === "string" ? v.normalize("NFC").trim() : "");
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
@@ -464,7 +464,9 @@ const OTHER_WORD = new Set(["custom customs", "ear earring", "even evening", "fe
 export function givenWordsFound(points: string[], answer: string): Record<string, string> {
     const words = wordsOf(answer);
     const same = (given: string, word: string) => !OTHER_WORD.has([given, word].sort().join(" ")) && (regularForms(given).includes(word) || regularForms(word).includes(given));
-    return Object.fromEntries(points.flatMap((point) => {
+    return Object.fromEntries(points.flatMap((raw) => {
+        // Đề mẫu của moov-app ghi ý bắt buộc là: Uses the word or phrase "reach".
+        const point = /["“]([^"“”]+)["”]/.exec(raw)?.[1]!.trim() ?? raw;
         const given = wordsOf(point);
         const at = given.length ? words.findIndex((_, i) => given.every((g, k) => words[i + k] !== undefined && same(g, words[i + k]!))) : -1;
         return at < 0 ? [] : [[point, words.slice(at, at + given.length).join(" ")]];
@@ -746,9 +748,12 @@ export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSi
     }
     // Hợp đồng 3.3: điểm trên mức thấp nhất phải có trích dẫn thật trong bài; lượt làm lại vẫn không có thì NOT_ASSESSED, không đoán.
     let unquoted = false;
-    for (const c of read.criteria) if (c.score !== null && c.score > 0 && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
+    const lowest = rubric.scale === "IELTS_TASK_MEAN" ? 1 : 0;
+    for (const c of read.criteria) if (c.score !== null && c.score > lowest && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
     // Không tiêu chí nào có điểm là AI chấm hỏng: GRADED thì app trừ Kim cương mà chỉ hiện "Chưa chấm"; 502 thì app hoàn và cho chấm lại (moov-app 41cf4f7).
     if (read.status === "GRADED" && read.criteria.every((c) => c.score === null)) {
+        // Có lượt thấy nội dung nhạy cảm: phải tới giáo viên, không báo lỗi rồi mất cờ.
+        if (flags.includes("SENSITIVE_CONTENT")) return notRateable("CONTENT_BLOCKED", flags);
         logger.warn({ rubric: input.rubric, task_type: input.task_type, words: wordCount, unquoted, usage }, "writing grade: no criterion could be scored");
         throw Object.assign(new AiActionError(502, { error: WRITING_AI_FAILED }, "no criterion could be scored"), { usage });
     }
@@ -764,7 +769,7 @@ export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSi
         const vi = input.feedback_language === "vi";
         if (wordCount < short * 0.95 && task.score !== null && task.score > OVERVIEW_CAP) {
             task.score--;
-            task.reason = `${clip(task.reason, 200)} ${vi ? `Trừ 1 band vì bài có ${wordCount} từ, đề cần ít nhất ${short} từ.` : `One band off: the answer has ${wordCount} words and the task asks for at least ${short}.`}`.trim();
+            task.reason = `${clipReason(task.reason, 200)} ${vi ? `Trừ 1 band vì bài có ${wordCount} từ, đề cần ít nhất ${short} từ.` : `One band off: the answer has ${wordCount} words and the task asks for at least ${short}.`}`.trim();
         }
         const you = address(input, rubric) === "em" ? "Em" : "Bạn";
         read.feedback.next_steps = [...read.feedback.next_steps.slice(0, 2), vi ? `${you} viết thêm để bài đủ ít nhất ${short} từ nhé.` : `Write a little more so that your answer has at least ${short} words.`];

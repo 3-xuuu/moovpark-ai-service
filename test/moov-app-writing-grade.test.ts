@@ -72,7 +72,7 @@ describe("writing/grade: chấm đủ khuôn hợp đồng", () => {
         assertGrounded(b, SAMPLE);
         expect(b.feedback.strengths).toHaveLength(3);
         expect(b.flags).toEqual([]);
-        expect(b.meta).toMatchObject({ rubric_version: "3", prompt_version: "writing-grade-9" });
+        expect(b.meta).toMatchObject({ rubric_version: "4", prompt_version: "writing-grade-9" });
         expect(b.meta.prompt_tokens).toBeGreaterThan(0);
     });
 
@@ -306,6 +306,11 @@ describe("writing/grade: output model sai thì sửa hoặc làm lại", () => {
         // Không tiêu chí nào có điểm: 502 để app hoàn Kim cương, không trả bài "đã chấm" trống điểm.
         const none = await grade({ ...base, answer_text: `${SAMPLE} [wg-bad-quote]` });
         expect([none.statusCode, none.json()]).toEqual([502, { error: { code: "AI_FAILED", message: "AI chưa chấm được bài, thử lại sau." } }]);
+        // Có lượt thấy nội dung nhạy cảm thì vẫn phải tới giáo viên; bài IELTS lạc đề band 1 là mức thấp nhất, không cần trích dẫn.
+        const sensitive = await ok({ ...base, answer_text: `${SAMPLE} [wg-bad-quote] [wg-flags]` });
+        expect([sensitive.status, sensitive.not_rateable_reason, sensitive.flags]).toEqual(["NOT_RATEABLE", "CONTENT_BLOCKED", ["SENSITIVE_CONTENT"]]);
+        const offTopic = await ok({ ...base, rubric: "IELTS_GENERAL", task_type: "IELTS_TASK_2", content_points: null, min_words: 30, answer_text: `${SAMPLE} [wg-bad-quote] [wg-off-topic]` });
+        expect([offTopic.criteria.map((c) => c.score), offTopic.flags]).toEqual([[1, 1, 1, 1], ["OFF_TOPIC"]]);
     });
 
     it("thiếu tiêu chí ở lượt đầu → làm lại; điểm dạng chuỗi nhận, cờ lạ bỏ; nhận xét sai ngôn ngữ lượt cuối vẫn trả", async () => {
@@ -533,6 +538,9 @@ describe("writing/grade: IELTS (W2)", () => {
         });
         const english = await ok(near);
         expect([english.criteria[0]!.reason, english.confidence]).toEqual([expect.stringMatching(/^Covers the task\. Trừ 1 band/), "MEDIUM"]);
+        vi.restoreAllMocks();
+        vi.spyOn(llm, "streamChat").mockImplementation(async (p) => { const r = await real(p); return { ...r, content: r.content.replaceAll("Bài đủ ý, còn vài lỗi nhỏ.", "Bài thiếu ý về chi phí ".repeat(12).trim()) }; });
+        expect((await ok(near)).criteria[0]!.reason).toMatch(/[^ ]… Trừ 1 band/);
     });
 
     it("ieltsLevel theo hình ielts.org, so trên band làm tròn tới 0,5 như app hiện; totalOf giữ trung bình không làm tròn", () => {
@@ -636,6 +644,7 @@ describe("writing-grade: hàm nhỏ", () => {
         expect(givenWordsFound(["carry", "stop", "arrange", "watch"], "He carries bags, stopped, is arranging and watches.")).toEqual({ carry: "carries", stop: "stopped", arrange: "arranging", watch: "watches" });
         expect(givenWordsFound(["car", "star", "write", "as"], "She cares, is staring, wrote a class.")).toEqual({});
         expect(givenWordsFound([], "Any sentence.")).toEqual({});
+        expect(givenWordsFound(['Uses the word or phrase "reach"', "Uses the word or phrase “next to”", 'Uses the word or phrase "lock"'], "She is reaching for a book next to the door.")).toEqual({ reach: "reaching", "next to": "next to" });
         expect(givenWordsFound(["news", "goods", "evening", "shorts", "seed", "ear"], "Even the short man can see a good new earring.")).toEqual({});
         // Model phải thấy kết quả; không tìm được từ nào, hoặc đề khác, thì không gửi khoá này.
         const sent = (extra: object) => String(buildWritingMessages({ ...base, rubric: "TOEIC_SW", task_type: "TOEIC_W_PICTURE_SENTENCE", content_points: ["point", "map"], answer_text: "The woman is pointing at a map.", ...extra } as WritingGradeRequestT)[1]?.content);
