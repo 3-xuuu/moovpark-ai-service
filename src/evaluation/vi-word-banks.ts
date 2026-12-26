@@ -127,6 +127,9 @@ const unmark = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(
 const TERM_OF = new Map(TERMS.split(/\s*,\s*/).filter((t) => t.includes(" ")).map((t) => [unmark(t).toLowerCase(), t]));
 // Cụm dài trước ("câu ghép chính phụ" trước "câu ghép"); chữ đứng trước làm cụm thành nghĩa khác: "hoat dong tu do", "chieu dai tu", "hoan thanh ngu"; chữ đứng sau cũng vậy: "cau don gian", "phep nhan hoa hoc".
 const TERM_RE = new RegExp(`(?<![\\p{L}\\p{M}])(?<!\\b(?:hoat|hanh|chuyen|cong|lao|chieu|hoan|gia|tu|phep) )(?:${[...TERM_OF.keys()].sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}\\p{M}]| (?:gian(?! tiep)|hoc|hong|vi(?! ngu))(?!\\p{L}))`, "giu");
+const MARKED_RE = new RegExp(`(?<!\\p{L})(?:${[...TERM_OF.values()].sort((a, b) => b.length - a.length).join("|")})(?!\\p{L})`, "giu");
+/** Phần chủ đề ngoài các thuật ngữ đã có dấu: "trạng ngữ chi noi chon" còn "chi noi chon" để model đọc nốt. */
+export const withoutTerms = (topic: string) => topic.normalize("NFC").replace(MARKED_RE, " ");
 /** Thêm dấu cho thuật ngữ nhà trường gõ không dấu; chủ đề đã có dấu (người gõ có bộ gõ tiếng Việt) thì để nguyên. */
 export function markTerms<T extends string | null | undefined>(text: T): T | string {
     if (!text || unmark(text) !== text.normalize("NFC")) return text;
@@ -134,4 +137,59 @@ export function markTerms<T extends string | null | undefined>(text: T): T | str
         const term = TERM_OF.get(hit.toLowerCase())!;
         return hit === hit.toUpperCase() ? term.toUpperCase() : /^\p{Lu}/u.test(hit) ? term[0]!.toUpperCase() + term.slice(1) : term;
     });
+}
+
+/**
+ * Cụm từ viết đúng cho bài phân biệt âm đầu (s/x, tr/ch…). Không có kho thì model bịa: "Mẹ đi ... chợ", "Con ...á", 6/24 bài 422 (đo 27/12).
+ * Mỗi cụm chỉ có một tiếng mang âm đang luyện (c/k: tính tiếng cuối), không có tiếng nào mang âm kia, và đổi sang âm kia là sai hẳn: "nấu xôi" (nấu sôi), "con nai" (con lai),
+ * "dòng sông" cho d (giòng sông là cách viết cũ) thì để ngoài.
+ */
+const phrases = (text: string) => text.trim().split(/\s*,\s*/);
+export const INITIAL_PHRASES: Record<string, string[]>[] = [
+    {
+        s: phrases("quyển sách, dòng sông, ngôi sao, buổi sáng, hoa sen, con sóc, sân bóng, tiếng sấm, con suối, sửa nhà, con sâu, con sên, sinh nhật, giọt sương, chim sẻ, sóng biển, ly sữa, số chín"),
+        x: phrases("xe đạp, mùa xuân, màu xanh, quả xoài, cái xẻng, khúc xương, xay lúa, xà phòng, xem phim, xin lỗi, xếp hàng, gói xôi, thợ xây, xuồng ba lá, lối xóm, xa nhà, xúc cát, cây xoan"),
+    },
+    {
+        tr: phrases("con trâu, cây tre, quả trứng, mặt trăng, bầu trời, trường học, trái tim, bức tranh, trồng cây, đánh trống, tết Trung thu, con trăn, trời mưa, bên trái, trang vở, trèo cây, trả bài, trẻ em"),
+        ch: phrases("con chó, con chim, quả chuối, cái chăn, cái chổi, cha mẹ, chạy bộ, chú mèo, chị gái, đi chợ, cái chén, bát cháo, chiếc áo, chữ viết, con chuột, bàn chân, chia kẹo, chín giờ"),
+    },
+    {
+        l: phrases("quả lê, lá cây, con lợn, bông lúa, lớp học, tờ lịch, lọ hoa, cái lược, làng xóm, con lừa, túp lều, ngọn lửa, lau bảng, lễ phép, cái lưới, lưng áo, lội sông"),
+        n: phrases("quả na, nấu cơm, nước uống, ngọn núi, cái nón, nụ hoa, trời nắng, trời nóng, nằm ngủ, năm học, cái nồi, cái nơ, nói chuyện, nải chuối, bác nông dân, màu nâu, cái nôi"),
+    },
+    {
+        r: phrases("rau cải, cá rô, cái rổ, rửa tay, rừng cây, con rùa, con rắn, rạp xiếc, răng sữa, rèm cửa, rét buốt, mưa rào, củ riềng, ra chơi, hàng rào, bộ râu, rót nước"),
+        d: phrases("dưa hấu, con dế, đôi dép, cây dừa, con dê, dạy học, sợi dây, quả dứa, thả diều, con dao, dắt xe, dấu phẩy, dỗ em, nhảy dây, dép nhựa, cái dù"),
+        gi: phrases("gia đình, cô giáo, giúp đỡ, giấc mơ, tờ giấy, đôi giày, gió mát, cái giếng, giọt nước, giờ học, giá sách, cái giường, con gián, giã gạo, giỏ hoa, giặt quần áo, tháng giêng"),
+    },
+    {
+        c: phrases("con cá, cái cốc, cô giáo, con cua, cây cối, nồi cơm, củ cải, lá cờ, quả cam, cổng trường, cầu vồng, cánh diều, cái cặp, con công"),
+        k: phrases("dao kéo, viên kẹo, kể chuyện, đàn kiến, mắt kính, que kem, kim chỉ, kẻ vở, kênh rạch, kì nghỉ, kiên trì, chữ kí, kiểm tra, kết bạn"),
+    },
+    {
+        g: phrases("con gà, nhà ga, tủ gỗ, cái gối, gấu bông, hạt gạo, gương soi, gõ cửa, củ gừng, gặp bạn, gót chân, gánh lúa, gầy yếu, gội đầu"),
+        gh: phrases("bàn ghế, ghi bài, ghé thăm, con ghẹ, ghép hình, ghe thuyền, ghim giấy, ghi nhớ, ghen tị"),
+    },
+    {
+        ng: phrases("con ngựa, ngôi nhà, ngủ trưa, bắp ngô, ngọn núi, ngày mai, con ngỗng, ngón tay, rất ngoan, ngửi hoa, cá ngừ, ngã ba"),
+        ngh: phrases("nghỉ hè, nghe nhạc, con nghé, củ nghệ, suy nghĩ, nghiêng đầu, nghịch nước, nghèo khó, lắng nghe, một nghìn"),
+    },
+];
+const INITIAL = /^(?:ngh|ng|nh|gh|gi|kh|ph|qu|th|tr|ch|[bcdđghklmnprstvx])?/iu;
+/** Đổi âm đầu đang luyện trong cụm từ: "quyển sách", s → x: "quyển xách". */
+export const misspell = (phrase: string, from: string, to: string) => {
+    const syllables = phrase.split(" ");
+    const at = syllables.map((s) => INITIAL.exec(s)![0].toLowerCase()).lastIndexOf(from);
+    return syllables.map((s, i) => {
+        if (i !== at) return s;
+        // "giếng" là gi + iêng, "giềng" viết một chữ i: "riếng", không phải "rếng"; "củ giềng", không phải "giiềng".
+        const rest = from === "gi" && /^ê/u.test(s.slice(2).normalize("NFD").replace(/[\u0300\u0301\u0303\u0309\u0323]/g, "").normalize("NFC")) ? s.slice(1) : s.slice(from.length);
+        return (to === "gi" && /^i/u.test(rest.normalize("NFD")) ? "g" : to) + rest;
+    }).join(" ");
+};
+/** Cụm từ của các âm đầu bài đang luyện; các âm không cùng một nhóm dễ lẫn thì không có. */
+export function initialPhrases(initials: readonly string[]): Record<string, string[]> | undefined {
+    const group = initials.length >= 2 ? INITIAL_PHRASES.find((g) => initials.every((x) => x in g)) : undefined;
+    return group && Object.fromEntries(initials.map((x) => [x, group[x]!]));
 }

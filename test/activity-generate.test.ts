@@ -2,7 +2,7 @@ import Fastify from "fastify";
 import { fixVerseQuestion } from "../src/evaluation/vi-poem-rules.js";
 import { RHYME_WORDS } from "../src/evaluation/vi-rhyme-words.js";
 import { coinsIn } from "../src/evaluation/code-grid.js";
-import { markTerms, THANH_NGU, TU_GHEP, TU_LAY, TUC_NGU } from "../src/evaluation/vi-word-banks.js";
+import { INITIAL_PHRASES, markTerms, misspell, THANH_NGU, TU_GHEP, TU_LAY, TUC_NGU } from "../src/evaluation/vi-word-banks.js";
 import { describe, expect, it, vi } from "vitest";
 import {
     tablesToLists,
@@ -68,6 +68,7 @@ import {
     iconEquationHolds,
     letterLesson,
     letterExplanation,
+    bankedBlanks,
     blankInitials,
     lessonInitials,
     lessonRhymes,
@@ -2057,7 +2058,7 @@ describe("activity output validation", () => {
         expect(blankInitials("Bé {{1}} sách.", b("đọc"), ["ch", "tr"])).toBe("Bé {{1}} sách.");
         expect(blankInitials("Cây {{1}} xanh.", b("tre"), ["t", "tr"])).toBe("Cây {{1}}e xanh.");
         expect(blankInitials("Con {{1}}âu.", b("tr"), ["ch", "tr"])).toBe("Con {{1}}âu.");
-        expect(blankInitials("Bé {{1}} mẹ.", b("chờ đợi"), ["ch", "tr"])).toBe("Bé {{1}} mẹ.");
+        expect(blankInitials("Bé {{1}} mẹ.", b("chờ đợi"), ["ch", "tr"])).toBe("Bé {{1}}ờ đợi mẹ.");
         expect(lessonInitials({ content_language: "vi", topic: "Phân biệt s hay x" })).toEqual(["s", "x"]);
         expect(lessonInitials({ content_language: "vi", topic: "Chính tả: nghe viết" })).toEqual([]);
         // Review 21/12: đơn vị, công thức, mệnh đề không phải bài âm đầu; chuỗi 3 âm đủ cả.
@@ -2184,11 +2185,11 @@ describe("activity output validation", () => {
             .mockResolvedValueOnce(reply({ blanks: [{ n: 1, verdict: "ok" }, { n: 2, verdict: "odd", better: "trâu" }] }))
             .mockResolvedValueOnce(reply({ blanks: [{ n: 1, verdict: "ok" }] }));
         const out = await generateActivity(input);
-        // Lượt kiểm nghĩa thấy cả chữ ("chợ", không phải "ch"); sau đó vẫn qua lượt kiểm "suy ra được".
+        // Lượt kiểm nghĩa thấy cả chữ ("chợ", không phải "ch"); câu còn lại dùng chữ có trong kho nên khỏi lượt kiểm "suy ra được".
         const sense = JSON.stringify(spy.mock.calls[1]![0].messages.at(-1));
         expect(sense).toContain('\\"answer\\":\\"chợ\\"');
         expect(sense).toContain("Con trèo đang ngủ.");
-        expect(spy).toHaveBeenCalledTimes(3);
+        expect(spy).toHaveBeenCalledTimes(2);
         expect(out.activity.content).toMatchObject({ text: "Mẹ đi {{1}}ợ.", blanks: [{ answers: ["ch"] }], explanation: 'Các chữ đúng: "chợ".' });
         spy.mockRestore();
     });
@@ -2248,10 +2249,43 @@ describe("activity output validation", () => {
         }
     });
 
+    it("kho chính tả âm đầu: mỗi cụm chỉ mang một âm của nhóm, cách viết sai do code đổi; gửi cho mọi dạng bài phân biệt âm đầu không có tài liệu", () => {
+        const initial = (w: string) => /^(?:ngh|ng|nh|gh|gi|kh|ph|qu|th|tr|ch|\p{L})/iu.exec(w)![0].toLowerCase();
+        for (const g of INITIAL_PHRASES) for (const [x, list] of Object.entries(g)) {
+            expect(new Set(list).size, x).toBe(list.length);
+            for (const p of list) {
+                const used = p.split(" ").map(initial).filter((y) => y in g);
+                expect(used.length && used.every((y) => y === x), p).toBe(true);
+                for (const y of Object.keys(g)) if (y !== x) expect(misspell(p, x, y), p).not.toBe(p);
+            }
+        }
+        expect([misspell("quyển sách", "s", "x"), misspell("cái giếng", "gi", "r"), misspell("củ riềng", "r", "gi"), misspell("con cá", "c", "k"), misspell("gia đình", "gi", "d")]).toEqual(["quyển xách", "cái riếng", "củ giềng", "con ká", "da đình"]);
+        const initials = (topic: string, subject: string | null = "Tiếng Việt") => lessonInitials({ content_language: "vi", topic, subject });
+        for (const [topic, want] of [["phan biet s x", ["s", "x"]], ["phân biệt l và n", ["l", "n"]], ["Điền r, d hoặc gi", ["r", "d", "gi"]], ["g gh", ["g", "gh"]], ["phan biet am dau l voi n", ["l", "n"]], ["Phân biệt s - x", ["s", "x"]], ["Âm b, c", []], ["Tập làm văn", []]] as const) expect(initials(topic), topic).toEqual(want);
+        for (const [topic, subject] of [["Vận tốc v = s/t", "Vật lí"], ["Bài 5: tính s, x", "Toán"], ["Phân biệt đơn vị m/s và km/h", "Vật lí"]] as const) expect(initials(topic, subject), topic).toEqual([]);
+        const input = ofType("MCQ", { content_language: "vi", subject: "Tiếng Việt", topic: "phan biet s x", objective: null, instructions: null, source: null });
+        const turn = (over: Partial<ActivityGenerateRequestT>) => String(buildActivityMessages({ ...input, ...over })[1]?.content);
+        expect(turn({})).toContain('"quyển sách":["quyển xách"]');
+        expect(turn({})).toContain("A misspelled option is one of the misspellings listed there");
+        expect(turn({ requested_type: "FILL_BLANK" })).toContain('choose 4 different phrases covering all of "s", "x"');
+        expect(turn({ source: { text: "Mùa xuân đến, chim sẻ hót." } as ActivityGenerateRequestT["source"] })).not.toContain("spelling_bank");
+        expect(turn({ topic: "Từ láy" })).not.toContain("spelling_bank");
+        const fill = [{ answers: ["x"] }, { answers: ["s"] }, { answers: ["x"] }, { answers: ["s"] }];
+        const text = "Bé ăn quả {{1}}oài. Mẹ mua {{2}}ữa. Con {{3}}óc leo cây. Em thích {{4}}iro.";
+        expect([bankedBlanks(text, fill, ["s", "x"], true), bankedBlanks(text, fill, ["s", "x"], false)]).toEqual([new Set([1]), new Set([1, 2])]);
+        const blanks = [{ answers: ["xà phòng"] }, { answers: ["cái chổi"] }];
+        expect(blankInitials("Mẹ mua {{1}} để rửa tay. Bố dùng {{2}}.", blanks, ["x", "ch"])).toBe("Mẹ mua {{1}}à phòng để rửa tay. Bố dùng cái {{2}}ổi.");
+        expect(blanks.map((b) => b.answers)).toEqual([["x"], ["ch"]]);
+    });
+
     it("chủ đề gõ không dấu: thuật ngữ nhà trường được code thêm dấu trước khi soạn; cụm có nghĩa khác thì để nguyên", async () => {
         for (const [typed, marked] of [["chu ngu vi ngu", "chủ ngữ vị ngữ"], ["Trang ngu", "Trạng ngữ"], ["THANH NGU", "THÀNH NGỮ"], ["mo bai gian tiep", "mở bài gián tiếp"], ["tuc nuoc vo bo", "tức nước vỡ bờ"], ["thu cung", "thú cưng"], ["dau cham phay", "dấu chấm phẩy"],
             ["dai tu", "đại từ"]] as const) expect(markTerms(typed)).toBe(marked);
         for (const same of ["hoat dong tu do", "chieu dai tu 5cm den 9cm", "hoan thanh ngu lieu", "so tu nhien", "cau don gian", "gia tri cau don vi", "phep nhan hoa hoc", "van uong", "my pet", "Từ láy va tu ghep", "", null, undefined]) expect(markTerms(same), String(same)).toBe(same);
+        // Còn phần chưa có dấu thì vẫn nhờ model đọc nốt; đã đủ dấu thì không nhắc.
+        const asks = (topic: string) => /"topic_read"/.test(String(buildActivityMessages(ofType("MCQ", { topic: markTerms(topic) })).at(-1)!.content));
+        for (const t of ["trang ngu chi noi chon", "tuc ngu ve tinh ban"]) expect(asks(t), t).toBe(true);
+        for (const t of ["chu ngu vi ngu", "thanh ngu", "Trạng ngữ chỉ nơi chốn", "Tục ngữ về tình bạn"]) expect(asks(t), t).toBe(false);
         const gateway = await import("../src/llm/gateway.js");
         const spy = vi.spyOn(gateway, "streamChat").mockRejectedValue(new Error("stop"));
         await expect(generateActivity(ofType("CONTENT", { content_language: "vi", topic: "chu ngu vi ngu", objective: "tim trang ngu", instructions: null, source: null }))).rejects.toThrow();
