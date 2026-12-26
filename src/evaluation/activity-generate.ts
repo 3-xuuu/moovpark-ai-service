@@ -3,7 +3,7 @@ import { config } from "../config.js";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { maskPii, VN_PHONE_DIGITS } from "../chat/pii.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
-import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, MCQ_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, SOURCE_TOPICS_PROMPT, TFNG_CHECK_PROMPT, TOPIC_COVERAGE_PROMPT } from "../prompt/builder.js";
+import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, MCQ_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, SOURCE_TOPICS_PROMPT, TFNG_CHECK_PROMPT, TOPIC_COVERAGE_PROMPT, UNSEEN_STORY_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
@@ -59,6 +59,7 @@ export const SOURCE_REF = new RegExp(
         String.raw`${W}(?:lời\s+nói\s+đầu|phụ\s+lục)${E}`,
         String.raw`${W}(?:according\s+to|based\s+on|as\s+(?:stated|mentioned|explained|described|shown)\s+in)\s+the\s+(?:text|passage|document|source|excerpt|reading|book|material|figure|picture|image|diagram)${E}${SHOWN}`,
         String.raw`${W}(?:the|this)\s+(?:text|document|source|excerpt)\s+(?:says|states|mentions|explains|describes|notes)${E}`,
+        String.raw`${W}(?:the|this)\s+source\s+(?:text|shows|suggests)${E}`,
         String.raw`${W}(?:as\s+shown\s+in|see|in)\s+(?:the\s+)?(?:figure|fig\.)\s*\d`,
         String.raw`${W}(?:table\s+of\s+contents|appendix|preface)${E}`,
     ].join("|"),
@@ -345,7 +346,7 @@ const TYPE_NAMES: Record<string, readonly [vi: string, en: string]> = {
     CONTENT: ["Trang nội dung", "Content page"],
 };
 
-function subjectKind(name: string | null | undefined) {
+function subjectKind(name: string | null | undefined): keyof typeof SAFE_TYPES {
     const raw = (name ?? "").normalize("NFC").toLowerCase();
     const subject = plain(raw);
     // Lập trình xét trước ("Programming language" không phải môn ngôn ngữ). Bỏ dấu thì "toàn" (an toàn, toàn cầu) trùng "toán":
@@ -760,6 +761,17 @@ export function lostPicturesRule(source: string | null | undefined, hasImages: b
     return `source_text comes from pages with pictures the learner cannot see (${lost}). Never ask what a lost picture shows (who is doing what, where something is, its colour, yes/no about the picture) and never use answer-key lines about a picture as facts; use only facts the words of the source state, or practise the words and sentence patterns.`;
 }
 
+// Dạng không có chỗ cho bài đọc nên hay hỏi về truyện học sinh không thấy. DIALOGUE không kiểm: lựa chọn khác không ăn nhập nên em vẫn chọn đúng (đo 26/12: báo 3 bài, nhầm cả 3).
+const STORY_FIX: Record<string, string> = {
+    MCQ: "put the two to five lines of the story or dialogue that give the answer at the start of the question, then ask about them; or ask about a word or a grammar point with a sentence that needs no story",
+    FILL_BLANK: "blank only words that the sentence itself, grammar or everyday knowledge decides, and write the facts of the story (who, where, what they did) as plain text",
+    MATCH: "match four to six useful words with their meanings, or halves of sentences that fit only one way, never people with facts about them and never yes/no questions with replies that fit several of them",
+    ORDER: "put the words of one sentence in order, or steps whose order everybody knows, never the events of a story",
+};
+/** Môn ngôn ngữ có tài liệu: học sinh không thấy truyện/hội thoại trong đó. Môn khác không áp dụng: hỏi kiến thức vừa dạy trong bài là đúng (bài lập trình: báo nhầm 20/132). */
+export const needsStoryCheck = (input: Pick<ActivityGenerateRequestT, "subject" | "requested_type" | "source">) =>
+    input.requested_type in STORY_FIX && !!input.source?.text?.trim() && subjectKind(input.subject) === "language";
+
 /** Lời dặn đã bỏ phần job nối thêm: tên bài trước ("Thơ lục bát") không biến bài "Từ láy" thành bài luật thơ. */
 const lessonPoemRules = (input: { topic?: string | null; objective?: string | null; instructions?: string | null; learner_age?: number | null }) =>
     poemRules(input.learner_age, input.topic, input.objective, teacherInstructions(input.instructions));
@@ -801,7 +813,9 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     };
     const languages = languageLine(input.requested_type, languageName(input.content_language));
     // Bài nghe: học sinh nghe chính lời băng, câu nhắc "chép lời thoại vào câu hỏi, nói Read" làm hỏng bài (review 26/12).
-    const script = input.requested_type === "LISTENING" ? null : listeningScriptRule(data.source_text);
+    const script = input.requested_type === "LISTENING" ? null : listeningScriptRule(data.source_text) ?? (needsStoryCheck(input)
+        ? `The learner has not read source_text and will not see it. Never ask what the people of a story or dialogue in it did, said, have, like or are called unless the activity itself shows those lines: ${STORY_FIX[input.requested_type]}. When the topic is about the story itself, practise its words and sentence patterns.`
+        : null);
     // Nhắc ở lượt user: để trong system thì model vẫn viết 1–2 câu, chừa ô ở chữ không mang vần (đo 26/12). Vần ít chữ thì chọn ít, không ép đủ 4.
     const bankWords = Object.values(data.rhyme_words ?? {}).flat().length;
     const rhymes = bankWords
@@ -1234,6 +1248,7 @@ export function emojiProblem(type: SupportedType, content: C): string | null {
     ].filter(Boolean);
     return problems.length ? problems.join("; also ") : null;
 }
+const NO_GAP_TASK = /\bcomplete (?:the|this|each) (?:sentence|text|line|dialogue|conversation)|(?<!\p{L})(?:hoàn thành câu|điền[^.?!\n]{0,40}(?:chỗ|ô) trống)/iu;
 function layoutProblem(type: SupportedType, content: C): string | null {
     const fields = stringFields(content);
     // Mọi đáp án học sinh gõ (FILL_BLANK, câu điền của PASSAGE…) nằm ở "answers"/"answer".
@@ -1258,6 +1273,11 @@ function layoutProblem(type: SupportedType, content: C): string | null {
     // Xét sau hàng đếm để không che lỗi đếm sai số. shortcut: chuỗi mũi tên khác hướng ("➡️ ⬆️ ⬅️") cũng bị bắt (lỗi mềm), gặp ở bài lập trình thì bỏ mũi tên khỏi luật.
     if (type === "MCQ") {
         const question = (Array.isArray(content.prompt) ? content.prompt as { markdown?: unknown }[] : []).map((b) => String(b?.markdown ?? "")).join("\n");
+        // "Choose the correct word to complete the sentence: Yesterday, I went to the park" (26/12): câu cần điền không chừa chỗ trống nên in luôn đáp án.
+        // Đáp án phải có chữ cái: "5 + ? = 10" (đáp án 5), "$4 \times \ldots = 16$" có sẵn số đó ở vế khác. "She (like / likes) apples" thì chỗ chọn đã nằm trong ngoặc.
+        if (NO_GAP_TASK.test(question) && !/(?:\\?_){2,}|\.{3,}|…|\[\s*\]|\(\s*\)|□|\([^()\n]*\/[^()\n]*\)/u.test(question) && answers.some((a) => /\p{L}/u.test(a) && words(question).includes(words(a)))) {
+            return "the sentence to complete has no gap, so it already shows the answer; write ______ in place of the missing word";
+        }
         const tokens = [...question.matchAll(EMOJI_TOKEN)].map((m) => ({ kind: sameEmoji(m[0]), start: m.index!, end: m.index! + m[0].length }));
         const uses = new Map<string, number>();
         for (const t of tokens) uses.set(t.kind, (uses.get(t.kind) ?? 0) + 1);
@@ -2318,6 +2338,9 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const blanks = list(o.blanks, "blanks", 1, 20).map((x, i) => {
             const b = obj(x, `blanks[${i}]`);
             const answers = list(b.answers, `blanks[${i}].answers`, 1, 10).map((a, j) => str(a, `blanks[${i}].answers[${j}]`, 100));
+            // Bài "điền chữ cái còn thiếu": model để nguyên câu đố làm đáp án ("v_t", prod 26/12) → em gõ "vet" bị chấm sai. Bài lập trình có tên biến "diem_so" nên chỉ bắt ở môn ngôn ngữ.
+            const puzzle = subjectKind(input.subject) === "language" ? answers.find((a) => /\p{L}_|_\p{L}/u.test(a)) : undefined;
+            if (puzzle) throw new Error(`the answer of blank ${i + 1} is the puzzle "${puzzle}", so a learner who types the whole word is marked wrong; write the whole word as the answer and show the puzzle in the text just before the blank, for example "v_t: {{${i + 1}}}" with the answer "vet"`);
             return { answers: sign(withTypedForms(answers, input.content_language, bookTimes, unmarked)).slice(0, 10), caseSensitive: b.caseSensitive === true };
         });
         const placeholders = () => [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
@@ -3136,7 +3159,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const counted = all.filter((i) => wordy(i) || !hit(i));
         const missing = off.filter((i) => wordy(i) && !inBrief(fill.blanks[i]!.answers[0] ?? "") && !inBrief(blankWord(fill, i))).map((i) => i + 1);
         if (missing.length && off.length * 2 < counted.length) {
-            return { message: `the first answer of blank ${missing.join(", ")} does not appear in source_text; the first answer of every blank must be copied exactly from the source (same spelling and tone marks), other spellings may follow it. Keep the same number of blanks and change only those answers`, soft: false };
+            // Luật này giữ dấu tiếng Việt; tiếng Anh chia động từ khác tài liệu ("missed", "am") không sai → chỉ nhắc một lần (sách Fun for Movers 26/12: 5/115 đề thành 422).
+            return { message: `the first answer of blank ${missing.join(", ")} does not appear in source_text; the first answer of every blank must be copied exactly from the source (same spelling and tone marks), other spellings may follow it. Keep the same number of blanks and change only those answers`, soft: input.content_language !== "vi" };
         }
     }
     // Các lỗi mềm này đứng cuối để không che lỗi cứng nào ở trên.
@@ -3411,6 +3435,92 @@ export async function disputedOptions(content: Record<string, unknown>, input: P
     }
 }
 
+/** Đúng cái học sinh đọc và đáp án mong đợi, cho lượt kiểm `unseenStory`; null = dạng không kiểm, hay đề có ảnh (lượt kiểm không thấy ảnh). */
+function learnerView(activity: Activity): { exercise: unknown; answer: unknown } | null {
+    const c = activity.content;
+    const sorted = (xs: string[]) => [...xs].sort((a, b) => a.localeCompare(b));
+    if (activity.type === "MCQ") {
+        const [prompt, options] = [c.prompt as { type: string; markdown: string }[], c.options as McqOption[]];
+        if (prompt.some((b) => b.type !== "TEXT")) return null;
+        return { exercise: { question: prompt.map((b) => b.markdown).join("\n\n"), options: options.map((o) => o.text) }, answer: options.filter((o) => o.correct).map((o) => o.text) };
+    }
+    if (activity.type === "FILL_BLANK") return { exercise: (c.text as string).replace(/\{\{(\d+)\}\}/g, "[$1]"), answer: (c.blanks as { answers: string[] }[]).map((b) => b.answers[0]) };
+    if (activity.type === "MATCH") {
+        const pairs = c.pairs as { left: string; right: string }[];
+        return { exercise: { match: pairs.map((p) => p.left), with: sorted(pairs.map((p) => p.right)) }, answer: pairs.map((p) => `${p.left} = ${p.right}`) };
+    }
+    if (activity.type === "ORDER") {
+        const items = (c.items as { text: string }[]).map((i) => i.text);
+        return { exercise: { put_in_order: sorted(items) }, answer: items };
+    }
+    return null;
+}
+
+/**
+ * Bài soạn từ tài liệu mà hỏi về câu chuyện, hội thoại học sinh không thấy (sách Fun for Movers trên prod 26/12, 12/55 bài: "What are the names of
+ * Mrs Plant's new animals?", "Tom is good at {{1}}"; có bài bịa luôn đáp án). Lượt model riêng chỉ đọc cái học sinh đọc, không thấy tài liệu.
+ * Trả phần không trả lời được (bài điền: số các ô), null = ổn; lượt kiểm lỗi mạng hay output hỏng coi như ổn (không bỏ bài đã soạn xong vì lỗi của bước kiểm).
+ */
+export async function unseenStory(activity: Activity, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal): Promise<{ missing: string; blanks: number[] } | null> {
+    const view = learnerView(activity);
+    if (!view) return null;
+    try {
+        const result = await streamChat({
+            purpose: "activity-generate",
+            messages: [
+                { role: "system", content: UNSEEN_STORY_PROMPT },
+                { role: "user", content: `<data type="unseen_story_input">${JSON.stringify({ type: activity.type, title: activity.title, ...view }).replace(/</g, "\\u003c")}</data>` },
+            ],
+            thinking: false,
+            temperature: 0,
+            maxTokens: 400,
+            jsonMode: true,
+            signal,
+        });
+        usage.promptTokens += result.usage.promptTokens;
+        usage.completionTokens += result.usage.completionTokens;
+        const v = parseJson(result.content) as { verdict?: unknown; missing?: unknown; why?: unknown; blanks?: unknown };
+        if (String(v.verdict).toLowerCase() !== "story") return null;
+        const count = activity.type === "FILL_BLANK" ? (activity.content.blanks as unknown[]).length : 0;
+        const named = (Array.isArray(v.blanks) ? v.blanks : []).map(Number).filter((n) => Number.isInteger(n) && n >= 1 && n <= count);
+        // Báo mà không nói ô nào → coi như mọi ô.
+        return { missing: (String(v.missing ?? "").trim() || String(v.why ?? "")).slice(0, 200), blanks: named.length ? [...new Set(named)] : Array.from({ length: count }, (_, i) => i + 1) };
+    } catch (err) {
+        if (signal?.aborted) throw err;
+        return null;
+    }
+}
+
+const WORD_BOX_LABEL: Record<string, string> = { en: "Use each word once", vi: "Dùng mỗi từ một lần" };
+const WORD_BOX = new RegExp(`^(?:${Object.values(WORD_BOX_LABEL).join("|")}): [^\\n]*\\n\\n`, "u");
+/** Câu điền bỏ khung từ (`withWordBox`): gợi ý, dịch và so câu trùng chỉ xét phần câu. */
+export const withoutWordBox = (text: string) => text.replace(WORD_BOX, "");
+/** Khung từ cho sẵn như sách bài tập, ở dòng đầu bài điền kể một câu chuyện: em chọn từ hợp nghĩa thay vì phải nhớ truyện. Chữ thường: app không hiện Markdown ở câu điền. */
+export function withWordBox(c: Record<string, unknown>, language: string): Record<string, unknown> | null {
+    const label = WORD_BOX_LABEL[language.slice(0, 2).toLowerCase()];
+    const answers = (c.blanks as { answers: string[] }[]).map((b) => b.answers[0]!);
+    // Một từ thì khung là đáp án; hai ô cùng đáp án thì "mỗi từ một lần" sai.
+    if (!label || answers.length < 2 || new Set(answers.map((a) => a.toLowerCase())).size < answers.length) return null;
+    const text = `${label}: ${[...answers].sort((a, b) => a.localeCompare(b)).join(" · ")}\n\n${withoutWordBox(String(c.text))}`;
+    return text.length > 1000 ? null : { ...c, text };
+}
+/**
+ * Sửa bài điền hỏi về truyện học sinh không thấy, không phải soạn lại (đo 26/12: soạn lại vẫn hỏng 13/33): thêm khung từ rồi kiểm lại. Có khung thì ô còn
+ * mơ hồ chỉ vì đổi chỗ được với ô khác ("Tom is good at {{1}}. Sam is good at {{2}}.") → điền sẵn các ô đó trừ ô cuối. Không dựng được khung (ngôn ngữ chưa có
+ * câu nhắc, hai ô trùng đáp án, còn một ô): điền sẵn các ô phải nhớ truyện. Không còn ô nào → null.
+ */
+async function rescueStoryBlanks(activity: Activity, blanks: number[], language: string, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal): Promise<Activity | null> {
+    const boxed = withoutWordBox(String(activity.content.text)) !== activity.content.text;
+    const c = { ...activity.content, text: withoutWordBox(String(activity.content.text)) };
+    const box = withWordBox(c, language);
+    const loose = box && !boxed ? (await unseenStory({ ...activity, content: box }, usage, signal))?.blanks ?? [] : blanks;
+    if (box && !loose.length) return { ...activity, content: box };
+    const filled = fillInBlanks(c, box && loose.length > 1 ? loose.slice(0, -1) : loose);
+    // `blanks` của bài đã có khung là phán lúc có khung: bỏ khung đi thì ô còn lại chưa chắc suy ra được.
+    const content = (filled && box ? withWordBox(filled, language) : filled) ?? (boxed ? null : fillInBlanks(c, blanks));
+    return content ? { ...activity, content } : null;
+}
+
 /**
  * Bài điền: ô học sinh không suy ra được từ chữ nhìn thấy và chủ đề (prod 09/12, 5/8 bài điền toán): số liệu đề cho bị khoét
  * ("Một bao gạo nặng {{1}} kg…"), hay số nào cũng đúng ("{{1}} × 4 nghĩa là lấy số {{2}}…") → học sinh nghĩ đúng vẫn bị chấm sai.
@@ -3552,7 +3662,7 @@ function recentKey(input: ActivityGenerateRequestT): string {
 /** Câu hỏi chính của bài một câu hỏi; loại khác không bắt lặp. */
 function questionOf(activity: Activity): string | null {
     const c = activity.content;
-    if (activity.type === "FILL_BLANK") return String(c.text);
+    if (activity.type === "FILL_BLANK") return withoutWordBox(String(c.text));
     // "2-3 hours" không phải phép tính: hai câu khác nhau cùng ghi "2-3" bị coi là trùng (`sameQuestion`).
     if (activity.type === "TALK") return (c.prompt as { markdown: string }[]).at(-1)!.markdown.replace(/-/g, "–");
     if (activity.type === "MCQ" || activity.type === "NUMERIC") return (c.prompt as { markdown: string }[]).map((b) => b.markdown).join(" ");
@@ -3641,6 +3751,19 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
     const letters = input.requested_type === "FILL_BLANK" && !tones.length && letterLesson(input);
     // Bài luyện vần ("Vần ao, au"): ô phải là chữ mang vần, cũng qua lượt kiểm nghĩa.
     const rhymes = input.requested_type === "FILL_BLANK" && !tones.length ? lessonRhymes(input) : [];
+    // Bài luyện dấu, âm đầu, vần: khung từ in sẵn đúng cái em phải chọn, và các bài này đã có lượt kiểm nghĩa riêng.
+    const story = needsStoryCheck(input) && !tones.length && !letters && !rhymes.length;
+    const checkedStory = new WeakSet<Activity>();
+    /** Bài đã qua lượt kiểm truyện (bài điền có thể được thêm khung từ), hoặc phần không ai trả lời được. */
+    const settle = async (a: Activity): Promise<Activity | { missing: string }> => {
+        if (!story || checkedStory.has(a)) return a;
+        const found = await unseenStory(a, usage, signal);
+        const out = !found ? a : a.type === "FILL_BLANK" ? await rescueStoryBlanks(a, found.blanks, input.content_language, usage, signal) : null;
+        if (!out) return { missing: found!.missing };
+        checkedStory.add(out);
+        if (out !== a) checkedBlanks.add(out);
+        return out;
+    };
     const checkTone = async (a: Activity): Promise<{ activity: Activity } | { error: string }> => {
         const content = structuredClone(a.content) as { text: string; blanks: { answers: string[] }[]; explanation?: unknown };
         const problem = tones.length ? fitToneLesson(content, tones, input.content_language) : rhymes.length ? fitRhymeLesson(content, rhymes) : null;
@@ -3728,13 +3851,24 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 else throw Object.assign(new AiActionError(422, { error: GENERATION_INVALID }, "spelling sentences make no sense after retry"), { usage });
             }
         }
+        const blankCount = (a: Activity) => (a.type === "FILL_BLANK" ? (a.content.blanks as unknown[]).length : 0);
+        const written = blankCount(activity);
         if (activity.type === "FILL_BLANK" && !checkedBlanks.has(activity)) {
             const fill = activity.content as { text: string; blanks: { answers: string[] }[] };
             // Phán của lượt kiểm đứng trước: ô vừa "đổi chỗ được" vừa "đáp án sai" phải giữ "sai" (repairBlanks không điền sẵn đáp án sai).
             const checked = await undeterminedBlanks(activity, input, usage, signal);
             const loose = [...checked, ...listedBlanks(fill.text, fill.blanks).filter((x) => !checked.some((v) => v.n === x.n))];
             checkedBlanks.add(activity);
-            if (loose.length) {
+            // Môn ngôn ngữ, chỉ có ô chữ mơ hồ ("He {{1}} a present"): thử khung từ trước, giữ được đủ ô. Điền sẵn gần hết ô rồi mới kiểm truyện thì còn một ô,
+            // không dựng được khung nữa → 422 oan (review 26/12). Ô số thì điền sẵn trước; hai ô trong một danh sách ("{{1}} and {{2}}") có khung vẫn đổi chỗ được nên để bước dưới lo.
+            const nums = loose.filter((v) => isNumberBlank(activity.content, v.n)).map((v) => v.n);
+            const start = nums.length ? fillInBlanks(activity.content, nums) : activity.content;
+            const box = story && start && loose.length > nums.length && !listedBlanks(fill.text, fill.blanks).length && loose.every((v) => v.verdict === "open" || v.verdict === "given") ? withWordBox(start, input.content_language) : null;
+            const boxed = box ? await settle({ ...activity, content: box }) : null;
+            if (boxed && !("missing" in boxed)) {
+                checkedBlanks.add(boxed);
+                activity = boxed;
+            } else if (loose.length) {
                 const repaired = repairBlanks(activity.content, loose);
                 // Ô điền sẵn có thể là số mà ô còn lại tính theo ("đứng ở vạch [1] … dừng ở [2]": chưa biết ô 1 thì lượt kiểm không tính được ô 2):
                 // kiểm lại bản đã điền, còn ô sai thì bỏ bản đó (review 24/12). Chỉ điền mục danh sách ("swap") thì không có số mới để tính theo: khỏi kiểm lại.
@@ -3773,6 +3907,27 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 } else logger.warn({ loose }, "FILL_BLANK still has blanks the learner cannot work out after retry");
             }
         }
+        // Hỏi về truyện học sinh không thấy: bài điền thì thêm khung từ, dạng khác thì làm lại; lượt cuối vẫn vậy thì dùng bài dự phòng, không có thì 422
+        // (câu không ai trả lời được). Sau bước kiểm bài điền để khung từ khớp các ô còn lại, trước bước kiểm lựa chọn để không tốn lượt đó.
+        const settled = await settle(activity);
+        // Điền sẵn bớt ô mà giáo viên dặn số ô: giữ làm bài dự phòng, soạn lại một lần.
+        const short = !("missing" in settled) && blankCount(settled) < written && attempt < last && requestedCount(input.requested_type, teacherInstructions(input.instructions)) !== null;
+        if ("missing" in settled || short) {
+            if (activity === fallback) fallback = undefined;
+            if (short && (!fallback || fallbackSoft)) [fallback, fallbackSoft] = [settled, true];
+            lastError = `the learner has never seen the story or dialogue this is about, so ${"missing" in settled ? `it cannot be answered (${settled.missing})` : `${written - blankCount(settled)} of its blanks cannot be worked out; keep ${written} blanks`}. Do not repair it, write a new one: ${STORY_FIX[activity.type]}. This holds even when the topic asks for the story: then practise its words and sentence patterns`;
+            if (attempt < last) {
+                lastOutput = result.content;
+                continue;
+            }
+            // Bài điền dự phòng phải đã qua bước kiểm ở trên.
+            const backup = fallback && (activity.type !== "FILL_BLANK" || checkedBlanks.has(fallback)) ? await settle(fallback) : null;
+            if (!backup || "missing" in backup) break;
+            activity = fallback = backup;
+        } else {
+            if (activity === fallback) fallback = settled;
+            activity = settled;
+        }
         // Trắc nghiệm có lựa chọn cũng đúng mà không đánh dấu, hay đánh dấu sai → làm lại; lượt cuối bỏ các lựa chọn còn lệch. Trước bước kiểm trùng như bài điền.
         if (activity.type === "MCQ" && !checkedMcq.has(activity)) {
             const disputes = await disputedOptions(activity.content, input, usage, signal);
@@ -3783,7 +3938,10 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 // Bỏ xong vẫn phải là câu trắc nghiệm: còn lựa chọn sai và lựa chọn đúng (câu nhiều đáp án không tụt còn một). Lời giải viết cho cả lựa chọn đã bỏ → bỏ luôn như câu TFNG.
                 const right = (os: McqOption[]) => os.filter((o) => o.correct).length;
                 const fixed = kept.some((o) => !o.correct) && right(kept) >= Math.min(2, right(options)) ? { ...activity, content: { ...activity.content, options: kept, explanation: null } } : null;
-                if (fixed) checkedMcq.add(fixed);
+                if (fixed) {
+                    checkedMcq.add(fixed);
+                    checkedStory.add(fixed);
+                }
                 logger.warn({ attempt, disputes, droppable: !!fixed }, "MCQ options disputed");
                 // Lượt 1 hỏng vì lỗi khác nên lượt 2 mới lộ câu mơ hồ không cứu được, lại không có bài dự phòng đã qua kiểm: cho thêm một lượt thay vì 422 (đo 26/12: 3/90 câu đều kiểu này).
                 const safe = fallback && fallback !== activity && checkedMcq.has(fallback);
@@ -3825,7 +3983,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 }
                 // Không trả câu đã biết là chấm sai em làm đúng: dùng bài dự phòng qua được bước kiểm (lỗi mềm lượt trước thì chưa kiểm: kiểm lúc này), không có thì 422.
                 if (fixed) activity = fixed;
-                else if (fallback && fallback !== activity && (checkedMcq.has(fallback) || !(await disputedOptions(fallback.content, input, usage, signal)).length)) activity = fallback;
+                else if (fallback && fallback !== activity && (checkedMcq.has(fallback) || (!("missing" in (await settle(fallback))) && !(await disputedOptions(fallback.content, input, usage, signal)).length))) activity = fallback;
                 else {
                     lastOutput = result.content;
                     lastError = "MCQ options still disputed after retry";
