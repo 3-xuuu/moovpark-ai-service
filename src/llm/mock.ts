@@ -70,6 +70,10 @@ const MOCK_ACTIVITIES: Record<string, unknown> = {
         explanation: "Câu hỏi về màu yêu thích cần được trả lời bằng tên màu.",
     },
     WRITING: { title: "Viết về màu yêu thích", task: "Write 3 sentences about your favorite color.", maxWords: 50 },
+    TALK: {
+        title: "Your free time", question: "What do you like doing after school? Why?", cues: ["what it is", "when you do it", "and explain why you like it"],
+        info: { title: "Staff Training Day", date: "Friday, October 20", place: "Main Building", rows: ["9:00 a.m. Welcome talk, Room 2", "10:30 a.m. Customer service workshop, Anna Reed", "12:00 p.m. Lunch"] }, answers: [{ asks: "when it starts", line: "9:00 a.m. Welcome talk" }],
+    },
     SPEAKING: { title: "Đọc to câu về màu sắc", instruction: "Đọc to từng câu, rõ ràng, không vội.", sentences: ["The sky is blue.", "A banana is yellow."] },
     // Ví dụ trang 12, 14 hợp đồng V2: server tự tìm lời giải (lặp 3 lần đi tới, nhặt xu, đi tới) và mốc 4 khối.
     CODE_GRID: { title: "Robot nhặt xu rồi về đích", task: "Đưa robot nhặt đồng xu rồi tới lá cờ. Dùng ít khối nhất có thể.", rows: [">..o*"], allowedBlocks: ["FORWARD", "PICK", "REPEAT"], maxBlocks: 6 },
@@ -262,7 +266,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         // Lượt kiểm ô trống: mặc định mọi ô "ok"; ô có "[given]" ngay sau trong chữ → "given" (để test nhánh làm lại/điền sẵn).
         const blankCheck = /<data type="blank_check_input">([\s\S]*?)<\/data>/.exec(all)?.[1];
         const raw = /<data type="activity_input">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
-        const input = JSON.parse(raw) as { requested_type?: string; instructions?: string | null; source_text?: string | null; writing_guide?: { length_words: number | null; task_type?: string } };
+        const input = JSON.parse(raw) as { requested_type?: string; instructions?: string | null; source_text?: string | null; writing_guide?: { length_words: number | null; task_type?: string }; talk_guide?: { task_type?: string } };
         // "[invalid]" trong instructions → output luôn hỏng, để test nhánh 422; "[unsuitable]"/"[no_content]" trong tài liệu → model từ chối.
         const unusable = /\[(unsuitable|no_content)\]/.exec(input.source_text ?? "")?.[1];
         // writing_guide (G1): đề kèm content_points, nêu số từ trừ khi instructions có "[no-length]".
@@ -272,6 +276,8 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             ? { title: "Reply to Sarah", email: { from: "Sarah Jenkins, Office Manager", to: "Alex Chen, Event Coordinator", subject: "Staff party", body: "Hi Alex,\nWe are planning the staff party next month. Can you help?\nThanks,\nSarah" }, content_points: [] }
             : guide
             ? { title: "Email to Sam", task: `Write an email to Sam.\n- say where to meet\n- say what to do\n- say what to bring${guide.length_words && !input.instructions?.includes("[no-length]") ? `\n\nWrite ${guide.length_words} words or more.` : ""}`, maxWords: 50, content_points: ["say where to meet", "say what to do", "say what to bring"] }
+            : input.requested_type === "TALK" && input.talk_guide?.task_type === "IELTS_PART_2"
+            ? { ...(MOCK_ACTIVITIES.TALK as object), question: "Describe a hobby you enjoy." }
             : (MOCK_ACTIVITIES[input.requested_type ?? ""] ?? {});
         // "[tfng-dispute]" trong instructions → câu TFNG thứ 2 thành câu bài đọc không nói tới; bước kiểm trả NOT_GIVEN cho câu có "[ng]".
         // "[wrong-solution]" → lời giải mẫu tính sai (in n thay vì tổng), để test chạy thật lời giải + 422.

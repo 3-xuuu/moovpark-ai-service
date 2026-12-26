@@ -19,7 +19,8 @@ export const TranslateRequest = Type.Object(
         // Nhận cả trường BE lưu thêm (id, thời gian…): server chỉ đụng vào chữ, phần còn lại trả nguyên.
         activity: Type.Object(
             {
-                type: Type.Union(SUPPORTED_TYPES.map((t) => Type.Literal(t))),
+                // Đề nói tự do luôn bằng tiếng Anh; dịch một nửa (câu hỏi, không có cues/info) thì hỏng đề.
+                type: Type.Union(SUPPORTED_TYPES.filter((t) => t !== "TALK").map((t) => Type.Literal(t))),
                 title: Type.String({ minLength: 1, maxLength: 200 }),
                 content: Type.Record(Type.String(), Type.Unknown()),
             },

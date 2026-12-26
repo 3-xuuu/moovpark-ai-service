@@ -22,13 +22,15 @@ describe("POST /api/moov-app/activities/translate", () => {
     const url = "/api/moov-app/activities/translate";
     const headers = { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" };
 
-    it("dịch đủ 14 loại, giữ nguyên cấu trúc và trường BE lưu thêm; bài lặp lại lấy từ cache", async () => {
+    it("dịch đủ mọi loại trừ TALK, giữ nguyên cấu trúc và trường BE lưu thêm; bài lặp lại lấy từ cache", async () => {
         const app = Fastify();
         registerMoovAppRoutes(app);
         const gateway = await import("../src/llm/gateway.js");
         const llm = vi.spyOn(gateway, "streamChat");
         let mcq: Activity | undefined;
-        for (const type of SUPPORTED_TYPES) {
+        // Đề nói tự do luôn bằng tiếng Anh: không dịch.
+        expect((await app.inject({ method: "POST", url, headers, payload: { activity: await sample("TALK"), target_language: "vi" } })).statusCode).toBe(400);
+        for (const type of SUPPORTED_TYPES.filter((t) => t !== "TALK")) {
             const activity = { ...(await sample(type)), id: 991, createdAt: "2026-11-25" };
             if (type === "MCQ") mcq = activity;
             const res = await app.inject({ method: "POST", url, headers, payload: { activity, target_language: "vi" } });
