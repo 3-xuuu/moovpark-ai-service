@@ -225,6 +225,11 @@ export function clip(s: string, max: number): string {
     const space = cut.lastIndexOf(" ");
     return (space > 0 ? cut.slice(0, space) : cut.replace(/[\uD800-\uDBFF]$/, "")).trimEnd();
 }
+/** Lý do cắt giữa câu thì có "…": trước đó giáo viên thấy câu cụt ("…(ví dụ: xác nhận ngày giờ cụ thể, số lượng", chấm thử 27/12). */
+const clipReason = (s: string) => {
+    const cut = clip(s, 299);
+    return s.length <= 300 ? s : /[.!?]$/.test(cut) ? cut : `${cut}…`;
+};
 const text = (v: unknown) => (typeof v === "string" ? v.normalize("NFC").trim() : "");
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
@@ -346,7 +351,7 @@ const OVERVIEW_CAP = 5;
 const needsOverview = (input: WritingGradeRequestT) => input.rubric === "IELTS_ACADEMIC" && input.task_type === "IELTS_TASK_1";
 /** Model ghi "không có" bằng "", "none"… hoặc chép lại câu mở đầu mà chính nó xếp là nêu đề tài: đều là không có câu tổng quan. */
 const noOverview = (o: Record<string, unknown>) =>
-    text(o.opening_says).toUpperCase() !== "RESULT" && (/^(?:null|none)?$/i.test(text(o.overview)) || text(o.overview) === text(o.opening));
+    text(o.opening_says).toUpperCase() !== "RESULT" && (/^(?:null|none)?$/i.test(text(o.overview)) || sameSentence(text(o.overview), text(o.opening)));
 const integer = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v) : v);
 
 /** Output model → kết quả đã kiểm. Sai khuôn → throw (lý do gửi lại model, không chứa chữ của bài). */
@@ -369,7 +374,7 @@ export function readGrade(raw: unknown, ctx: Ctx): Read {
         if (score !== null && !(Number.isInteger(score) && (score as number) >= 0 && (score as number) <= max)) throw new Error(`criterion ${code}: "score" must be a whole number from 0 to ${max}, or null`);
         const quotes = quotesIn(ctx.answer, c.evidence);
         if (typeof score === "number" && score > 0 && !quotes.length) soft.push(`the evidence for ${code} is not copied exactly from the answer; quote 1 to 3 pieces of the answer character for character`);
-        return { code, status: score === null ? "NOT_ASSESSED" : "ASSESSED", score: score as number | null, max, evidence: quotes.map((quote) => ({ quote, response_id: null })), reason: clip(text(c.reason), 300) };
+        return { code, status: score === null ? "NOT_ASSESSED" : "ASSESSED", score: score as number | null, max, evidence: quotes.map((quote) => ({ quote, response_id: null })), reason: clipReason(text(c.reason)) };
     });
     // Lời nhắc ngôn ngữ của nhận xét đã gồm "reason": không nhắc hai lần (fewerSoft đếm số lỗi mềm).
     if (englishReason(criteria, ctx.input.feedback_language) && !soft.includes(WRITE_VI)) soft.push('write every "reason" in Vietnamese');

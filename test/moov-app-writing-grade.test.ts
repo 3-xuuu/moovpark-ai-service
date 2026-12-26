@@ -490,7 +490,7 @@ describe("writing/grade: IELTS (W2)", () => {
             const r = readGrade({ status: "GRADED", criteria, corrections: [], flags: [], confidence: "HIGH", feedback: { strengths: ["Clear."], next_steps: ["Add detail."], summary: "Clear work." }, ...extra }, { input, rule, answer: input.answer_text } as Parameters<typeof readGrade>[1]);
             return [r.criteria[0]!.score, r.soft.length];
         };
-        for (const overview of [null, "", " ", "none", "None", "null", [], {}, 0, false, opening]) expect([overview, read({ opening, opening_says: "TOPIC", overview })]).toEqual([overview, [5, 1]]);
+        for (const overview of [null, "", " ", "none", "None", "null", [], {}, 0, false, opening, opening.slice(0, -1), `"${opening}"`]) expect([overview, read({ opening, opening_says: "TOPIC", overview })]).toEqual([overview, [5, 1]]);
         for (const extra of [{ opening_says: "TOPIC", overview: "Car trips rose." }, { opening_says: "RESULT", overview: opening }, { opening_says: "result", overview: null }]) expect([extra, read({ opening, ...extra })]).toEqual([extra, [8, 0]]);
         expect([read({}), read({}, 5), read({ opening, opening_says: "TOPIC", overview: null }, 5)]).toEqual([[8, 1], [5, 0], [5, 0]]);
     });
@@ -520,7 +520,14 @@ describe("writing/grade: IELTS (W2)", () => {
         expect([unquoted.criteria[0]!.status, unquoted.criteria[0]!.reason, unquoted.feedback.next_steps.length]).toEqual(["NOT_ASSESSED", "Bài đủ ý, còn vài lỗi nhỏ.", 2]);
         const llm = await import("../src/llm/gateway.js");
         const real = llm.streamChat;
-        vi.spyOn(llm, "streamChat").mockImplementation(async (p) => { const r = await real(p); return { ...r, content: r.content.replaceAll("Bài đủ ý, còn vài lỗi nhỏ.", "Covers the task.") }; });
+        vi.spyOn(llm, "streamChat").mockImplementation(async (p) => {
+            // Chỉ lý do đầu của lượt trung vị viết tiếng Anh: các lượt khác sạch nên thứ tự trừ điểm/tính độ tin mới lộ.
+            const r = await real(p);
+            const o = JSON.parse(r.content) as { criteria: { score: number; reason: string }[] };
+            o.criteria.forEach((c, i) => { c.score = [[6, 8, 8, 8], [7, 8, 8, 9], [8, 8, 7, 8]][p.seed! - 1]![i]!; });
+            if (p.seed === 2) o.criteria[0]!.reason = "Covers the task.";
+            return { ...r, content: JSON.stringify(o) };
+        });
         const english = await ok(near);
         expect([english.criteria[0]!.reason, english.confidence]).toEqual([expect.stringMatching(/^Covers the task\. Trừ 1 band/), "MEDIUM"]);
     });
@@ -655,9 +662,15 @@ describe("writing-grade: hàm nhỏ", () => {
             { feedback: { ...good, next_steps: ["Em đáp ứng yêu cầu字数 nhé."] } },
             { criteria: ["CONTENT", "ORGANISATION", "LANGUAGE"].map((code) => ({ code, evidence: ["Yesterday"], reason: "Bài đủ 内容 của đề.", score: 4 })) },
             { corrections: [{ original: "buyed", suggestion: "bought", type: "VERB_TENSE", explanation: "Quá khứ 过去 của buy là bought." }] },
+            { corrections: [{ original: "buyed", suggestion: "bought 购买", type: "VERB_TENSE", explanation: "Quá khứ của buy là bought." }] },
         ];
         for (const over of chinese) expect(read(over).soft).toEqual([expect.stringContaining("Chinese characters")]);
         expect(read({}).soft).toEqual([]);
+        // Lý do quá 300 ký tự: cắt ở cuối câu, hoặc giữa câu thì có "…".
+        const reason = (text: string) => read({ criteria: ["CONTENT", "ORGANISATION", "LANGUAGE"].map((code) => ({ code, evidence: ["Yesterday"], reason: text, score: 4 })) }).criteria[0]!.reason;
+        expect(reason("Bài thiếu " + "một ý ".repeat(60))).toMatch(/^Bài thiếu .*[^ ]…$/);
+        expect(reason("Bài thiếu " + "một ý ".repeat(60)).length).toBeLessThanOrEqual(300);
+        expect([reason("Bài đủ ý. ".repeat(40).trim()).at(-1), reason("đ".repeat(300))]).toEqual([".", "đ".repeat(300)]);
     });
 
     it("Academic Task 1: thiếu khoá overview → nhắc; câu mở bài đã nêu kết quả (RESULT) thì không bị trần", () => {
