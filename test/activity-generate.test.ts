@@ -711,6 +711,26 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(a.content.text).toBe("Quang hợp diễn ra chủ yếu ở {{1}}. Trong tế bào, sắc tố {{2}} giúp hấp thụ năng lượng ánh sáng.");
     });
 
+    it("FILL_BLANK: đáp án khai thừa, không ô nào trỏ tới (sách Fun for Movers 26/12: 6 đáp án, 5 ô) → bỏ, đánh số lại; thừa quá một phần ba thì báo lỗi", () => {
+        const words = ["played", "bought", "had", "sent", "cleaned", "ate"];
+        const fill = (...ns: number[]) => toActivity(ofType("FILL_BLANK", { content_language: "en", instructions: null, source: null }), {
+            title: "Past simple", explanation: "Read each sentence.", text: ns.map((n) => `Friend number ${"abcdefg"[n - 1]} {{${n}}} it.`).join(" "), blanks: words.map((w) => ({ answers: [w] })),
+        });
+        const a = fill(1, 2, 4, 5, 6);
+        expect(a.content.text).toBe("Friend number a {{1}} it. Friend number b {{2}} it. Friend number d {{3}} it. Friend number e {{4}} it. Friend number f {{5}} it.");
+        expect((a.content.blanks as { answers: string[] }[]).map((b) => b.answers[0])).toEqual(["played", "bought", "sent", "cleaned", "ate"]);
+        expect((fill(1, 2, 4, 5).content.blanks as unknown[]).length).toBe(4);
+        expect(() => fill(1, 2, 4)).toThrow(/placeholders \[1, 2, 4\] but blanks has 6/);
+        // Ô viết hỏng thì học sinh thấy ký hiệu lạ → báo model, không coi là đáp án thừa.
+        for (const broken of ["{{ 3 }}", "{3}", "{{3}", "___"]) {
+            expect(() => toActivity(ofType("FILL_BLANK", { content_language: "en", instructions: null, source: null }), {
+                title: "Past simple", explanation: "Read each sentence.", text: `Tom {{1}} it. He {{2}} it too. He ${broken} his bike.`, blanks: words.slice(0, 3).map((w) => ({ answers: [w] })),
+            }), broken).toThrow(/but blanks has 3/);
+        }
+        expect(() => fill(1, 2, 4, 5, 7)).toThrow(/placeholders \[1, 2, 4, 5, 7\] but blanks has 6/);
+        expect(() => fill(1, 2, 4, 5, 5)).toThrow(/but blanks has 6/);
+    });
+
     it("FILL_BLANK: một ô đặt hai lần (Stage 1 24/12 bài 15.3) → chỗ lặp thành ô mới cùng đáp án; có số ô lạ thì vẫn báo lỗi", () => {
         const fill = (text: string) => toActivity(ofType("FILL_BLANK", { content_language: "vi", instructions: null, source: null }), {
             title: "Hướng di chuyển", explanation: "Mỗi lệnh làm rô-bốt đi một hướng.", text, blanks: [{ answers: ["tiến lên"] }, { answers: ["lùi lại"] }],
@@ -1663,7 +1683,8 @@ describe("activity output validation", () => {
                 const user = String(p.messages[1]!.content);
                 const kind = /<data type="(\w+?)_input">/.exec(user)![1]!;
                 if (kind === "activity" && p.messages[2]) outputs.push(String(p.messages[2].content));
-                if (checks[kind as "mcq_check"]) return say(checks[kind as "mcq_check"]);
+                const check = checks[kind as "mcq_check"];
+                if (check) return say(Array.isArray(check) ? check.shift() ?? {} : check); // mảng: câu trả lời cho từng lần kiểm
                 if (kind !== "activity" && kind !== "unseen_story") return say(kind === "topic_check" ? { verdict: "covered" } : {});
                 sent.push(`${kind} ${String(p.messages.at(-1)!.content)}`);
                 const next = turns[turn++];
@@ -1751,6 +1772,43 @@ describe("activity output validation", () => {
             const third = r.sent.filter((s) => s.startsWith("activity"))[2]!;
             expect(third).toContain(`nothing tells "kitten" apart`);
             expect(r.outputs.at(-1)).toContain("A baby cat");
+        });
+
+        it("bỏ câu không để lại chữ cụt: sau \"Mr.\", trong \"7 a.m.\", số thứ tự, tên người nói (review 27/12)", () => {
+            const drop = (text: string, ...ns: number[]) => dropSentences({ text, blanks: Array.from({ length: 3 }, (_, i) => ({ answers: ["abc"[i]!] })) }, ns)?.text;
+            expect(drop("Tom {{1}} a cat. Sue {{2}} it. Mr. Brown has got a {{3}} stomach-ache. Sue is sad.", 3)).toBe("Tom {{1}} a cat. Sue {{2}} it. Sue is sad.");
+            expect(drop("Tom {{1}} it. Sue {{2}} it. He {{3}} up at 7 a.m. every day. He is happy.", 3)).toBe("Tom {{1}} it. Sue {{2}} it. He is happy.");
+            expect(drop("1. Tom {{1}} it. 2. Sue {{2}} it. 3. He {{3}} his bike.", 3)).toBe("1. Tom {{1}} it. 2. Sue {{2}} it.");
+            expect(drop("1. Tom {{1}} it. 2. Sue {{2}} it. 3. He {{3}} his bike.", 2)).toBe("1. Tom {{1}} it. 3. He {{2}} his bike.");
+            expect(drop("a. Tom {{1}} it.\nb. Sue {{2}} it.\nc. He {{3}} it.", 2)).toBe("a. Tom {{1}} it.\nc. He {{2}} it.");
+            expect(drop("Câu 1. Mẹ {{1}} rau.\n\nCâu 2. Bố {{2}} cây.\n\nCâu 3. Bé {{3}} hoa.", 3)).toBe("Câu 1. Mẹ {{1}} rau.\n\nCâu 2. Bố {{2}} cây.");
+            expect(drop("Doctor: What {{1}} the matter {{2}}?\nTom: I have got a {{3}}. It hurts a lot.", 3)).toBe("Doctor: What {{1}} the matter {{2}}?\nTom: It hurts a lot.");
+            // Dòng không bị bỏ thì giữ nguyên, kể cả dòng chỉ có số.
+            expect(drop("How old is Sue?\n9.\nTom {{1}} it. Sue {{2}} it. He {{3}} it.", 3)).toBe("How old is Sue?\n9.\nTom {{1}} it. Sue {{2}} it.");
+        });
+
+        it("hết lượt soạn lại mà một ô vẫn sai → bỏ câu có ô đó, kiểm lại; quá nửa số ô sai hay môn Toán thì vẫn 422", async () => {
+            const LIST = "1. Tom {{1}} football.\n2. He {{2}} a present.\n3. He {{3}} his bike.";
+            const wrong = (...ns: number[]) => ({ blank_check: { blanks: ns.map((n) => ({ n, verdict: "wrong", why: "x", answer: "eat" })) } });
+            const three = fill(LIST, ["played", "bought", "cleaned"]);
+            // Lượt kiểm lại trên bài đã bỏ câu không còn ô 3 nên lời chê ô 3 rơi mất như thật.
+            const r = await run({ topic: "wrong one", requested_type: "FILL_BLANK" }, [three, three, ok], wrong(3));
+            expect(r).toMatchObject({ turns: 3, content: { text: "1. Tom {{1}} football.\n2. He {{2}} a present.", explanation: null } });
+            expect(r.content!.blanks).toHaveLength(2);
+            expect(r.sent[1]).toContain("recompute it");
+            // Có bài dự phòng đã qua kiểm thì dùng bài đó, không cắt bài lượt cuối.
+            const backup = fill("Tom {{1}} football. He {{2}} a present. He {{3}} his bike. He is {{4}} years old.", ["played", "bought", "cleaned", "9"]);
+            const given = { blanks: [{ n: 4, verdict: "given", why: "x" }] };
+            expect(await run({ topic: "wrong backup", requested_type: "FILL_BLANK", source: { kind: "TEXT", text: `${STORY} Tom is 9 years old.` } }, [backup, three, ok], { blank_check: [given, {}, wrong(3).blank_check] }))
+                .toMatchObject({ turns: 3, content: { text: "Tom {{1}} football. He {{2}} a present. He {{3}} his bike. He is 9 years old." } });
+            // Câu bỏ đi kéo theo ô đúng, còn 1/4 ô → 422.
+            const packed = fill("Tom {{4}} football, {{2}} a present and {{3}} an email. He {{1}} his bike.", ["cleaned", "bought", "sent", "played"]);
+            expect(await run({ topic: "wrong packed", requested_type: "FILL_BLANK" }, [packed, packed], wrong(4))).toMatchObject({ error: { status: 422 }, turns: 2 });
+            // Bỏ câu 1 rồi, lượt kiểm lại vẫn chê ô 1 (câu 2 cũ) → 422, không trả bài còn ô sai.
+            expect(await run({ topic: "wrong again", requested_type: "FILL_BLANK" }, [three, three], wrong(1))).toMatchObject({ error: { status: 422 }, turns: 2 });
+            expect(await run({ topic: "wrong two", requested_type: "FILL_BLANK" }, [three, three], wrong(2, 3))).toMatchObject({ error: { status: 422 }, turns: 2 });
+            const sums = fill("Lan có {{1}} viên bi. An có {{2}} viên. Cả hai có {{3}} viên.", ["5", "3", "9"]);
+            expect(await run({ topic: "wrong sum", requested_type: "FILL_BLANK", subject: "Toán", content_language: "vi", source: null }, [sums, sums], wrong(3))).toMatchObject({ error: { status: 422 }, turns: 2 });
         });
 
         it("bài dự phòng cứu được bằng khung từ thì cứu, không 422", async () => {
@@ -2695,7 +2753,7 @@ describe("activity output validation", () => {
         // Ô vừa đổi chỗ được vừa bị lượt kiểm phán sai đáp án: giữ phán "sai", không điền sẵn đáp án sai vào câu.
         const wrong = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "wrong", answer: "rễ", why: "x" }, { n: 2, verdict: "ok" }, { n: 3, verdict: "ok" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
         spy.mockReset().mockResolvedValueOnce(listed).mockResolvedValueOnce(wrong).mockResolvedValueOnce(listed).mockResolvedValueOnce(wrong);
-        await expect(generateActivity({ ...input, topic: "Các bộ phận của cây xanh" })).rejects.toThrow(/miscalculated/);
+        await expect(generateActivity({ ...input, subject: "Khoa học", topic: "Các bộ phận của cây xanh" })).rejects.toThrow(/miscalculated/);
         spy.mockRestore();
     });
 
