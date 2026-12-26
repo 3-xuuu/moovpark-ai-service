@@ -751,7 +751,7 @@ async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (ra
         } catch (error) {
             if (error instanceof AiActionError) throw error;
             const softError = error as { soft?: boolean; value?: T };
-            const late = attempt === 1 && Date.now() > softRetryUntil;
+            const late = Date.now() > softRetryUntil;
             if ((attempt === last || late) && softError.soft && softError.value) {
                 logger.warn({ reason: (error as Error).message, late }, "course outline soft problems remain after retry, returned anyway");
                 return softError.value;
@@ -834,7 +834,7 @@ export async function generateOutline(request: CourseOutlineRequestT, signal?: A
     let plans: PlanEntry[][][];
     try {
         plans = await mapLimit(chunks, perLesson ? LESSON_PLAN_CONCURRENCY : PLAN_CONCURRENCY, (ns) =>
-            callJson(buildPlanMessages(planInput, skeleton, ns), 300 + ns.reduce((sum, x) => sum + counts[x - 1]!, 0) * 60, (raw) => toPlans(input, raw, ns), meter, both),
+            callJson(buildPlanMessages(planInput, skeleton, ns), 300 + ns.reduce((sum, x) => sum + counts[x - 1]!, 0) * 60, (raw) => toPlans(planInput, raw, ns), meter, both),
         );
     } catch (error) {
         stop.abort();
