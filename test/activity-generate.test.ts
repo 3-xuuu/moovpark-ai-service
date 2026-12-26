@@ -3584,7 +3584,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const two = make("Vòng lặp", { rows: [">..o.o.*"], allowedBlocks: ["FORWARD", "PICK"], maxBlocks: 6 }, { instructions: "tối đa 5 khối, nhặt 2 xu" });
         expect([coinsIn(two.rows as string[]), two.maxBlocks]).toEqual([2, 5]);
         expect(two.starBlocks).toBeLessThanOrEqual(5);
-        expect(make("nhặt xu", { rows: [">...o.*"], allowedBlocks: ["FORWARD", "PICK"], task: "Nhặt xu rồi tới cờ." }, { instructions: "toi da 4 khoi" })).toMatchObject({ rows: [">.o*"], maxBlocks: 4, starBlocks: 4 });
+        expect(make("nhặt xu", { rows: [">...o.*"], allowedBlocks: ["FORWARD", "PICK"], task: "Nhặt xu rồi tới cờ." }, { instructions: "toi da 4 khoi" })).toMatchObject({ rows: [">o.*"], maxBlocks: 4, starBlocks: 4 });
         expect(make("robot", { rows: [">..*"], maxBlocks: 9 }, { instructions: "dùng ít nhất 2 khối" }).maxBlocks).toBe(9);
         expect(make("robot", { rows: [">.*", "..."], task: "Robot ơi... hãy tới lá cờ!" }).rows).toEqual([">.*", "..."]);
         expect(() => make("robot", { rows: [">...*"], task: "Bản đồ:\n- '.' là cát" })).toThrow(/drawn map/);
