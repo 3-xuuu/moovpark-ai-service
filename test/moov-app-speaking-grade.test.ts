@@ -451,16 +451,22 @@ describe("POST /api/moov-app/speaking/grade", () => {
         b = (await ask("mumble")).body;
         expect([holistic(b), b.flags, b.confidence]).toEqual([[["HOLISTIC", "ASSESSED", 1, 3]], [], "LOW"]);
         expect(b.criteria[0].evidence).toEqual([{ quote: "welcome riverside library", response_id: "q1" }]);
+        // đọc gần đủ bài mà khó nghe: không bảo "đọc hết"
+        expect(b.feedback).toEqual({ strengths: [], next_steps: ["Bạn đọc chậm, rõ từng từ của đoạn văn nhé."], summary: "Máy khó nghe ra đoạn văn trong bản ghi." });
 
         // đường bài dài của máy chấm báo NO_SPEECH cả khi em nói rõ mà khớp đoạn văn quá ít (prod 26/12): máy nghe chữ nghe rõ ≥ 5 từ thì xét bản chữ.
-        // đọc nửa đầu rồi dừng → 1; nói chuyện khác → 0 OFF_TOPIC (trước đó 422 "hãy đọc to hơn")
-        engine.partial = { "/score": refused(422, "NO_SPEECH"), "/speech": speech("Welcome to the Riverside Library. Our opening hours have changed this month.") };
+        // đọc vài câu đầu rồi dừng → 1 (5/18 từ dài của đoạn văn: quy tắc cũ tính trên đoạn văn ra 0); nói chuyện khác → 0 OFF_TOPIC (trước đó 422 "hãy đọc to hơn")
+        engine.partial = { "/score": refused(422, "NO_SPEECH"), "/speech": speech("Welcome to the Riverside Library. Our opening hours") };
         b = (await ask("partial")).body;
         expect([holistic(b), b.confidence, b.feedback.summary]).toEqual([[["HOLISTIC", "ASSESSED", 1, 3]], "LOW", "Máy chỉ nghe ra một phần đoạn văn trong bản ghi."]);
         expect(b.feedback.next_steps).toEqual(["Bạn đọc hết đoạn văn, chậm và rõ từng từ nhé."]);
         engine.chat = { "/score": refused(422, "NO_SPEECH"), "/speech": speech("My favourite sport is football and I play it every weekend with friends.") };
         b = (await ask("chat")).body;
         expect([holistic(b), b.flags, b.confidence]).toEqual([[["HOLISTIC", "ASSESSED", 0, 3]], ["OFF_TOPIC"], "LOW"]);
+        // đọc đủ bài mà máy chấm không nghe ra (thường micro nhỏ), hay chỉ "um, er…": giữ 422 để em ghi lại
+        engine.faint = { "/score": refused(422, "NO_SPEECH"), "/speech": speech(passage) };
+        engine.fill = { "/score": refused(422, "NO_SPEECH"), "/speech": speech("um uh er um hmm er") };
+        expect([(await ask("faint")).status, (await ask("fill")).status]).toEqual([422, 422]);
 
         // nói tiếng Việt → NOT_RATEABLE WRONG_LANGUAGE; máy nghe đoán là tiếng khác mà máy chấm khớp được đoạn văn → vẫn chấm
         engine.vi = { "/score": refused(422, "OFF_SCRIPT"), "/speech": speech("xin chào các bạn hôm nay", { foreign: 0.9 }) };
