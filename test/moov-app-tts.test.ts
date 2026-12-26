@@ -138,12 +138,16 @@ describe("POST /api/moov-app/tts", () => {
             [{ language: "en", lines: [line, { text: "🌳🌳" }] }, "INVALID_REQUEST", /^lines\[1\]: /],
             [{ language: "de", lines: [line] }, "LANGUAGE_NOT_SUPPORTED", /^lines\[0\]: /],
             [{ language: "en", lines: [{ text: "a ".repeat(400) }, { text: "b ".repeat(400) }] }, "INVALID_REQUEST", /tối đa 1500/],
+            [{ language: "en", lines: [{ text: "a".repeat(1501) }] }, "INVALID_REQUEST", null],
         ] as const) {
             const r = await post(bad);
             expect([r.statusCode, r.json().error.code]).toEqual([400, code]);
             if (message) expect(r.json().error.message).toMatch(message);
         }
         expect(speak).not.toHaveBeenCalled();
+        // Độc thoại viết trong một dòng dài bằng cả lời băng (web của moov-app cho phép) vẫn đọc được.
+        const long = await post({ language: "en", lines: [{ text: `${"abcd ".repeat(299)}end.` }] });
+        expect([long.statusCode, speak.mock.calls.length]).toEqual([200, 1]);
         await app.close();
     });
 

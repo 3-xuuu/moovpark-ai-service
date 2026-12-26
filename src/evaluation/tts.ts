@@ -4,6 +4,9 @@ import { AUDIO_MAX_BYTES, speak, WAVENET_LANGS, type SpeakResult } from "../llm/
 import { joinMp3 } from "../llm/mp3.js";
 import { AiActionError } from "../billing/charged.js";
 
+/** Bài nghe (BE issue #14): tổng chữ mọi dòng (sau khi bỏ emoji), ~1,5–2 phút đọc. Google nhận tối đa 5000 byte một lượt: 1500 chữ có dấu ≤ 4500 byte. */
+export const LINES_MAX_CHARS = 1500;
+
 /**
  * POST /api/moov-app/tts — đọc to (BE 12/12 mục 8.1): hướng dẫn/câu hỏi khoá Scratch Jr (moov-app dựng một lần lúc xuất bản rồi
  * lưu) và extension `text2speech` của Sân khấu Khối (từng câu ngắn lúc em chạy dự án). moov-app chỉ gửi chữ thuần và mã ngôn ngữ.
@@ -13,8 +16,8 @@ export const TtsRequest = Type.Object(
     {
         // Gửi `text` (một đoạn, một giọng) hoặc `lines` (bài nghe: nhiều dòng, mỗi dòng một giọng, trả một file mp3).
         text: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
-        // Dòng nhận đúng khuôn `content.script` của bài LISTENING (id, speaker bỏ qua) để moov-app gửi thẳng.
-        lines: Type.Optional(Type.Array(Type.Object({ text: Type.String({ minLength: 1, maxLength: 1000 }), voice: Voice, id: Type.Optional(Type.String({ maxLength: 40 })), speaker: Type.Optional(Type.Union([Type.String({ maxLength: 100 }), Type.Null()])) }, { additionalProperties: false }), { minItems: 1, maxItems: 20 })),
+        // Dòng nhận đúng khuôn `content.script` của bài LISTENING (id, speaker bỏ qua) để moov-app gửi thẳng. Một dòng được dài bằng cả lời băng: giáo viên viết độc thoại trong một ô.
+        lines: Type.Optional(Type.Array(Type.Object({ text: Type.String({ minLength: 1, maxLength: LINES_MAX_CHARS }), voice: Voice, id: Type.Optional(Type.String({ maxLength: 40 })), speaker: Type.Optional(Type.Union([Type.String({ maxLength: 100 }), Type.Null()])) }, { additionalProperties: false }), { minItems: 1, maxItems: 20 })),
         // Im lặng giữa hai dòng (chỉ dùng với `lines`).
         pause_ms: Type.Optional(Type.Integer({ minimum: 0, maximum: 3000 })),
         language: Type.String({ minLength: 1, maxLength: 16 }),
@@ -125,8 +128,6 @@ export async function synthesize(p: PreparedTts, signal?: AbortSignal, options: 
     return { ...(await job), cached: false };
 }
 
-/** Bài nghe (BE issue #14): tổng chữ mọi dòng (sau khi bỏ emoji), ~1,5–2 phút đọc. */
-export const LINES_MAX_CHARS = 1500;
 const DEFAULT_PAUSE_MS = 700;
 export type PreparedLines = { lines: PreparedTts[]; pauseMs: number };
 
