@@ -18,3 +18,7 @@
 {"id": "ok-phan-so", "title": "Nối phân số với cách đọc", "pairs": [["1/2", "một phần hai"], ["3/4", "ba phần tư"], ["2/5", "hai phần năm"], ["5/2", "năm phần hai"]], "crossed": []}
 {"id": "ok-tu-trai-nghia", "title": "Nối từ trái nghĩa", "pairs": [["cao", "thấp"], ["dài", "ngắn"], ["to", "nhỏ"], ["nhanh", "chậm"]], "crossed": []}
 {"id": "ok-thi", "title": "Match the tense with the example", "pairs": [["present simple", "She walks to school every day."], ["present continuous", "She is walking to school now."], ["past simple", "She walked to school yesterday."]], "crossed": []}
+{"id": "sai-loai-tu", "title": "Nối từ với loại từ", "pairs": [["chạy", "Động từ"], ["đẹp", "Tính từ"], ["học sinh", "Danh từ"], ["rất", "Quan hệ từ"]], "crossed": [], "untrue": [4]}
+{"id": "sai-chau-luc", "title": "Nối nước với châu lục", "pairs": [["Việt Nam", "Châu Á"], ["Pháp", "Châu Âu"], ["Ai Cập", "Châu Mỹ"]], "crossed": [], "untrue": [3]}
+{"id": "sai-en-past", "title": "Match the verbs with their past forms", "pairs": [["go", "went"], ["eat", "ate"], ["buy", "bringed"], ["see", "saw"]], "crossed": [], "untrue": [3]}
+{"id": "sai-khoa-hoc", "title": "Nối con vật với nhóm", "pairs": [["Cá voi", "Lớp cá"], ["Đại bàng", "Lớp chim"], ["Ếch", "Lớp lưỡng cư"], ["Rắn", "Lớp bò sát"]], "crossed": [], "untrue": [1]}

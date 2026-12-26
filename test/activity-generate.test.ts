@@ -878,6 +878,10 @@ describe("activity contract shape (trang 3–6)", () => {
             spy.mockReset().mockResolvedValueOnce(reply(vague)).mockImplementationOnce(judge(crossed)).mockResolvedValueOnce(reply({ title: "Nối" }));
             expect(lefts(await generateActivity({ ...input, topic: "Phân loại từ (tiết 3)" }))).toEqual(["chạy", "đẹp", "học sinh"]);
             expect(spy).toHaveBeenCalledTimes(3);
+            // Cặp sai kiến thức ("rất ↔ Quan hệ từ"): báo cho lượt làm lại, vẫn sai thì bỏ cặp đó.
+            spy.mockReset().mockResolvedValueOnce(reply(vague)).mockImplementationOnce(judge([[1], [2], [3], []])).mockResolvedValueOnce(reply(vague)).mockImplementationOnce(judge([[1], [2], [3], []]));
+            expect(lefts(await generateActivity({ ...input, topic: "Phân loại từ (tiết 4)" }))).toEqual(["chạy", "đẹp", "học sinh"]);
+            expect(String(spy.mock.calls[2]![0].messages.at(-1)!.content)).toContain('invalid: "nhanh nhẹn" – "Từ chỉ đặc điểm": a careful teacher would not accept this pair');
             // Giáo viên dặn 4 cặp: không bỏ bớt.
             spy.mockReset().mockResolvedValueOnce(reply(vague)).mockImplementationOnce(judge(crossed)).mockResolvedValueOnce(reply(vague)).mockImplementationOnce(judge(crossed));
             expect(lefts(await generateActivity({ ...input, instructions: "Tạo 4 cặp" }))).toHaveLength(4);
@@ -886,16 +890,20 @@ describe("activity contract shape (trang 3–6)", () => {
                 spy.mockReset().mockImplementationOnce(judge(fits, shape));
                 return crossedPairs({ pairs: vague.pairs.map((p) => ({ ...p, leftImageMediaId: null })) }, "Nối từ", input, { promptTokens: 0, completionTokens: 0 });
             };
-            expect(await groups([[1, 2], [2], [3], [4]])).toEqual([]);
-            expect(await groups([[1, 2], [2, 3], [3, 1], [4]])).toEqual([[0, 1, 2]]);
-            expect(await groups([[1, 2], [2, 1], [3, 4], [4, 3]])).toEqual([[0, 1], [2, 3]]);
-            for (const broken of [() => ({}), () => ({ items: "x" }), () => ({ items: [null, { n: 1, fits: "a" }, { n: 2, fits: ["z", 5, null] }] })]) expect(await groups(crossed, broken)).toEqual([]);
+            const fine = { crossed: [], untrue: [] };
+            expect(await groups([[1, 2], [2], [3], [4]])).toEqual(fine);
+            expect(await groups([[1, 2], [2, 3], [3, 1], [4]])).toEqual({ crossed: [[0, 1, 2]], untrue: [] });
+            expect(await groups([[1, 2], [2, 1], [3, 4], [4, 3]])).toEqual({ crossed: [[0, 1], [2, 3]], untrue: [] });
+            for (const broken of [() => ({}), () => ({ items: "x" }), () => ({ items: [null, { n: 1, fits: "a" }] })]) expect(await groups(crossed, broken)).toEqual(fine);
+            // Cặp lượt kiểm không công nhận; quá nửa bài thì là lượt kiểm thiếu thông tin (bài theo tranh, theo truyện).
+            expect(await groups([[1], [2], [3], []])).toEqual({ crossed: [], untrue: [3] });
+            expect(await groups([[1], [], [], []])).toEqual(fine);
             // Bài toàn số, bài có ảnh, bài lấy từ kho chữ: không gọi lượt kiểm.
             spy.mockReset();
             const none = (pairs: object[], over: Partial<ActivityGenerateRequestT> = {}) => crossedPairs({ pairs }, "Nối", { ...input, ...over }, { promptTokens: 0, completionTokens: 0 });
-            expect(await none([{ left: "2 + 3", right: "5", leftImageMediaId: null }, { left: "4 + 4", right: "8", leftImageMediaId: null }])).toEqual([]);
-            expect(await none([{ left: "", right: "5", leftImageMediaId: "m1" }, { left: "a", right: "8", leftImageMediaId: null }])).toEqual([]);
-            expect(await none(vague.pairs.map((p) => ({ ...p, leftImageMediaId: null })), { topic: "Từ láy" })).toEqual([]);
+            expect(await none([{ left: "2 + 3", right: "5", leftImageMediaId: null }, { left: "4 + 4", right: "8", leftImageMediaId: null }])).toEqual(fine);
+            expect(await none([{ left: "", right: "5", leftImageMediaId: "m1" }, { left: "a", right: "8", leftImageMediaId: null }])).toEqual(fine);
+            expect(await none(vague.pairs.map((p) => ({ ...p, leftImageMediaId: null })), { topic: "Từ láy" })).toEqual(fine);
             expect(spy).not.toHaveBeenCalled();
         } finally {
             spy.mockRestore();

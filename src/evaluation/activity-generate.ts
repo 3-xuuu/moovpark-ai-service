@@ -3742,14 +3742,15 @@ export async function disputedOptions(content: Record<string, unknown>, input: P
 }
 
 /**
- * MATCH: một lượt model riêng tự nối lại (không thấy cặp), ghi mọi vế phải đúng với từng vế trái. Trả các nhóm cặp nối chéo được cho nhau
- * (27/12: "đẹp ↔ Tính từ" và "nhanh nhẹn ↔ Từ chỉ đặc điểm"): học sinh nối đúng mà app chấm sai. Vế phải hợp nhiều vế trái nhưng không đổi chỗ được
- * thì vẫn suy ra được, không tính. Bài toàn số (code đã xét), bài lấy cặp từ kho chữ, bài có ảnh, output kiểm hỏng → coi như ổn.
+ * MATCH: một lượt model riêng tự nối lại (không thấy cặp), ghi mọi vế phải đúng với từng vế trái. Trả `crossed`: các nhóm cặp nối chéo được cho nhau
+ * (27/12: "đẹp ↔ Tính từ" và "nhanh nhẹn ↔ Từ chỉ đặc điểm"): học sinh nối đúng mà app chấm sai; vế phải hợp nhiều vế trái nhưng không đổi chỗ được
+ * thì vẫn suy ra được, không tính. `untrue`: cặp mà lượt kiểm không công nhận ("rất ↔ Quan hệ từ"); quá nửa bài như vậy là lượt kiểm thiếu thông tin. Bài toàn số (code đã xét), bài lấy cặp từ kho chữ, bài có ảnh, output kiểm hỏng → coi như ổn.
  */
-export async function crossedPairs(content: Record<string, unknown>, title: string, input: ActivityGenerateRequestT, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal): Promise<number[][]> {
+export async function crossedPairs(content: Record<string, unknown>, title: string, input: ActivityGenerateRequestT, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal): Promise<{ crossed: number[][]; untrue: number[] }> {
+    const fine = { crossed: [], untrue: [] };
     const pairs = content.pairs as { left: string; leftImageMediaId: string | null; right: string }[];
     const vi = input.content_language === "vi";
-    if (wordBank(input) || pairs.some((p) => p.leftImageMediaId) || pairs.every((p) => mathValue(p.left, vi) !== null && mathValue(p.right, vi) !== null)) return [];
+    if (wordBank(input) || pairs.some((p) => p.leftImageMediaId) || pairs.every((p) => mathValue(p.left, vi) !== null && mathValue(p.right, vi) !== null)) return fine;
     const order = shuffle(pairs.map((_, i) => i), Math.random);
     const data = {
         title,
@@ -3773,10 +3774,10 @@ export async function crossedPairs(content: Record<string, unknown>, title: stri
     usage.completionTokens += result.usage.completionTokens;
     try {
         const items = (parseJson(result.content) as { items?: { n?: unknown; fits?: unknown }[] }).items ?? [];
-        // fits[i]: các cặp có vế phải đúng với vế trái i.
+        // fits[i]: các cặp có vế phải đúng với vế trái i; lượt kiểm bỏ sót vế trái i thì coi như chỉ hợp cặp của nó.
         const fits = pairs.map((_, i) => {
             const letters = items.find((x) => x?.n === i + 1)?.fits;
-            return Array.isArray(letters) ? letters.flatMap((x) => order[String(x).toLowerCase().charCodeAt(0) - 97] ?? []) : [];
+            return Array.isArray(letters) ? letters.flatMap((x) => order[String(x).toLowerCase().charCodeAt(0) - 97] ?? []) : [i];
         });
         // Đi từ i qua các vế phải hợp được mà về lại i → cả nhóm đổi chỗ được cho nhau.
         const reach = (from: number) => {
@@ -3787,9 +3788,10 @@ export async function crossedPairs(content: Record<string, unknown>, title: stri
         };
         const reached = pairs.map((_, i) => reach(i));
         const groups = pairs.map((_, i) => pairs.flatMap((__, j) => (j === i || (reached[i]!.has(j) && reached[j]!.has(i)) ? [j] : [])));
-        return groups.filter((g, i) => g.length > 1 && g[0] === i);
+        const untrue = pairs.flatMap((_, i) => (fits[i]!.includes(i) ? [] : [i]));
+        return { crossed: groups.filter((g, i) => g.length > 1 && g[0] === i), untrue: untrue.length * 2 > pairs.length ? [] : untrue };
     } catch {
-        return [];
+        return fine;
     }
 }
 
@@ -4254,18 +4256,22 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 }
             }
         }
-        // Bài ghép cặp có các cặp nối chéo vẫn đúng → làm lại; lượt cuối giữ mỗi nhóm một cặp. Còn dưới 3 cặp, hay giáo viên dặn đúng số cặp, thì trả nguyên.
+        // Bài ghép cặp có các cặp nối chéo vẫn đúng hay có cặp sai → làm lại; lượt cuối giữ mỗi nhóm một cặp, bỏ cặp sai. Còn dưới 2 cặp, hay giáo viên dặn đúng số cặp, thì trả nguyên.
         if (activity.type === "MATCH" && !checkedMatch.has(activity)) {
-            const groups = await crossedPairs(activity.content, activity.title, input, usage, signal);
+            const { crossed, untrue } = await crossedPairs(activity.content, activity.title, input, usage, signal);
             checkedMatch.add(activity);
-            if (groups.length) {
+            if (crossed.length || untrue.length) {
                 const pairs = activity.content.pairs as { left: string; right: string }[];
-                const kept = pairs.filter((_, i) => !groups.some((g) => g.indexOf(i) > 0));
-                const fixed = kept.length >= 3 && requestedCount("MATCH", input.instructions) === null ? { ...activity, content: { ...activity.content, pairs: kept } } : activity;
+                const kept = pairs.filter((_, i) => !untrue.includes(i) && !crossed.some((g) => g.indexOf(i) > 0));
+                const fixed = kept.length >= 2 && requestedCount("MATCH", input.instructions) === null ? { ...activity, content: { ...activity.content, pairs: kept } } : activity;
                 checkedMatch.add(fixed);
-                logger.warn({ attempt, groups: groups.map((g) => g.map((i) => pairs[i])) }, "MATCH pairs can be crossed");
+                const name = (i: number) => `"${pairs[i]!.left}" – "${pairs[i]!.right}"`;
+                logger.warn({ attempt, crossed: crossed.map((g) => g.map(name)), untrue: untrue.map(name) }, "MATCH pairs can be crossed or are not true");
                 if (activity !== fallback && attempt < last) {
-                    lastError = `${groups.map((g) => g.map((i) => `"${pairs[i]!.left}" – "${pairs[i]!.right}"`).join(" and ")).join("; ")}: these pairs can be crossed and are still true, so a learner who joins them the other way is marked wrong. Replace pairs so that each right item is true for only one left item: one kind, one side or one meaning may appear only once, never reworded as a second right item`;
+                    lastError = [
+                        crossed.length ? `${crossed.map((g) => g.map(name).join(" and ")).join("; ")}: these pairs can be crossed and are still true, so a learner who joins them the other way is marked wrong. Make each right item true for only one left item. When the topic sorts things into a few groups, do not write the group on the right (nor the same group in other words): pair each thing with what only it does, is used for or means ("lục lạp" – "nơi quang hợp", "thành tế bào" – "lớp vỏ cứng giữ hình dạng")` : "",
+                        untrue.length ? `${untrue.map(name).join("; ")}: a careful teacher would not accept this pair; correct it or replace it with a pair you are sure of` : "",
+                    ].filter(Boolean).join(". Also ");
                     lastOutput = result.content;
                     if (!fallback || fallbackSoft) [fallback, fallbackSoft] = [fixed, true];
                     continue;
