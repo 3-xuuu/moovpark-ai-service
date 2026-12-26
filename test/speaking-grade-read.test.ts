@@ -44,6 +44,14 @@ describe("speaking readSpeaking", () => {
         expect(after.criteria[0]!.evidence).toEqual([{ quote: "The girl is, um, running.", response_id: "r1" }]);
     });
 
+    it("model chép cả dấu [unclear] vào trích dẫn → lấy đoạn nghe rõ dài nhất, không mất điểm", () => {
+        const r = readSpeaking(graded("Opening [unclear] in Room A."), ctxOf("Opening ~talk, in Room A."));
+        expect(r.criteria[0]).toMatchObject({ score: 3, status: "ASSESSED", evidence: [{ quote: "in Room A.", response_id: "r1" }] });
+        expect(r.soft).toEqual([]);
+        // chỉ có dấu [unclear] thì không phải bằng chứng
+        expect(readSpeaking(graded("[unclear]"), ctxOf("Opening ~talk, Room A.")).criteria[0]!.evidence).toEqual([]);
+    });
+
     it("máy nghe lặp một từ hàng nghìn lần: tìm trích dẫn không treo tiến trình", () => {
         const raw = graded("");
         raw.criteria[0]!.evidence = Array.from({ length: 10 }, () => ({ response_id: "r1", quote: "you know" }));
