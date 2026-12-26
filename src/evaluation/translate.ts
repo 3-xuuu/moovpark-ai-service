@@ -3,7 +3,7 @@ import { Type, type Static } from "@sinclair/typebox";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { TRANSLATE_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
-import { acceptsUnmarked, isTypedFormOf, parseJson, scrub, SUPPORTED_TYPES, withTypedForms } from "./activity-generate.js";
+import { acceptsUnmarked, isTypedFormOf, LISTENING_MAX_CHARS, parseJson, scrub, SUPPORTED_TYPES, withTypedForms } from "./activity-generate.js";
 import { blockList, blockNamePairs, blocksOf, namesSprite, withoutBlockList } from "./block-projects.js";
 import { glossaryData } from "../translation/engine.js";
 import { Glossary, glossaryFor, glossaryMisses, glossaryProblem } from "../translation/glossary.js";
@@ -185,7 +185,11 @@ export function applyTranslations(activity: ActivityIn, translations: unknown, t
     // Bài chính tả dịch đi rồi dịch về vẫn là bài chính tả: kiểm lại theo tiêu đề và chữ của bài (review 09/12).
     const c = copy.content;
     const fills = [...(Array.isArray(c.blanks) ? c.blanks : []), ...(Array.isArray(c.questions) ? c.questions : [])].filter((x) => Array.isArray((x as { answers?: unknown } | null)?.answers)) as { answers: string[] }[];
-    const words = [c.text, ...(Array.isArray(c.blocks) ? c.blocks : []).map((b) => (b as { markdown?: unknown } | null)?.markdown)].filter((t) => typeof t === "string").join("\n");
+    const script = Array.isArray(c.script) ? c.script.map((l) => (l as { text?: unknown } | null)?.text) : [];
+    // Lời băng dịch ra dài hơn (tiếng Việt dài hơn tiếng Anh) mà quá trần POST /tts `lines` thì bài không bao giờ có file nghe.
+    const chars = script.reduce((n: number, t) => n + (typeof t === "string" ? t.length : 0), 0);
+    if (copy.type === "LISTENING" && chars > LISTENING_MAX_CHARS) throw new Error(`the translated script lines total ${chars} characters, more than ${LISTENING_MAX_CHARS}; shorten them`);
+    const words = [c.text, ...(Array.isArray(c.blocks) ? c.blocks : []).map((b) => (b as { markdown?: unknown } | null)?.markdown), ...script].filter((t) => typeof t === "string").join("\n");
     const unmarked = acceptsUnmarked({ content_language: target, topic: copy.title }, words, fills.map((x) => x.answers));
     for (const x of fills) if (x.answers.length) x.answers = withTypedForms(x.answers, target, undefined, unmarked);
     return copy;

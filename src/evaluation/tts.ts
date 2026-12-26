@@ -13,7 +13,8 @@ export const TtsRequest = Type.Object(
     {
         // Gửi `text` (một đoạn, một giọng) hoặc `lines` (bài nghe: nhiều dòng, mỗi dòng một giọng, trả một file mp3).
         text: Type.Optional(Type.String({ minLength: 1, maxLength: 1000 })),
-        lines: Type.Optional(Type.Array(Type.Object({ text: Type.String({ minLength: 1, maxLength: 1000 }), voice: Voice }, { additionalProperties: false }), { minItems: 1, maxItems: 20 })),
+        // Dòng nhận đúng khuôn `content.script` của bài LISTENING (id, speaker bỏ qua) để moov-app gửi thẳng.
+        lines: Type.Optional(Type.Array(Type.Object({ text: Type.String({ minLength: 1, maxLength: 1000 }), voice: Voice, id: Type.Optional(Type.String({ maxLength: 40 })), speaker: Type.Optional(Type.Union([Type.String({ maxLength: 100 }), Type.Null()])) }, { additionalProperties: false }), { minItems: 1, maxItems: 20 })),
         // Im lặng giữa hai dòng (chỉ dùng với `lines`).
         pause_ms: Type.Optional(Type.Integer({ minimum: 0, maximum: 3000 })),
         language: Type.String({ minLength: 1, maxLength: 16 }),
@@ -90,8 +91,10 @@ const pending = new Map<string, Promise<SpeakResult>>();
 let cacheBytes = 0;
 const keyOf = (p: PreparedTts) => JSON.stringify([p.voice, p.rate, p.language, p.text]);
 
-export async function synthesize(p: PreparedTts, signal?: AbortSignal): Promise<SpeakResult & { cached: boolean }> {
+export async function synthesize(p: PreparedTts, signal?: AbortSignal, options: { fallback?: boolean } = {}): Promise<SpeakResult & { cached: boolean }> {
     const key = keyOf(p);
+    // Lượt chung tách theo chế độ: lượt chỉ-Google lỗi không được kéo yêu cầu `text` (có dự phòng) lỗi theo, và ngược lại.
+    const pendingKey = options.fallback === false ? `${key}|google` : key;
     const hit = cache.get(key);
     if (hit) {
         cache.delete(key);
@@ -100,9 +103,9 @@ export async function synthesize(p: PreparedTts, signal?: AbortSignal): Promise<
     }
     // Nhiều em cùng bấm đọc một câu lúc chưa có cache: chờ chung một lượt gọi máy đọc (review 12/12: gọi hai lần thì trả tiền hai lần và
     // cộng byte hai lần cho một mục cache). shortcut: lượt chung dùng signal của yêu cầu đầu, yêu cầu đó bị huỷ thì các em chờ cùng nhận lỗi và bấm lại.
-    let job = pending.get(key);
+    let job = pending.get(pendingKey);
     if (!job) {
-        job = speak(p, signal).then((result) => {
+        job = speak(p, signal, options).then((result) => {
             // Bản dự phòng Alibaba không cache: lượt sau thử lại Google.
             if (result.fallback) return result;
             cache.set(key, result);
@@ -113,8 +116,8 @@ export async function synthesize(p: PreparedTts, signal?: AbortSignal): Promise<
                 cacheBytes -= v.audio.length;
             }
             return result;
-        }).finally(() => pending.delete(key));
-        pending.set(key, job);
+        }).finally(() => pending.delete(pendingKey));
+        pending.set(pendingKey, job);
     }
     return { ...(await job), cached: false };
 }
@@ -139,12 +142,19 @@ export function prepareLines(input: TtsRequestT & { lines: NonNullable<TtsReques
 
 /**
  * Đọc từng dòng (cache theo dòng như `text`: lưu lại bài sửa một dòng thì chỉ đọc lại dòng đó) rồi ghép một file.
- * Một dòng rơi sang máy dự phòng Alibaba (khác định dạng mp3, khác giọng) → 503, moov-app thử lại sau; các dòng Google đã đọc nằm trong cache.
+ * Chỉ đọc bằng Google, không dự phòng Alibaba: Alibaba chỉ có một giọng (hai người nói thành một giọng) và khác định dạng mp3, đọc dự phòng rồi bỏ
+ * thì tốn tiền vô ích. Google lỗi/chạm trần → 503 (moov-app thử lại sau), Google từ chối chữ → 422; các dòng đã đọc nằm trong cache.
  */
 export async function synthesizeLines(p: PreparedLines, signal?: AbortSignal): Promise<SpeakResult & { cached: boolean }> {
     const results: (SpeakResult & { cached: boolean })[] = [];
     // Từng nhóm 4 dòng: 20 lượt cùng lúc thì câu giữ chỗ trần tháng trong DB dễ quá 1,5 giây → dòng đó đọc bằng Alibaba, cả bài 503.
-    for (let i = 0; i < p.lines.length; i += 4) results.push(...(await Promise.all(p.lines.slice(i, i + 4).map((line) => synthesize(line, signal)))));
+    for (let i = 0; i < p.lines.length; i += 4) {
+        // Quá hạn giữa chừng: không gọi nhóm sau (mỗi lượt giữ chỗ ký tự trong trần tháng).
+        signal?.throwIfAborted();
+        results.push(...(await Promise.all(p.lines.slice(i, i + 4).map((line) => synthesize(line, signal, { fallback: false })))));
+    }
+    // Lượt chung với một yêu cầu `text` đang đọc cùng dòng có thể trả bản Alibaba: không ghép lẫn giọng.
+    if (results.some((r) => r.fallback)) throw new AiActionError(503, { error: { code: "TTS_UNAVAILABLE", message: "Máy đọc tạm thời không phản hồi, thử lại sau." } }, "tts lines: a line came from the fallback voice");
     let audio: Buffer;
     try {
         audio = joinMp3(results.map((r) => r.audio), p.pauseMs);
@@ -158,7 +168,6 @@ export async function synthesizeLines(p: PreparedLines, signal?: AbortSignal): P
         model: [...new Set(results.map((r) => r.model))].join(","),
         characters: results.reduce((n, r) => n + r.characters, 0),
         costUsd: results.reduce((n, r) => n + r.costUsd, 0),
-        fallback: results.some((r) => r.fallback),
         cached: results.every((r) => r.cached),
     };
 }

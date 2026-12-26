@@ -107,6 +107,9 @@ describe("POST /api/moov-app/activities/translate", () => {
             script: [{ id: "l1", speaker: "Mai", voice: "female", text: "Chào Tom!" }], audioMediaId: null, maxPlays: 2,
             questions: [{ id: "q1", kind: "TFNG", prompt: "Mai chào.", options: null, multiple: false, answer: "TRUE", answers: null, caseSensitive: false }], explanation: "Mai chào Tom.",
         });
+        // Bản dịch lời băng quá 1500 ký tự (trần POST /tts lines) → model dịch ngắn lại.
+        const long = { ...listening, content: { ...listening.content, script: [0, 1, 2, 3].map((i) => ({ id: `l${i + 1}`, speaker: "Mai", voice: "female", text: "Hi Tom!" })) } } as Activity;
+        expect(() => applyTranslations(long, ["Nghe", ...Array(4).fill("x".repeat(400)), "Mai chào.", "Mai chào Tom."], "vi")).toThrow(/total 1600 characters, more than 1500; shorten/);
         // Các đáp án của 1 ô phải giữ khác nhau ("Hà Nội"/"HN" → "Hanoi"/"Hanoi" làm học sinh gõ "HN" bị chấm sai).
         const capital = { type: "FILL_BLANK", title: "Điền từ", content: { text: "Thủ đô của VN là {{1}}.", blanks: [{ answers: ["Hà Nội", "HN"] }], explanation: "HN." } } as Activity;
         expect(() => applyTranslations(capital, ["Fill", "The capital of Vietnam is {{1}}.", "Hanoi", "Hanoi", "HN."], "en")).toThrow(/duplicates another answer of blank 1/);

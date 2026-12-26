@@ -67,6 +67,7 @@ import {
     type ActivityGenerateRequestT,
     toeicReplyTasks,
     TOEIC_REPLY_TASKS,
+    enNumberForm,
 } from "../src/evaluation/activity-generate.js";
 import { BLOCK_NAMES, blockList, blockNamesPrompt, blocksOf, checkJrRubric, checkStageRubric, JR_BLOCKS, nameBlocks, STAGE_BLOCKS, STAGE_EVENTS, withoutBlockList } from "../src/evaluation/block-projects.js";
 import { config } from "../src/config.js";
@@ -2469,8 +2470,16 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             soft(listening(tom, [{ kind: "TFNG", prompt: "According to the passage, Tom has two apples.", answer: "TRUE" }]), 'do not write "the passage"');
             soft(listening([line("Mai", "female", "Look at the picture. Tom has two apples.")]), 'do not mention one ("Look at the picture")');
             soft(listening(tom, [{ kind: "TFNG", prompt: "In the picture, Tom has two apples.", answer: "TRUE" }]), '("In the picture")');
-            // Câu về chuyện đọc sách/xem tranh của nhân vật thì được.
-            expect(() => toActivity(input, listening([line("Mai", "female", "I like to read books and draw pictures.")], [{ kind: "TFNG", prompt: "Mai likes to read books.", answer: "TRUE" }]))).not.toThrow();
+            // Câu về chuyện đọc sách/xem tranh của nhân vật, giới từ chỉ vị trí, bảng lớp, hình tròn thì được (review 26/12).
+            const vi = { ...input, content_language: "vi" as const };
+            for (const [inp, text] of [[input, "I like to read books and draw pictures."], [input, "The cat is on the table."], [input, "We eat at the table."], [input, "Find our school on the map."],
+                [input, "Tom sends the text to Mai."], [vi, "Các em nhìn bảng nhé."], [vi, "Có mấy chấm trong hình tròn?"], [vi, "Lan đọc bài lúc tám giờ."]] as const) {
+                const raw = { ...listening([line("Mai", "female", text)], [{ kind: "TFNG", prompt: `Mai nói: ${text}`, answer: "TRUE" }]), ...(inp === vi ? { title: "Nghe Mai nói", explanation: "Mai nói vậy." } : {}) };
+                expect(() => toActivity(inp, raw), text).not.toThrow();
+            }
+            soft(listening(tom, [{ kind: "TFNG", prompt: "Look at the table. Tom has two apples.", answer: "TRUE" }]), '("Look at the table")');
+            expect(() => toActivity(vi, { ...listening([line("Mai", "female", "Con nhìn tranh này nhé.")], [{ kind: "TFNG", prompt: "Mai nói về tranh.", answer: "TRUE" }]), title: "Nghe Mai nói", explanation: "Mai nói vậy." }))
+                .toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining('("nhìn tranh")') }));
         });
 
         it("đề thi: câu con nhắc câu khác trong cùng bài nghe vẫn được; giáo viên đòi số câu thì đếm câu con", () => {
@@ -2480,17 +2489,46 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             ]);
             expect(() => toActivity({ ...input, lesson_kind: "EXAM" }, raw)).not.toThrow();
             expect(() => toActivity({ ...input, instructions: "3 câu hỏi" }, raw)).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("asked for 3 questions, you wrote 2") }));
+            // "hội thoại 6 câu, 2 câu hỏi": 6 câu là lời thoại; không có chữ "câu hỏi" thì "câu" là câu hỏi, cộng các dạng.
+            expect(requestedCount("LISTENING", "hội thoại 6 câu, 2 câu hỏi")).toBe(2);
+            expect(requestedCount("LISTENING", "bai nghe 4 cau cho be 8t")).toBe(4);
+            expect(requestedCount("LISTENING", "3 câu trắc nghiệm + 2 câu điền từ")).toBe(5);
+            expect(requestedCount("LISTENING", "20 câu")).toBe(10);
         });
 
-        it("sinh bài qua mock + bước kiểm TFNG đọc lời băng kèm tên người nói", async () => {
+        it("đáp án điền là số: em gõ chữ số hay chữ đều đúng (tiếng Anh 0–99)", () => {
+            expect(["four", "4", "twenty-five", "Twenty five", "25", "ninety", "0", "eleven", "cat", "twenty-zero", "100"].map(enNumberForm))
+                .toEqual(["4", "four", "25", "25", "twenty-five", "90", "zero", "11", null, null, null]);
+            const c = toActivity(input, listening([line("Mai", "female", "The library closes at four o'clock. I have 25 books.")], [
+                { kind: "FILL", prompt: "The library closes at ___ o'clock.", answers: ["four"] },
+                { kind: "FILL", prompt: "Mai has ___ books.", answers: ["25"] },
+            ])).content as { questions: { answers: string[] }[] };
+            expect(c.questions.map((q) => q.answers)).toEqual([["four", "4"], ["25", "twenty-five"]]);
+        });
+
+        it("nguồn có lời băng Mch/Fch: bài nghe không nhận câu nhắc 'chép lời thoại vào câu hỏi', bài loại khác vẫn nhận", () => {
+            const script = "Mch: Hello. Can I help you?\nFch: Yes, I want a present.\nMch: How old is he?\nFch: He's nine.\nMch: Does he like sport?\nFch: Yes, football.\nMch: OK.";
+            const user = (type: ActivityGenerateRequestT["requested_type"]) => String(buildActivityMessages(ofType(type, { source: { kind: "TEXT", text: script } }))[1]!.content);
+            expect(user("MCQ")).toContain("contains a listening script");
+            expect(user("LISTENING")).not.toContain("contains a listening script");
+            expect(user("LISTENING")).toContain("the script, the questions");
+        });
+
+        it("sinh bài qua mock + bước kiểm TFNG đọc lời băng kèm tên người nói; lệch 2 lần → bỏ câu đó", async () => {
+            const gateway = await import("../src/llm/gateway.js");
+            const llm = vi.spyOn(gateway, "streamChat");
             const { activity } = await generateActivity(ofType("LISTENING", { instructions: null }));
             expect(activity.type).toBe("LISTENING");
             expect((activity.content.script as unknown[]).length).toBe(2);
-            const gateway = await import("../src/llm/gateway.js");
-            const llm = vi.spyOn(gateway, "streamChat");
-            await generateActivity(ofType("LISTENING", { instructions: null }));
-            // Mock không có câu TFNG: không gọi lượt kiểm.
-            expect(llm.mock.calls.filter(([p]) => JSON.stringify(p.messages).includes("tfng_check_input"))).toHaveLength(0);
+            const checks = llm.mock.calls.map(([p]) => JSON.stringify(p.messages)).filter((m) => m.includes("tfng_check_input"));
+            expect(checks).toHaveLength(1);
+            expect(checks[0]).toContain("Mai: Hi Tom! What do you have in your bag?");
+            llm.mockClear();
+            const disputed = await generateActivity(ofType("LISTENING", { instructions: "[tfng-dispute]" }));
+            const qs = disputed.activity.content.questions as { id: string; kind: string }[];
+            expect(qs.map((q) => q.kind)).toEqual(["MCQ", "FILL"]);
+            expect(disputed.activity.content.explanation).toBeNull();
+            expect(llm.mock.calls.some(([p]) => JSON.stringify(p.messages.at(-1)).includes("so the script clearly gives its answer"))).toBe(true);
             llm.mockRestore();
         });
     });
