@@ -9,7 +9,8 @@ import { cachedHint, generateHint, HintRequest, prepareHint, type HintRequestT }
 import { CodeDebugRequest, debugCode, type CodeDebugRequestT } from "../evaluation/code-debug.js";
 import { prepareLines, prepareTts, synthesize, synthesizeLines, TtsRequest, type TtsRequestT } from "../evaluation/tts.js";
 import { askBuddy, BUDDY_IMAGE_MAX_BYTES, BuddyRequest, buddyImage, type BuddyRequestT } from "../evaluation/buddy.js";
-import { BUDDY_PROMPT_VERSION, LOOKUP_PROMPT_VERSION, PARENT_PULSE_PROMPT_VERSION, WRITING_GRADE_PROMPT_VERSION } from "../prompt/builder.js";
+import { BUDDY_PROMPT_VERSION, LOOKUP_PROMPT_VERSION, PARENT_PULSE_PROMPT_VERSION, SPEAKING_GRADE_PROMPT_VERSION, WRITING_GRADE_PROMPT_VERSION } from "../prompt/builder.js";
+import { gradeSpeaking, SPEAKING_MAX_BYTES, SPEAKING_MAX_FILES, SPEAKING_RUBRIC_VERSION, SpeakingGradeRequest, speakingGradeIssue, type SpeakingGradeRequestT } from "../evaluation/speaking-grade.js";
 import { gradeWriting, WRITING_RUBRIC_VERSION, WritingGradeRequest, writingGradeIssue, type WritingGradeRequestT } from "../evaluation/writing-grade.js";
 import { ParentPulseRequest, parentPulseIssue, writeParentPulse, type ParentPulseRequestT } from "../evaluation/parent-pulse.js";
 import { lookup, LookupRequest, lookupIssue, type LookupRequestT } from "../evaluation/lookup.js";
@@ -336,6 +337,74 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         if (!config.pronun.url || !config.pronun.key) return fail(503, "NOT_CONFIGURED", "Chấm phát âm chưa được bật trên máy chủ AI.");
         const left = Math.max(1_000, startedAt + config.pronun.deadlineMs - Date.now());
         return runFree(reply, left, (signal) => scorePronunciation(text, audio, signal), { privateInput: true });
+    });
+
+    /**
+     * POST /api/moov-app/speaking/grade — chấm nói tự do (N2, hợp đồng BE 23/12 mục 4.3): multipart `payload` (JSON) + một file mỗi `audio_field`, 1–12 file,
+     * tổng ≤ 20 MB và ≤ 10 phút. Dừng sau `SPEAKING_GRADE_DEADLINE_MS` 100 giây tính từ lúc nhận request, moov-app chờ 110 giây.
+     * Không lưu, không log giọng nói hay bản chữ; mọi lỗi `{ error: { code, message } }`.
+     */
+    app.post("/api/moov-app/speaking/grade", async (req, reply) => {
+        if (!requireServiceKey(req, reply)) return;
+        const startedAt = Date.now();
+        const fail = (status: number, code: string, message: string) => reply.code(status).send({ error: { code, message } });
+        if (!req.isMultipart()) return fail(400, "INVALID_REQUEST", "Cần gửi multipart/form-data gồm payload và các file ghi âm.");
+        let payload: string | undefined;
+        const audio = new Map<string, Buffer>();
+        let [total, tooBig] = [0, false];
+        try {
+            // Đọc hết mọi phần trước khi trả lời: bỏ dở luồng upload thì request có thể treo.
+            // fieldSize 1 MB: 12 phần × (đề + mô tả tranh 4.000 ký tự) mà BE ghi \uXXXX thì gần 300 KB.
+            for await (const part of req.parts({ limits: { fileSize: SPEAKING_MAX_BYTES, files: SPEAKING_MAX_FILES, fields: 4, fieldSize: 1_000_000 } })) {
+                if (part.type === "field") {
+                    // phần payload gửi kèm Content-Type application/json (Spring MultipartBodyBuilder mặc định) thì @fastify/multipart đã đọc thành object
+                    if (part.fieldname === "payload") payload = typeof part.value === "string" ? part.value : JSON.stringify(part.value);
+                } else if (tooBig) {
+                    for await (const _ of part.file); // đã quá 20 MB: đọc bỏ phần còn lại, đừng giữ 12 × 20 MB trong RAM
+                } else {
+                    const bytes = await part.toBuffer();
+                    // toBuffer chỉ ném lỗi khi thấy cờ cắt giữa chừng; cờ đặt sau mảnh cuối thì nhận về bản bị cắt (xem sources/extract).
+                    total += bytes.length;
+                    if (part.file.truncated || total > SPEAKING_MAX_BYTES) {
+                        tooBig = true;
+                        audio.clear();
+                    } else audio.set(part.fieldname, bytes);
+                }
+            }
+        } catch (e) {
+            const code = (e as { code?: string }).code;
+            if (code === "FST_REQ_FILE_TOO_LARGE") return fail(400, "INVALID_REQUEST", "Bản ghi lớn hơn 20 MB.");
+            if (code === "FST_FILES_LIMIT") return fail(400, "INVALID_REQUEST", `Tối đa ${SPEAKING_MAX_FILES} file ghi âm.`);
+            return fail(400, "INVALID_REQUEST", "multipart không hợp lệ.");
+        }
+        if (tooBig) return fail(400, "INVALID_REQUEST", "Tổng các bản ghi lớn hơn 20 MB.");
+        let body: unknown;
+        try {
+            body = JSON.parse(payload ?? "");
+        } catch {
+            return fail(400, "INVALID_REQUEST", "Thiếu payload hoặc payload không phải JSON.");
+        }
+        if (!Value.Check(SpeakingGradeRequest, body)) return invalidBody(reply, SpeakingGradeRequest, body);
+        const input = body as SpeakingGradeRequestT;
+        const issue = speakingGradeIssue(input);
+        if (issue) return reply.code(400).send({ error: issue });
+        const missing = input.responses.find((r) => !audio.get(r.audio_field)?.length);
+        if (missing) return fail(400, "INVALID_REQUEST", `Thiếu file ghi âm của phần ${missing.id} (${missing.audio_field}).`);
+        if (!config.pronun.url || !config.pronun.key) return fail(503, "NOT_CONFIGURED", "Chấm nói chưa được bật trên máy chủ AI.");
+        const endAt = startedAt + config.chat.speakingGradeDeadlineMs;
+        const graded = await runFree(reply, Math.max(1_000, endAt - Date.now()), (signal) => gradeSpeaking(input, audio, endAt, signal), { privateInput: true });
+        if (!graded) return;
+        return {
+            ...graded.result,
+            meta: {
+                model: graded.model,
+                rubric_version: SPEAKING_RUBRIC_VERSION,
+                prompt_version: SPEAKING_GRADE_PROMPT_VERSION,
+                prompt_tokens: graded.usage.promptTokens,
+                completion_tokens: graded.usage.completionTokens,
+                engine: graded.engine,
+            },
+        };
     });
 
     /**

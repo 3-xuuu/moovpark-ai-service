@@ -1,0 +1,552 @@
+import { Type, type Static, type TSchema } from "@sinclair/typebox";
+import { Value } from "@sinclair/typebox/value";
+import { AiActionError } from "../billing/charged.js";
+import { streamChat, type LlmMessage } from "../llm/gateway.js";
+import { logger } from "../logger.js";
+import { SPEAKING_GRADE_PROMPT } from "../prompt/builder.js";
+import { parseJson, scrub, type ApiError } from "./activity-generate.js";
+import { post, PRONUN_PHONE_CAPS } from "./pronunciation-score.js";
+import {
+    clip,
+    combine,
+    contentBlocked,
+    copiedShare,
+    countWords,
+    englishReason,
+    feedbackProblem,
+    locate,
+    MODEL_FLAGS,
+    placeCorrections,
+    readFeedback,
+    TO_MARKER,
+    WRITING_AI_FAILED,
+    type Correction,
+    type CriterionOut,
+    type Read,
+} from "./writing-grade.js";
+
+/**
+ * Chấm nói tự do theo thang Cambridge (việc N2, hợp đồng BE 23/12 mục 3.2, 3.3, 4.3): một câu luyện hoặc cả bài thi nhiều phần.
+ * Máy chấm tự chạy (`config.pronun`, POST /speech: Whisper nghe chữ đúng như em nói + wav2vec2/GOP chấm âm, không API key ngoài) trả bản chữ,
+ * mốc thời gian, số đo lời nói, điểm âm từng từ và từ máy nghe không chắc. Model chỉ chấm tiêu chí ngôn ngữ trên bản chữ; PRONUNCIATION do code
+ * quy từ điểm âm; INTERACTION/INTERACTIVE_COMMUNICATION/GLOBAL_ACHIEVEMENT luôn NOT_ASSESSED (ghi âm một chiều) nên total/cefr luôn null.
+ * Không lưu, không log giọng nói hay bản chữ (log chỉ mã, cỡ, số token).
+ */
+
+/** Đổi bảng tiêu chí (tiêu chí, điểm tối đa, cách quy phát âm) thì tăng số này. */
+export const SPEAKING_RUBRIC_VERSION = "1";
+export const SPEAKING_MAX_FILES = 12;
+export const SPEAKING_MAX_BYTES = 20_000_000;
+const MAX_TOTAL_MS = 600_500; // hợp đồng 4.3: tổng tối đa 10 phút (máy chấm cũng chặn từng file 10 phút)
+/** Phần hạn chừa cho lượt model sau khi máy chấm nghe xong (3 lượt song song, mỗi lượt làm lại tối đa 1 lần). */
+const LLM_RESERVE_MS = 35_000;
+/** Giây âm thanh máy chấm chấm âm cho cả bài (chia đều các phần, mỗi phần ≤ 45 giây): bài dài chỉ chấm âm một phần, rải đều.
+ * Máy chấm ước ~0,7 giây CPU mỗi giây chấm âm: 45 giây + nghe chữ 12 phần trên card vẫn dưới phần hạn của máy chấm (100 − 35 giây). */
+const PRON_BUDGET_S = 45;
+/** Ngân sách chấm âm nhỏ nhất của một phần: máy chấm không lấy đoạn dài hơn ngân sách, mà đoạn chấm âm của lời nói liền thường 4–6 giây. */
+const PRON_MIN_PART_S = 9;
+/** Giây giữ lại cho mỗi phần chưa gửi (giải mã + nghe chữ trên card): phần trước không được ăn hết hạn của các phần sau. */
+const ASR_RESERVE_S = 3;
+/** Phát âm cần ít nhất ngần này từ nghe rõ có điểm âm, ít hơn thì NOT_ASSESSED. */
+const PRON_MIN_WORDS = 5;
+/** Điểm âm 0–100 của máy chấm → thang 0–5. shortcut: ngưỡng tự đặt theo số đo giọng Google (đọc đúng ~79, đọc sai âm ~71); có bài giáo viên chấm thì chỉnh lại. */
+const PRON_BANDS: [number, number][] = [[80, 5], [70, 4], [60, 3], [45, 2]];
+const UNSURE_CONFIDENCE = 0.4;
+/** Phần từ máy nghe không chắc từ mức này: cờ LOW_ASR_CONFIDENCE. */
+const LOW_ASR_SHARE = 0.25;
+/** Phần lời nói máy nghe ra thứ tiếng khác từ mức này: WRONG_LANGUAGE. */
+const FOREIGN_SHARE = 0.5;
+
+type Who = "a young child" | "a teenager";
+interface SpeakingRubric {
+    criteria: [code: string, max: number][];
+    reader: Who;
+}
+const YLE = (first: string): SpeakingRubric => ({ reader: "a young child", criteria: [[first, 5], ["PRONUNCIATION", 5], ["INTERACTION", 5]] });
+const KEY: [string, number][] = [["GRAMMAR_VOCABULARY", 5], ["PRONUNCIATION", 5], ["INTERACTIVE_COMMUNICATION", 5], ["GLOBAL_ACHIEVEMENT", 5]];
+export const SPEAKING_RUBRICS: Record<string, SpeakingRubric> = {
+    CAMBRIDGE_PRE_A1_STARTERS: YLE("VOCABULARY"),
+    CAMBRIDGE_A1_MOVERS: YLE("VOCABULARY_GRAMMAR"),
+    CAMBRIDGE_A2_FLYERS: YLE("VOCABULARY_GRAMMAR"),
+    CAMBRIDGE_A2_KEY: { reader: "a teenager", criteria: KEY },
+    CAMBRIDGE_B1_PRELIMINARY: { reader: "a teenager", criteria: [KEY[0]!, ["DISCOURSE_MANAGEMENT", 5], ...KEY.slice(1)] },
+};
+/** Tiêu chí không đo được qua ghi âm một chiều (hợp đồng 3.2): lý do theo ngôn ngữ nhận xét. */
+const ONE_WAY: Record<string, { vi: string; en: string }> = {
+    INTERACTION: { vi: "Ghi âm một chiều, không có người đối thoại.", en: "One-way recording with no conversation partner." },
+    INTERACTIVE_COMMUNICATION: { vi: "Ghi âm một chiều, không có người đối thoại.", en: "One-way recording with no conversation partner." },
+    GLOBAL_ACHIEVEMENT: { vi: "Cần giám khảo đánh giá cả buổi thi.", en: "Needs an examiner to judge the whole test." },
+};
+const TASK_TYPES = new Set(["ANSWER_QUESTION", "DESCRIBE_PICTURE", "TELL_STORY", "DISCUSSION"]);
+const N3_RUBRICS = new Set(["IELTS_ACADEMIC", "IELTS_GENERAL", "TOEIC_SW"]);
+
+const Nullable = <T extends TSchema>(t: T) => Type.Optional(Type.Union([t, Type.Null()]));
+export const SpeakingGradeRequest = Type.Object(
+    {
+        rubric: Type.String({ minLength: 1, maxLength: 60 }),
+        mode: Type.Union([Type.Literal("PRACTICE"), Type.Literal("EXAM")]),
+        content_language: Type.Literal("en"),
+        feedback_language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
+        learner_age: Nullable(Type.Integer()),
+        responses: Type.Array(
+            Type.Object(
+                {
+                    id: Type.String({ minLength: 1, maxLength: 60 }),
+                    task_type: Type.String({ minLength: 1, maxLength: 60 }),
+                    prompt_text: Type.String({ minLength: 1, maxLength: 2000 }),
+                    visual_facts: Nullable(Type.String()),
+                    audio_field: Type.String({ minLength: 1, maxLength: 100 }),
+                },
+                { additionalProperties: false },
+            ),
+            { minItems: 1, maxItems: SPEAKING_MAX_FILES },
+        ),
+    },
+    { additionalProperties: false },
+);
+export type SpeakingGradeRequestT = Static<typeof SpeakingGradeRequest>;
+type ResponseIn = SpeakingGradeRequestT["responses"][number];
+
+/** Lỗi đầu vào (400) mà schema không nói rõ được; null = chấm được. */
+export function speakingGradeIssue(input: SpeakingGradeRequestT): ApiError | null {
+    if (N3_RUBRICS.has(input.rubric)) return { code: "RUBRIC_NOT_SUPPORTED", message: `Chấm nói ${input.rubric} chưa có (việc N3). Bản này chấm: ${Object.keys(SPEAKING_RUBRICS).join(", ")}.` };
+    if (!Object.hasOwn(SPEAKING_RUBRICS, input.rubric)) return { code: "RUBRIC_NOT_SUPPORTED", message: `Không có rubric ${input.rubric}. Bản này chấm: ${Object.keys(SPEAKING_RUBRICS).join(", ")}.` };
+    for (const r of input.responses) {
+        if (!TASK_TYPES.has(r.task_type)) return { code: "INVALID_REQUEST", message: `responses ${r.id}: task_type ${r.task_type} không thuộc ${input.rubric}. Nhận: ${[...TASK_TYPES].join(", ")}.` };
+        if (r.task_type === "DESCRIBE_PICTURE" && !r.visual_facts?.trim()) return { code: "INVALID_REQUEST", message: `responses ${r.id}: visual_facts bắt buộc với DESCRIBE_PICTURE (giáo viên tả tranh để AI biết tranh có gì).` };
+        if ((r.visual_facts?.length ?? 0) > 2000) return { code: "INVALID_REQUEST", message: `responses ${r.id}: visual_facts tối đa 2.000 ký tự.` };
+    }
+    if (new Set(input.responses.map((r) => r.id)).size < input.responses.length) return { code: "INVALID_REQUEST", message: "responses: id không được trùng." };
+    if (new Set(input.responses.map((r) => r.audio_field)).size < input.responses.length) return { code: "INVALID_REQUEST", message: "responses: audio_field không được trùng." };
+    if (input.learner_age != null && (input.learner_age < 3 || input.learner_age > 99)) return { code: "INVALID_REQUEST", message: "learner_age: từ 3 tới 99." };
+    return null;
+}
+
+const Pct = Type.Number({ minimum: 0, maximum: 100 });
+const Ms = Type.Integer({ minimum: 0 });
+const Str = Type.String({ maxLength: 200 });
+/** Kết quả POST /speech của máy chấm: chỉ các trường dùng tới (Clean bỏ phần còn lại: điểm từng âm, mẹo, dạng nghe được…). */
+const Speech = Type.Object({
+    words: Type.Array(
+        // chữ dài (Whisper ghi tiếng ồn của bé thành "ahhhh…" liền) không làm hỏng cả bài: nhận tới 1.000 rồi cắt 100 ở `listen`
+        Type.Object({ text: Type.String({ minLength: 1, maxLength: 1000 }), start_ms: Ms, end_ms: Ms, confidence: Type.Number({ minimum: 0, maximum: 1 }), pron: Type.Union([Pct, Type.Null()]), unsure: Type.Boolean() }),
+        { minItems: 1, maxItems: 5000 },
+    ),
+    duration_ms: Ms,
+    speech_ms: Ms,
+    words_per_minute: Ms,
+    first_word_delay_ms: Ms,
+    long_pause_count: Ms,
+    pronunciation: Type.Union([Type.Object({ score: Pct, words_graded: Ms, seconds_graded: Type.Number({ minimum: 0 }) }), Type.Null()]),
+    language: Type.Object({ top: Type.String({ maxLength: 20 }), non_en_share: Type.Number({ minimum: 0, maximum: 1 }) }),
+    meta: Type.Object({ asr: Str, engine: Str, engine_version: Str }),
+});
+type SpeechT = Static<typeof Speech>;
+
+/** Mã lỗi máy chấm chuyển nguyên (kèm phần nào); NO_SPEECH của một phần không làm hỏng cả bài: phần đó NOT_RATEABLE. */
+const PASS: Record<number, string[]> = { 400: ["INVALID_REQUEST"], 422: ["AUDIO_UNREADABLE"], 429: ["BUSY"] };
+const fail = (status: number, code: string, message: string) => new AiActionError(status, { error: { code, message } }, code);
+const NO_SPEECH = "Máy không nghe ra lời nói, hãy nói to, rõ và gần micro hơn.";
+
+async function listen(r: ResponseIn, audio: Buffer, budgetS: number, deadlineS: number, signal: AbortSignal): Promise<SpeechT | null> {
+    const up = await post("/speech", { audio_b64: audio.toString("base64"), phone_caps: PRONUN_PHONE_CAPS, pron_budget_s: budgetS, deadline_s: deadlineS }, signal);
+    if (up.status === 200) {
+        if (Value.Check(Speech, up.body)) {
+            const got = Value.Clean(Speech, up.body) as SpeechT;
+            return { ...got, words: got.words.map((w) => ({ ...w, text: clip(w.text, 100) })) };
+        }
+        logger.error({ path: [...Value.Errors(Speech, up.body)][0]?.path }, "pronun speech result off contract");
+        throw new Error("pronun speech result off contract");
+    }
+    const code = typeof up.body?.error?.code === "string" ? up.body.error.code : "";
+    logger.warn({ status: up.status, code }, "pronun speech refused");
+    if (up.status === 422 && code === "NO_SPEECH") return null;
+    if (PASS[up.status]?.includes(code)) {
+        const msg = typeof up.body?.error?.message === "string" && up.body.error.message ? clip(up.body.error.message, 160) : "Không chấm được bản ghi.";
+        throw fail(up.status, code, code === "BUSY" ? msg : `Phần ${r.id}: ${msg}`);
+    }
+    throw new Error(`pronun upstream ${up.status}`);
+}
+
+type Reason = "NO_CONTENT" | "WRONG_LANGUAGE" | "COPIED_PROMPT";
+interface Heard {
+    input: ResponseIn;
+    speech: SpeechT | null;
+    /** Chữ bản ghi = các từ nối bằng dấu cách (vị trí lỗi tính trên chữ này). */
+    text: string;
+    /** [đầu, cuối) của từ máy nghe không chắc trong `text`. */
+    unsure: [number, number][];
+    /** `text` với từ không chắc thay bằng dấu cách (cùng độ dài, cùng vị trí): trích dẫn và lỗi tìm trên chữ này nên không khớp vào chỗ máy nghe không chắc. */
+    clear: string;
+    /** Bản chữ gửi model: mỗi đoạn từ không chắc thay bằng một dấu [unclear] (model không khen/bắt lỗi được chữ nó không thấy; SĐT nghe không chắc cũng không tới model). */
+    marked: string;
+    reason: Reason | null;
+}
+const UNCLEAR = "[unclear]";
+
+/** Ngân sách chấm âm từng phần: ≤ 5 phần chia đều (≤ 45 giây/phần); nhiều hơn thì dồn PRON_MIN_PART_S cho 5 phần rải đều, các phần khác 0 (chia 3–4 giây/phần thì không đoạn nào vừa). */
+export function pronBudgets(n: number): number[] {
+    const each = Math.min(45, Math.floor(PRON_BUDGET_S / n));
+    if (each >= PRON_MIN_PART_S) return Array<number>(n).fill(each);
+    const k = Math.floor(PRON_BUDGET_S / PRON_MIN_PART_S);
+    const picked = new Set(Array.from({ length: k }, (_, j) => Math.floor(((j + 0.5) * n) / k)));
+    return Array.from({ length: n }, (_, i) => (picked.has(i) ? PRON_MIN_PART_S : 0));
+}
+
+function heardOf(input: ResponseIn, speech: SpeechT | null): Heard {
+    if (!speech) return { input, speech, text: "", unsure: [], clear: "", marked: "", reason: "NO_CONTENT" };
+    let at = 0;
+    const unsure: [number, number][] = [];
+    for (const w of speech.words) {
+        if (w.unsure) unsure.push([at, at + w.text.length]);
+        at += w.text.length + 1;
+    }
+    const text = speech.words.map((w) => w.text).join(" ");
+    const clear = speech.words.map((w) => (w.unsure ? " ".repeat(w.text.length) : w.text)).join(" ");
+    const marked = speech.words.map((w) => (w.unsure ? UNCLEAR : w.text)).filter((t, i, all) => t !== UNCLEAR || all[i - 1] !== UNCLEAR).join(" ");
+    // Em đọc lại câu hỏi (không trả lời): chỉ khi gần như cả bài là chữ của đề; dùng lại chữ của câu hỏi khi trả lời là chuyện thường.
+    // Máy nghe không chắc mọi từ: không có gì để chấm (model chỉ thấy "[unclear]") → NO_CONTENT do code.
+    const reason = speech.language.non_en_share >= FOREIGN_SHARE ? "WRONG_LANGUAGE"
+        : speech.words.every((w) => w.unsure) ? "NO_CONTENT"
+        : copiedShare(text, input.prompt_text) >= 0.85 ? "COPIED_PROMPT" : null;
+    return { input, speech, text, unsure, clear, marked, reason };
+}
+
+const audience = (input: SpeakingGradeRequestT): Who | "an adult" => {
+    const age = input.learner_age;
+    return age == null ? SPEAKING_RUBRICS[input.rubric]!.reader : age < 12 ? "a young child" : age < 18 ? "a teenager" : "an adult";
+};
+const address = (input: SpeakingGradeRequestT) => (audience(input) === "an adult" ? "bạn" : "em");
+const bareWord = (s: string) => s.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, "");
+
+/** Từ có điểm âm thấp nhất (< 60), không trùng, dùng cho lý do PRONUNCIATION và gợi ý luyện trong nhận xét. */
+function hardWords(graded: Heard[], n: number): string[] {
+    const all = graded.flatMap((h) => h.speech!.words.filter((w) => w.pron !== null && w.pron < 60)).sort((a, b) => a.pron! - b.pron!);
+    return [...new Set(all.map((w) => bareWord(w.text).toLowerCase()).filter(Boolean))].slice(0, n);
+}
+
+/** PRONUNCIATION do code: trung bình điểm âm (theo số giây được chấm) → 0–5; trích dẫn = cụm 5 từ quanh từ yếu nhất (điểm ≤ 3) hay tốt nhất. */
+function pronunciationCriterion(graded: Heard[], lang: "vi" | "en"): CriterionOut {
+    const parts = graded.filter((h) => h.speech?.pronunciation && h.speech.pronunciation.words_graded > 0);
+    const words = parts.reduce((n, h) => n + h.speech!.pronunciation!.words_graded, 0);
+    const secs = parts.reduce((n, h) => n + h.speech!.pronunciation!.seconds_graded, 0);
+    if (words < PRON_MIN_WORDS || secs <= 0) {
+        return { code: "PRONUNCIATION", status: "NOT_ASSESSED", score: null, max: 5, evidence: [], reason: lang === "vi" ? "Máy chưa nghe đủ từ rõ để chấm phát âm." : "Too few clearly heard words to judge pronunciation." };
+    }
+    const pct = Math.round(parts.reduce((n, h) => n + h.speech!.pronunciation!.score * h.speech!.pronunciation!.seconds_graded, 0) / secs);
+    const score = PRON_BANDS.find(([min]) => pct >= min)?.[1] ?? 1;
+    // Từ đứng làm bằng chứng: điểm thấp thì từ yếu nhất, điểm cao thì từ tốt nhất (cụm từ là chuỗi con của bản chữ vì bản chữ = các từ nối bằng dấu cách).
+    let [h, i, best] = [parts[0]!, -1, 0];
+    for (const part of parts) {
+        for (const [j, w] of part.speech!.words.entries()) {
+            if (w.pron !== null && (i < 0 || (score <= 3 ? w.pron < best : w.pron > best))) [h, i, best] = [part, j, w.pron];
+        }
+    }
+    const quote = clip(h.speech!.words.slice(Math.max(0, i - 2), i + 3).map((w) => w.text).join(" "), 200);
+    const hard = hardWords(parts, 3).map((w) => `"${w}"`).join(", ");
+    const reason = lang === "vi"
+        ? `Máy chấm âm ước ${pct}/100 trên ${words} từ nghe rõ.${hard ? ` Từ khó nghe nhất: ${hard}.` : ""}`
+        : `Machine estimate ${pct}/100 over ${words} clearly heard words.${hard ? ` Hardest words: ${hard}.` : ""}`;
+    return { code: "PRONUNCIATION", status: "ASSESSED", score, max: 5, evidence: [{ quote, response_id: h.input.id }], reason: clip(reason, 300) };
+}
+
+const REASONS = new Set(["WRONG_LANGUAGE", "COPIED_PROMPT", "NO_CONTENT"]);
+// Bản chữ do máy nghe viết: chính tả, dấu câu, viết hoa là của máy, không phải lỗi em nói.
+const WRITTEN_ONLY = new Set(["SPELLING", "PUNCTUATION", "CAPITALISATION"]);
+type SpokenCorrection = Correction & { response_id: string };
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
+const integer = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v) : v);
+const unquote = (s: string) => s.trim().replace(/^["“”'‘’]+|["“”'‘’]+$/g, "").replace(/^(?:\.\.\.|…)\s*|\s*(?:\.\.\.|…)$/g, "");
+
+interface Ctx {
+    lang: "vi" | "en";
+    /** Tiêu chí model chấm (không gồm PRONUNCIATION và tiêu chí ghi âm một chiều). */
+    codes: [string, number][];
+    graded: Heard[];
+}
+
+/** Bản chữ của phần có id này; id lạ/thiếu mà chỉ có một phần thì lấy phần đó. */
+const partOf = (ctx: Ctx, id: unknown) => ctx.graded.find((h) => h.input.id === id) ?? (ctx.graded.length === 1 ? ctx.graded[0] : undefined);
+
+/** Trích dẫn có thật trong bản chữ (≤ 3, ≤ 200 ký tự, cắt từ bản chữ gốc); model ghi `{response_id, quote}` hoặc chuỗi trơn. */
+function quotesIn(ctx: Ctx, raw: unknown): { quote: string; response_id: string }[] {
+    const out: { quote: string; response_id: string }[] = [];
+    for (const q of Array.isArray(raw) ? raw : []) {
+        if (out.length >= 3) break;
+        const quote = typeof q === "string" ? q : isObj(q) && typeof q.quote === "string" ? q.quote : "";
+        const hint = isObj(q) ? q.response_id : undefined;
+        // id sai: tìm ở mọi phần, phần nào có trước thì lấy.
+        for (const h of [partOf(ctx, hint), ...ctx.graded].filter((x): x is Heard => !!x)) {
+            // tìm trên `clear` (từ không chắc đã xoá, cùng độ dài): cụm lặp lại không khớp nhầm vào bản nằm ở chỗ máy nghe không chắc
+            const at = locate(h.clear, quote) ?? locate(h.clear, unquote(quote));
+            if (!at || at[1] === at[0]) continue;
+            const piece = clip(h.text.slice(at[0], at[1]), 200);
+            if (!out.some((o) => o.quote === piece && o.response_id === h.input.id)) out.push({ quote: piece, response_id: h.input.id });
+            break;
+        }
+    }
+    return out;
+}
+
+/** Lỗi từng phần: vị trí trên bản chữ của phần đó; bỏ loại chỉ có ở chữ viết và lỗi chạm từ máy nghe không chắc (hợp đồng 4.3). */
+function spokenCorrections(ctx: Ctx, raw: unknown): SpokenCorrection[] {
+    const items = (Array.isArray(raw) ? raw : []).filter(isObj);
+    return ctx.graded.flatMap((h) => {
+        // bỏ loại chỉ có ở chữ viết TRƯỚC khi xếp chỗ: kẻo chiếm chỗ (chặn lỗi ngữ pháp chồng lên) và tính vào trần 20 lỗi
+        const mine = items.filter((c) => partOf(ctx, c.response_id) === h && !WRITTEN_ONLY.has(String(c.type)));
+        // xếp chỗ trên `clear` như trích dẫn, rồi lấy lại chữ gốc; lỗi vẫn chạm từ không chắc (khớp vắt qua chỗ đã xoá) thì bỏ
+        return placeCorrections(h.clear, mine)
+            .map((c) => ({ ...c, original: h.text.slice(c.start, c.end) }))
+            .filter((c) => !h.unsure.some(([a, b]) => c.start < b && a < c.end))
+            .map((c) => ({ ...c, response_id: h.input.id }));
+    });
+}
+
+/** Output model → kết quả đã kiểm. Sai khuôn → throw (lý do gửi lại model, không chứa bản chữ). */
+export function readSpeaking(raw: unknown, ctx: Ctx): Read {
+    const o = isObj(raw) ? raw : {};
+    if (o.status !== "GRADED" && o.status !== "NOT_RATEABLE") throw new Error('"status" must be "GRADED" or "NOT_RATEABLE"');
+    const feedback = readFeedback(o.feedback);
+    const flags = (Array.isArray(o.flags) ? o.flags : []).filter((f): f is string => typeof f === "string" && MODEL_FLAGS.includes(f));
+    const confidence = o.confidence === "HIGH" || o.confidence === "MEDIUM" || o.confidence === "LOW" ? o.confidence : "MEDIUM";
+    const soft = [feedbackProblem(feedback, ctx.lang)].filter((x): x is string => !!x);
+    if (o.status === "NOT_RATEABLE") {
+        if (typeof o.not_rateable_reason !== "string" || !REASONS.has(o.not_rateable_reason)) throw new Error('"not_rateable_reason" must be NO_CONTENT, WRONG_LANGUAGE or COPIED_PROMPT');
+        return { status: "NOT_RATEABLE", reason: o.not_rateable_reason, criteria: [], corrections: [], flags, confidence, feedback, soft };
+    }
+    const given = Array.isArray(o.criteria) ? o.criteria.filter(isObj) : [];
+    const criteria = ctx.codes.map(([code, max]): CriterionOut => {
+        const c = given.find((x) => x.code === code);
+        if (!c) throw new Error(`criterion ${code} is missing; score every criterion: ${ctx.codes.map(([k]) => k).join(", ")}`);
+        const score = integer(c.score);
+        if (score !== null && !(Number.isInteger(score) && (score as number) >= 0 && (score as number) <= max)) throw new Error(`criterion ${code}: "score" must be a whole number from 0 to ${max}, or null`);
+        const evidence = quotesIn(ctx, c.evidence);
+        if (typeof score === "number" && score > 0 && !evidence.length) soft.push(`the evidence for ${code} is not copied exactly from a transcript; give 1 to 3 {"response_id", "quote"} with the quote copied character for character`);
+        return { code, status: score === null ? "NOT_ASSESSED" : "ASSESSED", score: score as number | null, max, evidence, reason: clip(typeof c.reason === "string" ? c.reason.normalize("NFC").trim() : "", 300) };
+    });
+    if (englishReason(criteria, ctx.lang) && !soft.length) soft.push('write every "reason" in Vietnamese');
+    return { status: "GRADED", reason: null, criteria, corrections: spokenCorrections(ctx, o.corrections), flags, confidence, feedback, soft };
+}
+
+export function buildSpeakingMessages(input: SpeakingGradeRequestT, graded: Heard[], codes: string[]): LlmMessage[] {
+    const lang = input.feedback_language === "vi" ? "Vietnamese" : "English";
+    // SĐT/email trong bản chữ, đề, mô tả tranh che trước khi tới model (bất biến PII); trích dẫn [phone]/[email] vẫn khớp nhờ `locate`.
+    const data = {
+        rubric: input.rubric,
+        mode: input.mode,
+        criteria: codes,
+        responses: graded.map((h) => ({
+            id: h.input.id,
+            task_type: h.input.task_type,
+            task: scrub(h.input.prompt_text) ?? "",
+            picture: h.input.visual_facts?.trim() ? scrub(h.input.visual_facts.trim()) : null,
+            transcript: scrub(h.marked) ?? "",
+            seconds: Math.round(h.speech!.duration_ms / 1000),
+        })),
+        hard_words: hardWords(graded, 5),
+        feedback_language: lang,
+        audience: audience(input),
+        address: input.feedback_language === "vi" ? address(input) : null,
+    };
+    const rubric = new RegExp(`^## ${input.rubric}$`, "m");
+    const [common = "", ...sections] = SPEAKING_GRADE_PROMPT.split(/^(?=## CAMBRIDGE_)/m);
+    return [
+        { role: "system", content: `${common.trim()}\n\n${sections.find((s) => rubric.test(s))?.trim() ?? ""}` },
+        { role: "user", content: `<data type="speaking_task">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nGrade the spoken answers on the ${input.rubric} scale. Write every "reason", every "explanation" and all of "feedback" in ${lang}. Return only the JSON object.` },
+    ];
+}
+
+type Usage = { promptTokens: number; completionTokens: number };
+const SAMPLES = 3;
+
+/** Một lượt chấm (như chấm viết): output sai thì làm lại 1 lần; lượt làm lại hỏng nặng thì giữ bản lượt đầu nếu nó chỉ có lỗi mềm. */
+async function sampleSpeaking(ctx: Ctx, messages: LlmMessage[], seed: number, usage: Usage, signal: AbortSignal): Promise<{ read: Read | null; model: string; lastError: string }> {
+    let [model, lastError, lastOutput] = ["", "", ""];
+    let first: Read | null = null;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+        const retry: LlmMessage[] = attempt === 1 ? [] : [
+            { role: "assistant", content: lastOutput },
+            { role: "user", content: `That output is invalid: ${lastError}. Fix this problem and return the full corrected JSON object only.` },
+        ];
+        let result: Awaited<ReturnType<typeof streamChat>>;
+        try {
+            result = await streamChat({ purpose: "speaking-grade", messages: [...messages, ...retry], thinking: false, temperature: 0, seed, maxTokens: 4000, jsonMode: true, signal });
+        } catch (error) {
+            if (first && !contentBlocked(error)) break;
+            throw error;
+        }
+        usage.promptTokens += result.usage.promptTokens;
+        usage.completionTokens += result.usage.completionTokens;
+        model = result.model;
+        try {
+            const got = readSpeaking(parseJson(result.content), ctx);
+            if (!got.soft.length || attempt === 2) return { read: got, model, lastError: "" };
+            [first, lastError, lastOutput] = [got, got.soft.join("; "), result.content];
+        } catch (error) {
+            // Lỗi JSON.parse chép lại một đoạn output (có thể là bản chữ của em): không gửi lại, không log.
+            lastError = result.finishReason === "length"
+                ? "the output was cut off because it was too long; list at most 5 corrections per answer and keep every reason and explanation to one short sentence"
+                : error instanceof SyntaxError ? "the output is not valid JSON" : (error as Error).message;
+            lastOutput = result.content;
+        }
+    }
+    return { read: first, model, lastError };
+}
+
+type Feedback = Read["feedback"];
+function canned(input: SpeakingGradeRequestT, kind: Reason | "CONTENT_BLOCKED"): Feedback {
+    const vi = input.feedback_language === "vi";
+    const you = address(input) === "em" ? "Em" : "Bạn";
+    const t = {
+        NO_CONTENT: vi ? [`${you} nói câu trả lời bằng tiếng Anh, to và rõ nhé.`, "Máy chưa nghe được câu trả lời để chấm."] : ["Say your answer in English, loudly and clearly.", "There is no answer to grade yet."],
+        WRONG_LANGUAGE: vi ? [`${you} trả lời lại bằng tiếng Anh nhé.`, "Bài nói cần dùng tiếng Anh nên chưa chấm được."] : ["Answer again in English.", "The answer needs to be in English, so it cannot be graded."],
+        COPIED_PROMPT: vi ? [`${you} trả lời bằng lời của mình, đừng đọc lại câu hỏi nhé.`, "Bài nói đang đọc lại đề nên chưa chấm được."] : ["Answer in your own words instead of reading the question.", "The answer repeats the task, so it cannot be graded."],
+        // Trung tính, không bảo em nói lại: bài bị chặn có thể là em kể chuyện bị hại (cờ SENSITIVE_CONTENT để giáo viên nghe).
+        CONTENT_BLOCKED: vi ? [`${you} nhờ thầy cô nghe bài này nhé.`, "AI chưa chấm được bài này."] : ["Ask your teacher to listen to this answer.", "The AI could not grade this answer."],
+    }[kind];
+    return { strengths: [], next_steps: [t[0]!], summary: t[1]! };
+}
+
+const FLAG_ORDER = [...MODEL_FLAGS, "LOW_ASR_CONFIDENCE"];
+type Confidence = Read["confidence"];
+export interface SpokenResponse {
+    id: string;
+    status: "GRADED" | "NOT_RATEABLE";
+    not_rateable_reason: string | null;
+    transcript: { text: string; words: { text: string; start_ms: number; end_ms: number; confidence: number }[] };
+    /** null: máy không nghe ra lời nói ở phần này. */
+    speech_metrics: { duration_ms: number; speech_ms: number; words_per_minute: number; first_word_delay_ms: number; long_pause_count: number } | null;
+    corrections: Correction[];
+}
+export interface SpeakingGradeResult {
+    status: "GRADED" | "NOT_RATEABLE";
+    not_rateable_reason: string | null;
+    word_count: number;
+    criteria: CriterionOut[];
+    total: null;
+    cefr: null;
+    confidence: Confidence;
+    flags: string[];
+    responses: SpokenResponse[];
+    feedback: Feedback;
+}
+
+function spoken(h: Heard, status: SpokenResponse["status"], reason: string | null, corrections: Correction[]): SpokenResponse {
+    const s = h.speech;
+    return {
+        id: h.input.id,
+        status,
+        not_rateable_reason: reason,
+        transcript: { text: h.text, words: (s?.words ?? []).map((w) => ({ text: w.text, start_ms: w.start_ms, end_ms: w.end_ms, confidence: w.unsure ? Math.min(w.confidence, UNSURE_CONFIDENCE) : w.confidence })) },
+        speech_metrics: s ? { duration_ms: s.duration_ms, speech_ms: s.speech_ms, words_per_minute: s.words_per_minute, first_word_delay_ms: s.first_word_delay_ms, long_pause_count: s.long_pause_count } : null,
+        corrections,
+    };
+}
+
+export async function gradeSpeaking(
+    input: SpeakingGradeRequestT,
+    audio: Map<string, Buffer>,
+    endAt: number,
+    signal: AbortSignal,
+): Promise<{ result: SpeakingGradeResult; model: string | null; usage: Usage; engine: string | null }> {
+    const rubric = SPEAKING_RUBRICS[input.rubric]!;
+    const lang = input.feedback_language;
+    const usage = { promptTokens: 0, completionTokens: 0 };
+    // Máy chấm chỉ một lượt nói tự do mỗi lúc: gửi từng phần một (gửi song song chỉ làm các phần sau chờ rồi báo bận).
+    const n = input.responses.length;
+    const budgets = pronBudgets(n);
+    const heard: Heard[] = [];
+    let totalMs = 0;
+    for (const [i, r] of input.responses.entries()) {
+        // Hạn phần này = phần hạn máy chấm còn lại trừ phần giữ cho các phần sau; hết hạn thì chỉ xin bản chữ (không chấm âm), máy chấm nhận hạn ≥ 5 giây.
+        const leftS = (endAt - LLM_RESERVE_MS - Date.now()) / 1000 - ASR_RESERVE_S * (n - 1 - i);
+        const speech = await listen(r, audio.get(r.audio_field)!, leftS >= 5 ? budgets[i]! : 0, Math.min(95, Math.max(5, Math.floor(leftS))), signal);
+        totalMs += speech?.duration_ms ?? 0;
+        if (totalMs > MAX_TOTAL_MS) throw fail(400, "INVALID_REQUEST", "Tổng các bản ghi dài hơn 10 phút.");
+        heard.push(heardOf(r, speech));
+    }
+    const engine = heard.find((h) => h.speech)?.speech!.meta;
+    const engineName = engine ? `${engine.asr}+${engine.engine}/${engine.engine_version}` : null;
+    if (heard.every((h) => !h.speech)) throw fail(422, "NO_SPEECH", NO_SPEECH);
+    const wordCount = heard.reduce((sum, h) => sum + countWords(h.text), 0);
+    const graded = heard.filter((h) => !h.reason);
+    const responses = (status: "GRADED" | "NOT_RATEABLE", reason: string | null, corrections: SpokenCorrection[] = []) =>
+        heard.map((h) => (h.reason ? spoken(h, "NOT_RATEABLE", h.reason, []) : spoken(h, status, reason, corrections.filter((c) => c.response_id === h.input.id).map(({ response_id: _, ...c }) => c))));
+    const notRateable = (reason: Reason | "CONTENT_BLOCKED", confidence: Confidence, flags: string[] = []) => ({
+        result: { status: "NOT_RATEABLE" as const, not_rateable_reason: reason, word_count: wordCount, criteria: [], total: null, cefr: null, confidence, flags, responses: responses("NOT_RATEABLE", reason), feedback: canned(input, reason) },
+        model: null,
+        usage,
+        engine: engineName,
+    });
+    if (!graded.length) {
+        // Thứ tiếng do máy nghe đoán (không chắc bằng code đếm chữ): MEDIUM để giáo viên còn nghe lại.
+        const reason = heard.some((h) => h.reason === "WRONG_LANGUAGE") ? "WRONG_LANGUAGE" : heard.some((h) => h.reason === "COPIED_PROMPT") ? "COPIED_PROMPT" : "NO_CONTENT";
+        // có phần nghe ra tiếng mà máy không chắc từ nào: máy có thể sai, giáo viên nên nghe lại
+        const unclear = reason === "NO_CONTENT" && heard.some((h) => h.speech);
+        return notRateable(reason, reason === "WRONG_LANGUAGE" ? "MEDIUM" : unclear ? "LOW" : "HIGH", unclear ? ["LOW_ASR_CONFIDENCE"] : []);
+    }
+
+    const codeFlags: string[] = [];
+    if (graded.some((h) => TO_MARKER.some((re) => re.test(h.text)))) codeFlags.push("INSTRUCTION_IN_ANSWER");
+    const words = graded.flatMap((h) => h.speech!.words);
+    if (words.length >= 4 && words.filter((w) => w.unsure).length >= LOW_ASR_SHARE * words.length) codeFlags.push("LOW_ASR_CONFIDENCE");
+    const codes = rubric.criteria.filter(([c]) => c !== "PRONUNCIATION" && !ONE_WAY[c]);
+    const ctx: Ctx = { lang, codes, graded };
+    const messages = buildSpeakingMessages(input, graded, codes.map(([c]) => c));
+    const settled = await Promise.allSettled(Array.from({ length: SAMPLES }, (_, i) => sampleSpeaking(ctx, messages, i + 1, usage, signal)));
+    const finished = settled.flatMap((s) => (s.status === "fulfilled" ? [s.value] : []));
+    const reads = finished.flatMap((s) => (s.read ? [s.read] : []));
+    const blocked = settled.some((s) => s.status === "rejected" && contentBlocked(s.reason));
+    if (!reads.length) {
+        if (blocked) {
+            logger.warn({ rubric: input.rubric, parts: heard.length, words: wordCount }, "speaking grade: blocked by the provider content filter");
+            return notRateable("CONTENT_BLOCKED", "HIGH", FLAG_ORDER.filter((f) => codeFlags.includes(f) || f === "SENSITIVE_CONTENT"));
+        }
+        const failed = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
+        if (failed) throw failed.reason;
+        logger.warn({ rubric: input.rubric, parts: heard.length, words: wordCount, reason: finished[0]?.lastError, usage }, "speaking grade invalid after retry");
+        throw Object.assign(new AiActionError(502, { error: WRITING_AI_FAILED }, "speaking grade invalid after retry"), { usage });
+    }
+    if (reads.length < SAMPLES) {
+        const errors = settled.flatMap((s) => (s.status === "rejected" ? [contentBlocked(s.reason) ? "CONTENT_BLOCKED" : (s.reason as Error)?.name ?? "Error"] : s.value.read ? [] : [s.value.lastError]));
+        logger.warn({ rubric: input.rubric, failed: SAMPLES - reads.length, errors }, "speaking grade: some samples failed");
+    }
+    const read = combine(reads);
+    const model = finished.find((s) => s.read)!.model;
+    const flags = FLAG_ORDER.filter((f) => codeFlags.includes(f) || read.flags.includes(f) || (blocked && f === "SENSITIVE_CONTENT"));
+    if (read.status !== "GRADED") {
+        // Model thấy cả bài không chấm được (chỉ tiếng ồn/chữ vô nghĩa, đọc lại đề…): giữ nhận xét của model, các phần đã nghe cùng lý do.
+        return { result: { ...notRateable(read.reason as Reason, read.confidence, flags).result, feedback: read.feedback }, model, usage, engine: engineName };
+    }
+    // Bài lạc đề hoàn toàn không ăn điểm ngôn ngữ nhờ bài học thuộc (như chấm viết); phát âm không phụ thuộc đề nên giữ.
+    let capped = false;
+    if (flags.includes("OFF_TOPIC")) for (const c of read.criteria) if (c.score !== null && c.score > 1) [c.score, capped] = [1, true];
+    // Hợp đồng 3.3: điểm trên mức thấp nhất phải có trích dẫn thật; lượt làm lại vẫn không có thì NOT_ASSESSED.
+    let unquoted = false;
+    for (const c of read.criteria) if (c.score !== null && c.score > 0 && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
+    const byCode = new Map(read.criteria.map((c) => [c.code, c]));
+    const pron = pronunciationCriterion(graded, lang);
+    const criteria = rubric.criteria.map(([code, max]): CriterionOut =>
+        code === "PRONUNCIATION" ? pron : ONE_WAY[code] ? { code, status: "NOT_ASSESSED", score: null, max, evidence: [], reason: ONE_WAY[code][lang] } : byCode.get(code)!);
+    const shaky = reads.length < SAMPLES || reads.some((r) => r.status !== read.status) || read.soft.length > 0 || englishReason(read.criteria, lang);
+    const low = capped || unquoted || read.spread >= 3 || flags.includes("LOW_ASR_CONFIDENCE");
+    const confidence: Confidence = low ? "LOW" : shaky && read.confidence === "HIGH" ? "MEDIUM" : read.confidence;
+    return {
+        result: {
+            status: "GRADED",
+            not_rateable_reason: null,
+            word_count: wordCount,
+            criteria,
+            // Cambridge nói luôn có tiêu chí NOT_ASSESSED (ghi âm một chiều): hợp đồng 3.3 → total/cefr null.
+            total: null,
+            cefr: null,
+            confidence,
+            flags,
+            responses: responses("GRADED", null, read.corrections as SpokenCorrection[]),
+            feedback: read.feedback,
+        },
+        model,
+        usage,
+        engine: engineName,
+    };
+}

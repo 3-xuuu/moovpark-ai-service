@@ -85,6 +85,10 @@ export const PARENT_PULSE_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(pa
 const writingGradeRaw = load("writing-grade.system.md");
 export const WRITING_GRADE_PROMPT = stripComments(writingGradeRaw);
 export const WRITING_GRADE_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(writingGradeRaw)?.[1] ?? "writing-grade-unknown";
+/** Moov App: chấm nói tự do theo thang Cambridge trên bản chữ máy chấm nghe được (N2, BE 23/12). */
+const speakingGradeRaw = load("speaking-grade.system.md");
+export const SPEAKING_GRADE_PROMPT = stripComments(speakingGradeRaw);
+export const SPEAKING_GRADE_PROMPT_VERSION = /prompt_version:\s*([\w.-]+)/.exec(speakingGradeRaw)?.[1] ?? "speaking-grade-unknown";
 /** Bài IELTS ≤ 20 từ: viết bằng tiếng Anh, tiếng khác hay chữ vô nghĩa (BE chốt 25/12). */
 export const WRITING_SHORT_PROMPT = stripComments(load("writing-short-language.system.md"));
 /** Moov App: học sinh bôi đen chữ ở trang học → tra từ hoặc dịch (22/12). */

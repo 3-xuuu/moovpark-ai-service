@@ -519,6 +519,33 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
                         : { strengths: ["You answered every point."], next_steps: ["Practise irregular past verbs."], summary: "Your writing is clear. Fix a few small errors to make it even better." },
                 });
         meta = {};
+    } else if (p.purpose === "speaking-grade") {
+        // Chấm nói: mỗi tiêu chí trong "criteria" = 3, trích dẫn = 4 từ đầu bản chữ phần đầu, lỗi "like go"/"He go" nếu có (kèm response_id), một lỗi SPELLING (code phải bỏ).
+        // Dấu trong bản chữ: [sg-broken] JSON hỏng mọi lượt; [sg-bad-quote] trích dẫn bịa mọi lượt; [sg-copied] NOT_RATEABLE COPIED_PROMPT; [sg-off-topic] cờ OFF_TOPIC mà điểm 5;
+        // [sg-blocked] bộ lọc nội dung chặn (400, mọi lượt); [sg-english-feedback] nhận xét tiếng Anh dù đòi tiếng Việt (mọi lượt).
+        const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
+        const input = JSON.parse(/<data type="speaking_task">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}") as { criteria?: string[]; responses?: { id: string; transcript: string }[]; feedback_language?: string };
+        const parts = input.responses ?? [];
+        const said = parts.map((r) => r.transcript).join("\n");
+        if (said.includes("[sg-blocked]")) throw new BadRequestError(400, { code: "data_inspection_failed", message: "Input text data may contain inappropriate content.", type: "data_inspection_failed" }, undefined, new Headers());
+        const vi = input.feedback_language === "Vietnamese" && !said.includes("[sg-english-feedback]");
+        const first = parts[0];
+        const quote = said.includes("[sg-bad-quote]") ? "words the learner never said" : (first?.transcript ?? "").split(/\s+/).slice(0, 4).join(" ");
+        const criteria = (input.criteria ?? []).map((code) => ({ code, evidence: [{ response_id: first?.id, quote }], reason: vi ? "Dùng từ đúng chủ đề, còn vài lỗi nhỏ." : "Uses topic words with a few small errors.", score: said.includes("[sg-off-topic]") ? 5 : 3 }));
+        const corrections = parts.flatMap((r) => [
+            ...(r.transcript.includes("like go") ? [{ response_id: r.id, original: "like go", suggestion: "like going", type: "VERB_FORM", explanation: vi ? "Sau like dùng động từ thêm -ing." : "Use -ing after like." }] : []),
+            ...(r.transcript.includes("He go") ? [{ response_id: r.id, original: "He go", suggestion: "He goes", type: "AGREEMENT", explanation: vi ? "He đi với goes." : "Use goes with he." }] : []),
+            { response_id: r.id, original: r.transcript.split(/\s+/)[0] ?? "", suggestion: "x", type: "SPELLING", explanation: "" },
+        ]);
+        const feedback = vi
+            ? { strengths: ["Em trả lời đúng câu hỏi."], next_steps: ["Em tập nói like với động từ thêm -ing."], summary: "Em nói rõ ràng. Lần sau em kể thêm một lý do nhé." }
+            : { strengths: ["You answered the question."], next_steps: ["Practise like + -ing."], summary: "You speak clearly. Next time add a reason." };
+        visible = said.includes("[sg-broken]")
+            ? "not json"
+            : JSON.stringify(said.includes("[sg-copied]")
+                ? { status: "NOT_RATEABLE", not_rateable_reason: "COPIED_PROMPT", corrections: [], criteria: [], flags: [], confidence: "HIGH", feedback: { strengths: [], next_steps: [vi ? "Em trả lời bằng lời của mình nhé." : "Answer in your own words."], summary: vi ? "Em đang đọc lại câu hỏi." : "You read the question aloud." } }
+                : { status: "GRADED", not_rateable_reason: null, corrections, criteria, flags: said.includes("[sg-off-topic]") ? ["OFF_TOPIC"] : [], confidence: "HIGH", feedback });
+        meta = {};
     } else if (p.purpose === "pronunciation") {
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const raw = /<data type="pronunciation_result">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}";
@@ -693,7 +720,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         };
     }
 
-    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "content-translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "buddy" || p.purpose === "source-check" || p.purpose === "parent-pulse" || p.purpose === "lookup" || p.purpose === "ocr" || p.purpose === "writing-grade"
+    const full = p.purpose === "trial-choice" || p.purpose === "evaluation" || p.purpose === "skill-mapping" || p.purpose === "growth-profile" || p.purpose === "churn-explanation" || p.purpose === "satisfaction-classification" || p.purpose === "satisfaction-summary" || p.purpose === "teacher-coaching" || p.purpose === "voice-notes" || p.purpose === "executive-weekly-summary" || p.purpose === "sales-message-draft" || p.purpose === "activity-generate" || p.purpose === "translate" || p.purpose === "content-translate" || p.purpose === "course-outline" || p.purpose === "hint" || p.purpose === "pronunciation" || p.purpose === "code-debug" || p.purpose === "buddy" || p.purpose === "source-check" || p.purpose === "parent-pulse" || p.purpose === "lookup" || p.purpose === "ocr" || p.purpose === "writing-grade" || p.purpose === "speaking-grade"
         ? visible
         : `${visible}\n${META_SENTINEL}\n${JSON.stringify(meta)}`;
     // Token ~4 ký tự để mô phỏng stream thật.
@@ -706,7 +733,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             aborted = true;
             break;
         }
-        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "content-translate" && p.purpose !== "course-outline" && p.purpose !== "hint" && p.purpose !== "pronunciation" && p.purpose !== "code-debug" && p.purpose !== "buddy" && p.purpose !== "parent-pulse" && p.purpose !== "lookup" && p.purpose !== "writing-grade") await sleep(8);
+        if (p.purpose !== "growth-profile" && p.purpose !== "churn-explanation" && p.purpose !== "satisfaction-classification" && p.purpose !== "satisfaction-summary" && p.purpose !== "teacher-coaching" && p.purpose !== "voice-notes" && p.purpose !== "executive-weekly-summary" && p.purpose !== "sales-message-draft" && p.purpose !== "activity-generate" && p.purpose !== "translate" && p.purpose !== "content-translate" && p.purpose !== "course-outline" && p.purpose !== "hint" && p.purpose !== "pronunciation" && p.purpose !== "code-debug" && p.purpose !== "buddy" && p.purpose !== "parent-pulse" && p.purpose !== "lookup" && p.purpose !== "writing-grade" && p.purpose !== "speaking-grade") await sleep(8);
         if (ttft === null) ttft = Date.now() - t0;
         content += tk;
         p.onToken?.(tk);

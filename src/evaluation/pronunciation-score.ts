@@ -72,9 +72,9 @@ const clip = (s: string, n: number) => s.slice(0, n).replace(/[\uD800-\uDBFF]$/,
 /** Từ máy chấm không chấm được: chỉ chuỗi, ≤ 50 ký tự, ≤ 20 từ; thiếu → []. */
 const wordList = (w: unknown) => (Array.isArray(w) ? w.filter((x): x is string => typeof x === "string").map((x) => clip(x, 50)).slice(0, 20) : []);
 
-type Upstream = { status: number; body: { error?: { code?: unknown; message?: unknown; unsupported_words?: unknown } } | null };
+export type Upstream = { status: number; body: { error?: { code?: unknown; message?: unknown; unsupported_words?: unknown } } | null };
 
-async function post(path: string, payload: object, signal: AbortSignal): Promise<Upstream> {
+export async function post(path: string, payload: object, signal: AbortSignal): Promise<Upstream> {
     let res: Response;
     try {
         res = await fetch(`${config.pronun.url.replace(/\/+$/, "")}${path}`, {
