@@ -9,7 +9,7 @@ import { readFileSync } from "node:fs";
 import { config } from "../src/config.js";
 import { disputedOptions } from "../src/evaluation/activity-generate.js";
 
-type Case = { id: string; topic: string; age: number; question: string; options: string[]; right: string; source?: string };
+type Case = { id: string; topic: string; age: number; question: string; options: string[]; right: string; /** Lựa chọn bài đánh dấu đúng (mặc định = right). Cần cho câu khoét chữ từ tài liệu: code xét theo đáp án đánh dấu. */ marked?: string; source?: string; subject?: string };
 const only = (process.env.EVAL_ONLY ?? "").split(",").filter(Boolean);
 const rep = Number(process.env.EVAL_REP ?? 1);
 const cases = readFileSync(new URL("./mcq-check.golden.jsonl", import.meta.url), "utf8").split("\n").filter((l) => l.trim()).map((l) => JSON.parse(l) as Case).filter((c) => !only.length || only.some((o) => c.id.startsWith(o)));
@@ -20,9 +20,14 @@ const misses = new Map<string, string[]>();
 let runs = 0;
 await Promise.all(Array.from({ length: 8 }, async () => {
     for (let c; (c = queue.shift()); ) {
-        const content = { prompt: [{ type: "TEXT", markdown: c.question }], options: c.options.map((text, i) => ({ id: "abcdefgh"[i]!, text, correct: c.right.includes("ABCDEFGH"[i]!) })) };
-        const wrong = await disputedOptions(content, { topic: c.topic, objective: null, learner_age: c.age, source: c.source ? { kind: "TEXT", text: c.source } : null }, usage).catch((e: Error) => [{ id: "-", text: "LỖI", correct: true, why: e.message }]);
+        const content = { prompt: [{ type: "TEXT", markdown: c.question }], options: c.options.map((text, i) => ({ id: "abcdefgh"[i]!, text, correct: (c.marked ?? c.right).includes("ABCDEFGH"[i]!) })) };
+        const disputes = await disputedOptions(content, { subject: c.subject ?? null, topic: c.topic, objective: null, learner_age: c.age, source: c.source ? { kind: "TEXT", text: c.source } : null }, usage).catch((e: Error) => [{ id: "-", text: "LỖI", correct: true, why: e.message }]);
         runs++;
+        // Lệch với đáp án đánh dấu = chấm ngược lại; so kết quả đó với đáp án chuẩn.
+        const wrong = c.marked === undefined ? disputes : content.options.flatMap((o, i) => {
+            const right = c.right.includes("ABCDEFGH"[i]!), dispute = disputes.find((d) => d.id === o.id);
+            return (dispute ? !o.correct : o.correct) === right ? [] : [{ ...o, correct: right, why: dispute?.why ?? "không báo lệch" }];
+        });
         if (wrong.length) misses.set(c.id, [...(misses.get(c.id) ?? []), wrong.map((o) => `${o.id} "${o.text}" ${o.correct ? "đúng mà chấm sai" : "sai mà chấm đúng"}: ${o.why}`).join(" | ")]);
     }
 }));
