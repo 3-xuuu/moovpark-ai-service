@@ -249,6 +249,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
     /**
      * POST /api/moov-app/tts — đọc to (BE 12/12 mục 8.1). Thành công trả BYTE audio mp3 (Google Chirp 3 HD, mono 24 kHz), không phải JSON; lỗi vẫn là
      * JSON `{ error: { code, message } }`. Câu đã đọc lấy từ cache (header `x-tts-cached: true`), không gọi lại máy đọc.
+     * Bài nghe (26/12) gửi `lines` thay `text`: nhiều giọng nối thành một file, chỉ đọc bằng Google (không dự phòng Alibaba vì khác định dạng mp3).
      */
     app.post<{ Body: unknown }>("/api/moov-app/tts", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;

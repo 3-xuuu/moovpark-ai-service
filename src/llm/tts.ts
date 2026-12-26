@@ -141,7 +141,8 @@ async function release(month: string, chars: number): Promise<void> {
 // LLM_MODE=mock: một khung MP3 im lặng (MPEG-1 Layer III 128 kbps 44,1 kHz) để test không gọi mạng.
 const MOCK_MP3 = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(413)]);
 
-export async function speak(input: SpeakInput, signal?: AbortSignal): Promise<SpeakResult> {
+/** `fallback: false`: chỉ đọc bằng Google (bài nghe nhiều giọng: Alibaba chỉ có một giọng, khác định dạng mp3), Google không đọc được thì báo lỗi. */
+export async function speak(input: SpeakInput, signal?: AbortSignal, options: { fallback?: boolean } = {}): Promise<SpeakResult> {
     if (config.llmMode === "mock") {
         // "[tts-fail]" trong chữ → máy đọc từ chối (để test nhánh lỗi).
         if (input.text.includes("[tts-fail]")) throw new AiActionError(422, { error: { code: "TTS_FAILED", message: "Máy đọc không đọc được đoạn chữ này." } }, "tts mock failure");
@@ -149,7 +150,7 @@ export async function speak(input: SpeakInput, signal?: AbortSignal): Promise<Sp
         if (input.text.includes("[tts-net]")) return failed(new TypeError("fetch failed"));
         return { audio: MOCK_MP3, contentType: "audio/mpeg", model: "mock", characters: input.text.length, costUsd: 0 };
     }
-    return speakLive(input, signal).catch(failed);
+    return speakLive(input, signal, options.fallback !== false).catch(failed);
 }
 
 // Mạng lỗi, quá hạn (fetch ném TypeError/DOMException) → đúng dạng lỗi hợp đồng `{ error: { code, message } }`, moov-app thử lại sau (review 12/12).
@@ -160,7 +161,7 @@ function failed(error: unknown): never {
     throw unavailable(`tts ${(error as Error).name}: ${(error as Error).message}`);
 }
 
-async function speakLive(input: SpeakInput, signal?: AbortSignal): Promise<SpeakResult> {
+async function speakLive(input: SpeakInput, signal: AbortSignal | undefined, fallback: boolean): Promise<SpeakResult> {
     const text = fitSentences(input.text, input.language, input.rate);
     if (!config.tts.apiKey) logger.error({ purpose: "tts" }, "GOOGLE_TTS_API_KEY not set, using alibaba");
     else {
@@ -171,12 +172,14 @@ async function speakLive(input: SpeakInput, signal?: AbortSignal): Promise<Speak
             } catch (error) {
                 // Chỉ trả lại khi Google trả mã lỗi HTTP. Hết hạn, đứt mạng sau khi gửi, file hỏng: Google có thể đã tính tiền → giữ nguyên (đếm thừa an toàn hơn vượt trần).
                 if (rejected.has(error as object)) await release(month, text.length);
-                // Hết hạn chờ (moov-app đã bỏ) thì thôi, không gọi tiếp Alibaba.
-                if (signal?.aborted) throw error;
+                // Hết hạn chờ (moov-app đã bỏ) hay chỉ đọc Google thì thôi, không gọi tiếp Alibaba.
+                if (signal?.aborted || !fallback) throw error;
                 logger.warn({ purpose: "tts", err: (error as Error).message }, "google tts failed, using alibaba");
             }
         }
     }
+    // Chưa có key, chạm trần tháng, DB lỗi: chỉ đọc Google thì 503, moov-app thử lại sau.
+    if (!fallback) throw unavailable("tts google unavailable, fallback disabled", 503);
     if (!ALIBABA_LANGS.has(input.language)) throw unavailable(`tts google failed, no fallback for ${input.language}`);
     return speakAlibaba(input, signal);
 }

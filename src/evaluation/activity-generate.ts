@@ -610,6 +610,7 @@ function languageLine(type: string, content: string): string {
     if (type === "WRITING" || type === "CODE_GRID") return `the task and the title in ${content}`;
     if (type === "FLASHCARD") return `the title, both sides of every card and the examples in ${content} (the back explains the front in simple ${content} words, never a translation into another language)`;
     if (type === "MATCH") return `the title, both sides of every pair and the explanation in ${content} (never a translation into another language)`;
+    if (type === "LISTENING") return `the title, the script, the questions and the explanation in ${content}`;
     return `the title, the explanation and what the learner reads and answers in ${content}`;
 }
 
@@ -688,7 +689,9 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
             : undefined,
     };
     const languages = languageLine(input.requested_type, languageName(input.content_language));
-    const notes = [listeningScriptRule(data.source_text), lostPicturesRule(data.source_text, !!images)].filter(Boolean).join("\n");
+    // Bài nghe: học sinh nghe chính lời băng, câu nhắc "chép lời thoại vào câu hỏi, nói Read" làm hỏng bài (review 26/12).
+    const script = input.requested_type === "LISTENING" ? null : listeningScriptRule(data.source_text);
+    const notes = [script, lostPicturesRule(data.source_text, !!images)].filter(Boolean).join("\n");
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
@@ -1959,9 +1962,30 @@ export function compareSynonyms(text: string, n: number, answers: string[], lang
 
 type Builder = (o: Record<string, unknown>, rng: () => number, input: ActivityGenerateRequestT) => Record<string, unknown>;
 
+const EN_UNITS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
+const EN_TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+/** Số 0–99: chữ tiếng Anh ("twenty-five") ↔ chữ số ("25"); không phải số thì null. */
+export function enNumberForm(answer: string): string | null {
+    const s = answer.trim().toLowerCase();
+    if (/^\d{1,2}$/.test(s)) {
+        const n = Number(s);
+        return n < 20 ? EN_UNITS[n]! : EN_TENS[Math.floor(n / 10)]! + (n % 10 ? `-${EN_UNITS[n % 10]}` : "");
+    }
+    const m = /^([a-z]+)(?:[- ]([a-z]+))?$/.exec(s);
+    if (!m) return null;
+    if (!m[2]) {
+        const unit = EN_UNITS.indexOf(m[1]!);
+        const tens = EN_TENS.indexOf(m[1]!);
+        return unit >= 0 ? String(unit) : tens >= 2 ? String(tens * 10) : null;
+    }
+    const tens = EN_TENS.indexOf(m[1]!);
+    const unit = EN_UNITS.indexOf(m[2]);
+    return tens >= 2 && unit >= 1 && unit <= 9 ? String(tens * 10 + unit) : null;
+}
+
 /** Bài nghe: trần của POST /tts `lines` (một file mp3). */
 const LISTENING_MAX_LINES = 20;
-const LISTENING_MAX_CHARS = 1500;
+export const LISTENING_MAX_CHARS = 1500;
 
 /**
  * Câu con của PASSAGE và LISTENING (MCQ/TFNG/FILL), hợp đồng V2 trang 11: câu con có đủ trường, trường không thuộc dạng của nó để null/false.
@@ -1996,8 +2020,9 @@ function readingQuestions(raw: unknown, rng: () => number, input: ActivityGenera
 }
 
 // Học sinh chỉ nghe, không đọc và không thấy hình. Không dùng \b: JS coi chữ có dấu là ký tự ngoài từ.
-const READ_REF = /(?<![\p{L}])(?:the passage|the text(?! message)|the reading|bài đọc|đoạn văn|đọc đoạn|đọc bài)(?![\p{L}])/iu;
-const LOOK_REF = /(?<![\p{L}])(?:(?:look at|in|on|at) (?:the|this) (?:picture|photo|table|chart|map)s?|nhìn (?:vào )?(?:bức )?(?:tranh|hình|bảng)|trong (?:bức )?(?:tranh|hình|bảng))(?![\p{L}])/iu;
+// "on the table", "find it on the map", "nhìn bảng" (bảng lớp), "hình tròn" là nội dung bình thường (bài giới từ chỉ vị trí): chỉ bắt cụm bảo nhìn hình/bảng biểu.
+const READ_REF = /(?<![\p{L}])(?:the passage|according to the text|bài đọc|đoạn văn)(?![\p{L}])/iu;
+const LOOK_REF = /(?<![\p{L}])(?:(?:look at|in|at) (?:the|this) (?:picture|photo)s?|look at (?:the|this) (?:table|chart|map)|in the (?:table|chart)|nhìn (?:vào )?(?:bức )?(?:tranh|hình)(?! (?:tròn|vuông|tam giác|chữ nhật|thoi|bình hành))|trong (?:bức )?tranh|trong hình(?! (?:tròn|vuông|tam giác|chữ nhật|thoi|bình hành)))(?![\p{L}])/iu;
 
 /** LISTENING: lỗi mềm khi câu hỏi bảo đọc bài, hay lời băng/câu hỏi nhắc hình học sinh không thấy. */
 function listeningProblem(c: Record<string, unknown>): string | null {
@@ -2331,6 +2356,8 @@ const BUILDERS: Record<SupportedType, Builder> = {
         if (chars > LISTENING_MAX_CHARS) throw new Error(`the script is ${chars} characters, more than ${LISTENING_MAX_CHARS}; shorten it`);
         // Học sinh chỉ nghe lời thoại, không nghe tên người nói: đáp án điền phải nằm trong lời được đọc.
         const questions = readingQuestions(o.questions, rng, input, script.map((l) => l.text).join("\n"), "script", 10);
+        // Số nghe được thì em gõ chữ số hay chữ đều đúng ("four" ↔ "4"); shortcut: chỉ tiếng Anh 0–99, ngôn ngữ khác thì model tự liệt kê.
+        if (input.content_language === "en") for (const q of questions) if (q.answers) q.answers = [...new Set([...q.answers, ...q.answers.map(enNumberForm).filter((f): f is string => !!f)])].slice(0, 10);
         // moov-app đọc `script` thành mp3 (POST /tts `lines`) rồi điền audioMediaId; mặc định cho nghe 2 lần.
         return { script, audioMediaId: null, maxPlays: 2, questions, explanation: str(o.explanation, "explanation", 1000) };
     },
@@ -2599,7 +2626,7 @@ function fixBlankSpelling(c: C, source: string, unmarked: boolean) {
 
 // Số lượng giáo viên gõ trong instructions ("3 cho trong", "~6 the", "10 đáp án", "5 cap") và trần theo loại bài.
 // sum: PASSAGE "5 câu trắc nghiệm + 3 câu điền từ" = 8 câu con; loại khác lấy số đầu tiên.
-const COUNT: Partial<Record<SupportedType, { unit: RegExp; max: number; list: string; name: string; sum?: boolean }>> = {
+const COUNT: Partial<Record<SupportedType, { unit: RegExp; prefer?: RegExp; max: number; list: string; name: string; sum?: boolean }>> = {
     MCQ: { unit: /đáp án|dap an|lựa chọn|lua chon|options?|choices?/, max: 8, list: "options", name: "options" },
     FILL_BLANK: { unit: /chỗ trống|cho trong|ô trống|o trong|ô|blanks?|gaps?/, max: 20, list: "blanks", name: "blanks" },
     MATCH: { unit: /cặp|cap|pairs?/, max: 10, list: "pairs", name: "pairs" },
@@ -2608,7 +2635,8 @@ const COUNT: Partial<Record<SupportedType, { unit: RegExp; max: number; list: st
     DIALOGUE: { unit: /lượt|luot|turns?/, max: 20, list: "turns", name: "turns" },
     SPEAKING: { unit: /câu|cau|sentences?/, max: 20, list: "sentences", name: "sentences" },
     PASSAGE: { unit: /câu hỏi|cau hoi|câu|cau|questions?/, max: 15, list: "questions", name: "questions", sum: true },
-    LISTENING: { unit: /câu hỏi|cau hoi|câu|cau|questions?/, max: 10, list: "questions", name: "questions", sum: true },
+    // "hội thoại 6 câu, 4 câu hỏi": có chữ "câu hỏi" thì chỉ đếm cụm đó (6 câu là lời thoại).
+    LISTENING: { unit: /câu hỏi|cau hoi|câu|cau|questions?/, prefer: /câu hỏi|cau hoi|questions?/, max: 10, list: "questions", name: "questions", sum: true },
     CODE_TEXT: { unit: /bộ test|bo test|tests?/, max: 20, list: "tests", name: "tests" },
 };
 // Job dựng khoá của moov-app (StudioJobProcessor.instructions) nối sau lời giáo viên "The source is one excerpt (part i of N)…" và
@@ -2622,7 +2650,9 @@ export const teacherInstructions = (s: string | null | undefined) => (s ?? "").n
 export function requestedCount(type: SupportedType, instructions: string | null | undefined): number | null {
     const spec = COUNT[type];
     if (!spec) return null;
-    const found = [...teacherInstructions(instructions).matchAll(new RegExp(`(\\d+)\\s*(?:${spec.unit.source})(?![\\p{L}])`, "giu"))].map((m) => Number(m[1]));
+    const count = (unit: RegExp) => [...teacherInstructions(instructions).matchAll(new RegExp(`(\\d+)\\s*(?:${unit.source})(?![\\p{L}])`, "giu"))].map((m) => Number(m[1]));
+    const preferred = spec.prefer ? count(spec.prefer) : [];
+    const found = preferred.length ? preferred : count(spec.unit);
     if (!found.length) return null;
     return Math.min(spec.sum ? found.reduce((a, b) => a + b, 0) : (found[0] as number), spec.max);
 }
@@ -2686,7 +2716,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     }
     const tfng = type === "PASSAGE" || type === "LISTENING" ? (c.questions as { kind: string; answer: string | null }[]).filter((q) => q.kind === "TFNG").map((q) => q.answer) : [];
     if (tfng.length >= 3 && new Set(tfng).size < 3) {
-        return soft(`with ${tfng.length} TFNG questions use each of TRUE, FALSE and NOT_GIVEN at least once (you used ${[...new Set(tfng)].join(", ")}); rewrite one or two statements so their answer is the missing one, NOT_GIVEN meaning the passage does not say whether it is true`);
+        return soft(`with ${tfng.length} TFNG questions use each of TRUE, FALSE and NOT_GIVEN at least once (you used ${[...new Set(tfng)].join(", ")}); rewrite one or two statements so their answer is the missing one, NOT_GIVEN meaning the ${type === "LISTENING" ? "script" : "passage"} does not say whether it is true`);
     }
     if (input.content_language !== "vi") {
         if (viShare([title, ...(typeof c.explanation === "string" ? [c.explanation] : [])]) > 0.3) {
@@ -3369,7 +3399,8 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
         const disputes = activity.type === "PASSAGE" || activity.type === "LISTENING" ? await disputedTfng(activity, usage, signal) : [];
         const disputed = disputes.map((d) => d.id);
         if (disputed.length) {
-            lastError = `a careful reader gets a different answer for TFNG question ${disputed.join(", ")}; rewrite each of these statements so the passage clearly gives its answer (FALSE only when the passage states the opposite, NOT_GIVEN when it does not say), or fix the answer`;
+            const text = activity.type === "LISTENING" ? "script" : "passage";
+            lastError = `a careful reader gets a different answer for TFNG question ${disputed.join(", ")}; rewrite each of these statements so the ${text} clearly gives its answer (FALSE only when the ${text} states the opposite, NOT_GIVEN when it does not say), or fix the answer`;
             // Bài dự phòng (lượt trước) thì lastOutput vẫn là output của chính nó.
             if (activity !== fallback) lastOutput = result.content;
             if (attempt < last) continue;

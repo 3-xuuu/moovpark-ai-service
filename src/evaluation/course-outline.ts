@@ -18,7 +18,8 @@ import { languageName, obj, parseJson, scrub, screenSource, scrubSource, SOURCE_
 
 const Nullable = <T extends TSchema>(schema: T) => Type.Optional(Type.Union([schema, Type.Null()]));
 /** Dạng dàn bài được dùng: mọi dạng AI sinh được, trừ WRITING (chỉ bài học EXAM, dàn bài mới làm STANDARD). */
-export const OUTLINE_TYPES = SUPPORTED_TYPES.filter((t) => t !== "WRITING");
+// LISTENING chưa có dòng gợi ý trong prompt dàn bài (course-outline-plan): thêm khi moov-app có dạng bài nghe.
+export const OUTLINE_TYPES = SUPPORTED_TYPES.filter((t) => t !== "WRITING" && t !== "LISTENING");
 /** BE không gửi activity_types → 5 dạng cũ: Studio chỉ mở dạng mới khi AI báo xong (hợp đồng V2 trang 2). */
 const DEFAULT_OUTLINE_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD"] as const;
 const ActivityType = Type.Union(OUTLINE_TYPES.map((t) => Type.Literal(t)));

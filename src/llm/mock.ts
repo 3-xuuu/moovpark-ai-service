@@ -122,6 +122,7 @@ const MOCK_ACTIVITIES: Record<string, unknown> = {
         ],
         questions: [
             { kind: "MCQ", prompt: "How many apples does Tom have?", options: [{ text: "Two", correct: true }, { text: "One", correct: false }, { text: "Three", correct: false }], multiple: false },
+            { kind: "TFNG", prompt: "Tom has an orange.", answer: "FALSE" },
             { kind: "FILL", prompt: "Tom's favourite fruit is the ___.", answers: ["banana"], caseSensitive: false },
         ],
         explanation: "Tom nói \"I have two apples\" và \"Bananas are my favourite\".",
@@ -275,7 +276,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         // "[tfng-dispute]" trong instructions → câu TFNG thứ 2 thành câu bài đọc không nói tới; bước kiểm trả NOT_GIVEN cho câu có "[ng]".
         // "[wrong-solution]" → lời giải mẫu tính sai (in n thay vì tổng), để test chạy thật lời giải + 422.
         const wrong = input.requested_type === "CODE_TEXT" && input.instructions?.includes("[wrong-solution]");
-        const disputed = wrong ? { ...activity, sampleSolution: "n = int(input())\nprint(n)\n" } : input.requested_type === "PASSAGE" && input.instructions?.includes("[tfng-dispute]")
+        const disputed = wrong ? { ...activity, sampleSolution: "n = int(input())\nprint(n)\n" } : (input.requested_type === "PASSAGE" || input.requested_type === "LISTENING") && input.instructions?.includes("[tfng-dispute]")
             ? { ...activity, questions: (activity as { questions: { prompt: string }[] }).questions.map((q, i) => (i === 1 ? { ...q, prompt: `${q.prompt} [ng]` } : q)) }
             : activity;
         const blanks = blankCheck ? (JSON.parse(blankCheck) as { text: string; blanks: { n: number }[] }) : null;

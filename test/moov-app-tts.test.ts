@@ -96,9 +96,10 @@ describe("POST /api/moov-app/tts", () => {
         const { app, speak, post } = await setup();
         speak.mockClear();
         const lines = [
-            { text: "Hi Tom! Where are you going?", voice: "female" },
-            { text: "I'm going to the park. 🌳", voice: "male" },
-            { text: "Can I come too?" },
+            // moov-app gửi nguyên dòng của content.script (id, speaker): nhận được, không đọc tên người nói.
+            { id: "l1", speaker: "Mai", text: "Hi Tom! Where are you going?", voice: "female" },
+            { id: "l2", speaker: "Tom", text: "I'm going to the park. 🌳", voice: "male" },
+            { id: "l3", speaker: null, text: "Can I come too?" },
         ];
         const res = await post({ language: "en", lines, pause_ms: 500, speed: 1 });
         expect([res.statusCode, res.headers["content-type"], res.headers["x-tts-cached"], res.headers["x-tts-model"]]).toEqual([200, "audio/mpeg", "false", "mock"]);
@@ -131,7 +132,8 @@ describe("POST /api/moov-app/tts", () => {
             [{ language: "en", lines: Array(21).fill(line) }, "INVALID_REQUEST", null],
             [{ language: "en", lines: [line], pause_ms: 3001 }, "INVALID_REQUEST", null],
             [{ language: "en", lines: [line], pause_ms: 1.5 }, "INVALID_REQUEST", null],
-            [{ language: "en", lines: [{ text: "Hello.", speaker: "Mai" }] }, "INVALID_REQUEST", null],
+            [{ language: "en", lines: [{ text: "Hello.", note: "Mai" }] }, "INVALID_REQUEST", null],
+            [{ language: "en", lines: [{ text: "Hello.", id: "x".repeat(41) }] }, "INVALID_REQUEST", null],
             [{ language: "en", lines: [line, { text: "Bye.", voice: "giọng lạ" }] }, "VOICE_NOT_FOUND", /^lines\[1\]: /],
             [{ language: "en", lines: [line, { text: "🌳🌳" }] }, "INVALID_REQUEST", /^lines\[1\]: /],
             [{ language: "de", lines: [line] }, "LANGUAGE_NOT_SUPPORTED", /^lines\[0\]: /],
@@ -156,6 +158,8 @@ describe("POST /api/moov-app/tts", () => {
         const payload = { language: "en", lines: [{ text: "Where is the cat?", voice: "female" }, { text: "Under the table.", voice: "male" }] };
         const res = await post(payload);
         expect([res.statusCode, res.json().error.code]).toEqual([503, "TTS_UNAVAILABLE"]);
+        // Bài nghe chỉ đọc bằng Google: gọi máy đọc kèm fallback: false.
+        expect(speak.mock.calls.map(([, , o]) => o)).toEqual([{ fallback: false }, { fallback: false }]);
         speak.mockClear().mockImplementation(async (input) => ({ audio: google, contentType: "audio/mpeg", model: "chirp3-hd", characters: input.text.length, costUsd: 0 }));
         const retry = await post(payload);
         expect([retry.statusCode, retry.headers["x-tts-model"], retry.rawPayload.length]).toEqual([200, "chirp3-hd", 96 * 2 + 29 * 96]);
@@ -290,6 +294,20 @@ describe("gọi Google Chirp 3 HD, dự phòng Alibaba (BE 16/12)", () => {
             expect((await speak({ ...input, text: "x".repeat(20) })).fallback).toBe(true);
             expect(urls(fetchSpy)).toEqual(["texttospeech.googleapis.com", "dashscope-intl.aliyuncs.com", "dashscope-intl.aliyuncs.com"]);
             expect(await used()).toBe(8);
+        }, { cap: 12 }));
+
+    it("bài nghe (fallback: false): Google lỗi hay chạm trần → báo lỗi, không gọi Alibaba", () =>
+        live(async (speak, fetchSpy, used) => {
+            fetchSpy.mockResolvedValueOnce(Response.json({ error: { code: 500 } }, { status: 500 }));
+            await expect(speak(input, undefined, { fallback: false })).rejects.toMatchObject({ status: 502, body: { error: { code: "TTS_UNAVAILABLE" } } });
+            fetchSpy.mockResolvedValueOnce(Response.json({ error: { code: 400, status: "INVALID_ARGUMENT", message: "m" } }, { status: 400 }));
+            await expect(speak(input, undefined, { fallback: false })).rejects.toMatchObject({ status: 422, body: { error: { code: "TTS_FAILED" } } });
+            expect(urls(fetchSpy)).toEqual(["texttospeech.googleapis.com", "texttospeech.googleapis.com"]);
+            // Lỗi HTTP: Google không tính tiền, trả lại ký tự đã giữ.
+            expect(await used()).toBe(0);
+            fetchSpy.mockClear();
+            await expect(speak({ ...input, text: "x".repeat(20) }, undefined, { fallback: false })).rejects.toMatchObject({ status: 503, body: { error: { code: "TTS_UNAVAILABLE" } } });
+            expect(fetchSpy).not.toHaveBeenCalled();
         }, { cap: 12 }));
 
     it("trần 0 → không bao giờ gọi Google", () =>
