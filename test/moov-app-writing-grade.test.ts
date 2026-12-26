@@ -183,6 +183,33 @@ describe("writing/grade: output model sai thì sửa hoặc làm lại", () => {
         expect(movers.criteria.map((c) => c.score)).toEqual([0, 0]);
     });
 
+    it("Movers 0 điểm mà lượt hỏi ngắn thấy tiếng khác (tiếng Việt không dấu) → WRONG_LANGUAGE MEDIUM; bài có điểm không hỏi", async () => {
+        const movers = { ...base, rubric: "CAMBRIDGE_A1_MOVERS", task_type: "MOVERS_ANSWER_QUESTION", min_words: null, visual_facts: "Mum is standing on a chair." };
+        const spy = vi.spyOn(await import("../src/llm/gateway.js"), "streamChat");
+        const asked = () => spy.mock.calls.filter(([p]) => String(p.messages[1]?.content).startsWith('<data type="short_answer">')).length;
+        const other = await ok({ ...movers, answer_text: "me dung tren ghe [wg-incomprehensible] [wg-short-other]" });
+        expect([other.status, other.not_rateable_reason, other.criteria, other.total, other.confidence, other.meta.model !== null, asked()]).toEqual(["NOT_RATEABLE", "WRONG_LANGUAGE", [], null, "MEDIUM", true, 1]);
+        // Tiếng Anh kém / vô nghĩa / lượt hỏi lỗi: đã hỏi nhưng giữ 0 điểm như cũ (chỉ OTHER_LANGUAGE đổi kết quả).
+        for (const mark of ["", "[wg-short-nonsense]", "[wg-short-fail]"]) {
+            const before = asked();
+            const b = await ok({ ...movers, answer_text: `Mum chair stand. [wg-incomprehensible] ${mark}` });
+            expect([b.status, b.criteria.map((c) => c.score), asked() - before]).toEqual(["GRADED", [0, 0], 1]);
+        }
+        // Cờ nhạy cảm (một lượt chấm bị bộ lọc chặn, hay lượt hỏi bị chặn) không mất.
+        const sensitive = await ok({ ...movers, answer_text: "bo danh con [wg-incomprehensible] [wg-short-other] [wg-blocked-seed-1]" });
+        expect([sensitive.status, sensitive.not_rateable_reason, sensitive.flags]).toEqual(["NOT_RATEABLE", "WRONG_LANGUAGE", ["SENSITIVE_CONTENT"]]);
+        const shortBlocked = await ok({ ...movers, answer_text: "Mum chair stand. [wg-incomprehensible] [wg-short-blocked]" });
+        expect([shortBlocked.status, shortBlocked.criteria.map((c) => c.score), shortBlocked.flags]).toEqual(["GRADED", [0, 0], ["SENSITIVE_CONTENT"]]);
+        spy.mockClear();
+        await ok({ ...movers, answer_text: "Mum is standing on a chair. [wg-short-other]" });
+        // Một hai chữ ("chai" viết sai "chair", "cai ghe"): không hỏi, giữ 0 điểm (dấu dính liền chữ để không thành chữ riêng).
+        for (const answer_text of ["chai[wg-incomprehensible][wg-short-other]", "cai ghe[wg-incomprehensible][wg-short-other]"]) {
+            const b = await ok({ ...movers, answer_text });
+            expect([b.status, b.criteria.map((c) => c.score)]).toEqual(["GRADED", [0, 0]]);
+        }
+        expect(asked()).toBe(0);
+    });
+
     it("feedback_language en mà model viết tiếng Việt: làm lại, lượt cuối vẫn sai thì vẫn trả (lỗi mềm)", async () => {
         const b = await ok({ ...base, feedback_language: "en", answer_text: `${SAMPLE} [wg-vietnamese-feedback]` });
         expect([b.status, b.feedback.summary]).toEqual(["GRADED", "Bài của em rõ ràng. Em sửa vài lỗi nhỏ là bài sẽ hay hơn."]);
