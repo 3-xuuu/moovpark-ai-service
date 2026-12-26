@@ -611,6 +611,7 @@ const COMPARE_ALT = COMPARE_WORDS_ALL.filter((w) => /\p{L}/u.test(w)).sort((a, b
 // "nào" cách chữ so sánh ≤ 3 chữ ("con vật nào có số lượng ít hơn"; chữ số chặn chuỗi nên "nào … 3 nhỏ hơn 5" vẫn là lộ); "A hay B" cho một số chen giữa ("nhỏ hơn 5 hay lớn hơn 5"). Dấu câu chặn: "Từ nào? Vì 3 nhỏ hơn 5" vẫn là lộ.
 const COMPARE_QUESTION = new RegExp(String.raw`(?<!\p{L})(?:nào(?:\s+\p{L}+){0,3}?|which(?:\s+\p{L}+){0,2}?\s+(?:is|are|has|have))\s+(?:${COMPARE_ALT})(?!\p{L})|(?<!\p{L})(?:${COMPARE_ALT})(?:\s+\p{N}+)?\s+(?:hay|or)\s+(?:${COMPARE_ALT})(?!\p{L})`, "giu");
 
+const WORD_BOX_LINE = /^(?:Từ cho sẵn|Word box): .*$/mu;
 /** `fixedText`: câu mẫu soạn sẵn, không phụ thuộc đáp án, nên không xét chữ riêng của lựa chọn đúng (đáp án "chậm" trùng chữ "thật chậm" của câu mẫu). */
 export function findLeak(hint: string, v: View, g: Grade, language = "", p?: PreparedHint, fixedText = false): string | null {
     switch (v.type) {
@@ -627,7 +628,8 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
                 : null;
         }
         case "FILL_BLANK": {
-            const visible = `${v.title}\n${v.sentence.replace(/\{\{\d+\}\}/g, " ")}`;
+            // Khung từ in sẵn mọi đáp án: chữ trong khung vẫn là lộ khi gợi ý nói ra ("Write cow in blank 1").
+            const visible = `${v.title}\n${v.sentence.replace(WORD_BOX_LINE, "").replace(/\{\{\d+\}\}/g, " ")}`;
             for (const n of g.wrongBlanks) {
                 const b = v.blanks[n - 1];
                 const asked = b && compareGroup(b.answers) ? hint.normalize("NFC").replace(COMPARE_QUESTION, " ") : hint;
