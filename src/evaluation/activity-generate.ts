@@ -821,6 +821,27 @@ export function bankedBlanks(text: string, blanks: readonly { answers: readonly 
         return known ? [i + 1] : [];
     }));
 }
+/**
+ * Câu "từ nào viết đúng chính tả?": lựa chọn sai mà kho biết là viết đúng ("kẻ vở", đo 27/12: 1/24 câu có hai đáp án đúng) → đổi thành cách viết sai của chính nó,
+ * lời giải viết lại cho khớp. Trả null khi không phải sửa.
+ */
+export function fixSpellingOptions(question: string, options: { text: string; correct: boolean }[], initials: readonly string[]): string | null {
+    const bank = Object.entries(initialPhrases(initials) ?? {});
+    const q = question.replace(/[*_]/g, "").normalize("NFC").toLowerCase();
+    if (!bank.length || !/viết đúng|đúng chính tả|cách viết nào đúng/u.test(q) || /(?<!\p{L})(?:sai|không)(?!\p{L})/u.test(q)) return null;
+    const right = options.filter((o) => o.correct);
+    const known = (text: string) => bank.find(([, list]) => list.includes(text.normalize("NFC").toLowerCase().trim()))?.[0];
+    const wrongForms = (text: string, x: string) => initials.filter((y) => y !== x).map((y) => misspell(text.trim(), x, y));
+    let changed = false;
+    for (const o of options.filter((o) => !o.correct)) {
+        const x = known(o.text);
+        const next = x && wrongForms(o.text, x).find((w) => !options.some((p) => p.text.toLowerCase() === w.toLowerCase()));
+        if (!next) continue;
+        o.text = next;
+        changed = true;
+    }
+    return changed ? `Viết đúng: ${right.map((o) => `"${o.text}"`).join(", ")}. Các từ còn lại viết sai âm đầu.` : null;
+}
 /** Thêm cụm từ của kho, mỗi dòng một ô ("quyển {{4}}ách"), cho đủ `count` ô khi lượt kiểm nghĩa đã bỏ câu; âm nào ít ô hơn thì thêm trước. */
 export function refillLetters(c: { text: string; blanks: { answers: string[] }[] }, initials: readonly string[], count: number): { text: string; blanks: { answers: string[] }[] } {
     const bank = Object.entries(initialPhrases(initials) ?? {}).map(([x, list]) => [x, rotated(list)] as const);
@@ -924,14 +945,18 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     // Model hay bịa câu thơ làm ví dụ ("Trăng sáng ngồi bên hiên") rồi phân tích vần sai.
     const verse = poem && `${poem}\nEverything this activity says about rhyme, tone, lines or syllables must agree with these rules. Show a pattern by line numbers ("dòng 1 vần với dòng 4") or letters (a b b a). Quote no line of verse except the ones above, in source_text or in the teacher's instructions, and make none up unless the teacher asks for verse.`;
     const bank = data.word_bank
-        ? `word_bank holds correct examples, sorted by kind (${Object.keys(data.word_bank).map((k) => `"${k}"`).join(", ")}). Take the examples and the options of this activity from it, preferring those that fit the topic, copied exactly, and call each one by the kind it is listed under: a "tục ngữ" is a whole sentence and is never called "thành ngữ". Do not write one from memory. Never mention word_bank.`
+        ? `word_bank holds correct examples, sorted by kind (${Object.keys(data.word_bank).map((k) => `"${k}"`).join(", ")}). Take the examples and the options of this activity from it, preferring those that fit the topic, copied exactly, and call each one by the kind it is listed under: a "tục ngữ" is a whole sentence and is never called "thành ngữ". Do not write one from memory.${input.requested_type === "ORDER" ? " The items to put in order are the words or parts of one phrase of word_bank." : ""} Never mention word_bank.`
         : null;
     const letters = Object.keys(data.spelling_bank ?? {}).map((x) => `"${x}"`).join(", ");
     const spelling = letters
         ? `This lesson practises telling ${letters} apart at the start of a word, and nothing else (no tone marks, no other letters). spelling_bank holds, for each letter, correctly spelled phrases and their misspellings. Take every word you test from it and keep it inside its phrase. ${
               input.requested_type === "FILL_BLANK"
                   ? `Unless the teacher's instructions ask for another number or another form, choose 4 different phrases covering all of ${letters}, put each in one short, natural sentence of its own, and blank only the practised letter of the phrase: "Bé đọc quyển {{1}}ách.", answer "s".`
-                  : "A misspelled option is one of the misspellings listed there, copied exactly; a correct option is one of the phrases."
+                  : input.requested_type === "ORDER"
+                    ? "The items to put in order are the words of one short, natural sentence that contains a phrase for each letter; no word appears twice."
+                    : input.requested_type === "MATCH"
+                      ? "Pair each phrase with its short meaning."
+                      : "A misspelled option is one of the misspellings listed there, copied exactly; a correct option is one of the phrases."
           } Invent no word. Never mention spelling_bank.`
         : null;
     const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling].filter(Boolean).join("\n");
@@ -2434,14 +2459,15 @@ function listeningProblem(c: Record<string, unknown>): string | null {
 }
 
 const BUILDERS: Record<SupportedType, Builder> = {
-    MCQ(o, rng) {
+    MCQ(o, rng, input) {
         const multiple = o.multiple === true;
         const options = choices(o.options, "options", 2, 8, multiple, rng);
+        const spelled = multiple ? null : fixSpellingOptions(String(o.question), options, lessonInitials(input));
         return {
             prompt: [{ type: "TEXT", markdown: unboldAnswer(fixVerseQuestion(str(o.question, "question", 4000), options.filter((x) => x.correct).map((x) => x.text)), options) }],
             options,
             multiple,
-            explanation: str(o.explanation, "explanation", 1000),
+            explanation: spelled ?? str(o.explanation, "explanation", 1000),
             // Chỉ để contentProblem kiểm đáp số (không bắt buộc); toActivity xoá trước khi trả BE.
             answer_expression: multiple ? null : typeof o.answer_expression === "number" ? String(o.answer_expression) : typeof o.answer_expression === "string" ? o.answer_expression.slice(0, 300) : null,
         };
@@ -3427,6 +3453,8 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
         for (const block of content.prompt as { markdown: string }[]) block.markdown = nameBlocks(block.markdown, input.content_language, type);
         content.explanation = nameBlocks(String(content.explanation), input.content_language, type);
     }
+    // Qwen hay chen đúng chữ này vào lời giải thành ngữ ("Gan vàng dạ sắt"形容 người…, 2/54 bài đo 27/12), làm lại vẫn còn: đổi thẳng, chữ Hán khác thì luật CJK bên dưới bắt.
+    if (input.content_language === "vi" && typeof content.explanation === "string") content.explanation = content.explanation.replace(/\s*形容\s*/g, " chỉ ");
     // Prompt chưa ngăn được cụm này; xóa trực tiếp rẻ hơn gọi model thử lại.
     if (type !== "PASSAGE" && type !== "LISTENING") {
         if (typeof content.explanation === "string") content.explanation = stripLeadRef(content.explanation);

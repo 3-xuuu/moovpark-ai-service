@@ -69,6 +69,7 @@ import {
     letterLesson,
     letterExplanation,
     bankedBlanks,
+    fixSpellingOptions,
     refillLetters,
     blankInitials,
     lessonInitials,
@@ -2275,6 +2276,16 @@ describe("activity output validation", () => {
         expect(turn({ requested_type: "FILL_BLANK" })).toContain('choose 4 different phrases covering all of "s", "x"');
         expect(turn({ source: { text: "Mùa xuân đến, chim sẻ hót." } as ActivityGenerateRequestT["source"] })).not.toContain("spelling_bank");
         expect(turn({ topic: "Từ láy" })).not.toContain("spelling_bank");
+        const pick = () => [{ text: "con cá", correct: true }, { text: "kẻ vở", correct: false }, { text: "cái kốc", correct: false }];
+        const options = pick();
+        expect(fixSpellingOptions("Từ nào viết **đúng** chính tả?", options, ["c", "k"])).toBe('Viết đúng: "con cá". Các từ còn lại viết sai âm đầu.');
+        expect(options.map((o) => o.text)).toEqual(["con cá", "cẻ vở", "cái kốc"]);
+        for (const q of ["Từ nào viết sai chính tả?", "Từ nào bắt đầu bằng chữ k?", "Từ nào không viết đúng chính tả?"]) expect(fixSpellingOptions(q, pick(), ["c", "k"]), q).toBeNull();
+        expect(fixSpellingOptions("Từ nào viết đúng chính tả?", [{ text: "con cá", correct: true }, { text: "con ká", correct: false }], ["c", "k"])).toBeNull();
+        expect(turn({ requested_type: "ORDER" })).toContain("the words of one short, natural sentence");
+        const spelled = toActivity({ ...input, topic: "c hay k" }, { title: "Chọn từ đúng", question: "Từ nào viết đúng chính tả?", options: pick(), multiple: false, explanation: "\"Con cá\"形容 đúng." }).content;
+        expect(spelled.explanation).toContain("Viết đúng");
+        expect(toActivity({ ...input, topic: "Thành ngữ" }, { title: "Thành ngữ", question: "Thành ngữ nào chỉ sự gan dạ?", options: [{ text: "Gan vàng dạ sắt", correct: true }, { text: "Nhát như cáy", correct: false }], multiple: false, explanation: '"Gan vàng dạ sắt"形容 người gan dạ.' }).content.explanation).toBe('"Gan vàng dạ sắt" chỉ người gan dạ.');
         const fill = [{ answers: ["x"] }, { answers: ["s"] }, { answers: ["x"] }, { answers: ["s"] }];
         const text = "Bé ăn quả {{1}}oài. Mẹ mua {{2}}ữa. Con {{3}}óc leo cây. Em thích {{4}}iro.";
         expect([bankedBlanks(text, fill, ["s", "x"], true), bankedBlanks(text, fill, ["s", "x"], false)]).toEqual([new Set([1]), new Set([1, 2])]);
