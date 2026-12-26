@@ -120,7 +120,7 @@ const TERMS = `chủ ngữ, vị ngữ, trạng ngữ, bổ ngữ, định ngữ
     luyện từ và câu, mở rộng vốn từ, mở bài, thân bài, kết bài, trực tiếp, gián tiếp, đoạn văn, bài văn, văn bản, văn miêu tả, văn tự sự, văn biểu cảm, văn nghị luận, văn thuyết minh, nghị luận xã hội, nghị luận văn học,
     tả cảnh, tả người, tả con vật, tả đồ vật, tả cây cối, viết thư, thơ lục bát, truyện ngắn, truyện cổ tích, truyện ngụ ngôn, truyện cười, truyền thuyết, ca dao,
     truyện Kiều, lão Hạc, tức nước vỡ bờ, tắt đèn, chí Phèo, vợ chồng A Phủ, tấm Cám, thánh Gióng, dế Mèn phiêu lưu kí, chiếc lược ngà, lặng lẽ Sa Pa, bình Ngô đại cáo, nam quốc sơn hà,
-    bảng chữ cái, nguyên âm, phụ âm, âm đầu, vần, thanh điệu, thú cưng, thú cưng của em, đồ ăn nhanh, làm thêm giờ, cá voi, cá heo, cá mập, ô nhiễm môi trường, bảo vệ môi trường, biến đổi khí hậu, phản xạ ánh sáng, hoá trị,
+    bảng chữ cái, nguyên âm, phụ âm, âm đầu, vần, thanh điệu, thú cưng, thú cưng của em, đồ ăn nhanh, làm thêm giờ, cá voi, cá heo, cá mập, ô nhiễm môi trường, bảo vệ môi trường, biến đổi khí hậu, phản xạ ánh sáng, hoá trị, số hữu tỉ, số vô tỉ, đòn bẩy, thể tích,
     Lý Thường Kiệt, Trần Hưng Đạo, Trần Quốc Tuấn, Trần Quốc Toản, Trần Thủ Độ, Trần Nhân Tông, Trần Bình Trọng, Trần Nhật Duật, Trần Quang Khải, Hai Bà Trưng, khởi nghĩa Bà Triệu, Đinh Bộ Lĩnh, Đinh Tiên Hoàng, Lý Thái Tổ, Lý Công Uẩn,
     Lý Nam Đế, Triệu Quang Phục, Mai Thúc Loan, Khúc Thừa Dụ, Dương Đình Nghệ, Lê Đại Hành, Lê Thánh Tông, Hồ Quý Ly, Mạc Đăng Dung, Lương Thế Vinh, Ngô Sĩ Liên, Lê Văn Hưu, Lê Quý Đôn, Chu Văn An, Mạc Đĩnh Chi, Nguyễn Bỉnh Khiêm, Lê Hữu Trác,
     Nguyễn Công Trứ, Nguyễn Trường Tộ, Nguyễn Trung Trực, Phan Đình Phùng, Tôn Thất Thuyết, Hoàng Hoa Thám, Phan Bội Châu, Phan Châu Trinh, Nguyễn Tất Thành, Nguyễn Ái Quốc, Hồ Chí Minh, Võ Nguyên Giáp, Tôn Đức Thắng, Nguyễn Thị Minh Khai,
@@ -209,3 +209,27 @@ export function initialPhrases(initials: readonly string[]): Record<string, stri
     const group = initials.length >= 2 ? INITIAL_PHRASES.find((g) => initials.every((x) => x in g)) : undefined;
     return group && Object.fromEntries(initials.map((x) => [x, group[x]!]));
 }
+
+// Cách đọc theo sách Tiếng Việt lớp 1. Không đưa thì bài lý thuyết dạy ngược ("ch cong lưỡi, tr thẳng lưỡi") và bịa mẹo theo nghĩa
+// ("từ bắt đầu bằng x thường chỉ hành động di chuyển"): 9/12 bài đo 27/12.
+const SOUNDS: Record<string, string> = {
+    s: "s: cong đầu lưỡi về phía vòm miệng, hơi xát mạnh",
+    x: "x: không cong lưỡi, đầu lưỡi gần chân răng, hơi ra nhẹ",
+    tr: "tr: cong đầu lưỡi chạm vòm miệng rồi bật hơi",
+    ch: "ch: không cong lưỡi, mặt lưỡi chạm vòm miệng rồi bật hơi",
+    l: "l: đầu lưỡi chạm lợi trên, hơi ra hai bên lưỡi, bịt mũi vẫn đọc được",
+    n: "n: đầu lưỡi chạm lợi trên, hơi ra đằng mũi, bịt mũi thì khó đọc",
+    r: "r: cong đầu lưỡi, lưỡi hơi rung",
+    d: "d: không cong lưỡi",
+    gi: "gi: đọc giống d",
+};
+/** Lời dặn cho bài lý thuyết phân biệt âm đầu. */
+export function soundFacts(initials: readonly string[]): string {
+    const facts = initials.flatMap((x) => SOUNDS[x] ?? []);
+    const how = facts.length
+        ? `Explain how the sounds differ with exactly these facts, in simple words: ${facts.join("; ")}. In many regions people say them alike, so the spelling of each word has to be remembered. Say nothing else about the tongue, lips, breath or voice, and give no rule by meaning or kind of word (things, animals, nature, movement…): there is none.`
+        : `${initials.map((x) => `"${x}"`).join(" and ")} are read exactly alike; only the spelling rule tells them apart.`;
+    return `${how} For each letter give 6 phrases of spelling_bank as examples, a few of them inside short, natural sentences.`;
+}
+export const TONE_FACTS =
+    'This lesson is about the tone marks dấu hỏi and dấu ngã on a vowel, not about the question mark. Explain them with exactly these facts, in simple words: dấu hỏi: giọng đi xuống rồi hơi lên ở cuối, như "hỏi"; dấu ngã: giọng đi lên và bị ngắt ở giữa, như "ngã". In many regions people say them alike, so the mark of each word has to be remembered. Give no rule by meaning or kind of word.';

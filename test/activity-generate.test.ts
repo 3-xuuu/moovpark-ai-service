@@ -790,6 +790,13 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(outcome([["18 − 6", "11"], ["15 − 4", "11"], ["12 − 5", "7"]])).toEqual({ hard: r11 });
         expect(outcome([["15 − 4", "11"], ["12 − 5", "7"], ["18 − 6", "11"], ["16 − 5", "11"]])).toEqual({ hard: r11 });
         expect(outcome([["Cá voi", "Động vật có vú"], ["Con dơi", "Động vật có vú"], ["Đại bàng", "Chim"], ["Chim sẻ", "Chim"]])).toEqual({ hard: 'pairs right must not repeat (repeated: "Động vật có vú", "Chim")' });
+        // Hai cặp khác chữ mà cùng giá trị (đo 27/12: "1/2 ↔ 2/4", "4/8 ↔ 1/2"): nối chéo vẫn đúng. Phép tính ở cả hai vế thì vẫn phân biệt được, chữ thì không xét.
+        expect(outcome([["1/2", "2/4"], ["3/5", "6/10"], ["2/3", "4/6"], ["4/8", "1/2"]])).toEqual({ soft: `pair 4 has the same value as an earlier pair, so its items fit that pair too${replace}`, lefts: ["1/2", "3/5", "2/3"] });
+        expect(outcome([["$\\frac{1}{2}$", "0,5"], ["3/4", "0,75"], ["$\\frac{2}{4}$", "0,50"]])).toMatchObject({ lefts: ["$\\frac{1}{2}$", "3/4"] });
+        expect(outcome([["2 + 2 + 2", "2 × 3"], ["3 + 3", "3 × 2"], ["4 + 4", "4 × 2"]])).toBe("ok");
+        expect(outcome([["1/2", "Một phần hai"], ["2/4", "Hai phần tư"], ["3/4", "Ba phần tư"]])).toBe("ok");
+        expect(outcome([["4/6", "2/3"], ["10/12", "5/6 (sai, cần khác)"], ["6/8", "3/4"]])).toEqual({ soft: expect.stringContaining('found "5/6 (sai, cần khác)"'), lefts: ["4/6", "10/12", "6/8"] });
+        expect(outcome([["Từ láy", "Lặp âm (sai chính tả thì sửa)"], ["Từ ghép", "Ghép nghĩa"], ["Từ đơn", "Một tiếng"]])).toBe("ok");
         // Giáo viên dặn 4 cặp: lượt làm lại được báo cặp trùng (gốc của việc thiếu cặp), không phải "you wrote 3".
         expect(outcome([["14 - 3", "11"], ["16 - 5", "11"], ["12 - 4", "8"], ["9 - 2", "7"]], "Tạo 4 cặp phép trừ")).toEqual({ soft: r11 + replace, lefts: ["14 - 3", "12 - 4", "9 - 2"] });
         // Luật đếm tính số cặp model viết nên không che luật sau nó: khoá tiếng Anh, vế phải tiếng Việt vẫn được báo cùng cặp trùng (review 24/12).
@@ -2198,8 +2205,8 @@ describe("activity output validation", () => {
         // Câu bị bỏ thay bằng cụm của kho, âm "tr" còn thiếu.
         const { text, blanks, explanation } = out.activity.content as { text: string; blanks: { answers: string[] }[]; explanation: string };
         expect(text).toMatch(/^Mẹ đi \{\{1\}\}ợ\.\n[^{}]*\{\{2\}\}\p{L}+[^{}]*$/u);
-        expect(blanks.map((x) => x.answers[0])).toEqual(["ch", "tr"]);
-        expect(explanation).toMatch(/^Các chữ đúng: "chợ", "tr/);
+        expect(blanks.map((x) => x.answers[0]!.toLowerCase())).toEqual(["ch", "tr"]);
+        expect(explanation).toMatch(/^Các chữ đúng: "chợ", "tr/i);
         spy.mockRestore();
     });
 
@@ -2316,7 +2323,7 @@ describe("activity output validation", () => {
         const banked = (over: Partial<ActivityGenerateRequestT>) => bankInitials(ofType("FILL_BLANK", { content_language: "vi", subject: "Tiếng Việt", objective: null, instructions: null, source: null, ...over }));
         expect(banked({ topic: "phan biet s x", objective: "Đọc trôi chảy" })).toEqual(["s", "x"]);
         expect(banked({ topic: null, objective: "Phân biệt s/x" })).toEqual(["s", "x"]);
-        for (const topic of ["Phân biệt tiếng có âm đầu l và n", "Quy tắc viết c và k", "Phân biệt cách viết g và gh", "Chính tả (s, x)", "Phân biệt l và n, ôn tập tuần 3", "Phân biệt s và x, có hình ảnh", "Phân biệt c/k trước i, e, ê"]) expect(banked({ topic }), topic).toHaveLength(2);
+        for (const topic of ["Phân biệt tiếng có âm đầu l và n", "Quy tắc viết c và k", "Phân biệt cách viết g và gh", "Chính tả (s, x)", "Phân biệt l và n, ôn tập tuần 3", "Phân biệt s và x, có hình ảnh", "Phân biệt c/k trước i, e, ê", "Giới thiệu sự khác nhau giữa âm đầu ch và tr", "cách đọc âm s và x", "Luyện đọc âm l, n"]) expect(banked({ topic }), topic).toHaveLength(2);
         for (const over of [
             { topic: "phan biet l/n, an ang" }, { topic: "Phân biệt c/k", subject: "Tiếng Anh" }, { topic: "Phân biệt c/k trong tiếng Anh" }, { topic: "Phân biệt C/K", subject: "Vật lí" },
             { topic: "Đọc hiểu: Gà Trống Choai", objective: "Đọc trôi chảy; làm đúng bài tập phân biệt l/n" }, { topic: "Từ ngữ về gia đình", instructions: "Kèm phân biệt l/n" }, { topic: "Phân biệt l/n, s/x" }, { topic: "Phân biệt v/d/gi" },
@@ -2329,6 +2336,17 @@ describe("activity output validation", () => {
         expect(turn({ requested_type: "FILL_BLANK" })).toContain('choose 4 different phrases covering all of "s", "x"');
         expect(turn({ source: { text: "Mùa xuân đến, chim sẻ hót." } as ActivityGenerateRequestT["source"] })).not.toContain("spelling_bank");
         expect(turn({ topic: "Từ láy" })).not.toContain("spelling_bank");
+        // Bài lý thuyết: không đưa cách đọc thì model dạy ngược và bịa mẹo theo nghĩa (đo 27/12: 9/12 bài).
+        const theory = (topic: string) => turn({ requested_type: "CONTENT", topic });
+        expect(theory("Sự khác nhau giữa âm đầu ch và tr")).toContain("ch: không cong lưỡi, mặt lưỡi chạm vòm miệng rồi bật hơi; tr: cong đầu lưỡi");
+        expect(theory("Sự khác nhau giữa âm đầu ch và tr")).toContain("give no rule by meaning");
+        expect(theory("Sự khác nhau giữa âm đầu ch và tr")).not.toContain("A misspelled option");
+        expect(theory("c hay k")).toContain('"c" and "k" are read exactly alike');
+        expect(theory("dau hoi dau nga")).toContain('"dấu ngã":[');
+        expect(theory("dau hoi dau nga")).toContain("dấu ngã: giọng đi lên và bị ngắt ở giữa");
+        expect(turn({ topic: "dau hoi dau nga" })).not.toContain("bị ngắt ở giữa");
+        const lesson = toActivity(ofType("CONTENT", { content_language: "vi", subject: "Tiếng Việt", topic: "tr/ch", objective: null, instructions: null, source: null }), { title: "Âm ch", blocks: ["Chúng ta đi **đi chợ** sớm. Bé có **con chó**."] });
+        expect((lesson.content.blocks as { markdown: string }[])[0]!.markdown).toBe("Chúng ta **đi chợ** sớm. Bé có **con chó**.");
         const pick = () => [{ text: "con cá", correct: true }, { text: "kẻ vở", correct: false }, { text: "cái kốc", correct: false }];
         const options = pick();
         expect(fixSpellingOptions("Từ nào viết **đúng** chính tả?", options, ["c", "k"])).toBe('Viết đúng: "con cá". Quy tắc: viết k trước i, y, e, ê; viết c trước các chữ còn lại.');
@@ -2373,7 +2391,7 @@ describe("activity output validation", () => {
 
     it("chủ đề gõ không dấu: thuật ngữ nhà trường được code thêm dấu trước khi soạn; cụm có nghĩa khác thì để nguyên", async () => {
         for (const [typed, marked] of [["chu ngu vi ngu", "chủ ngữ vị ngữ"], ["Trang ngu", "Trạng ngữ"], ["THANH NGU", "THÀNH NGỮ"], ["mo bai gian tiep", "mở bài gián tiếp"], ["tuc nuoc vo bo", "tức nước vỡ bờ"], ["thu cung", "thú cưng"], ["dau cham phay", "dấu chấm phẩy"],
-            ["dai tu", "đại từ"], ["trang ngu chi noi chon", "trạng ngữ chỉ nơi chốn"], ["Bai 5: phan biet tu lay va tu ghep", "Bai 5: phan biet từ láy va từ ghép"], ["thu cung cua em", "thú cưng của em"], ["ly thuong kiet", "Lý Thường Kiệt"], ["van an at", "vần an at"], ["van uong", "vần uong"], ["Bai 40: Van uoi, uoi", "Bai 40: Vần uoi, uoi"], ["chu van an", "Chu Văn An"], ["hien tuong phan xa anh sang", "hien tuong phản xạ ánh sáng"], ["khoi nghia cua hai ba trung", "khoi nghia cua Hai Bà Trưng"], ["le loi", "Lê Lợi"], ["Nha van Nam Cao", "Nha van Nam Cao"], ["dat cau voi tu dong nghia", "dat cau voi từ đồng nghĩa"]] as const) expect(markTerms(typed)).toBe(marked);
+            ["dai tu", "đại từ"], ["so huu ti", "số hữu tỉ"], ["don bay", "đòn bẩy"], ["the tich hinh lap phuong", "the tich hinh lap phuong"], ["trang ngu chi noi chon", "trạng ngữ chỉ nơi chốn"], ["Bai 5: phan biet tu lay va tu ghep", "Bai 5: phan biet từ láy va từ ghép"], ["thu cung cua em", "thú cưng của em"], ["ly thuong kiet", "Lý Thường Kiệt"], ["van an at", "vần an at"], ["van uong", "vần uong"], ["Bai 40: Van uoi, uoi", "Bai 40: Vần uoi, uoi"], ["chu van an", "Chu Văn An"], ["hien tuong phan xa anh sang", "hien tuong phản xạ ánh sáng"], ["khoi nghia cua hai ba trung", "khoi nghia cua Hai Bà Trưng"], ["le loi", "Lê Lợi"], ["Nha van Nam Cao", "Nha van Nam Cao"], ["dat cau voi tu dong nghia", "dat cau voi từ đồng nghĩa"]] as const) expect(markTerms(typed)).toBe(marked);
         for (const same of ["hoat dong tu do", "chieu dai tu 5cm den 9cm", "hoan thanh ngu lieu", "so tu nhien", "cau don gian", "gia tri cau don vi", "phep nhan hoa hoc", "my pet", "Từ láy va tu ghep", "", null, undefined,
             "moi quan he tu nhien va con nguoi", "quan he tu do", "giao duc tu tuong thanh nien", "he thong tu dong am thanh", "mua thu cung cua em", "so nguyen cong tru nhan chia", "tap viet chu van an at", "gia tri mac dinh chi doc", "mat tran thu do ha noi", "van hoa", "van an toan", "nam cao nhat", "ba trieu", "le loi hoa dang", "dao dong tu do", "suat dien dong tu cam", "do dai tu A den B", "keo dai tu 1945 den 1954", "thoi dai tu ban chu nghia", "ren luyen tinh tu lap", "tet trung thu cung gia dinh", "mua thu cung be", "yeu cau ke ten 5 con vat", "yeu cau do chieu dai",
             "tat ca voi nhau", "dan ca boi trong ao", "nhan hoa don dien tu", "van dong tu nhien", "dien tro tu 10 den 20", "be tu ngu mot minh", "chung ta nguoi Viet Nam", "doi tuong phan loai"]) expect(markTerms(same), String(same)).toBe(same);
@@ -2672,6 +2690,32 @@ describe("activity output validation", () => {
         spy.mockReset().mockResolvedValueOnce(listed).mockResolvedValueOnce(wrong).mockResolvedValueOnce(listed).mockResolvedValueOnce(wrong);
         await expect(generateActivity({ ...input, topic: "Các bộ phận của cây xanh" })).rejects.toThrow(/miscalculated/);
         spy.mockRestore();
+    });
+
+    it("bài điền chữ mà ô nào cũng điền được nhiều từ (prod 27/12: \"She is a {{1}}.\"): còn một ô thì thêm một lượt; lấy bản nhiều ô hơn", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const usage = { promptTokens: 10, completionTokens: 5 };
+        const fill = (text: string, answers: string[]) => ({ content: JSON.stringify({ title: "My family", explanation: "Family words.", text, blanks: answers.map((a) => ({ answers: [a] })) }), usage, model: "test" }) as never;
+        const open = (ns: number[], count: number) => ({ content: JSON.stringify({ blanks: Array.from({ length: count }, (_, i) => ({ n: i + 1, verdict: ns.includes(i + 1) ? "open" : "ok", why: "any job fits" })) }), usage, model: "test" }) as never;
+        const input = ofType("FILL_BLANK", { content_language: "en", subject: "Tiếng Anh", level: "Starters", instructions: null, source: null, objective: null, topic: "my family" });
+        const loose = fill("My dad is a {{1}}. My mum is a {{2}}. A cat says {{3}}.", ["teacher", "nurse", "meow"]);
+        const good = fill("A cat says {{1}}. A dog says {{2}}. A cow says {{3}}.", ["meow", "woof", "moo"]);
+        const spy = vi.spyOn(gateway, "streamChat");
+        try {
+            // Lượt 1 và 2 điền sẵn xong đều còn một ô → lượt 3 ổn thì trả lượt 3.
+            for (const reply of [loose, open([1, 2], 3), open([], 1), loose, open([1, 2], 3), open([], 1), good, open([], 3)]) spy.mockResolvedValueOnce(reply);
+            expect((await generateActivity(input)).activity.content.blanks).toHaveLength(3);
+            expect(spy).toHaveBeenCalledTimes(8);
+            // Lượt 1 còn hai ô, lượt 2 còn một → trả bản lượt 1, không thêm lượt.
+            const two = fill("My dad is a {{1}}. A dog says {{2}}. A cat says {{3}}.", ["teacher", "woof", "meow"]);
+            spy.mockReset();
+            for (const reply of [two, open([1], 3), open([], 2), loose, open([1, 2], 3), open([], 1)]) spy.mockResolvedValueOnce(reply);
+            const kept = await generateActivity({ ...input, topic: "my big family" });
+            expect(kept.activity.content.text).toBe("My dad is a teacher. A dog says {{1}}. A cat says {{2}}.");
+            expect(spy).toHaveBeenCalledTimes(6);
+        } finally {
+            spy.mockRestore();
+        }
     });
 
     it("bài điền có ô học sinh không suy ra được (prod 09/12: \"Một bao gạo nặng {{1}} kg…\") → làm lại; lượt cuối điền sẵn ô đó", async () => {
