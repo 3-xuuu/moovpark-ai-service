@@ -1270,6 +1270,14 @@ describe("activity contract shape (trang 3–6)", () => {
         for (const t of ["co 2 dap an dung", "có 2 đáp án đúng", "chọn 2 đáp án", "chi 1 dap an dung"]) expect(requestedCount("MCQ", t), t).toBeNull();
         expect(["5 đáp án, 2 đáp án đúng", "có 2 đáp án đúng trong 5 lựa chọn", "chọn 2 đáp án trong 6 đáp án"].map((t) => [requestedCount("MCQ", t), correctCount(t)])).toEqual([[5, 2], [5, 2], [6, 2]]);
         expect(["co 2 dap an dung", "chọn 3 đáp án", "2 correct answers", "chi 1 dap an dung", "4 đáp án", "12 đáp án đúng", null].map(correctCount)).toEqual([2, 3, 2, 1, null, null, null]);
+        // "5 ô" gõ không dấu; "2 o to", "5 o'clock" thì không.
+        expect(["chi dien in on at, 5 o", "5 o.", "2 o to", "at 5 o'clock"].map((t) => requestedCount("FILL_BLANK", t))).toEqual([5, 5, null, null]);
+        // Số câu của bài đọc không cộng vào số câu hỏi; "10 câu: 5 + 5" không thành 20 (27/12).
+        const passage = (texts: string[]) => texts.map((t) => requestedCount("PASSAGE", t));
+        expect(passage(["bai doc 3 cau ngan, 2 cau hoi", "đoạn văn 5 câu, 3 câu hỏi", "bài đọc khoảng 6 câu và 4 câu trắc nghiệm", "2 câu hỏi, 4 câu ngắn"])).toEqual([2, 3, 4, 2]);
+        expect(passage(["10 câu: 5 câu trắc nghiệm, 5 câu điền", "5 câu hỏi gồm 3 câu trắc nghiệm và 2 câu đúng sai"])).toEqual([10, 5]);
+        expect(passage(["3 cau trac nghiem, 2 cau dien tu", "3 câu hỏi trắc nghiệm, 2 câu điền", "4 câu trắc nghiệm, 2 câu điền, 2 câu đúng sai", "bài đọc 5 câu trắc nghiệm, 3 câu điền", "3 câu dễ, 2 câu khó", "bài đọc 5 câu", "5 cau toan true false"])).toEqual([5, 5, 8, 8, 5, 5, 5]);
+        expect(requestedCount("LISTENING", "hội thoại 6 câu, 5 câu hỏi: 3 câu trắc nghiệm, 2 câu điền")).toBe(5);
         expect(requestedCount("FLASHCARD", "the 3 animals")).toBeNull();
         expect(requestedCount("ORDER", null)).toBeNull();
         // Job dựng khoá nối tên các bài đã soạn sau lời giáo viên (StudioJobProcessor.instructions): số trong tên bài không phải số lượng dặn.

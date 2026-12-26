@@ -2957,7 +2957,7 @@ function fixBlankSpelling(c: C, source: string, unmarked: boolean) {
 const COUNT: Partial<Record<SupportedType, { unit: RegExp; scriptLength?: true; max: number; list: string; name: string; sum?: boolean }>> = {
     // "2 đáp án đúng" là số đáp án đúng (`correctCount`), không phải số lựa chọn (prod 27/12: bài còn 2 lựa chọn, 1 đúng).
     MCQ: { unit: /(?:đáp án|dap an|lựa chọn|lua chon)(?! (?:đúng|dung))|options?|choices?/, max: 8, list: "options", name: "options" },
-    FILL_BLANK: { unit: /chỗ trống|cho trong|ô trống|o trong|ô|blanks?|gaps?/, max: 20, list: "blanks", name: "blanks" },
+    FILL_BLANK: { unit: /chỗ trống|cho trong|ô trống|o trong|ô|o(?=\s*(?:$|[.,;]))|blanks?|gaps?/, max: 20, list: "blanks", name: "blanks" },
     MATCH: { unit: /cặp|cap|pairs?/, max: 10, list: "pairs", name: "pairs" },
     ORDER: { unit: /mục|muc|bước|buoc|từ|items?|steps?|words?/, max: 10, list: "items", name: "items" },
     FLASHCARD: { unit: /thẻ|the|cards?|flashcards?/, max: 60, list: "cards", name: "cards" },
@@ -2982,6 +2982,12 @@ const SCRIPT_LENGTH = {
     after: /^\s*(?:lời\s*)?(?:thoại|thoai)(?![\p{L}])/iu,
 };
 
+// Bài đọc: "bài đọc 3 câu ngắn, 2 câu hỏi" có 3 câu là độ dài bài (prod 27/12 ra 5 câu hỏi); "bài đọc 5 câu trắc nghiệm" thì vẫn là câu hỏi.
+const PASSAGE_LENGTH = {
+    before: /(?<!\p{L})(?:bài đọc|bai doc|bài|bai|đoạn|doan|văn bản|van ban|truyện|truyen|passage|text)(?: (?:văn|van|đọc|doc|trích|trich))?\s*(?:ngắn |ngan )?(?:gồm|gom|có|co|dài|dai|khoảng|khoang|~|of)?\s*$/iu,
+    after: /^\s*(?:ngắn|ngan|văn|van)(?!\p{L})/iu,
+};
+const QUESTION_KIND = /^\s*(?:(?:hỏi|hoi|toàn|toan|dạng|dang|kiểu|kieu)\s+)*(?:trắc nghiệm|trac nghiem|tn(?!\p{L})|điền|dien|đúng|dung|nối|noi|true|t\s?\/\s?f|tfng|mcq|multiple|fill)/iu;
 /** Giáo viên dặn dạng đúng/sai mà không nhắc "không có thông tin": không ép có câu NOT_GIVEN (27/12: bài nghe "3 câu hỏi true false" phải soạn lại, 1/3 lượt thành 422). */
 export const trueFalseOnly = (instructions: string | null | undefined): boolean => {
     const text = teacherInstructions(instructions);
@@ -2996,11 +3002,21 @@ export function requestedCount(type: SupportedType, instructions: string | null 
     const spec = COUNT[type];
     if (!spec) return null;
     const text = teacherInstructions(instructions);
-    const found = [...text.matchAll(new RegExp(`${type === "MCQ" ? "(?<!(?:chọn|chon|choose|pick|select) )(?<!\\\\d)" : ""}(\\d+)\\s*(${spec.unit.source})(?![\\p{L}])`, "giu"))]
-        .filter((m) => !(spec.scriptLength && /^(?:câu|cau)$/iu.test(m[2]!) && (SCRIPT_LENGTH.before.test(text.slice(0, m.index)) || SCRIPT_LENGTH.after.test(text.slice(m.index! + m[0].length)))))
-        .map((m) => Number(m[1]));
-    if (!found.length) return null;
-    return Math.min(spec.sum ? found.reduce((a, b) => a + b, 0) : (found[0] as number), spec.max);
+    const before = (m: RegExpExecArray) => text.slice(0, m.index);
+    const after = (m: RegExpExecArray) => text.slice(m.index + m[0].length);
+    const isLength = (m: RegExpExecArray, length: { before: RegExp; after: RegExp }) => /^(?:câu|cau)$/iu.test(m[2]!) && (length.before.test(before(m)) || length.after.test(after(m)));
+    let found = [...text.matchAll(new RegExp(`${type === "MCQ" ? "(?<!(?:chọn|chon|choose|pick|select) )(?<!\\d)" : ""}(\\d+)\\s*(${spec.unit.source})(?![\\p{L}])`, "giu"))]
+        .filter((m) => !(spec.scriptLength && isLength(m, SCRIPT_LENGTH)));
+    if (type === "PASSAGE") {
+        const questions = found.filter((m) => QUESTION_KIND.test(after(m)) || !isLength(m, PASSAGE_LENGTH));
+        if (questions.length) found = questions;
+    }
+    const numbers = found.map((m) => Number(m[1]));
+    if (!numbers.length) return null;
+    const sum = numbers.reduce((a, b) => a + b, 0);
+    // "10 câu: 5 câu trắc nghiệm, 5 câu điền": số đầu đã là tổng.
+    const total = spec.sum && !(numbers.length > 2 && numbers[0] === sum - numbers[0]! && !QUESTION_KIND.test(after(found[0]!))) ? sum : numbers[0]!;
+    return Math.min(total, spec.max);
 }
 
 /**
