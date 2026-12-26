@@ -1643,24 +1643,26 @@ describe("activity output validation", () => {
         const FLOWER = ["*Bông hoa thơm.", "Bông hoa vàng.", "Bông hoa đẹp.", "Bông hoa nở."];
         const CLEAN = ["*Quả cam tròn.", "Mẹ nấu cơm.", "Bé đá bóng.", "Bố đọc báo."];
         // Lựa chọn bị xáo nên lượt kiểm giả trả lời theo chữ: lấy id từ chính dữ liệu gửi đi.
-        const run = async (topic: string, turns: (ReturnType<typeof say> | Verdicts)[]) => {
+        const run = async (topic: string, turns: (ReturnType<typeof say> | Verdicts)[], over: Partial<ActivityGenerateRequestT> = {}) => {
             const gateway = await import("../src/llm/gateway.js");
             const sent: string[] = [];
+            const previous: string[] = [];
             let turn = 0;
             const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
                 const next = turns[turn++];
                 const user = String(p.messages[1]!.content);
                 const check = /<data type="mcq_check_input">(.*)<\/data>/s.exec(user)?.[1];
                 sent.push(check ? `CHECK ${user}` : `WRITE ${String(p.messages.at(-1)!.content)}`);
+                previous.push(String(p.messages.at(-2)!.content));
                 if (!next) throw new Error(`lượt gọi thứ ${turn} không có trong kịch bản`);
                 if (!check || "content" in next) return next as never;
                 const { options } = JSON.parse(check) as { options: { id: string; text: string }[] };
                 return say({ options: options.flatMap((o) => ((next as Verdicts)[o.text] ? [{ id: o.id, why: "lý do", verdict: (next as Verdicts)[o.text] }] : [])) });
             });
             try {
-                const result = await generateActivity(ofType("MCQ", { content_language: "vi", source: null, topic, instructions: null }));
+                const result = await generateActivity(ofType("MCQ", { content_language: "vi", source: null, topic, instructions: null, ...over }));
                 const c = result.activity.content as { prompt: { markdown: string }[]; options: { text: string; correct: boolean }[] };
-                return { sent, texts: c.options.map((o) => `${o.correct ? "*" : ""}${o.text}`).sort(), explanation: result.activity.content.explanation, usage: result.usage, turns: turn };
+                return { sent, previous, texts: c.options.map((o) => `${o.correct ? "*" : ""}${o.text}`).sort(), explanation: result.activity.content.explanation, usage: result.usage, turns: turn };
             } catch (error) {
                 return { sent, error, turns: turn };
             } finally {
@@ -1710,11 +1712,17 @@ describe("activity output validation", () => {
             // Hàng hình rời, mỗi lựa chọn một hình = lỗi mềm.
             const softly = (options: string[]) => mcq(`${q}\n🍊 🍚 📰`, options);
             const wrongKey = mcq(q, ["Quả cam tròn.", "*Mẹ nấu cơm.", "Bé đá bóng.", "Bố đọc báo."]);
-            expect(await run("mcq mềm rồi sai đáp án", [softly(CLEAN), wrongKey, clean, clean])).toMatchObject({ texts: [...CLEAN].sort(), explanation: "Đọc kĩ từng câu.", turns: 4 });
-            expect(await run("mcq mềm cũng lệch", [softly(FLOWER), wrongKey, clean, flower])).toMatchObject({ error: { status: 422 }, turns: 4 });
+            expect(await run("mcq mềm rồi sai đáp án", [softly(CLEAN), wrongKey, clean, wrongKey, clean, clean])).toMatchObject({ texts: [...CLEAN].sort(), explanation: "Đọc kĩ từng câu.", turns: 6 });
+            expect(await run("mcq mềm cũng lệch", [softly(FLOWER), wrongKey, clean, wrongKey, clean, flower])).toMatchObject({ error: { status: 422 }, turns: 6 });
             expect(await run("mcq mềm rồi output hỏng", [softly(FLOWER), say("not json"), flower])).toMatchObject({ texts: ["*Bông hoa thơm.", "Bông hoa nở."], turns: 3 });
             // Bài dự phòng chính là bài vừa bị chấm sai đáp án: không được trả lại nó.
-            expect(await run("mcq mềm sai đáp án rồi output hỏng", [softly(["Quả cam tròn.", "*Mẹ nấu cơm.", "Bé đá bóng."]), say("not json"), clean])).toMatchObject({ error: { status: 422 }, turns: 3 });
+            const softWrong = softly(["Quả cam tròn.", "*Mẹ nấu cơm.", "Bé đá bóng."]);
+            expect(await run("mcq mềm sai đáp án rồi output hỏng", [softWrong, say("not json"), clean, say("not json")])).toMatchObject({ error: { status: 422 }, turns: 4 });
+            const saved = await run("mcq mềm sai đáp án, hỏng rồi sạch", [softWrong, say("not json"), clean, mcq(q, CLEAN), clean]);
+            expect(saved).toMatchObject({ texts: [...CLEAN].sort(), turns: 5 });
+            // Lời chê nói về bài dự phòng nên phải gửi kèm đúng bài đó, không phải output hỏng.
+            expect(saved.sent[3]).toContain('marked correct, "Mẹ nấu cơm."');
+            expect(saved.previous.at(-2)).toContain("Mẹ nấu cơm.");
             // Lượt đầu bị cắt còn hai lựa chọn, lượt sau đủ lựa chọn mà chỉ lỗi mềm: lấy lượt sau; lượt sau sai đáp án thì vẫn còn bài đã cắt.
             expect(await run("mcq cắt rồi mềm", [mcq(q, FLOWER), flower, softly(CLEAN), clean])).toMatchObject({ texts: [...CLEAN].sort(), turns: 4 });
             expect(await run("mcq cắt rồi mềm sai đáp án", [mcq(q, FLOWER), flower, softly(["Quả cam tròn.", "*Mẹ nấu cơm.", "Bé đá bóng."]), clean])).toMatchObject({ texts: ["*Bông hoa thơm.", "Bông hoa nở."], turns: 4 });
@@ -1763,6 +1771,85 @@ describe("activity output validation", () => {
             expect(r.sent[2]).not.toContain("keep the question");
         });
 
+        const BOX = ["*in", "on", "under"];
+        const anyPlace: Verdicts = { in: "right", on: "right", under: "right" };
+        const inside: Verdicts = { in: "right", on: "wrong", under: "wrong" };
+        const en = { subject: "English (foreign language)", content_language: "en" };
+        const gap = (question: string, options = BOX, over = {}) => mcq(question, options, { title: "Where is it?", explanation: "Read every word.", ...over });
+        const asleep = "The cat is asleep inside the box. The cat is ___ the box.";
+
+        it("chỗ trống mà lựa chọn nào điền cũng được → làm lại: giữ chỗ trống, thêm câu cho biết tình huống", async () => {
+            const r = await run("mcq gap", [gap("The cat is ___ the box."), anyPlace, gap(asleep), inside], en);
+            expect(r).toMatchObject({ texts: [...BOX].sort(), turns: 4 });
+            expect(r.sent[2]).toMatch(/nothing tells "in" apart from "(on|under)", "(on|under)"\. Keep the gap and the options, .* without the word "in"/);
+            expect(r.sent[2]).not.toContain("ask it another way");
+            // Dấu lửng dính vào chữ không phải chỗ trống: vẫn bảo đổi cách hỏi.
+            const poem = "Đọc câu thơ: Trăng ơi… từ đâu đến?\n\nTừ nào là từ chỉ sự vật?";
+            const moon: Verdicts = { "trăng": "right", "cánh đồng": "right", "mây": "right" };
+            const verse = await run("mcq thơ", [mcq(poem, ["*trăng", "cánh đồng", "mây"]), moon, mcq(q, CLEAN), clean]);
+            expect(verse.sent[2]).toContain("ask it another way");
+            const nfd = await run("mcq thơ NFD", [mcq("Trăng về nhà… rồi ngủ. Từ nào là từ chỉ sự vật?".normalize("NFD"), ["*trăng", "cánh đồng", "mây"]), moon, mcq(q, CLEAN), clean]);
+            expect(nfd.sent[2]).toContain("ask it another way");
+            // Bỏ bớt lựa chọn là cứu được thì vẫn dặn đổi lựa chọn.
+            const two = await run("mcq gap bỏ được", [gap("The cat is ___ the box."), { in: "right", on: "right", under: "wrong" }, gap(asleep), inside], en);
+            expect(two.sent[2]).toContain("keep the question and replace each of these options");
+            // Đánh dấu nhầm và câu nhiều đáp án có lời nhắn riêng của chúng, dù đề có chỗ trống.
+            const wrong = await run("mcq gap sai đáp án", [gap(asleep, ["in", "*on", "under"]), inside, gap(asleep), inside], en);
+            expect(wrong.sent[2]).toContain('marked correct, "on" (lý do), does not answer the question');
+            const many = await run("mcq gap nhiều đáp án", [gap("The cat is ___ the box.", BOX, { multiple: true }), anyPlace, gap(asleep), inside], en);
+            expect(many.sent[2]).toContain("mark every option that is right as correct");
+        });
+
+        it("lượt 1 hỏng vì lỗi khác, lượt 2 mới lộ câu không cứu được → còn một lượt làm lại, không hơn", async () => {
+            const loose = () => gap("The cat is ___ the box.");
+            expect(await run("mcq gap lượt 3", [say("not json"), loose(), anyPlace, gap(asleep), inside], en)).toMatchObject({ texts: [...BOX].sort(), turns: 5 });
+            expect(await run("mcq gap ba lượt hỏng", [say("not json"), loose(), anyPlace, loose(), anyPlace], en)).toMatchObject({ error: { status: 422 }, turns: 5 });
+            expect(await run("mcq gap hai lượt hỏng", [loose(), anyPlace, loose(), anyPlace], en)).toMatchObject({ error: { status: 422 }, turns: 4 });
+        });
+
+        it("đề khoét chữ trong câu của tài liệu: bài luyện từ thì lượt kiểm không thấy câu gốc, môn khác và câu đọc hiểu thì vẫn thấy", async () => {
+            const gateway = await import("../src/llm/gateway.js");
+            const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue(say("{}"));
+            const seen = async (question: string, options: string[], text: string, subject: string | null, topic = "Where is it?") => {
+                await disputedOptions({ prompt: [{ type: "TEXT", markdown: question }], options: options.map((o, i) => ({ id: "abc"[i]!, text: o.replace("*", ""), correct: o.startsWith("*") })) }, { subject, topic, objective: null, learner_age: 8, source: { kind: "TEXT", text } }, { promptTokens: 0, completionTokens: 0 });
+                return (JSON.parse(/<data type="mcq_check_input">(.*)<\/data>/s.exec(String(spy.mock.lastCall![0].messages[1]!.content))![1]!) as { source_text: string }).source_text;
+            };
+            const unit = "We use in, on and under. The cat is in the box.\nThe ball is on the chair. The pen is under the bag.";
+            const cut = unit.replace("The cat is in the box", "");
+            const english = "English (foreign language)";
+            expect(await seen("Choose. 🐱\n\nThe cat is **___** the box. 📦", BOX, unit, english)).toBe(cut);
+            expect(await seen("Complete the sentence: the cat is ... the box", BOX, unit, "Tiếng Anh")).toBe(cut);
+            expect(await seen("The cat is ___ the box. Which word fits?", BOX, unit, english)).toBe(cut);
+            // Câu mẫu mở đầu bằng chỗ trống; lựa chọn khác không có câu cùng mẫu thì giữ.
+            expect(await seen("___ is red.", ["*Apple", "Rose", "Fire"], "Apple is red. Rose grows here. Fire burns.", english)).toBe("Apple is red. Rose grows here. Fire burns.");
+            expect(await seen("___ is red.", ["*Apple", "Rose", "Fire"], "Apple is red. Rose is pink. Fire is hot.", english)).toBe(". Rose is pink. Fire is hot.");
+            // Đề trong nháy đơn, câu của tài liệu xuống dòng giữa chừng hay lặp lại, chữ tổ hợp dấu (NFD).
+            expect(await seen("Choose the word: 'The cat is ___ the box.'", BOX, unit, english)).toBe(cut);
+            expect(await seen("The cat is ___ the box (in / on / under).", BOX, `The cat is\nin the box. The pen is on the bag. The ball is under the bag. The cat is in the box.`, english)).toBe(". The pen is on the bag. The ball is under the bag. .");
+            expect(await seen("Con mèo ở ___ cái hộp.", ["*trong", "trên"], "Con mèo ở trong cái hộp. Quả bóng ở trên cái ghế.".normalize("NFD"), "Tiếng Việt")).toBe(". Quả bóng ở trên cái ghế.");
+            // Môn khác, câu đọc hiểu (lựa chọn khác không có câu cùng mẫu), đề đã đổi câu, đề hai chỗ trống: giữ nguyên tài liệu.
+            for (const subject of ["Science", null]) expect(await seen("The cat is ___ the box.", BOX, unit, subject)).toBe(unit);
+            const story = "Buổi sáng, Nam cùng bố thả diều. Mẹ mua bánh xèo. Chị Hà nhặt ốc.";
+            expect(await seen("Buổi sáng, Nam cùng ___ thả diều.", ["*bố", "mẹ", "chị Hà"], story, "Tiếng Việt")).toBe(story);
+            const pets = "The dog ran after the ball. The cat slept on the sofa. The bird sang in the tree.";
+            expect(await seen("The ___ ran after the ball.", ["*dog", "cat", "bird"], pets, english)).toBe(pets);
+            const likes = "Tom likes apples. Anna likes bananas. Ben likes grapes.";
+            for (const topic of ["Reading: Three friends", "Đọc hiểu: Ba người bạn", "Tập đọc: Ba người bạn", "Bài đọc: Ba người bạn", "Câu chuyện ba người bạn"]) expect(await seen("Tom likes ___.", ["*apples", "bananas", "grapes"], likes, english, topic)).toBe(likes);
+            expect(await seen("Tom likes ___.", ["*apples", "bananas", "grapes"], likes, english, "Đọc và viết: I like")).toBe(likes.replace("Tom likes apples", ""));
+            // Mới một lựa chọn khác có câu cùng mẫu, khung chỉ một chữ, lựa chọn chỉ có hình: chưa đủ để coi là bài luyện từ.
+            const one = "The cat is in the box. The ball is on the chair.";
+            expect(await seen("The cat is ___ the box.", BOX, one, english)).toBe(one);
+            const walk = "The cat is in the box. Walk on the road. Look under the bed.";
+            expect(await seen("The cat is ___ the box.", BOX, walk, english)).toBe(walk);
+            const cats = "Big cat. Old cat. Fat cat.";
+            expect(await seen("Choose: ___ cat", ["*Big", "Old", "Fat"], cats, english)).toBe(cats);
+            const mood = "Nam cảm thấy rất vui vì được điểm mười.";
+            expect(await seen("Nam cảm thấy ___", ["*😀", "😢", "😡"], mood, "Tiếng Việt")).toBe(mood);
+            expect(await seen("The dog is ___ the box.", BOX, unit, english)).toBe(unit);
+            expect(await seen("The cat is ___ the box. The ball is ___ the chair.", ["*in", "on"], unit, english)).toBe(unit);
+            spy.mockRestore();
+        });
+
         it("câu nhiều đáp án: thiếu dấu ở một lựa chọn đúng → làm lại; khớp cả bộ thì trả", async () => {
             const both = ["*Bông hoa thơm.", "*Bông hoa vàng.", "*Bông hoa đẹp.", "Bông hoa nở."];
             const missing = ["*Bông hoa thơm.", "*Bông hoa vàng.", "Bông hoa đẹp.", "Bông hoa nở."];
@@ -1793,7 +1880,10 @@ describe("activity output validation", () => {
             // Lệch đúng 10ⁿ lần là lỗi mềm: lượt cuối trả bài, nhưng code đã thấy lệch nên không được tính là đã kiểm.
             const rope = "Sợi dây xanh dài 3 m, sợi dây đỏ dài 2 m. Cả hai dài mấy mét?";
             const metres = () => mcq(rope, ["*50 m", "6 m"], { answer_expression: "3 + 2" });
-            expect(await run("mcq lệch mười lần", [metres(), metres(), { "50 m": "wrong", "6 m": "wrong" }])).toMatchObject({ error: { status: 422 }, turns: 3 });
+            const off: Verdicts = { "50 m": "wrong", "6 m": "wrong" };
+            expect(await run("mcq lệch mười lần", [metres(), metres(), off, metres(), off])).toMatchObject({ error: { status: 422 }, turns: 5 });
+            // Bài dự phòng đã bị chấm hỏng ở lượt 2: lượt 3 hỏng thì 422, không trả lại nó.
+            expect(await run("mcq lệch mười lần rồi hỏng", [metres(), metres(), off, say("not json")])).toMatchObject({ error: { status: 422 }, turns: 4 });
             const even = await run("mcq số chẵn", [mcq("Số nào là số chẵn?", ["*12", "20", "7", "15"], { answer_expression: "12" }), { "12": "right", "20": "right", "7": "wrong", "15": "wrong" }, mcq("Số nào là số chẵn?", ["*12", "21", "7", "15"], { answer_expression: "12" }), { "12": "right" }]);
             expect(even).toMatchObject({ texts: ["*12", "15", "21", "7"], turns: 4 });
         });

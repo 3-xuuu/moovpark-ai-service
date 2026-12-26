@@ -343,18 +343,21 @@ const TYPE_NAMES: Record<string, readonly [vi: string, en: string]> = {
     CONTENT: ["Trang nội dung", "Content page"],
 };
 
-/** Tối đa 3 dạng khác dạng vừa hỏng, hợp môn và loại bài học (EXAM chỉ 7 dạng). */
-export function suggestTypes(input: Pick<ActivityGenerateRequestT, "subject" | "requested_type" | "lesson_kind">): string[] {
-    const raw = (input.subject ?? "").normalize("NFC").toLowerCase();
+function subjectKind(name: string | null | undefined) {
+    const raw = (name ?? "").normalize("NFC").toLowerCase();
     const subject = plain(raw);
     // Lập trình xét trước ("Programming language" không phải môn ngôn ngữ). Bỏ dấu thì "toàn" (an toàn, toàn cầu) trùng "toán":
     // có dấu thì tìm "toán", gõ không dấu thì chỉ nhận "toan" đứng đầu.
-    const kind = /\b(?:program\w*|coding|scratch\w*|computing|informatics|lap trinh|tin hoc)\b/.test(subject) ? "coding"
+    return /\b(?:program\w*|coding|scratch\w*|computing|informatics|lap trinh|tin hoc)\b/.test(subject) ? "coding"
         : /\bmath|to\u00e1n/.test(raw) || /^(?:mon )?toan\b/.test(subject) ? "math"
         : /\b(?:english|language|tieng|ngoai ngu|ngu van)\b/.test(subject) ? "language"
         : "other";
+}
+
+/** Tối đa 3 dạng khác dạng vừa hỏng, hợp môn và loại bài học (EXAM chỉ 7 dạng). */
+export function suggestTypes(input: Pick<ActivityGenerateRequestT, "subject" | "requested_type" | "lesson_kind">): string[] {
     const allowed = input.lesson_kind === "EXAM" ? EXAM_TYPES : (SUPPORTED_TYPES as readonly string[]);
-    return SAFE_TYPES[kind].filter((t) => t !== input.requested_type && allowed.includes(t)).slice(0, 3);
+    return SAFE_TYPES[subjectKind(input.subject)].filter((t) => t !== input.requested_type && allowed.includes(t)).slice(0, 3);
 }
 
 const topicKey = (s: string) => plain(s).replace(/[^\p{L}\p{N}]+/gu, " ").trim();
@@ -3187,21 +3190,46 @@ async function disputedTfng(activity: Activity, usage: { promptTokens: number; c
 }
 
 type McqOption = { id: string; text: string; correct: boolean };
+/** Chỗ trống trong đề; dấu lửng dính vào chữ ("Trăng ơi… từ đâu đến?") thì không phải. */
+const GAP = /_{2,}|(?<![\p{L}\p{M}\p{N}.…])(?:\.{3,}|…[.…]*)/u;
+// Không bắt "đọc" đứng một mình: mục tiêu "đọc và viết được giới từ" vẫn là bài luyện từ.
+const READING_TOPIC = /\b(?:doc hieu|(?:tap|bai) doc|reading|comprehension|story|stories|truyen|(?:ke|cau) chuyen)\b/;
+/**
+ * Bài luyện từ (giới từ, màu) khoét một chữ trong câu của tài liệu: "The cat is on the box." → "The cat is ___ the box" (prod 26/12). Lượt kiểm thấy sẵn câu
+ * gốc nên cho qua 4/4 lượt, mà học sinh không thấy tài liệu → bỏ câu đó khỏi tài liệu gửi đi. Chỉ môn ngôn ngữ và khi tài liệu có câu cùng mẫu cho các lựa
+ * chọn khác ("is under the", "is in the"): "Trường được thành lập năm ___" hay câu đọc hiểu cần câu gốc (bỏ thì báo nhầm 3/3 lượt).
+ * shortcut: đề hai chỗ trống thì để nguyên.
+ */
+function drilledSource(source: string, question: string, options: McqOption[]): string {
+    const words = (t: string) => t.normalize("NFC").match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu) ?? [];
+    const phrase = (t: string[], flags: string) => new RegExp(`(?<![\\p{L}\\p{N}])${t.join("[^\\p{L}\\p{N}.!?]+")}(?![\\p{L}\\p{N}])`, flags);
+    const parts = question.split(GAP);
+    if (parts.length !== 2) return source;
+    const before = words(parts[0]!.split(/[.!?:\n]/).at(-1)!), after = words(parts[1]!.split(/[.!?(\n]/)[0]!);
+    const others = options.filter((o) => !o.correct);
+    // Xét chữ ở cả hai bên chỗ trống: "The ___ ran after the ball" trong truyện thì "The cat", "The bird" có mà không cùng mẫu.
+    const inFrame = (o: McqOption) => words(o.text).length > 0 && phrase([...before.slice(-1), ...words(o.text), ...after.slice(0, 1)], "iu").test(source);
+    if (before.length + after.length < 2 || others.filter(inFrame).length < Math.min(2, others.length)) return source;
+    return options.filter((o) => o.correct).reduce((text, o) => text.replace(phrase([...before, ...words(o.text), ...after], "giu"), ""), source);
+}
 /**
  * MCQ: một lượt model riêng tự xét từng lựa chọn (không thấy đáp án đánh dấu), trả các lựa chọn nó chấm khác với bài. 26/12: "Câu nào có từ
  * chỉ đặc điểm của bông hoa?" (thơm, vàng, đẹp đều đúng), "The dog is ___ the bed" (on, under đều được) → học sinh chọn đúng vẫn bị chấm sai.
  * Output kiểm tra hỏng hay đề có ảnh (lượt kiểm không thấy ảnh) → coi như không lệch (không chặn bài vì lỗi của bước kiểm).
  */
-export async function disputedOptions(content: Record<string, unknown>, input: Pick<ActivityGenerateRequestT, "topic" | "objective" | "source" | "learner_age"> & { instructions?: string | null }, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal) {
+export async function disputedOptions(content: Record<string, unknown>, input: Pick<ActivityGenerateRequestT, "subject" | "topic" | "objective" | "source" | "learner_age"> & { instructions?: string | null }, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal) {
     type Disputed = McqOption & { why: string };
     const c = content as { prompt: { type: string; markdown: string }[]; options: McqOption[] };
     if (computedMcq.has(content)) return [] as Disputed[];
     if (c.prompt.some((b) => b.type !== "TEXT")) return [] as Disputed[];
+    const question = c.prompt.map((b) => b.markdown).join("\n\n");
+    const source = scrubSource(input.source?.text)?.normalize("NFC");
+    const drill = subjectKind(input.subject) === "language" && !READING_TOPIC.test(plain(`${input.topic ?? ""} ${input.objective ?? ""}`));
     const data = {
         topic: scrub(input.topic ?? input.objective) ?? null,
         learner_age: input.learner_age ?? null,
-        source_text: scrubSource(input.source?.text) ?? null,
-        question: c.prompt.map((b) => b.markdown).join("\n\n"),
+        source_text: source && drill ? drilledSource(source, question, c.options) : source ?? null,
+        question,
         options: c.options.map((o) => ({ id: o.id, text: o.text })),
     };
     const result = await streamChat({
@@ -3450,6 +3478,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
     const triedAnswers: number[] = [];
     const started = Date.now();
     let disputeRetried = false;
+    let mcqRetried = false;
     // Bài luyện dấu thanh: chữ bỏ dấu sau ô đã cho biết ô là chữ nào → không cần lượt kiểm "suy ra được" (PR #32); thay bằng lượt kiểm nghĩa.
     // Chỉnh dấu lại trên bản sao (bài dự phòng từ lỗi mềm có thể chưa qua bước này), câu vô nghĩa thì bỏ cả câu, bỏ hết thì báo lý do.
     const tones = input.requested_type === "FILL_BLANK" && input.content_language === "vi" ? practisedTones(input) : [];
@@ -3600,6 +3629,10 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 const fixed = kept.some((o) => !o.correct) && right(kept) >= Math.min(2, right(options)) ? { ...activity, content: { ...activity.content, options: kept, explanation: null } } : null;
                 if (fixed) checkedMcq.add(fixed);
                 logger.warn({ attempt, disputes, droppable: !!fixed }, "MCQ options disputed");
+                // Lượt 1 hỏng vì lỗi khác nên lượt 2 mới lộ câu mơ hồ không cứu được, lại không có bài dự phòng đã qua kiểm: cho thêm một lượt thay vì 422 (đo 26/12: 3/90 câu đều kiểu này).
+                const safe = fallback && fallback !== activity && checkedMcq.has(fallback);
+                if (attempt === 2 && !fixed && !mcqRetried && !safe && Date.now() - started < config.chat.activityGenerateDeadlineMs / 2) last = 3;
+                mcqRetried = true;
                 if (attempt < last) {
                     const list = (ds: typeof disputes) => ds.map((d) => `"${d.text}" (${d.why})`).join(", ");
                     const [also, wrong] = [disputes.filter((d) => !d.correct), disputes.filter((d) => d.correct)];
@@ -3620,9 +3653,18 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                     lastError = wrong.length
                         ? `the option marked correct, ${list(wrong)}, does not answer the question${also.length ? `, but ${list(also)} could` : ""}; work the question out again, ${remark}, and make the explanation agree`
                         : `a learner could also pick ${list(also)} and be right, but it is marked wrong; ${cure}. Do not write the answer or a hint of it into the question`;
-                    lastOutput = result.content;
-                    // Chỉ lượt 1 tới đây (lượt 2 là lượt cuối, lượt 3 chỉ có khi trùng câu) nên chưa có bài dự phòng nào khác.
+                    // "My bag is ___." (màu nào cũng được): giáo viên dặn điền chỗ trống thì "hỏi cách khác" làm lại vẫn hỏng → 422 (prod 26/12). Phải nêu
+                    // đúng từ đáp án và câu mẫu, dặn chung "thêm câu cho biết tình huống" thì model chép lại y câu cũ (14/72 câu 422).
+                    if (!fixed && !wrong.length && !activity.content.multiple && GAP.test((activity.content.prompt as { markdown: string }[]).map((b) => b.markdown).join(" "))) {
+                        const answer = options.find((o) => o.correct)!.text;
+                        lastError = `the learner sees only the question, never the source text or a picture, so nothing tells "${answer}" apart from ${also.map((d) => `"${d.text}"`).join(", ")}. Keep the gap and the options, and begin the prompt with a new sentence that tells the situation without the word "${answer}" (for the answer "in": "The cat is asleep inside the box."; for the answer "yellow": "My bag has the colour of a ripe banana."). An emoji or "Look at ..." does not tell it`;
+                    }
+                    // Bài bị chấm hỏng là bài dự phòng (output lượt này hỏng) thì lastOutput vẫn là output của chính nó.
+                    if (activity !== fallback) lastOutput = result.content;
+                    // Có bản đã bỏ lựa chọn thì đang ở lượt 1 (lượt 2 chỉ tới đây khi không bỏ được) nên chưa có bài dự phòng nào khác.
                     if (fixed) [fallback, fallbackSoft] = [fixed, true];
+                    // Bài dự phòng chính là bài vừa bị chấm hỏng: lượt 3 hỏng thì cũng không được trả lại nó.
+                    else if (fallback === activity) fallback = undefined;
                     continue;
                 }
                 // Không trả câu đã biết là chấm sai em làm đúng: dùng bài dự phòng qua được bước kiểm (lỗi mềm lượt trước thì chưa kiểm: kiểm lúc này), không có thì 422.
