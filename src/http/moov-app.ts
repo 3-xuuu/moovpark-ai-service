@@ -342,7 +342,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
     });
 
     /**
-     * POST /api/moov-app/speaking/grade — chấm nói tự do (N2 Cambridge, N3 IELTS + TOEIC câu 3–11; hợp đồng BE 23/12 mục 4.3): multipart `payload` (JSON) + một file mỗi `audio_field`, 1–12 file,
+     * POST /api/moov-app/speaking/grade — chấm nói tự do (N2 Cambridge, N3 IELTS + TOEIC câu 1–11, câu 1–2 đọc to không gọi model; hợp đồng BE 23/12 mục 4.3): multipart `payload` (JSON) + một file mỗi `audio_field`, 1–12 file,
      * tổng ≤ 20 MB và ≤ 10 phút. Dừng sau `SPEAKING_GRADE_DEADLINE_MS` 100 giây tính từ lúc nhận request, moov-app chờ 110 giây.
      * Không lưu, không log giọng nói hay bản chữ; mọi lỗi `{ error: { code, message } }`.
      */

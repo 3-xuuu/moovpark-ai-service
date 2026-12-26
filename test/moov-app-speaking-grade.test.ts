@@ -13,9 +13,10 @@ let app: Awaited<ReturnType<typeof import("../src/app.js").buildApp>>;
 let url = "";
 let upstream: Server;
 let upstreamUrl = "";
-/** Kết quả máy chấm theo chữ của file ghi âm (file giả = chữ UTF-8). */
-let engine: Record<string, { status: number; body: unknown }> = {};
-let seen: { headers: IncomingMessage["headers"]; body: { audio_b64?: string; phone_caps?: unknown; pron_budget_s?: number; deadline_s?: number } }[] = [];
+type Reply = { status: number; body: unknown };
+/** Kết quả máy chấm theo chữ của file ghi âm (file giả = chữ UTF-8); `{ "/score": …, "/speech": … }` khi hai đường trả khác nhau (TOEIC câu 1–2). */
+let engine: Record<string, Reply | Record<string, Reply>> = {};
+let seen: { path?: string; headers: IncomingMessage["headers"]; body: { text?: string; audio_b64?: string; phone_caps?: unknown; pron_budget_s?: number; deadline_s?: number } }[] = [];
 const KEY = { "X-AI-Service-Key": process.env.AI_SERVICE_KEY ?? "" };
 
 /** Kết quả /speech: các từ cách nhau dấu cách; `unsure` vị trí từ máy nghe không chắc; `pron` điểm âm cả bài (null = không chấm âm). */
@@ -46,9 +47,10 @@ beforeAll(async () => {
         req.on("data", (c) => (raw += c));
         req.on("end", () => {
             const body = JSON.parse(raw || "{}");
-            seen.push({ headers: req.headers, body });
+            seen.push({ path: req.url, headers: req.headers, body });
             const key = Buffer.from(body.audio_b64 ?? "", "base64").toString("utf8");
-            const r = engine[key] ?? { status: 500, body: { error: { code: "AI_FAILED", message: "x" } } };
+            const e = engine[key];
+            const r = (e && !("status" in e) ? e[req.url ?? ""] : e) ?? { status: 500, body: { error: { code: "AI_FAILED", message: "x" } } };
             res.writeHead(r.status, { "content-type": "application/json" });
             res.end(typeof r.body === "string" ? r.body : JSON.stringify(r.body));
         });
@@ -123,7 +125,7 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect(q1.corrections).toEqual([{ start: 2, end: 9, original: "like go", suggestion: "like going", type: "VERB_FORM", explanation: "Sau like dùng động từ thêm -ing." }]);
         expect(q1.transcript.text.slice(2, 9)).toBe("like go");
         expect(b.feedback.summary).toMatch(/Em/);
-        expect(b.meta).toMatchObject({ rubric_version: "2", prompt_version: "speaking-grade-3", engine: "whisper-large-v3-turbo+moov-gop/gop1-test" });
+        expect(b.meta).toMatchObject({ rubric_version: "3", prompt_version: "speaking-grade-3", engine: "whisper-large-v3-turbo+moov-gop/gop1-test" });
         expect(b.meta.model).toBeTruthy();
         // Gửi máy chấm: khoá dịch vụ, mức chấm chặt âm, ngân sách chấm âm (một phần: 45 giây), hạn trong 5–95 giây.
         expect(seen[0]!.headers["x-pronun-key"]).toBe("svc-key");
@@ -357,6 +359,131 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect([r.body.total, r.body.flags, r.body.confidence]).toEqual([{ score: 0, max: 5, scale: "TOEIC_ITEM" }, ["OFF_TOPIC"], "LOW"]);
     });
 
+    it("TOEIC câu 1–2 (đọc to đoạn văn): máy nghe chữ cho bản chữ, máy chấm đọc to chấm đoạn văn của đề; HOLISTIC 0–3 do code, không gọi model", async () => {
+        on();
+        const spy = vi.spyOn(gateway, "streamChat");
+        // có câu hỏi ≥ 5 từ: đọc đúng đề thì bản chữ là đề, không được coi là "đọc lại câu hỏi"
+        const passage = "Welcome to the Riverside Library. Our opening hours have changed this month. Children's books are now kept on the ground floor. Can I help you find a book today?";
+        const toks = passage.split(" ");
+        const ask = (audio: string, extra: Record<string, unknown> = {}) =>
+            send(payload([{ id: "q1", task_type: "TOEIC_S_READ_ALOUD", prompt_text: passage }], { rubric: "TOEIC_SW", ...extra }), { audio_q1: audio });
+        const scored = (score: number, completeness: number, marks: Record<number, [number, string]> = {}) => ({
+            status: 200,
+            body: { score, accuracy: 84, fluency: 80, completeness, words: toks.map((t, i) => ({ text: t, score: marks[i]?.[0] ?? 85, error_type: marks[i]?.[1] ?? "NONE", phonemes: [] })), extra_words: [], tips: [], meta: { engine: "moov-gop", engine_version: "gop1-test" } },
+        });
+        const omit = (from: number, n: number): Record<number, [number, string]> => Object.fromEntries(Array.from({ length: n }, (_, i) => [from + i, [0, "OMISSION"]]));
+        const refused = (status: number, code: string, extra: object = {}) => ({ status, body: { error: { code, message: `máy chấm: ${code}`, ...extra } } });
+        const holistic = (b: { criteria: { code: string; status: string; score: number | null; max: number }[] }) => b.criteria.map((c) => [c.code, c.status, c.score, c.max]);
+        const FULL = "Đọc đủ cả đoạn, không bỏ sót câu nào.";
+
+        engine.good = { "/score": scored(78, 100, { 7: [52, "MISPRONUNCIATION"] }), "/speech": speech(passage) };
+        let r = await ask("good");
+        expect(r.status, JSON.stringify(r.body)).toBe(200);
+        let b = r.body;
+        expect(holistic(b)).toEqual([["HOLISTIC", "ASSESSED", 3, 3]]);
+        expect([b.status, b.total, b.cefr, b.confidence, b.flags]).toEqual(["GRADED", { score: 3, max: 3, scale: "TOEIC_ITEM" }, null, "MEDIUM", []]);
+        expect(b.criteria[0].reason).toBe('Máy chấm âm ước 78/100, đọc đủ 100% đoạn văn. Từ khó nghe nhất: "hours". Máy chưa chấm ngữ điệu và trọng âm câu.');
+        expect(b.criteria[0].evidence).toEqual([{ quote: "Welcome to the", response_id: "q1" }]);
+        expect(b.responses[0]).toMatchObject({ id: "q1", status: "GRADED", not_rateable_reason: null, corrections: [], transcript: { text: passage } });
+        expect(b.responses[0].speech_metrics).not.toBeNull();
+        expect(b.feedback.summary).toBe("Bạn đọc rõ ràng và đủ cả đoạn văn.");
+        expect(b.feedback.strengths).toContain(FULL);
+        expect(b.feedback.next_steps[0]).toBe("Luyện lại cách đọc các từ “hours”.");
+        expect([b.meta.model, b.meta.prompt_tokens, b.meta.rubric_version, b.meta.engine]).toEqual([null, 0, "3", "whisper-large-v3-turbo+moov-gop/gop1-test"]);
+        // nghe chữ trước (ngân sách chấm âm 0, hạn ngắn), rồi chấm âm trên đoạn văn của đề với phần hạn còn lại (đường bài dài của máy chấm)
+        expect(seen.map((x) => x.path)).toEqual(["/speech", "/score"]);
+        expect([seen[0]!.body.pron_budget_s, seen[0]!.body.deadline_s, seen[1]!.body.text, seen[1]!.body.phone_caps !== undefined]).toEqual([0, 30, passage, true]);
+        expect(seen[1]!.body.deadline_s).toBeGreaterThan(60);
+
+        // bỏ sót câu thứ ba (8 từ), từ khác đọc tốt: 2 điểm; nhận xét chỉ nói chỗ sót, mẹo trích đúng đoạn bị sót
+        const third = toks.indexOf("Children's");
+        engine.skip = { "/score": scored(62, 81, omit(third, 8)), "/speech": speech(passage.replace("Children's books are now kept on the ground floor. ", "")) };
+        b = (await ask("skip")).body;
+        expect(holistic(b)).toEqual([["HOLISTIC", "ASSESSED", 2, 3]]);
+        expect(b.criteria[0].reason).toMatch(/^Máy chấm âm ước 62\/100, đọc đủ 81% đoạn văn \(sót 8 từ\)\. Máy chưa/);
+        expect(b.feedback.summary).toBe("Bạn đọc được phần lớn đoạn văn, còn vài chỗ bị bỏ sót.");
+        expect(b.feedback.strengths).not.toContain(FULL);
+        expect(b.feedback.next_steps[0]).toBe("Đọc theo từng câu để không bỏ sót, ví dụ đoạn “Children's books are now kept…”.");
+        expect(b.criteria[0].evidence).toHaveLength(1);
+
+        // 3 điểm mà vẫn sót 3 từ: không khen "đọc đủ", mẹo chỉ trích 3 từ bị sót (không lấn sang từ đã đọc)
+        engine.skip3 = { "/score": scored(74, 90, omit(toks.indexOf("Can"), 3)), "/speech": speech(passage.replace("Can I help ", "")) };
+        b = (await ask("skip3")).body;
+        expect(holistic(b)).toEqual([["HOLISTIC", "ASSESSED", 3, 3]]);
+        expect(b.feedback.summary).toBe("Bạn đọc rõ ràng, còn sót vài từ.");
+        expect(b.feedback.strengths).not.toContain(FULL);
+        expect(b.feedback.next_steps[0]).toBe("Đọc theo từng câu để không bỏ sót, ví dụ đoạn “Can I help…”.");
+
+        // đọc đủ bài mà máy chấm âm thấp: 1 điểm
+        engine.weak = { "/score": scored(45, 100, { 3: [20, "MISPRONUNCIATION"], 9: [25, "MISPRONUNCIATION"] }), "/speech": speech(passage) };
+        b = (await ask("weak")).body;
+        expect(holistic(b)).toEqual([["HOLISTIC", "ASSESSED", 1, 3]]);
+        expect(b.feedback.summary).toBe("Đoạn văn còn nhiều chỗ khó nghe.");
+        expect(b.criteria[0].evidence).toEqual([{ quote: "to the Riverside Library. Our", response_id: "q1" }]);
+
+        // máy chấm không nghe ra đoạn văn: bản chữ khác đề → 0 OFF_TOPIC, LOW (đoạn ngắn đọc thiếu nhiều cũng bị báo vậy); bản chữ có nhiều từ của đề → 1, LOW
+        engine.other = { "/score": refused(422, "OFF_SCRIPT"), "/speech": speech("My favourite sport is football and I play it every weekend with friends.") };
+        b = (await ask("other")).body;
+        expect([holistic(b), b.flags, b.confidence, b.criteria[0].evidence]).toEqual([[["HOLISTIC", "ASSESSED", 0, 3]], ["OFF_TOPIC"], "LOW", []]);
+        expect(b.criteria[0].reason).toBe("Máy không nghe ra đoạn văn của đề trong bản ghi.");
+        expect(b.feedback).toEqual({ strengths: [], next_steps: ["Bạn đọc to, rõ đoạn văn tiếng Anh trên màn hình nhé."], summary: "Máy chưa nghe ra đoạn văn của đề trong bản ghi." });
+        engine.mumble = { "/score": refused(422, "OFF_SCRIPT"), "/speech": speech("welcome riverside library opening hours changed month children's books kept ground floor help find book today") };
+        b = (await ask("mumble")).body;
+        expect([holistic(b), b.flags, b.confidence]).toEqual([[["HOLISTIC", "ASSESSED", 1, 3]], [], "LOW"]);
+        expect(b.criteria[0].evidence).toEqual([{ quote: "welcome riverside library", response_id: "q1" }]);
+
+        // nói tiếng Việt → NOT_RATEABLE WRONG_LANGUAGE; máy nghe đoán là tiếng khác mà máy chấm khớp được đoạn văn → vẫn chấm
+        engine.vi = { "/score": refused(422, "OFF_SCRIPT"), "/speech": speech("xin chào các bạn hôm nay", { foreign: 0.9 }) };
+        b = (await ask("vi")).body;
+        expect(b).toMatchObject({ status: "NOT_RATEABLE", not_rateable_reason: "WRONG_LANGUAGE", criteria: [], total: null, confidence: "MEDIUM", flags: [] });
+        expect(b.responses[0]).toMatchObject({ status: "NOT_RATEABLE", not_rateable_reason: "WRONG_LANGUAGE" });
+        expect(b.feedback.next_steps).toEqual(["Bạn đọc to, rõ đoạn văn tiếng Anh trên màn hình nhé."]);
+        engine.accent = { "/score": scored(68, 100), "/speech": speech(passage, { foreign: 0.6 }) };
+        expect(holistic((await ask("accent")).body)).toEqual([["HOLISTIC", "ASSESSED", 2, 3]]);
+
+        // máy nghe không chắc từ nào: máy chấm không khớp được → NOT_RATEABLE NO_CONTENT; khớp được → vẫn chấm, LOW (giáo viên nghe lại)
+        const all = toks.map((_, i) => i);
+        engine.unclear = { "/score": refused(422, "OFF_SCRIPT"), "/speech": speech(passage, { unsure: all }) };
+        b = (await ask("unclear")).body;
+        expect(b).toMatchObject({ status: "NOT_RATEABLE", not_rateable_reason: "NO_CONTENT", confidence: "LOW", flags: ["LOW_ASR_CONFIDENCE"] });
+        engine.unclearRead = { "/score": scored(75, 100), "/speech": speech(passage, { unsure: all }) };
+        b = (await ask("unclearRead")).body;
+        expect([holistic(b), b.confidence, b.flags]).toEqual([[["HOLISTIC", "ASSESSED", 3, 3]], "LOW", ["LOW_ASR_CONFIDENCE"]]);
+
+        // nghe chữ báo im lặng/bận → khỏi chấm âm; chấm âm báo im lặng (lời của máy chấm), đoạn văn máy chưa đọc được (kèm từ), bận: chuyển nguyên; lỗi khác → 502
+        seen = [];
+        engine.quiet = { "/speech": refused(422, "NO_SPEECH") };
+        engine.speechBusy = { "/speech": refused(429, "BUSY") };
+        engine.short = { "/speech": speech("Welcome to the"), "/score": refused(422, "NO_SPEECH") };
+        engine.digits = { "/speech": speech(passage), "/score": refused(400, "TEXT_NOT_SUPPORTED", { unsupported_words: ["3", "2nd"] }) };
+        engine.busy = { "/speech": speech(passage), "/score": refused(429, "BUSY") };
+        engine.broken = { "/speech": speech(passage), "/score": { status: 500, body: { error: { code: "INTERNAL", message: "x" } } } };
+        r = await ask("quiet");
+        expect([r.status, r.body.error.code]).toEqual([422, "NO_SPEECH"]);
+        r = await ask("speechBusy");
+        expect([r.status, r.body.error.code]).toEqual([429, "BUSY"]);
+        r = await ask("short");
+        expect([r.status, r.body]).toEqual([422, { error: { code: "NO_SPEECH", message: "máy chấm: NO_SPEECH" } }]);
+        r = await ask("digits");
+        expect([r.status, r.body]).toEqual([400, { error: { code: "TEXT_NOT_SUPPORTED", message: "máy chấm: TEXT_NOT_SUPPORTED", unsupported_words: ["3", "2nd"] } }]);
+        r = await ask("busy");
+        expect([r.status, r.body.error.code]).toEqual([429, "BUSY"]);
+        r = await ask("broken");
+        expect([r.status, r.body.error.code]).toEqual([502, "AI_FAILED"]);
+        expect(seen.map((x) => x.path)).toEqual(["/speech", "/speech", ...Array<string[]>(4).fill(["/speech", "/score"]).flat()]);
+
+        // bản ghi > 2 MB (máy chấm đọc to không nhận): 400 trước khi gửi đi
+        seen = [];
+        r = await send(payload([{ id: "q1", task_type: "TOEIC_S_READ_ALOUD", prompt_text: passage }], { rubric: "TOEIC_SW" }), { audio_q1: new Uint8Array(2_000_001) });
+        expect([r.status, r.body.error.code, seen]).toEqual([400, "INVALID_REQUEST", []]);
+
+        // nhận xét tiếng Anh; học sinh 12 tuổi xưng "em"
+        b = (await ask("good", { feedback_language: "en" })).body;
+        expect([b.feedback.summary, b.criteria[0].reason]).toEqual(["You read the whole passage clearly.", 'Machine estimate 78/100, 100% of the passage read. Hardest words: "hours". Intonation and sentence stress are not machine-scored yet.']);
+        expect((await ask("good", { learner_age: 12 })).body.feedback.summary).toBe("Em đọc rõ ràng và đủ cả đoạn văn.");
+        expect(spy).not.toHaveBeenCalled();
+    });
+
     it("các lượt chấm lệch nhau 2 điểm: TOEIC (thang hẹp) → LOW; Cambridge một tiêu chí (0–5) vẫn giữ độ tin cậy", async () => {
         on();
         engine.k = speech("I like working at home [sg-seed-score] because it is quiet.");
@@ -405,7 +532,7 @@ describe("POST /api/moov-app/speaking/grade", () => {
         engine.bad = { status: 422, body: { error: { code: "AUDIO_UNREADABLE", message: "Không đọc được bản ghi, hãy ghi lại." } } };
         engine.weird = { status: 200, body: { text: "x" } };
         engine.long = speech("I like it a lot.");
-        (engine.long.body as { duration_ms: number }).duration_ms = 400_000;
+        ((engine.long as Reply).body as { duration_ms: number }).duration_ms = 400_000;
         const r1 = await send(payload([{ id: "q1" }]), { audio_q1: "busy" });
         expect([r1.status, r1.body.error.code]).toEqual([429, "BUSY"]);
         const r2 = await send(payload([{ id: "q1" }, { id: "q2" }]), { audio_q1: "long", audio_q2: "bad" });
@@ -441,7 +568,6 @@ describe("POST /api/moov-app/speaking/grade", () => {
             [{ ...ok, responses: [] }, {}, "INVALID_REQUEST", /responses/],
             [payload([{ id: "q1" }], { rubric: "IELTS_ACADEMIC" }), { audio_q1: "k" }, "INVALID_REQUEST", /task_type ANSWER_QUESTION không thuộc IELTS_ACADEMIC/],
             [payload([{ id: "q1", task_type: "IELTS_PART_1" }]), { audio_q1: "k" }, "INVALID_REQUEST", /không thuộc CAMBRIDGE_A2_KEY/],
-            [payload([{ id: "q1", task_type: "TOEIC_S_READ_ALOUD" }], { rubric: "TOEIC_SW" }), { audio_q1: "k" }, "RUBRIC_NOT_SUPPORTED", /câu 1–2/],
             [payload([{ id: "q1", task_type: "TOEIC_S_READ_ALOUD" }], { rubric: "CAMBRIDGE_A2_KEY" }), { audio_q1: "k" }, "INVALID_REQUEST", /không thuộc CAMBRIDGE_A2_KEY/],
             [payload([{ id: "q1", task_type: "TOEIC_S_RESPOND" }, { id: "q2", task_type: "TOEIC_S_RESPOND" }], { rubric: "TOEIC_SW" }), { audio_q1: "k", audio_q2: "k" }, "INVALID_REQUEST", /một câu/],
             [payload([{ id: "q1", task_type: "TOEIC_S_DESCRIBE_PICTURE" }], { rubric: "TOEIC_SW" }), { audio_q1: "k" }, "INVALID_REQUEST", /visual_facts/],
