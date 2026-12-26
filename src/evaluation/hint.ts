@@ -513,6 +513,46 @@ function quotesPassage(hint: string, passage: string, visible: string): boolean 
     }
     return false;
 }
+/**
+ * Đề chép sẵn lựa chọn đúng ("Trong câu "Mẹ nấu cơm", từ nào chỉ hoạt động?", đề liệt kê các câu lựa chọn): `mentions`/`describes` coi đó là nhắc lại đề nên không bắt.
+ * Chữ riêng của lựa chọn đúng (không có ở lựa chọn khác, ở phần đề ngoài các lựa chọn; bỏ chữ số) mà gợi ý viết ngoài đoạn chép lại đề ≥ 3 từ liền nhau = lộ
+ * (prod 26/12: "cơm là vật được nấu ra", "Câu nào kể bạn Mai có tính nết gì?", "(to, nhỏ, nhanh...)" cho "Con voi rất to lớn.").
+ */
+// Gợi ý nào cũng dùng: gọi em/bạn, từ chỉ loại ("con", "quả"), hư từ, lời dặn ("xem", "làm gì", "từ chỉ", "read", "look"). Chỉ lựa chọn đúng có chúng ("Em đọc sách.") thì vẫn không tính là chữ riêng, kẻo gợi ý nào cũng bị chặn.
+// "to" chỉ là hư từ trong gợi ý tiếng Anh: tiếng Việt là "to lớn".
+const COMMON_WORDS = new Set("em bạn con cái quả chiếc cây bông tấm là và có của đang đã sẽ được không này đó thì với cho các những một nhé ai gì nào làm chỉ xem you your it is are am the an of and or in on at this that my do does be what which who read look see find".split(" "));
+// "Em đọc lại/kỹ/to/từng câu" là lời dặn, không phải nêu đáp án "đọc" (đáp án hay gặp nhất của câu từ chỉ hoạt động: 12/70 câu đêm 25/12).
+const READ_NEXT = new Set(["lại", "kỹ", "kĩ", "thầm", "to", "từng", "các", "câu", "đề", "bài"]);
+function namesCopiedOption(hint: string, visible: string, right: Option, others: Option[], language: string): boolean {
+    const question = visible.normalize("NFC").replace(/\*\*/g, "");
+    // Bỏ dấu câu, emoji hai đầu ("📖 đọc sách", "Con voi rất to lớn 🐘").
+    const bare = (o: Option) => o.text.normalize("NFC").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+    if (!has(question, bare(right))) return false;
+    // Bỏ chỗ khớp CUỐI của từng lựa chọn: "Trong câu "Ông câu cá"" thì chữ "câu" của đề vẫn ở lại phần đề.
+    const stem = [right, ...others].reduce((q, o) => {
+        const m = bare(o) ? [...q.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(bare(o))}(?![\\p{L}\\p{N}])`, "giu"))].at(-1) : undefined;
+        return m ? `${q.slice(0, m.index)} ${q.slice(m.index + m[0].length)}` : q;
+    }, question);
+    const seen = new Set([stem, ...others.map((o) => o.text)].flatMap((t) => [...tokens(t)]));
+    const english = primaryLang(language) === "en";
+    const only = [...tokens(right.text)].filter((w) => !seen.has(w) && !/^\d/u.test(w));
+    const common = (w: string) => COMMON_WORDS.has(w) || (english && w === "to");
+    // Chữ chung mà gợi ý đặt trong ngoặc ('Từ "làm" chỉ hoạt động.', "The verb is 'read'.") là nêu đáp án.
+    const quoted = (w: string) => new RegExp(`["'“‘]\\s*${escapeRe(w)}\\s*["'”’]`, "iu").test(hint.normalize("NFC"));
+    if (only.some((w) => common(w) && quoted(w))) return true;
+    const own = only.filter((w) => !common(w));
+    if (!own.length) return false;
+    const h = words(hint);
+    const q = ` ${words(question).join(" ")} `;
+    const r = ` ${words(right.text).join(" ")} `;
+    const copied = h.map(() => false);
+    // Đoạn chép lại đề nằm trọn trong lựa chọn đúng (trích nguyên câu "Bạn Mai rất chăm chỉ") không được tha.
+    for (let i = 0; i + 3 <= h.length; i++) {
+        const run = ` ${h.slice(i, i + 3).join(" ")} `;
+        if (q.includes(run) && !r.includes(run)) copied.fill(true, i, i + 3);
+    }
+    return h.some((w, i) => !copied[i] && own.includes(w) && !(w === "đọc" && READ_NEXT.has(h[i + 1] ?? "")));
+}
 function optionLeak(hint: string, opts: Option[], visible: string, language: string, chosen: string[] = []): string | null {
     const right = opts.filter((o) => o.correct && !chosen.includes(o.id));
     if (right.some((o) => mentions(hint, o.text, visible, false, 0, language))) return "the hint names the correct option; remove it and guide the student without naming it";
@@ -571,13 +611,18 @@ const COMPARE_ALT = COMPARE_WORDS_ALL.filter((w) => /\p{L}/u.test(w)).sort((a, b
 // "nào" cách chữ so sánh ≤ 3 chữ ("con vật nào có số lượng ít hơn"; chữ số chặn chuỗi nên "nào … 3 nhỏ hơn 5" vẫn là lộ); "A hay B" cho một số chen giữa ("nhỏ hơn 5 hay lớn hơn 5"). Dấu câu chặn: "Từ nào? Vì 3 nhỏ hơn 5" vẫn là lộ.
 const COMPARE_QUESTION = new RegExp(String.raw`(?<!\p{L})(?:nào(?:\s+\p{L}+){0,3}?|which(?:\s+\p{L}+){0,2}?\s+(?:is|are|has|have))\s+(?:${COMPARE_ALT})(?!\p{L})|(?<!\p{L})(?:${COMPARE_ALT})(?:\s+\p{N}+)?\s+(?:hay|or)\s+(?:${COMPARE_ALT})(?!\p{L})`, "giu");
 
-export function findLeak(hint: string, v: View, g: Grade, language = "", p?: PreparedHint): string | null {
+/** `fixedText`: câu mẫu soạn sẵn, không phụ thuộc đáp án, nên không xét chữ riêng của lựa chọn đúng (đáp án "chậm" trùng chữ "thật chậm" của câu mẫu). */
+export function findLeak(hint: string, v: View, g: Grade, language = "", p?: PreparedHint, fixedText = false): string | null {
     switch (v.type) {
         case "MCQ": {
             const visible = `${v.title}\n${v.question}`;
             const named = v.options.find((o) => g.missedOptions.includes(o.id) && mentions(hint, o.text, visible, false, 0, language));
             if (named) return "the hint names the correct option; remove it and guide the student without naming it";
-            return v.options.some((o) => g.missedOptions.includes(o.id) && describes(hint, o.text, [visible, ...v.options.filter((x) => !g.missedOptions.includes(x.id)).map((x) => x.text)]))
+            const rest = v.options.filter((o) => !g.missedOptions.includes(o.id));
+            if (!fixedText && v.options.some((o) => g.missedOptions.includes(o.id) && namesCopiedOption(hint, visible, o, rest, language))) {
+                return "the hint writes a word that only the correct option has; quote only the question and the student's choice, and say why that choice does not fit";
+            }
+            return v.options.some((o) => g.missedOptions.includes(o.id) && describes(hint, o.text, [visible, ...rest.map((x) => x.text)]))
                 ? "the hint describes the correct option in other words; say only why the student's choice does not fit, without describing the right one"
                 : null;
         }
@@ -735,6 +780,7 @@ const TYPE_TEMPLATES: Record<string, Partial<Record<View["type"] | "unreadable",
         PASSAGE: "Em đọc lại đoạn trong bài nói về ý của câu hỏi này rồi so thật kỹ nhé.",
         DIALOGUE: "Em đọc lại câu bạn vừa nói và chọn câu trả lời đúng điều bạn ấy hỏi nhé.",
         FILL_BLANK: "Em đọc lại cả câu, xem các chữ và số quanh chỗ trống rồi thử lại nhé.",
+        MCQ: "Em đọc lại câu hỏi thật chậm, rồi xét từng lựa chọn xem có đúng điều câu hỏi hỏi không nhé.",
         unreadable: "Em mở lại dự án của mình, bấm Lưu rồi bấm Gợi ý lần nữa nhé.",
     },
     en: {
@@ -746,6 +792,7 @@ const TYPE_TEMPLATES: Record<string, Partial<Record<View["type"] | "unreadable",
         PASSAGE: "Read the part of the passage about this question again and compare carefully.",
         DIALOGUE: "Read what your partner just said again and pick the reply that answers it.",
         FILL_BLANK: "Read the whole sentence again, look at the words and numbers around the blank, then try again.",
+        MCQ: "Read the question again slowly, then check each option against what the question asks.",
         unreadable: "Open your project again, save it, then tap Hint again.",
     },
 };
@@ -1157,7 +1204,7 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
     logger.warn({ type: p.view.type, level: p.input.hint_level, reason: lastError, usage, output: lastOutput.slice(0, 300) }, "hint invalid after retry");
     // Model hỏng 2 lần: câu mẫu theo loại bài (nếu loại đó có) thay vì báo lỗi; bài gần đúng vi/en đã được server viết từ đầu.
     const template = templateHint(p);
-    const fallback = template && !findLeak(template, p.view, p.grade, p.input.language, p) && earlyLabel(p) + template;
+    const fallback = template && !findLeak(template, p.view, p.grade, p.input.language, p, true) && earlyLabel(p) + template;
     if (fallback) {
         remember(p.key, { hint: fallback, model: "template" });
         return { hint: fallback, model: "template", usage };

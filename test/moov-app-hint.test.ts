@@ -281,6 +281,54 @@ describe("chặn lộ đáp án", () => {
         expect(leak(p, "Em chọn đáp án cho phép khoảng trắng và ký tự đặc biệt, nhưng App Inventor 2 không chấp nhận những thứ này. Tên dự án chỉ được dùng các loại ký tự nào?")).toBeNull();
     });
 
+    it("MCQ đề chép sẵn lựa chọn (từ loại Tiếng Việt): chữ riêng của lựa chọn đúng ngoài đoạn chép lại đề → lộ", () => {
+        // Prod 26/12: đáp án nằm sẵn trong đề nên luật "nhắc lại đề" để lọt.
+        const mcqOf = (question: string, texts: string[], right: number) => ({
+            type: "MCQ", title: "Từ loại", content: { prompt: [{ type: "TEXT", markdown: question }], multiple: false, explanation: "x", options: texts.map((text, i) => ({ id: `o${i}`, text, correct: i === right })) },
+        });
+        const cook = prep(req(mcqOf('Trong câu "**Mẹ nấu cơm**", từ nào chỉ hoạt động?', ["cơm", "Mẹ", "nấu"], 2), { selected: ["o0"] }));
+        expect(leak(cook, 'Em chọn "cơm" là chỉ vật được nấu ra, không phải hành động.')).toMatch(/only the correct option has/);
+        expect(leak(cook, "Em hãy tìm từ trả lời cho câu hỏi: Mẹ đang làm gì?")).toBeNull();
+        expect(leak(cook, 'Trong câu "Mẹ nấu cơm", mẹ đang làm gì?')).toBeNull();
+        // "câu" của đề khác "câu" (câu cá) của lựa chọn: chỉ bỏ chỗ khớp cuối.
+        const fish = prep(req(mcqOf('Trong câu "Ông câu cá", từ nào chỉ hoạt động?', ["Ông", "câu", "cá"], 1), { selected: ["o0"] }));
+        expect(leak(fish, "Trong câu này, ông đang làm gì?")).toBeNull();
+        const kid = prep(req(mcqOf("Câu nào có **từ chỉ đặc điểm** của bạn nhỏ?\n\nBạn Lan đi học. Bạn Mai rất **chăm chỉ**. Bạn Hùng đá bóng.", ["Bạn Lan đi học.", "Bạn Mai rất chăm chỉ.", "Bạn Hùng đá bóng."], 1), { selected: ["o0"] }));
+        expect(leak(kid, "Câu nào kể bạn Mai có tính nết gì?")).toMatch(/only the correct option has/);
+        expect(leak(kid, "Từ chỉ đặc điểm tả tính nết hay hình dáng, còn bạn Lan đi học là việc làm.")).toBeNull();
+        // "con" có ở phần đề ("con vật") thì không phải chữ riêng của "Con voi…".
+        const zoo = prep(req(mcqOf("Câu nào có từ chỉ đặc điểm của con vật?\n🐘 Con voi rất to lớn. 🐵 Khỉ trèo cây. 🐻 Gấu ngủ đông.", ["Con voi rất to lớn.", "Khỉ trèo cây.", "Gấu ngủ đông."], 0), { selected: ["o1"] }));
+        expect(leak(zoo, "Em tìm từ tả con vật trông như thế nào nhé.")).toBeNull();
+        expect(leak(zoo, "Em tìm từ tả con vật trông như thế nào (to, nhỏ, nhanh...) nhé.")).toMatch(/only the correct option has/);
+        // Trích nguyên câu đáp án: đoạn chép đề nằm trọn trong lựa chọn đúng không được tha (review 26/12).
+        expect(leak(zoo, 'Câu "Con voi rất to lớn" có từ tả con vật đấy.')).toMatch(/only the correct option has/);
+        // Lựa chọn kèm emoji vẫn nhận ra là chép trong đề.
+        const zooEmoji = prep(req(mcqOf("Câu nào có từ chỉ đặc điểm?\nCon voi rất to lớn. Khỉ trèo cây.", ["Con voi rất to lớn 🐘", "Khỉ trèo cây 🐵"], 0), { selected: ["o1"] }));
+        expect(leak(zooEmoji, "Con voi trông thế nào?")).toMatch(/only the correct option has/);
+        // Lời dặn chung: "làm gì", "từ chỉ", "Em xem…"; số dính đơn vị để `mentions` xét.
+        const garden = prep(req(mcqOf("Câu nào nói về việc của bố?\nBố làm vườn. Mẹ hiền. Trời mưa.", ["Bố làm vườn.", "Mẹ hiền.", "Trời mưa."], 0), { selected: ["o1"] }));
+        expect(leak(garden, "Từ chỉ hoạt động trả lời câu hỏi: làm gì? Em xem lại nhé.")).toBeNull();
+        // Chữ chung đặt trong ngoặc vẫn là nêu đáp án (review 26/12).
+        expect(leak(garden, 'Từ "làm" chỉ hoạt động.')).toMatch(/only the correct option has/);
+        const cm = prep(req(mcqOf("Đoạn nào dài nhất: 5cm, 3cm hay 4cm?", ["5cm", "3cm", "4cm"], 0), { selected: ["o1"] }));
+        expect(leak(cm, "Em so sánh 5cm, 3cm và 4cm nhé.")).toBeNull();
+        // Tiếng Anh: "to" là hư từ.
+        const verb = prep(req(mcqOf('In the sentence "The cat runs to the door", which word is a verb?', ["cat", "runs", "door"], 1), { selected: ["o0"] }, { language: "en" }));
+        expect(findLeak('"runs" shows an action.', verb.view, verb.grade, "en", verb)).toMatch(/only the correct option has/);
+        const go = prep(req(mcqOf("Which sentence is about a place?\nI go to school.\nI like cats.\nIt is red.", ["I go to school.", "I like cats.", "It is red."], 0), { selected: ["o1"] }, { language: "en" }));
+        expect(findLeak("Try to find the sentence about a place.", go.view, go.grade, "en", go)).toBeNull();
+        expect(findLeak("Try to find the sentence about a place.", go.view, go.grade, "vi", go)).toMatch(/only the correct option has/);
+        // "Em" gợi ý nào cũng có; "Em đọc lại…" là lời dặn, không phải nêu đáp án "đọc".
+        const read = prep(req(mcqOf("Câu nào có từ chỉ hoạt động?\nEm đọc sách.\nQuyển vở mới.\nTrời xanh.", ["Em đọc sách.", "Quyển vở mới.", "Trời xanh."], 0), { selected: ["o2"] }));
+        expect(leak(read, "Em hãy tìm câu kể ai đó làm gì nhé.")).toBeNull();
+        expect(leak(read, "Em đọc lại từng câu nhé.")).toBeNull();
+        expect(leak(read, "Em hãy đọc câu hỏi thật kỹ nhé.")).toBeNull();
+        expect(leak(read, "Câu nào có từ đọc?")).toMatch(/only the correct option has/);
+        // Số để `mentions` xét: kể lại các số của đề không phải lộ.
+        const big = prep(req(mcqOf("Số nào lớn nhất: 9, 12, 10?", ["9", "12", "10"], 1), { selected: ["o2"] }));
+        expect(leak(big, "Em so sánh 9, 12 và 10 nhé.")).toBeNull();
+    });
+
     it("MCQ: chặn tên lựa chọn đúng; đáp án là số thì so theo số", () => {
         const p = prep(req(mcq, { selected: ["a"] }));
         expect(leak(p, "Quả chuối chín có màu yellow mà!")).toMatch(/correct option/);
@@ -530,6 +578,12 @@ describe("POST /api/moov-app/activities/hint", () => {
         expect(fellBack.json()).toMatchObject({ hint: expect.stringMatching(/quanh chỗ trống rồi thử lại/), meta: { model: "template" } });
         expect((await post(req(leakyFill, { blanks: ["lá", "rễ cây"] }, { language: "en" }))).json().hint).toMatch(/around the blank, then try again/);
         expect((await post(req(leakyFill, {}))).json()).toMatchObject({ hint: expect.stringMatching(/cần điền gì/), meta: { model: "template" } });
+        // Đáp án "chậm" trùng chữ của câu mẫu: câu mẫu không phụ thuộc đáp án nên vẫn dùng được (review 26/12).
+        const slow = { ...mcq, content: { ...mcq.content, prompt: [{ type: "TEXT", markdown: '[leak] Trong câu "Rùa bò chậm", từ nào chỉ đặc điểm?' }], options: [{ id: "a", text: "Rùa", correct: false }, { id: "b", text: "bò", correct: false }, { id: "c", text: "chậm", correct: true }] } };
+        expect((await post(req(slow, { selected: ["a"] }))).json()).toMatchObject({ hint: expect.stringMatching(/thật chậm/), meta: { model: "template" } });
+        // MCQ cũng có câu mẫu (26/12: luật đề chép sẵn lựa chọn bắt thêm gợi ý, 3/30 lượt hỏng cả 2 lần).
+        const leakyMcq = { ...mcq, content: { ...mcq.content, prompt: [{ type: "TEXT", markdown: "[leak] What color is a banana?" }] } };
+        expect((await post(req(leakyMcq, { selected: ["a"] }))).json()).toMatchObject({ hint: expect.stringMatching(/xét từng lựa chọn/), meta: { model: "template" } });
         // Đáp án là chữ có trong câu mẫu ("câu") thì câu mẫu cũng lộ → vẫn 422 như trước.
         const wordInTemplate = { ...leakyFill, content: { text: "Mỗi {{1}} thường có chủ ngữ và vị ngữ.", blanks: [{ answers: ["câu"], caseSensitive: false }] } };
         const leakedTemplate = await post(req(wordInTemplate, { blanks: ["bài"] }));
