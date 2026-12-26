@@ -24,7 +24,7 @@ ui: túi núi mũi vui bụi cúi
 ưi: gửi ngửi
 uôi: chuối muối suối đuôi ruồi nuôi
 ươi: cười lưới tươi lưỡi sưởi mười
-ươu: hươu khướu
+ươu: hươu khướu bướu
 ia: bìa đĩa mía thìa chia
 ua: cua rùa múa đũa lúa mua búa
 ưa: mưa dừa sữa cửa ngựa cưa rửa
@@ -69,7 +69,7 @@ ung: thùng bụng súng rung
 uông: chuông xuồng chuồng ruộng uống muống
 ương: gương đường trường giường nướng hương
 anh: bánh tranh xanh chanh cành canh lạnh nhanh
-ênh: kênh bệnh
+ênh: kênh bệnh lệnh bênh
 inh: kính bình hình xinh lính đỉnh
 ac: bác lạc hạc nhạc vác thác
 ăc: mặc lắc tắc bắc đặc
@@ -94,14 +94,14 @@ op: họp cọp góp
 ôp: hộp xốp lốp nộp
 ơp: lớp chớp lợp đớp
 up: búp chụp giúp túp cúp
-iêp: thiếp tiếp
+iêp: thiếp tiếp hiệp
 ươp: mướp ướp
 at: hát cát bát mát quạt nhạt
 ăt: cắt tắt mặt giặt
 ât: đất mật bật cất gật
 et: vẹt két sét nét
 êt: tết dệt rết vết
-it: vịt mít
+it: vịt mít hít
 ot: hót ngọt rót sọt gọt
 ôt: cột bột tốt đốt một
 ơt: ớt vợt thớt bớt
@@ -112,24 +112,24 @@ uôt: chuột vuốt nuốt
 ươt: lướt ướt vượt trượt
 oa: hoa loa khóa tòa xóa
 oe: khoe xòe khỏe lóe
-uê: huệ thuê
-uy: thủy
+uê: huệ thuê Huế
+uy: thủy khuy huy lũy nhụy
 uya: khuya
 oai: khoai xoài thoại ngoài
 oay: xoay xoáy ngoáy
 uây: khuấy
 oan: toán ngoan khoan đoàn
-oăn: xoăn
+oăn: xoăn khoăn
 uân: xuân tuần khuân
 uyên: thuyền truyện chuyền luyện
-oang: khoang choàng
+oang: khoang choàng hoảng thoáng
 oăng: hoẵng
-oanh: khoanh
+oanh: khoanh toanh doanh
 oat: hoạt thoát
-uât: thuật luật
-uyt: huýt tuýt
-uyêt: tuyết
-oac: khoác
+uât: thuật luật xuất
+uyt: huýt tuýt buýt suýt
+uyêt: tuyết khuyết
+oac: khoác toạc
 `;
 
 export const RHYME_WORDS: ReadonlyMap<string, readonly string[]> = new Map(
