@@ -19,6 +19,9 @@ import { crossedPairs,
     OTHER_QUESTION,
     disputedOptions,
     needsStoryCheck,
+    orderIssue,
+    repairOrder,
+    type OrderIssue,
     unseenStory,
     wrongNumber,
     generateActivity,
@@ -2419,6 +2422,195 @@ describe("activity output validation", () => {
             });
         });
 
+        describe("Bài đọc Toán, khoa học hỏi số phải tính (27/12: bài phần trăm 3/10 lượt thành 422)", () => {
+            const shop = (answer: string, more: unknown[] = [{ kind: "MCQ", prompt: "Áo được giảm bao nhiêu phần trăm?", options: [{ text: "10%", correct: true }, { text: "20%", correct: false }], multiple: false }]) =>
+                say({ title: "Mua sắm", passage: "Chiếc áo có giá 200.000 đồng và được giảm giá 10%.", questions: [{ kind: "FILL", prompt: "Giá sau khi giảm là ___ đồng.", answers: [answer] }, ...more], explanation: "Giảm 10% là 20.000 đồng, em lấy giá cũ trừ đi số tiền đó." });
+            const play = async (topic: string, turns: unknown[], over: Partial<ActivityGenerateRequestT> = {}) => {
+                const gateway = await import("../src/llm/gateway.js");
+                const queue = [...turns];
+                const sent: string[] = [];
+                const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
+                    const user = String(p.messages.at(-1)!.content);
+                    const next = queue.shift();
+                    if (!next) throw new Error("hết kịch bản");
+                    sent.push(user);
+                    return next as never;
+                });
+                try {
+                    const { activity } = await generateActivity(ofType("PASSAGE", { content_language: "vi", subject: "Toán", source: null, topic, instructions: null, instruction_language: "vi", ...over }));
+                    return { sent, left: queue.length, content: activity.content as { questions: { id: string; answers: string[] | null }[]; explanation: string | null } };
+                } catch (e) {
+                    return { sent, left: queue.length, status: (e as { status?: number }).status, content: undefined };
+                } finally {
+                    spy.mockRestore();
+                }
+            };
+            const solved = (result: number | null) => say({ work: "…", result, why: null });
+
+            it("giải lại khớp → nhận; lượt giải chỉ thấy bài đọc và câu hỏi, không thấy đáp số", async () => {
+                const r = await play("Phần trăm 1", [shop("180.000"), solved(180000)]);
+                expect(r).toMatchObject({ left: 0, content: { questions: [{ id: "q1", answers: ["180.000", "180000"] }, { id: "q2" }], explanation: expect.stringContaining("Giảm 10%") } });
+                expect(r.sent[1]).toContain("Giá sau khi giảm là ___ đồng.");
+                expect(r.sent[1]).not.toContain("180");
+            });
+
+            it("lệch → soạn lại kèm kết quả tính lại; vẫn lệch → bỏ câu đó; giáo viên đòi đủ số câu hay chỉ có câu đó thì 422", async () => {
+                const off = [solved(180000), solved(180000)];
+                const better = await play("Phần trăm 2", [shop("190.000"), ...off, shop("180.000"), solved(180000)]);
+                expect(better).toMatchObject({ left: 0, content: { questions: [{ answers: ["180.000", "180000"] }, {}] } });
+                expect(better.sent[3]).toContain('question q1 ("Giá sau khi giảm là ___ đồng."): working it out again gives 180000, not 190000');
+                const twice = [shop("190.000"), ...off, shop("190.000"), ...off];
+                expect((await play("Phần trăm 3", twice)).content).toMatchObject({ questions: [{ id: "q1", answers: null }], explanation: null });
+                expect((await play("Phần trăm 4", twice, { instructions: "2 câu hỏi" })).status).toBe(422);
+                const alone = [shop("190.000", []), ...off, shop("190.000", []), ...off];
+                expect((await play("Phần trăm 5", alone)).status).toBe(422);
+            });
+
+            it("số có trong bài thì không giải lại; môn ngôn ngữ hay đáp án là chữ vẫn phải chép từ bài", async () => {
+                expect((await play("Phần trăm 6", [shop("200.000")])).sent).toHaveLength(1);
+                expect((await play("Phần trăm 7", [shop("180.000"), shop("180.000")], { subject: "Tiếng Việt" })).status).toBe(422);
+                expect((await play("Phần trăm 8", [shop("rẻ hơn"), shop("rẻ hơn")])).status).toBe(422);
+            });
+        });
+
+        describe("Sắp xếp (27/12): xếp lại các mục đã xáo", () => {
+            const GIONG = ["Gióng lên ba chưa biết nói", "Sứ giả đi tìm người tài", "Làng góp gạo nuôi Gióng", "Gióng đánh giặc", "Gióng bay về trời"];
+            const order = (items: string[]) => say({ title: "Truyện Thánh Gióng", items, explanation: "Theo cốt truyện." });
+            type Reply = { order: string[]; swappable?: string[][]; not_step?: string[]; second?: boolean };
+            const play = async (topic: string, turns: unknown[], over: Partial<ActivityGenerateRequestT> = {}, ms = 0) => {
+                const gateway = await import("../src/llm/gateway.js");
+                const queue = [...turns];
+                const calls: { thinking: boolean; user: string }[] = [];
+                const start = Date.now();
+                const clock = ms ? vi.spyOn(Date, "now").mockImplementation(() => start + ms * calls.length) : null;
+                const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
+                    // Kiểm chủ đề có trong tài liệu: ngoài kịch bản, luôn ổn.
+                    if (String(p.messages[1]!.content).includes("topic_check_input")) return say({ verdict: "covered" });
+                    const next = queue.shift();
+                    if (!next) throw new Error("hết kịch bản");
+                    calls.push({ thinking: !!p.thinking, user: String(p.messages.at(-1)!.content) });
+                    if (!("order" in (next as object))) return next as never;
+                    // Lượt kiểm: kịch bản ghi bằng chữ, đổi sang mã a, b, c theo đề đã xáo.
+                    const { items } = JSON.parse(/<data type="order_check_input">(.*)<\/data>/s.exec(String(p.messages[1]!.content))![1]!) as { items: { id: string; text: string }[] };
+                    const id = (text: string) => items.find((it) => it.text === text)?.id ?? "?";
+                    const r = next as Reply;
+                    return say({ work: "…", order: r.order.map(id), swappable: (r.swappable ?? []).map((x) => x.map(id)), not_step: (r.not_step ?? []).map(id) });
+                });
+                try {
+                    const { activity } = await generateActivity(ofType("ORDER", { content_language: "vi", source: null, topic, instructions: null, ...over }));
+                    return { items: (activity.content.items as { id: string; text: string }[]).map((it) => it.text), ids: (activity.content.items as { id: string }[]).map((it) => it.id), explanation: activity.content.explanation, calls };
+                } finally {
+                    spy.mockRestore();
+                    clock?.mockRestore();
+                }
+            };
+            const swapped = [GIONG[0]!, GIONG[1]!, GIONG[3]!, GIONG[4]!, GIONG[2]!];
+
+            it("khớp thì trả ngay; lượt kiểm thấy các mục theo bảng chữ cái, không thấy thứ tự của bài", async () => {
+                const r = await play("Gióng 1", [order(GIONG), { order: GIONG }]);
+                expect(r).toMatchObject({ items: GIONG, explanation: "Theo cốt truyện." });
+                expect(r.calls.map((c) => c.thinking)).toEqual([false, false]);
+                const at = GIONG.map((t) => r.calls[1]!.user.indexOf(t));
+                expect([...at].sort((a, b) => a - b)).not.toEqual(at);
+                expect(r.calls[1]!.user).not.toContain("Theo cốt truyện");
+            });
+
+            it("xếp sai, có hai bước đổi chỗ được, có câu không phải bước → soạn lại kèm lý do", async () => {
+                const r = await play("Gióng 2", [order(swapped), { order: GIONG, swappable: [[GIONG[0]!, GIONG[1]!]] }, order(GIONG), { order: GIONG }]);
+                expect(r).toMatchObject({ items: GIONG, explanation: "Theo cốt truyện." });
+                expect(r.calls[2]!.user).toContain(`in this order: "${GIONG.join('" → "')}"`);
+                expect(r.calls[2]!.user).toContain(`"${GIONG[0]}" and "${GIONG[1]}" could change places`);
+                const rule = "Không dùng thang máy";
+                const fire = await play("cháy 1", [order(["Che mũi", rule, "Bò ra cửa", "Gọi 114"]), { order: ["Che mũi", "Bò ra cửa", "Gọi 114"], not_step: [rule] }, order(GIONG), { order: GIONG }]);
+                expect(fire.calls[2]!.user).toContain(`"${rule}" is not a step with its own place`);
+            });
+
+            it("soạn lại vẫn lệch → nghĩ kỹ rồi server tự sửa, bỏ lời giải cũ, đánh lại mã", async () => {
+                const r = await play("Gióng 3", [order(swapped), { order: GIONG }, order(swapped), { order: GIONG }, { order: GIONG }]);
+                expect(r).toMatchObject({ items: GIONG, ids: ["w1", "w2", "w3", "w4", "w5"], explanation: null });
+                expect(r.calls.map((c) => c.thinking)).toEqual([false, false, false, false, true]);
+                // Nghĩ kỹ thấy bài đúng: giữ nguyên bài.
+                expect(await play("Gióng 4", [order(swapped), { order: GIONG }, order(GIONG), { order: swapped }, { order: GIONG }])).toMatchObject({ items: GIONG, explanation: "Theo cốt truyện." });
+            });
+
+            it("lượt soạn lại hỏng → bài lượt đầu, không hỏi nhanh lần nữa", async () => {
+                const r = await play("Gióng 5", [order(swapped), { order: GIONG }, say("not json"), { order: GIONG }]);
+                expect(r).toMatchObject({ items: GIONG, explanation: null });
+                expect(r.calls.map((c) => c.thinking)).toEqual([false, false, false, true]);
+            });
+
+            it("lượt kiểm hỏng hay kể thiếu mục → không chặn bài", async () => {
+                expect(await play("Gióng 6", [order(swapped), say("not json")])).toMatchObject({ items: swapped });
+                expect(await play("Gióng 7", [order(swapped), { order: GIONG.slice(0, 3) }])).toMatchObject({ items: swapped });
+            });
+
+            it("lượt nhanh viết quá dài (không chốt được thứ tự) = bài bị nghi", async () => {
+                const gateway = await import("../src/llm/gateway.js");
+                const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue({ content: '{"work": "…', usage: { promptTokens: 1, completionTokens: 1500 }, model: "t" } as never);
+                const items = GIONG.map((text, i) => ({ id: `w${i + 1}`, text }));
+                expect(await orderIssue({ title: "t", content: { items } }, { topic: "t", objective: null, learner_age: 10, source: null, instructions: null }, false, { promptTokens: 0, completionTokens: 0 })).toMatchObject({ why: expect.stringContaining("cannot settle") });
+                spy.mockRestore();
+            });
+
+            it("repairOrder: bỏ câu không phải bước, gộp hai bước cạnh nhau đổi chỗ được; đổi thứ tự chỉ khi hai lượt kiểm giống nhau", () => {
+                type It = { id: string; text: string };
+                const list = (texts: string[]) => texts.map((text, i) => ({ id: `w${i + 1}`, text }));
+                const [a, b, c, d, e] = list(GIONG) as [It, It, It, It, It];
+                const issue = (order: It[], over: Partial<OrderIssue> = {}): OrderIssue => ({ why: "", order, swaps: [], loose: [], ...over });
+                const mine = [a, b, c, d];
+                const texts = (items: It[] | null) => items?.map((it) => it.text);
+                expect(repairOrder(mine, issue([b, a, c, d]), issue([b, a, c, d]))).toEqual([b, a, c, d]);
+                expect(repairOrder(mine, issue([d, a, b, c]), issue([b, a, c, d]))).toBeNull();
+                // Lượt nhanh không chốt được: không đổi thứ tự.
+                expect(repairOrder(mine, issue([]), issue([b, a, c, d]))).toBeNull();
+                expect(texts(repairOrder([...mine, e], issue([]), issue([a, b, c, d, e], { swaps: [[c, d], [d, c]] })))).toEqual([a.text, b.text, `${c.text}; ${d.text}`, e.text]);
+                expect(texts(repairOrder([...mine, e], issue([]), issue([a, b, c, d], { loose: [e], swaps: [[a, b]] })))).toEqual([`${a.text}; ${b.text}`, c.text, d.text]);
+                // Hai mục đổi chỗ được mà không đứng cạnh nhau: giữ nguyên bài. Còn dưới 3 mục cũng vậy.
+                expect(repairOrder(mine, issue([]), issue(mine, { swaps: [[a, c]] }))).toBeNull();
+                expect(repairOrder(mine, issue([]), issue([a, b, c], { loose: [d], swaps: [[a, b]] }))).toBeNull();
+                // Bước sau cần cả hai (review 27/12): gộp chứ không bỏ.
+                const sum = list(["Enter number a.", "Enter number b.", "Compute s = a + b.", "Print s."]);
+                expect(texts(repairOrder(sum, issue([]), issue(sum, { swaps: [[sum[0]!, sum[1]!]] })))).toEqual(["Enter number a; Enter number b.", "Compute s = a + b.", "Print s."]);
+                // Chữ rời của một câu: không gộp, không bỏ.
+                const fish = list(["Nam", "and", "Mai", "like", "fish."]);
+                expect(repairOrder(fish, issue([]), issue(fish, { swaps: [[fish[0]!, fish[2]!], [fish[0]!, fish[1]!]] }))).toBeNull();
+                expect(repairOrder(fish, issue(fish.slice(1)), issue(fish.slice(1), { loose: [fish[0]!] }))).toBeNull();
+            });
+
+            it("cặp đổi chỗ được: gộp một mục; giáo viên dặn số bước hay tên bài ghi số bước thì giữ nguyên bài", async () => {
+                const pair = { order: GIONG, swappable: [[GIONG[0]!, GIONG[1]!, GIONG[2]!]] };
+                const turns = [order(GIONG), pair, order(GIONG), pair, pair];
+                const r = await play("Gióng gộp 1", turns);
+                expect(r).toMatchObject({ items: [GIONG.slice(0, 3).join("; "), GIONG[3], GIONG[4]], ids: ["w1", "w2", "w3"], explanation: null });
+                expect(r.calls[2]!.user).toContain(`"${GIONG[0]}" and "${GIONG[2]}"; `);
+                expect(await play("Gióng gộp 2", turns, { instructions: "5 bước" })).toMatchObject({ items: GIONG, explanation: "Theo cốt truyện." });
+                const five = say({ title: "5 việc của Thánh Gióng", items: GIONG, explanation: "Theo cốt truyện." });
+                expect(await play("Gióng gộp 3", [five, pair, five, pair, pair])).toMatchObject({ items: GIONG });
+            });
+
+            it("không để mất bài đã soạn xong: lượt soạn lại lỗi mạng thì trả bài bị nghi; gần hết giờ thì thôi soạn lại, thôi kiểm; lượt kiểm treo thì bỏ", async () => {
+                expect(await play("Gióng mạng", [order(swapped), { order: GIONG }])).toMatchObject({ items: swapped, explanation: "Theo cốt truyện." });
+                // Hạn 55 giây. Mỗi lượt 14 giây: hết giờ soạn lại, còn giờ nghĩ kỹ; 22 giây: chỉ kiểm nhanh; 45 giây: không kiểm.
+                const thinking = async (topic: string, ms: number) => (await play(topic, [order(swapped), { order: GIONG }, { order: GIONG }], {}, ms)).calls.map((c) => c.thinking);
+                expect(await thinking("Gióng chậm 1", 14_000)).toEqual([false, false, true]);
+                expect(await thinking("Gióng chậm 2", 22_000)).toEqual([false, false]);
+                expect(await thinking("Gióng chậm 3", 45_000)).toEqual([false]);
+                const gateway = await import("../src/llm/gateway.js");
+                const spy = vi.spyOn(gateway, "streamChat").mockImplementation((p) => new Promise((_, reject) => p.signal!.addEventListener("abort", () => reject(new Error("treo")))));
+                const items = GIONG.map((text, i) => ({ id: `w${i + 1}`, text }));
+                expect(await orderIssue({ title: "t", content: { items } }, { topic: "t", objective: null, learner_age: 10, source: null, instructions: null }, false, { promptTokens: 0, completionTokens: 0 }, new AbortController().signal, 20)).toBeUndefined();
+                spy.mockRestore();
+            });
+
+            it("bài từ tài liệu Tiếng Việt: hỏi truyện học sinh không thấy thì báo trước, rồi mới xét thứ tự", async () => {
+                const verdict = (v: string) => say({ why: "x", verdict: v, missing: v === "story" ? "cốt truyện" : "", blanks: [] });
+                const r = await play("Gióng tài liệu", [order(swapped), verdict("story"), order(GIONG), verdict("ok"), { order: GIONG }], { subject: "Tiếng Việt", source: { kind: "TEXT", text: "Gióng lên ba chưa biết nói. Sứ giả đi tìm người tài." } });
+                expect(r).toMatchObject({ items: GIONG });
+                expect(r.calls[2]!.user).toContain("never seen the story");
+                expect(r.calls).toHaveLength(5);
+            });
+        });
+
         describe("Điền đáp số từ lớp 6 (27/12): giải lại đề rồi so đáp số", () => {
             const PRIME = "Rút ngẫu nhiên một thẻ trong 20 thẻ đánh số từ 1 đến 20. Tính xác suất để số trên thẻ là số nguyên tố lớn hơn 5.";
             const numeric = (answer: number, over: Record<string, unknown> = {}) => say({ title: "Xác suất", question: PRIME, answer, answer_expression: String(answer), tolerance: 0, unit: null, explanation: "Đếm số thẻ thuận lợi rồi chia cho 20.", ...over });
@@ -3887,7 +4079,12 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(evalArithmetic("sqrt(16) * 3 x 2")).toBe(24);
         expect(evalArithmetic("12 : 3 × 2 − 1")).toBe(7);
         expect(evalArithmetic("pi * 3**2")).toBeCloseTo(28.2743, 4);
-        for (const bad of ["2 +", "2(3)", "1,000", "sqrt 4", "10 / 0", "(1 + 2"]) expect(() => evalArithmetic(bad)).toThrow();
+        // Tin học: chia nguyên, chia lấy dư (prod 27/12: 4/4 lượt đề về "//" và "%" ra 422).
+        for (const [e, v] of [["17 // 5 + 17 % 5", 5], ["(int(17 / 5)) + (17 - int(17 / 5) * 5)", 5], ["floor(20 / (3^2)) + mod(20, 3)", 4], ["20 // 3 ** 2 + 20 \\% 3", 4], ["17 mod 5", 2], ["-7 // 2", -4], ["-7 % 3", 2], ["int(-3.7)", -3], ["2^60 % 7", 1]] as const) expect(evalArithmetic(e, true), e).toBe(v);
+        // Chỉ bài điền đáp số: "50% (1/2)" ở lựa chọn, cặp nối không phải phép chia lấy dư (review 27/12).
+        for (const e of ["17 // 5", "17 % 5", "17 mod 5", "int(3.7)", "50% (1/2)", "100% - 25"]) expect(() => evalArithmetic(e), e).toThrow("unexpected");
+        for (const e of ["50% (1/2)", "75% (3/4)", "50% + 30", "16 // 4"]) expect(mathValue(e, true), e).toBeNull();
+        for (const bad of ["2 +", "2(3)", "1,000", "sqrt 4", "10 / 0", "(1 + 2", "25%", "5 % 0", "int 4", "floor(3, 2)", "mod(17)"]) expect(() => evalArithmetic(bad, true), bad).toThrow();
     });
 
     it("NUMERIC: đáp số làm tròn theo đề vẫn khớp biểu thức; đáp số dạng chuỗi số được nhận", () => {
