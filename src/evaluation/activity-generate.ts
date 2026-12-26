@@ -11,7 +11,7 @@ import { blockList, blockNamesPrompt, checkJrRubric, checkStageRubric, JR_OFF_FE
 import { codeTextProblem } from "./code-text.js";
 import { attachMedia, hasMediaMark, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks, type MediaItem } from "./activity-media.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
-import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, nameGridBlocks, padRows, repairGrid, runGrid, setCoins, solveGrid, solveWithIf, toProgram, type BlockType, type GridNode } from "./code-grid.js";
+import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, faceForIf, flipRows, nameGridBlocks, padRows, repairGrid, runGrid, setCoins, solveGrid, solveWithIf, toProgram, type BlockType, type GridNode } from "./code-grid.js";
 import { fixVerseQuestion, poemRules } from "./vi-poem-rules.js";
 import { RHYME_WORDS } from "./vi-rhyme-words.js";
 
@@ -2712,6 +2712,21 @@ const BUILDERS: Record<SupportedType, Builder> = {
             throw new Error(`allowedBlocks must list different blocks from ${ALL_BLOCKS.join(", ")}`);
         }
         let allowed = new Set(asked as string[]);
+        const taught = gridTopicBlocks(input);
+        for (const b of taught) allowed.add(b);
+        // Chỉ cho một chiều quay mà đường ngắn nhất cần chiều kia thì học sinh phải quay trái 3 lần thay cho quay phải (đo 27/12): bài dạy rẽ trái thì lật lưới
+        // trên xuống dưới (đề nói vị trí trên/dưới thì không lật được, để lượt kiểm báo model vẽ lại), còn lại thì cho thêm chiều kia.
+        const turns = (["TURN_LEFT", "TURN_RIGHT"] as const).filter((t) => allowed.has(t));
+        if (turns.length === 1) {
+            const one = turns[0]!;
+            const other = one === "TURN_LEFT" ? "TURN_RIGHT" : "TURN_LEFT";
+            const free = solveGrid(rows, new Set([...allowed, other]));
+            if (free?.includes(other)) {
+                if (taught.includes(one) && !free.includes(one) && !/(?<!\p{L})(?:trên cùng|dưới cùng|lên trên|xuống dưới|phía trên|phía dưới|top|bottom|up|down)(?!\p{L})/iu.test(String(o.task).replace(/pick up|pick them up|pick it up/gi, ""))) rows = flipRows(rows);
+                else allowed.add(other);
+            }
+        }
+        if (taught.includes("IF_OBSTACLE")) rows = faceForIf(rows);
         // Lời giải do server tìm, không lấy của model: model rất kém đếm ô trên lưới, mà lời giải sai thì moov-app từ chối lúc lưu.
         let moves = solveGrid(rows, allowed);
         if (!moves) {
@@ -2723,14 +2738,14 @@ const BUILDERS: Record<SupportedType, Builder> = {
         }
         // Số xu giáo viên gõ ("nhat 3 xu") → server đặt đúng số đó trên đường đi, không bắt model vẽ lại.
         const askedCoins = /(\d+)\s*(?:đồng xu|dong xu|xu|coins?)(?![\p{L}])/iu.exec(teacherInstructions(input.instructions));
-        const wanted = askedCoins ? Math.min(Number(askedCoins[1]), 6) : null;
+        // Đề bảo nhặt xu mà lưới không có xu nào (đo 27/12: 2/12 bài) → đặt 2 xu lên đường đi.
+        const wanted = askedCoins ? Math.min(Number(askedCoins[1]), 6) : !coinsIn(rows) && /(?<!không có )(?:đồng xu|\bxu\b|\bcoins?\b)/iu.test(String(o.task)) ? 2 : null;
         if (wanted !== null && coinsIn(rows) !== wanted) {
             rows = setCoins(rows, moves, wanted);
             if (wanted > 0) allowed.add("PICK");
             moves = solveGrid(rows, allowed)!;
         }
         // Bài dạy khối nào thì khối đó phải có trong khay; bài dạy câu lệnh nếu thì lời giải mẫu dùng khối nếu khi lưới cho phép.
-        const taught = gridTopicBlocks(input);
         const withIf = taught.includes("IF_OBSTACLE") ? solveWithIf(rows) : null;
         const sampleSolution = withIf ?? toProgram(moves, allowed.has("REPEAT") || taught.includes("REPEAT"));
         for (const b of [...taught, ...usedBlocks(sampleSolution)]) allowed.add(b);
@@ -3231,6 +3246,9 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
                 TURN_LEFT: 'put the flag where the robot must turn left (for example ["...*", "....", ">..."])',
                 TURN_RIGHT: 'put the flag where the robot must turn right (for example [">...", "....", "...*"])',
             };
+            if (missing.some((b) => b.startsWith("TURN")) && gridTopicBlocks(input).filter((b) => b.startsWith("TURN")).length === 2) {
+                return soft(`the topic teaches turning left and turning right, but the shortest way through this grid never uses ${missing.join(" and ")}: trees must force one turn each way, for example [">.TT", "T..*"] (turn right, then left) or ["T..*", ">.TT"] (turn left, then right); draw a longer path like that and list both turns in allowedBlocks`);
+            }
             return soft(`the topic teaches ${missing.join(" and ")}, but the shortest way through this grid never uses it: ${missing.map((b) => how[b]).join("; ")}`);
         }
         const task = (c.prompt as { markdown: string }[]).map((b) => b.markdown).join("\n");

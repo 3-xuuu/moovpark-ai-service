@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import { fixVerseQuestion } from "../src/evaluation/vi-poem-rules.js";
 import { RHYME_WORDS } from "../src/evaluation/vi-rhyme-words.js";
+import { coinsIn } from "../src/evaluation/code-grid.js";
 import { describe, expect, it, vi } from "vitest";
 import {
     tablesToLists,
@@ -39,7 +40,10 @@ import {
     TYPE_PROMPTS,
     validateActivityInput,
     WRITING_TASKS,
+    gridTopicBlocks,
+    hideSolution,
     TALK_TASKS,
+    unmarkedVi,
     talkTask,
     talkTimes,
     IELTS_QUESTIONS,
@@ -3528,6 +3532,60 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(() => toActivity(input, { ...raw, questions: [tf("TRUE"), tf("FALSE")] })).not.toThrow();
     });
 
+    it("CODE_GRID: bài phải dùng tới khối mà chủ đề dạy (prod 27/12: rẽ trái mà đi thẳng, câu lệnh nếu mà không có khối nếu)", () => {
+        const make = (topic: string, raw: Record<string, unknown>, extra: Partial<ActivityGenerateRequestT> = {}) =>
+            toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi", topic, objective: null, ...extra }), { title: "Đường tới đích", task: "Giúp robot tới lá cờ.", maxBlocks: null, allowedBlocks: ["FORWARD"], ...raw }).content;
+        expect(gridTopicBlocks({ topic: "di thang va re trai", objective: null })).toEqual(["TURN_LEFT"]);
+        expect(gridTopicBlocks({ topic: "Rẽ trái, rẽ phải", objective: null })).toEqual(["TURN_LEFT", "TURN_RIGHT"]);
+        expect(gridTopicBlocks({ topic: "turning left and right", objective: null })).toEqual(["TURN_LEFT", "TURN_RIGHT"]);
+        expect(gridTopicBlocks({ topic: "Robot nhặt xu", objective: "dùng vòng lặp" })).toEqual(["REPEAT"]);
+        expect(gridTopicBlocks({ topic: "lắp ráp robot", objective: null })).toEqual([]);
+        expect(() => make("rẽ trái", { rows: [">..*"] })).toThrow(expect.objectContaining({ soft: true, message: expect.stringMatching(/teaches TURN_LEFT/) }));
+        expect(() => make("quay trái, quay phải", { rows: [">..", "..*"] })).toThrow(/never uses TURN_LEFT: trees must force/);
+        expect(() => make("vòng lặp", { rows: [">.*"] })).toThrow(/teaches REPEAT/);
+        // Cần rẽ phải mà bài dạy rẽ trái: lật lưới; đề nói vị trí trên/dưới thì không lật.
+        expect(make("rẽ trái", { rows: [">..", "..*"] })).toMatchObject({ rows: ["..*", ">.."], explanation: "Lời giải mẫu (4 khối): đi tới, đi tới, quay trái, đi tới." });
+        expect(() => make("rẽ trái", { rows: [">..", "..*"], task: "Lá cờ ở phía dưới." })).toThrow(/teaches TURN_LEFT/);
+        // Cần cả hai chiều: cho thêm chiều kia, không bắt quay trái ba lần.
+        expect(make("rẽ trái", { rows: [">..*", ".o.."], allowedBlocks: ["FORWARD", "PICK"] }).explanation).not.toMatch(/quay trái, quay trái, quay trái/);
+        const branch = make("câu lệnh nếu", { rows: ["^..B..~.*"] });
+        expect(branch).toMatchObject({ rows: [">..B..~.*"], starBlocks: 4, allowedBlocks: ["FORWARD", "JUMP", "REPEAT", "IF_OBSTACLE"] });
+        expect(() => make("câu lệnh nếu", { rows: [">.T", "T.*"] })).toThrow(/teaches IF_OBSTACLE/);
+        // Đề bảo nhặt xu mà lưới không có xu; mã khối thành tên trên màn hình; không tả ký hiệu bản đồ.
+        const coins = make("robot", { rows: [">....*"], task: "Dùng FORWARD để nhặt hết xu." });
+        expect([coinsIn(coins.rows as string[]), (coins.prompt as { markdown: string }[])[0]!.markdown]).toEqual([2, "Dùng đi tới để nhặt hết xu."]);
+        expect(coinsIn(make("robot", { rows: [">....*"], task: "Không có xu nào, chỉ cần tới cờ." }).rows as string[])).toBe(0);
+        expect(() => make("robot", { rows: [">...*"], task: "Bản đồ:\n- '.' là cát" })).toThrow(/drawn map/);
+        expect(() => make("robot", { rows: [">...*"], task: "Bản đồ: >...*" })).toThrow(/drawn map/);
+    });
+
+    it("CODE_TEXT: code cho sẵn không chép câu lệnh của lời giải vào chú thích (prod 27/12)", () => {
+        const solution = "n = int(input())\narr = list(map(int, input().split()))\narr.sort()\nprint(max(arr))\n";
+        const given = "n = int(input())\narr = list(map(int, input().split()))\n";
+        expect(hideSolution(`${given}# Gợi ý: arr.sort()\n# Viết code ở đây`, solution)).toBe(`${given}# Viết code ở đây`);
+        expect(hideSolution(`${given}# dùng max(arr) nhé\n`, solution)).toBe(given);
+        // Nhắc lại phần đã cho, hay gợi ý bằng lời thì giữ.
+        for (const keep of ["# Đọc dữ liệu bằng input()\n", "# arr = list(map(int, input().split())) đọc cả dòng\n", "# Gợi ý: sắp xếp rồi in số cuối\n"]) expect(hideSolution(given + keep, solution)).toBe(given + keep);
+        expect(hideSolution("const s = readline();\n// s.split('').reverse()\n", "const s = readline();\nconsole.log(s.split('').reverse().join(''));\n")).toBe("const s = readline();\n");
+    });
+
+    it("FLASHCARD: thẻ tiếng Việt không có phiên âm IPA; từ tiếng Anh thì giữ", () => {
+        const phonetic = (front: string, extra: Partial<ActivityGenerateRequestT>) =>
+            (toActivity(ofType("FLASHCARD", { instructions: null, source: null, ...extra }), { title: extra.content_language === "en" ? "Word cards" : "Thẻ từ", cards: [{ front, back: extra.content_language === "en" ? "the colour of a banana" : "nghĩa của từ", phonetic: "/x/", example: null }] }).content.cards as { phonetic?: string }[])[0]!.phonetic;
+        expect(phonetic("Lấp lánh", { content_language: "vi", subject: "Khoa học" })).toBeUndefined();
+        expect(phonetic("xinh xinh", { content_language: "vi", subject: "Tiếng Việt" })).toBeUndefined();
+        expect(phonetic("Yellow", { content_language: "vi", subject: "Tiếng Anh" })).toBe("/x/");
+        expect(phonetic("Yellow", { content_language: "en", subject: "Tiếng Anh" })).toBe("/x/");
+    });
+
+    it("chủ đề gõ không dấu: nhắc model viết lại có dấu trước khi soạn (đo 27/12: hiểu nhầm 10/132 → 1/132)", () => {
+        for (const t of ["con ca voi", "thanh ngu tieng viet", "tu lay", "bang chia 7", "bien va phep gan trong python", "Vong doi con buom"]) expect(unmarkedVi(t), t).toBe(true);
+        for (const t of ["Con cá voi", "đo dai", "animals", "The present simple tense", "Unit 3: sports", "food", "", null]) expect(unmarkedVi(t), String(t)).toBe(false);
+        const user = (topic: string) => String(buildActivityMessages(ofType("MCQ", { topic })).at(-1)!.content);
+        expect(user("con ca voi")).toMatch(/Start the JSON object with "topic_read"/);
+        expect(user("Con cá voi")).not.toMatch(/topic_read/);
+    });
+
     it("CODE_GRID ra đúng ví dụ trang 12 hợp đồng: lời giải server tự tìm, mốc 3 sao = số khối lời giải, lời giải bằng chữ", () => {
         const raw = { title: "Robot nhặt xu", task: "Đưa robot nhặt đồng xu rồi tới lá cờ.", rows: [">..o*"], allowedBlocks: ["REPEAT", "FORWARD", "PICK"], maxBlocks: 6 };
         expect(toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi" }), raw).content).toEqual({
@@ -3542,7 +3600,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         // Lưới không giải được → server sửa ít nhất: "~B" bỏ vũng nước, vẫn nhảy qua thùng; xu mà không cho PICK → thêm PICK.
         const fixed = toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi" }), { ...raw, rows: [">..o~B*"], allowedBlocks: ["FORWARD", "JUMP"], maxBlocks: null }).content;
         expect(fixed).toMatchObject({ rows: [">..o.B*"], allowedBlocks: ["FORWARD", "JUMP", "PICK"] });
-        expect(fixed.explanation).toBe("Lời giải mẫu (6 khối): đi tới, đi tới, đi tới, nhặt xu, đi tới, nhảy.");
+        expect(fixed.explanation).toBe("Lời giải mẫu (6 khối): đi tới, đi tới, đi tới, nhặt xu, đi tới, nhảy qua.");
         // Giáo viên xin "3 xu" mà lưới có 1 xu → server thêm 2 xu lên đường đi rồi tìm lại lời giải.
         const three = toActivity(ofType("CODE_GRID", { instructions: "bai robot nhat 3 xu", content_language: "vi" }), raw).content;
         expect(three).toMatchObject({ rows: [">ooo*"], sampleSolution: [{ type: "REPEAT", times: 3, body: [{ type: "FORWARD" }, { type: "PICK" }] }, { type: "FORWARD" }] });
@@ -3565,7 +3623,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(Date.now() - t0).toBeLessThan(200);
         // Nới không quá 50 khối (trần moov-app): đường 48 khối mà model ghi 5 → 50.
         const corridor = [">.........", "TTTTTTTTT.", "..........", ".TTTTTTTTT", "..........", "TTTTTTTTT.", "*........."];
-        expect(toActivity(vi(null), { ...raw, rows: corridor, allowedBlocks: ["FORWARD", "TURN_LEFT", "TURN_RIGHT"], maxBlocks: 5 }).content).toMatchObject({ starBlocks: 48, maxBlocks: 50 });
+        expect(toActivity(vi(null), { ...raw, task: "Đưa robot tới lá cờ.", rows: corridor, allowedBlocks: ["FORWARD", "TURN_LEFT", "TURN_RIGHT"], maxBlocks: 5 }).content).toMatchObject({ starBlocks: 48, maxBlocks: 50 });
         // Không ghi maxBlocks → mốc 3 sao + 3.
         expect(toActivity(ofType("CODE_GRID", { instructions: null, content_language: "vi" }), { ...raw, maxBlocks: null }).content.maxBlocks).toBe(7);
     });

@@ -353,18 +353,29 @@ export function toProgram(moves: readonly Move[], canRepeat: boolean): GridNode[
  */
 export function solveWithIf(rows: readonly string[]): GridNode[] | null {
     const coins = coinsIn(rows);
+    const pick: GridNode[] = coins ? [{ id: "b5", type: "PICK" }] : [];
+    const loop = (times: number, body: GridNode[]): GridNode[] => [{ id: "b1", type: "REPEAT", times, body: [...body, ...pick] }];
+    const solved = (program: GridNode[]) => { const run = runGrid(rows, 0, program); return run.reached && run.coins === coins; };
+    // Đi thẳng là tới: khối nếu thừa.
+    for (let times = 1; times < MAX_WIDTH; times++) if (solved(loop(times, [{ id: "b4", type: "FORWARD" }]))) return null;
     for (const then of ["JUMP", "TURN_RIGHT", "TURN_LEFT"] as const) {
         for (let times = 2; times <= MAX_REPEAT; times++) {
-            const program: GridNode[] = [{ id: "b1", type: "REPEAT", times, body: [
-                { id: "b2", type: "IF_OBSTACLE", then: [{ id: "b3", type: then }], else: [{ id: "b4", type: "FORWARD" }] },
-                ...(coins ? [{ id: "b5", type: "PICK" }] : []),
-            ] }];
-            const run = runGrid(rows, 0, program);
-            // Không gặp vật cản nào thì khối nếu thừa.
-            if (run.reached && run.coins === coins && !runGrid(rows, 0, [{ ...program[0]!, body: [{ id: "b4", type: "FORWARD" }] }]).reached) return program;
+            const program = loop(times, [{ id: "b2", type: "IF_OBSTACLE", then: [{ id: "b3", type: then }], else: [{ id: "b4", type: "FORWARD" }] }]);
+            if (solved(program)) return program;
         }
     }
     return null;
+}
+
+/** Lật lưới trên xuống dưới: đường rẽ phải thành rẽ trái. */
+export const flipRows = (rows: readonly string[]) => [...rows].reverse().map((r) => r.replace(/[\^v]/g, (c) => (c === "^" ? "v" : "^")));
+/** Bài dạy câu lệnh nếu: quay sẵn robot về hướng mà "lặp: nếu có vật cản thì nhảy, không thì đi tới" tới được đích; không có hướng nào thì giữ nguyên. */
+export function faceForIf(rows: readonly string[]): string[] {
+    for (const c of ["", ">", "v", "<", "^"]) {
+        const turned = rows.map((r) => (c ? r.replace(/[\^>v<]/, c) : r));
+        if (solveWithIf(turned)) return turned;
+    }
+    return [...rows];
 }
 
 // Tên khối đúng chữ trên màn hình học sinh (moov-app `student.learn.codeGrid.block`).
@@ -379,10 +390,12 @@ export function describeProgram(program: readonly GridNode[], language: string):
         nodes.map((n) => (n.type === "REPEAT" ? w.repeat(n.times ?? 0, say(n.body ?? [])) : n.type === "IF_OBSTACLE" ? w.branch(say(n.then ?? []), say(n.else ?? [])) : w[n.type as keyof typeof w] as string)).join(", ");
     return `${w.head(countBlocks(program))}${say(program)}.`;
 }
-/** Mã khối trong lời đề ("IF_OBSTACLE", "**REPEAT** (Lặp lại)") → tên khối học sinh thấy trên màn hình. */
+/** Mã khối trong lời đề ("IF_OBSTACLE", "**REPEAT** (Lặp lại)", "Lặp lại (REPEAT)") → tên khối học sinh thấy trên màn hình, không lặp hai lần. */
 export function nameGridBlocks(text: string, language: string): string {
     const w = language === "vi" ? WORDS.vi : WORDS.en;
-    return text.replace(/(?<![\w])(FORWARD|TURN_LEFT|TURN_RIGHT|JUMP|WAIT|PICK|REPEAT|IF_OBSTACLE)(?![\w])(['"`*]*)(\s*\(([^()]{1,60})\))?/g, (_all, id: BlockType, marks: string, gloss: string | undefined, inside: string | undefined) =>
-        // Đã chú tên ngay sau mã khối thì bỏ phần chú trùng.
-        `${w[id]}${marks}${gloss && inside!.toLowerCase().includes(w[id].slice(0, 6)) ? "" : gloss ?? ""}`);
+    const ids = "FORWARD|TURN_LEFT|TURN_RIGHT|JUMP|WAIT|PICK|REPEAT|IF_OBSTACLE";
+    const same = (a: string, id: BlockType) => a.toLowerCase().includes(w[id].slice(0, 6));
+    return text
+        .replace(new RegExp(`(.{0,40}?)(\\s*)\\(["'\`*]*(${ids})["'\`*]*\\)`, "g"), (_all, before: string, gap: string, id: BlockType) => `${before}${same(before, id) ? "" : `${gap}(${w[id]})`}`)
+        .replace(new RegExp(`\\b(${ids})\\b(["'\`*]*)(\\s*\\([^()]{1,60}\\))?`, "g"), (_all, id: BlockType, marks: string, gloss: string | undefined) => `${w[id]}${marks}${gloss && !same(gloss, id) ? gloss : ""}`);
 }
