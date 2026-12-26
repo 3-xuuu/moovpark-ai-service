@@ -576,8 +576,13 @@ type Graded = { result: SpeakingGradeResult; model: string | null; usage: Usage;
 const READ_BANDS: [number, number][] = [[72, 3], [55, 2]];
 /** Máy chấm không nghe ra đoạn văn (OFF_SCRIPT) mà bản chữ có từ mức này số từ ≥ 4 chữ cái của đoạn: đọc đúng bài nhưng rất khó nghe (1 điểm), không phải đọc bài khác (0). */
 const READ_OVERLAP = 0.5;
-/** Hạn lượt nghe chữ (đi trước chấm âm): Whisper trên card đồ hoạ ~1 giây cho 45 giây, chờ lượt máy chấm ≤ 20 giây; phần hạn còn lại cho chấm âm. */
-const SPEECH_DEADLINE_S = 30;
+/**
+ * Hạn lượt nghe chữ (đi trước chấm âm): Whisper trên card đồ hoạ ~1 giây cho 45 giây, chờ lượt máy chấm ≤ 20 giây; card hỏng chạy CPU ~2 giây mỗi giây bản ghi (45 giây vẫn
+ * qua bài ~20 giây). Chấm âm còn ≥ 50 giây, bài 60 giây tệ nhất ~33 giây.
+ */
+const SPEECH_DEADLINE_S = 45;
+/** Bản ghi đọc to dài nhất máy chấm nhận (+ 0,5 giây lệch khung đầu/cuối của bộ giải mã). */
+const READ_MAX_MS = 60_500;
 
 /** Phần từ dài (≥ 4 chữ cái, không tính "the", "and"… mà bài nào cũng có) của đoạn văn có trong bản chữ máy nghe rõ. */
 function passageOverlap(passage: string, h: Heard): number {
@@ -612,18 +617,25 @@ function readAloudFeedback(input: SpeakingGradeRequestT, band: number, read: Pro
     }
     const words = read.words;
     const omitted = words.some((w) => w.error_type === "OMISSION");
-    const gaps = [hard.length > 0 && (vi ? "vài từ chưa rõ" : "a few unclear words"), omitted && (vi ? "vài chỗ bị bỏ sót" : "some parts left out")].filter((x): x is string => !!x);
+    // điểm máy chấm tính từ độ đúng âm và độ trôi chảy: câu tóm tắt chỉ nêu điều máy thấy (từ khó, chỗ sót, ngắt quãng), cùng điều kiện với phần khen nên không nói ngược nhau
+    const choppy = read.fluency < 75;
+    const gaps = [
+        hard.length > 0 && (vi ? "vài từ chưa rõ" : "a few unclear words"),
+        omitted && (vi ? "vài chỗ bị bỏ sót" : "some parts left out"),
+        choppy && (vi ? "nhiều chỗ ngắt quãng" : "many breaks"),
+    ].filter((x): x is string => !!x);
+    const list = gaps.join(vi ? " và " : " and ");
     const summary = [
         "",
-        vi ? `Đoạn văn còn nhiều chỗ khó nghe${omitted ? " hoặc bị bỏ sót" : ""}.` : `Much of the passage is hard to follow${omitted ? " or was left out" : ""}.`,
-        gaps.length ? (vi ? `${you} đọc được phần lớn đoạn văn, còn ${gaps.join(" và ")}.` : `You read most of the passage, with ${gaps.join(" and ")}.`)
-            : vi ? `${you} đọc đủ đoạn văn, nhiều từ cần đọc rõ hơn nữa.` : "You read the whole passage; many words could be clearer.",
-        omitted ? (vi ? `${you} đọc rõ ràng, còn sót vài từ.` : "You read clearly, with a few words left out.") : vi ? `${you} đọc rõ ràng và đủ cả đoạn văn.` : "You read the whole passage clearly.",
+        gaps.length ? (vi ? `Bài đọc còn nhiều chỗ cần luyện: ${list}.` : `The reading needs more practice: ${list}.`) : vi ? "Bài đọc còn nhiều chỗ cần luyện thêm." : "The reading needs more practice.",
+        gaps.length ? (vi ? `${you} đọc được phần lớn đoạn văn, còn ${list}.` : `You read most of the passage, with ${list}.`)
+            : vi ? `${you} đọc đủ đoạn văn, cần đọc rõ và tự nhiên hơn nữa.` : "You read the whole passage; aim to sound clearer and more natural.",
+        omitted ? (vi ? `${you} đọc rõ ràng, còn sót một số chỗ.` : "You read clearly, with some parts left out.") : vi ? `${you} đọc rõ ràng và đủ cả đoạn văn.` : "You read the whole passage clearly.",
     ][band]!;
     const strengths = [
         !omitted && (vi ? "Đọc đủ cả đoạn, không bỏ sót câu nào." : "You read the whole passage without leaving anything out."),
         read.accuracy >= 80 && (vi ? "Phần lớn các từ đọc rõ, đúng âm." : "Most words are pronounced clearly."),
-        read.fluency >= 75 && (vi ? "Đọc liền mạch, ít ngắt quãng." : "You read smoothly with few breaks."),
+        !choppy && (vi ? "Đọc liền mạch, ít ngắt quãng." : "You read smoothly with few breaks."),
     ].filter((x): x is string => !!x);
     // câu sót = từ 3 từ bỏ liền nhau (máy chấm bỏ cả câu nó không nghe ra); trích tối đa 5 từ đầu của chỗ sót
     const run = words.findIndex((_, i) => i + 3 <= words.length && words.slice(i, i + 3).every((x) => x.error_type === "OMISSION"));
@@ -634,6 +646,7 @@ function readAloudFeedback(input: SpeakingGradeRequestT, band: number, read: Pro
         start ? (vi ? `Đọc theo từng câu để không bỏ sót, ví dụ đoạn “${start}…”.` : `Follow the text sentence by sentence so nothing is skipped, for example “${start}…”.`)
             : omitted && (vi ? "Đọc đủ từng từ, kể cả các từ ngắn." : "Say every word, including the short ones."),
         hard.length > 0 && (vi ? `Luyện lại cách đọc các từ ${quoted}.` : `Practise saying ${quoted}.`),
+        choppy && (vi ? "Đọc theo cụm từ, chỉ ngừng ở dấu chấm, dấu phẩy." : "Read in phrases and pause only at full stops and commas."),
         vi ? "Luyện ngữ điệu: hạ giọng cuối câu kể, lên giọng ở câu hỏi có/không, nhấn vào từ mang ý chính." : "Practise intonation: fall at the end of statements, rise on yes/no questions, and stress the key words.",
     ].filter((x): x is string => !!x);
     return { strengths, next_steps: steps.slice(0, 2), summary };
@@ -653,6 +666,8 @@ async function gradeReadAloud(input: SpeakingGradeRequestT, audio: Map<string, B
     const usage = { promptTokens: 0, completionTokens: 0 };
     const speech = await listen(r, buf, 0, Math.min(SPEECH_DEADLINE_S, Math.max(5, Math.floor((endAt - Date.now()) / 1000) - 2)), signal);
     if (!speech) throw fail(422, "NO_SPEECH", NO_SPEECH);
+    // bản ghi quá dài thì máy chấm đọc to cũng từ chối: báo ngay, khỏi giữ lượt bài đọc dài
+    if (speech.duration_ms > READ_MAX_MS) throw fail(400, "INVALID_REQUEST", "Bản ghi đọc to dài hơn 60 giây.");
     // Đoạn văn máy chưa đọc được (chữ số, từ lạ, > 1.000 ký tự/150 từ) → 400 TEXT_NOT_SUPPORTED; im lặng, bận, file hỏng: chuyển nguyên lỗi máy chấm.
     const read = await scorePronunciation(r.prompt_text, buf, signal, endAt - Date.now()).catch((e: unknown) => {
         if (!(e instanceof AiActionError) || (e.body as { error?: { code?: string } }).error?.code !== "OFF_SCRIPT") throw e;
