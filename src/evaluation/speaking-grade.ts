@@ -354,7 +354,9 @@ function quotesIn(ctx: Ctx, raw: unknown): { quote: string; response_id: string 
     const out: { quote: string; response_id: string }[] = [];
     for (const q of Array.isArray(raw) ? raw : []) {
         if (out.length >= 3) break;
-        const quote = typeof q === "string" ? q : isObj(q) && typeof q.quote === "string" ? q.quote : "";
+        const given = typeof q === "string" ? q : isObj(q) && typeof q.quote === "string" ? q.quote : "";
+        // Model thấy từ không chắc là "[unclear]" nên hay chép cả dấu đó: lấy đoạn dài nhất giữa các dấu (prod 26/12: câu ngắn mất điểm cả 3/3 lượt vì không còn trích dẫn nào).
+        const quote = given.split(UNCLEAR).map((x) => x.trim()).reduce((a, b) => (b.length > a.length ? b : a));
         const hint = isObj(q) ? q.response_id : undefined;
         // id sai: tìm ở mọi phần, phần nào có trước thì lấy.
         for (const h of [partOf(ctx, hint), ...ctx.graded].filter((x): x is Heard => !!x)) {

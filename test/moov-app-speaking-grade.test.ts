@@ -152,10 +152,11 @@ describe("POST /api/moov-app/speaking/grade", () => {
         engine.k3 = speech("He go to school every day.", { unsure: [4] });
         r = await send(payload([{ id: "q1" }]), { audio_q1: "k3" });
         expect(r.body.responses[0].corrections.map((c: { original: string }) => c.original)).toEqual(["He go"]);
-        // Bốn từ đầu không chắc thành một [unclear]; mock trích 4 từ đầu bản chữ nó thấy → không khớp bản chữ thật → không có bằng chứng → NOT_ASSESSED.
+        // Bốn từ đầu không chắc thành một [unclear]; mock trích "[unclear] every day." → bằng chứng chỉ còn phần nghe rõ, tiêu chí vẫn có điểm (prod 26/12: từng thành NOT_ASSESSED).
         engine.k4 = speech("He go to school every day.", { unsure: [0, 1, 2, 3] });
         r = await send(payload([{ id: "q1" }]), { audio_q1: "k4" });
-        expect([r.body.criteria[0].code, r.body.criteria[0].status, r.body.confidence]).toEqual(["GRAMMAR_VOCABULARY", "NOT_ASSESSED", "LOW"]);
+        expect(r.body.criteria[0]).toMatchObject({ code: "GRAMMAR_VOCABULARY", status: "ASSESSED", evidence: [{ quote: "every day.", response_id: "q1" }] });
+        expect(r.body.confidence).toBe("LOW");
         // SĐT: nghe chắc thì bộ che SĐT che, nghe không chắc thì thành [unclear]; cả hai không tới model.
         spy.mockClear();
         engine.k5 = speech("My number is 0912345678 ok 0987654321", { unsure: [3] });
