@@ -787,11 +787,13 @@ export function wordBank(input: ActivityGenerateRequestT): Record<string, string
     const idioms = about("(?:thành|thanh|tục|tuc) (?:ngữ|ngu)");
     // Cặp câu → nghĩa, không nối thành một chuỗi: model chép luôn cả nghĩa vào lựa chọn (đo 27/12).
     const say = (list: [string, string][]) => Object.fromEntries(rotated(list));
+    // Không xoay thì bài nối nào cũng "lung linh, lao xao, xinh xinh" (đo 27/12: 12/12).
+    const turned = (kinds: Record<string, string[]>) => Object.fromEntries(Object.entries(kinds).map(([kind, list]) => [kind, rotated(list)]));
     const bank = {
         // Bài về một loại vẫn cần loại kia: để hỏi phân biệt và để model không gọi nhầm tên.
         ...(idioms ? { "thành ngữ": say(THANH_NGU), "tục ngữ": say(TUC_NGU) } : {}),
-        ...(about("(?:từ|tu) (?:láy|lay)") ? TU_LAY : {}),
-        ...(about("(?:từ|tu) (?:láy|lay|ghép|ghep)") ? TU_GHEP : {}),
+        ...(about("(?:từ|tu) (?:láy|lay)") ? turned(TU_LAY) : {}),
+        ...(about("(?:từ|tu) (?:láy|lay|ghép|ghep)") ? turned(TU_GHEP) : {}),
     };
     return Object.keys(bank).length ? bank : undefined;
 }
@@ -821,9 +823,14 @@ export function bankedBlanks(text: string, blanks: readonly { answers: readonly 
         return known ? [i + 1] : [];
     }));
 }
+/** Luật c/k, g/gh, ng/ngh. Code viết sẵn vì model hay nói ngược ("g đứng trước e, ê, i"; 3/24 lời giải, đo 27/12); các cặp âm khác (s/x, tr/ch…) không có luật. */
+export function spellingRule(initials: readonly string[]): string | null {
+    const pair = [["c", "k"], ["g", "gh"], ["ng", "ngh"]].find((p) => initials.length === 2 && p.every((x) => initials.includes(x)));
+    return pair ? `Quy tắc: viết ${pair[1]} trước i, e, ê; viết ${pair[0]} trước các chữ còn lại.` : null;
+}
 /**
  * Câu "từ nào viết đúng chính tả?": lựa chọn sai mà kho biết là viết đúng ("kẻ vở", đo 27/12: 1/24 câu có hai đáp án đúng) → đổi thành cách viết sai của chính nó,
- * lời giải viết lại cho khớp. Trả null khi không phải sửa.
+ * lời giải viết lại cho khớp; cặp âm có luật thì lời giải nào cũng do code viết. Trả null khi giữ lời giải của model.
  */
 export function fixSpellingOptions(question: string, options: { text: string; correct: boolean }[], initials: readonly string[]): string | null {
     const bank = Object.entries(initialPhrases(initials) ?? {});
@@ -840,7 +847,8 @@ export function fixSpellingOptions(question: string, options: { text: string; co
         o.text = next;
         changed = true;
     }
-    return changed ? `Viết đúng: ${right.map((o) => `"${o.text}"`).join(", ")}. Các từ còn lại viết sai âm đầu.` : null;
+    const rule = spellingRule(initials);
+    return changed || rule ? `Viết đúng: ${right.map((o) => `"${o.text}"`).join(", ")}. ${rule ?? "Các từ còn lại viết sai âm đầu."}` : null;
 }
 /** Thêm cụm từ của kho, mỗi dòng một ô ("quyển {{4}}ách"), cho đủ `count` ô khi lượt kiểm nghĩa đã bỏ câu; âm nào ít ô hơn thì thêm trước. */
 export function refillLetters(c: { text: string; blanks: { answers: string[] }[] }, initials: readonly string[], count: number): { text: string; blanks: { answers: string[] }[] } {
@@ -945,7 +953,10 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     // Model hay bịa câu thơ làm ví dụ ("Trăng sáng ngồi bên hiên") rồi phân tích vần sai.
     const verse = poem && `${poem}\nEverything this activity says about rhyme, tone, lines or syllables must agree with these rules. Show a pattern by line numbers ("dòng 1 vần với dòng 4") or letters (a b b a). Quote no line of verse except the ones above, in source_text or in the teacher's instructions, and make none up unless the teacher asks for verse.`;
     const bank = data.word_bank
-        ? `word_bank holds correct examples, sorted by kind (${Object.keys(data.word_bank).map((k) => `"${k}"`).join(", ")}). Take the examples and the options of this activity from it, preferring those that fit the topic, copied exactly, and call each one by the kind it is listed under: a "tục ngữ" is a whole sentence and is never called "thành ngữ". Do not write one from memory.${input.requested_type === "ORDER" ? " The items to put in order are the words or parts of one phrase of word_bank." : ""} Never mention word_bank.`
+        ? `word_bank holds correct examples, sorted by kind (${Object.keys(data.word_bank).map((k) => `"${k}"`).join(", ")}). Take the examples and the options of this activity from it, preferring those that fit the topic, copied exactly, and call each one by the kind it is listed under: a "tục ngữ" is a whole sentence and is never called "thành ngữ". Do not write one from memory.${input.requested_type === "ORDER" ? " The items to put in order are the words or parts of one phrase of word_bank." : ""}${
+              // Vế phải của MATCH không được trùng: hai từ cùng loại "từ láy âm đầu" thì cả bài hỏng (1/4 lượt, đo 27/12).
+              input.requested_type === "MATCH" && !data.word_bank["thành ngữ"] ? " When you pair words with their kind, take exactly one word of each kind and add no other pair." : ""
+          } Never mention word_bank.`
         : null;
     const letters = Object.keys(data.spelling_bank ?? {}).map((x) => `"${x}"`).join(", ");
     const spelling = letters
@@ -957,7 +968,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
                     : input.requested_type === "MATCH"
                       ? "Pair each phrase with its short meaning."
                       : "A misspelled option is one of the misspellings listed there, copied exactly; a correct option is one of the phrases."
-          } Invent no word. Never mention spelling_bank.`
+          }${spellingRule(lessonInitials(input)) ? " The rule: k, gh and ngh are written before i, e, ê; c, g and ng before every other letter. State no other rule." : ""} Invent no word. Never mention spelling_bank.`
         : null;
     const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling].filter(Boolean).join("\n");
     return [
@@ -2564,7 +2575,10 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const title = typeof o.title === "string" ? o.title : "";
         const letters = letterLesson(input, title);
         const shown = reduplication ? text : dropEchoes(text, blanks, letters);
-        return { text: letters ? blankInitials(shown, blanks, lessonInitials(input, title)) : shown, blanks, explanation: str(explanation, "explanation", 1000) };
+        const initials = lessonInitials(input, title);
+        const spelled = letters ? blankInitials(shown, blanks, initials) : shown;
+        const rule = letters && blanks.every((b) => initials.includes(b.answers[0]!.toLowerCase())) ? spellingRule(initials) : null;
+        return { text: spelled, blanks, explanation: rule ?? str(explanation, "explanation", 1000) };
     },
     MATCH(o, _rng, input) {
         let pairs = list(o.pairs, "pairs", 2, 10).map((x, i) => {

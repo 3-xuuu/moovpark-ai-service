@@ -70,6 +70,7 @@ import {
     letterExplanation,
     bankedBlanks,
     fixSpellingOptions,
+    spellingRule,
     refillLetters,
     blankInitials,
     lessonInitials,
@@ -2278,11 +2279,22 @@ describe("activity output validation", () => {
         expect(turn({ topic: "Từ láy" })).not.toContain("spelling_bank");
         const pick = () => [{ text: "con cá", correct: true }, { text: "kẻ vở", correct: false }, { text: "cái kốc", correct: false }];
         const options = pick();
-        expect(fixSpellingOptions("Từ nào viết **đúng** chính tả?", options, ["c", "k"])).toBe('Viết đúng: "con cá". Các từ còn lại viết sai âm đầu.');
+        expect(fixSpellingOptions("Từ nào viết **đúng** chính tả?", options, ["c", "k"])).toBe('Viết đúng: "con cá". Quy tắc: viết k trước i, e, ê; viết c trước các chữ còn lại.');
         expect(options.map((o) => o.text)).toEqual(["con cá", "cẻ vở", "cái kốc"]);
         for (const q of ["Từ nào viết sai chính tả?", "Từ nào bắt đầu bằng chữ k?", "Từ nào không viết đúng chính tả?"]) expect(fixSpellingOptions(q, pick(), ["c", "k"]), q).toBeNull();
-        expect(fixSpellingOptions("Từ nào viết đúng chính tả?", [{ text: "con cá", correct: true }, { text: "con ká", correct: false }], ["c", "k"])).toBeNull();
+        expect(fixSpellingOptions("Từ nào viết đúng chính tả?", [{ text: "quả xoài", correct: true }, { text: "quả soài", correct: false }], ["s", "x"])).toBeNull();
+        expect(fixSpellingOptions("Từ nào viết đúng chính tả?", [{ text: "quả xoài", correct: true }, { text: "ngôi sao", correct: false }], ["s", "x"])).toBe('Viết đúng: "quả xoài". Các từ còn lại viết sai âm đầu.');
+        expect([["g", "gh"], ["ngh", "ng"], ["s", "x"], ["c", "k", "q"]].map(spellingRule)).toEqual([
+            "Quy tắc: viết gh trước i, e, ê; viết g trước các chữ còn lại.", "Quy tắc: viết ngh trước i, e, ê; viết ng trước các chữ còn lại.", null, null,
+        ]);
+        const letterBlanks = (answers: string[]) =>
+            toActivity({ ...input, requested_type: "FILL_BLANK", topic: "c hay k" }, { title: "Điền c hay k", text: "Bé ăn viên {{1}}ẹo. Mẹ mua {{2}}á.", blanks: answers.map((a) => ({ answers: [a] })), explanation: "Viết k trước a, o." }).content.explanation;
+        expect(letterBlanks(["k", "c"])).toBe("Quy tắc: viết k trước i, e, ê; viết c trước các chữ còn lại.");
         expect(turn({ requested_type: "ORDER" })).toContain("the words of one short, natural sentence");
+        expect(turn({ topic: "g hay gh" })).toContain("k, gh and ngh are written before i, e, ê");
+        expect(turn({ topic: "phân biệt s x" })).not.toContain("The rule: k, gh");
+        expect(turn({ requested_type: "MATCH", topic: "từ láy" })).toContain("exactly one word of each kind");
+        expect(turn({ requested_type: "MATCH", topic: "thành ngữ" })).not.toContain("exactly one word of each kind");
         const spelled = toActivity({ ...input, topic: "c hay k" }, { title: "Chọn từ đúng", question: "Từ nào viết đúng chính tả?", options: pick(), multiple: false, explanation: "\"Con cá\"形容 đúng." }).content;
         expect(spelled.explanation).toContain("Viết đúng");
         expect(toActivity({ ...input, topic: "Thành ngữ" }, { title: "Thành ngữ", question: "Thành ngữ nào chỉ sự gan dạ?", options: [{ text: "Gan vàng dạ sắt", correct: true }, { text: "Nhát như cáy", correct: false }], multiple: false, explanation: '"Gan vàng dạ sắt"形容 người gan dạ.' }).content.explanation).toBe('"Gan vàng dạ sắt" chỉ người gan dạ.');
