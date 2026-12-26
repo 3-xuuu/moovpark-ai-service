@@ -120,14 +120,23 @@ const TERMS = `chủ ngữ, vị ngữ, trạng ngữ, bổ ngữ, định ngữ
     luyện từ và câu, mở rộng vốn từ, mở bài, thân bài, kết bài, trực tiếp, gián tiếp, đoạn văn, bài văn, văn bản, văn miêu tả, văn tự sự, văn biểu cảm, văn nghị luận, văn thuyết minh, nghị luận xã hội, nghị luận văn học,
     tả cảnh, tả người, tả con vật, tả đồ vật, tả cây cối, viết thư, thơ lục bát, truyện ngắn, truyện cổ tích, truyện ngụ ngôn, truyện cười, truyền thuyết, ca dao,
     truyện Kiều, lão Hạc, tức nước vỡ bờ, tắt đèn, chí Phèo, vợ chồng A Phủ, tấm Cám, thánh Gióng, dế Mèn phiêu lưu kí, chiếc lược ngà, lặng lẽ Sa Pa, bình Ngô đại cáo, nam quốc sơn hà,
-    bảng chữ cái, nguyên âm, phụ âm, âm đầu, vần, thanh điệu, thú cưng, thú cưng của em, đồ ăn nhanh, làm thêm giờ, cá voi, cá heo, cá mập, ô nhiễm môi trường, bảo vệ môi trường, biến đổi khí hậu`;
-const unmark = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D");
+    bảng chữ cái, nguyên âm, phụ âm, âm đầu, vần, thanh điệu, thú cưng, thú cưng của em, đồ ăn nhanh, làm thêm giờ, cá voi, cá heo, cá mập, ô nhiễm môi trường, bảo vệ môi trường, biến đổi khí hậu, phản xạ ánh sáng, hoá trị,
+    Lý Thường Kiệt, Trần Hưng Đạo, Trần Quốc Tuấn, Trần Quốc Toản, Trần Thủ Độ, Trần Nhân Tông, Trần Bình Trọng, Trần Nhật Duật, Trần Quang Khải, Hai Bà Trưng, khởi nghĩa Bà Triệu, Đinh Bộ Lĩnh, Đinh Tiên Hoàng, Lý Thái Tổ, Lý Công Uẩn,
+    Lý Nam Đế, Triệu Quang Phục, Mai Thúc Loan, Khúc Thừa Dụ, Dương Đình Nghệ, Lê Đại Hành, Lê Thánh Tông, Hồ Quý Ly, Mạc Đăng Dung, Lương Thế Vinh, Ngô Sĩ Liên, Lê Văn Hưu, Lê Quý Đôn, Chu Văn An, Mạc Đĩnh Chi, Nguyễn Bỉnh Khiêm, Lê Hữu Trác,
+    Nguyễn Công Trứ, Nguyễn Trường Tộ, Nguyễn Trung Trực, Phan Đình Phùng, Tôn Thất Thuyết, Hoàng Hoa Thám, Phan Bội Châu, Phan Châu Trinh, Nguyễn Tất Thành, Nguyễn Ái Quốc, Hồ Chí Minh, Võ Nguyên Giáp, Tôn Đức Thắng, Nguyễn Thị Minh Khai,
+    Võ Thị Sáu, Phan Đình Giót, Bế Văn Đàn, Tô Vĩnh Diện, Cù Chính Lan, Nguyễn Văn Trỗi, An Dương Vương, nước Âu Lạc, nước Văn Lang, phong trào Cần Vương, phong trào Đông Du, khởi nghĩa Lam Sơn, khởi nghĩa Yên Thế, khởi nghĩa Tây Sơn,
+    Ngô Quyền, Lê Lợi, Quang Trung, Nguyễn Huệ, Nguyễn Trãi, Lý Bí, Phùng Hưng, Trương Định, Lê Hoàn, Kim Đồng, Bác Hồ, Hùng Vương, Hồ Xuân Hương, Bà Huyện Thanh Quan, Đoàn Thị Điểm, Nguyễn Đình Chiểu, Nguyễn Khuyến, Trần Tế Xương, Tố Hữu,
+    Xuân Diệu, Huy Cận, Hàn Mặc Tử, Chế Lan Viên, Nam Cao, Ngô Tất Tố, Vũ Trọng Phụng, Thạch Lam, Tô Hoài, Xuân Quỳnh, Phạm Tiến Duật, Nguyễn Quang Sáng, Nguyễn Thành Long, Nguyễn Minh Châu, Lê Minh Khuê, Trần Đăng Khoa,
+    Thục Phán, Yết Kiêu, Sọ Dừa, Huỳnh Thúc Kháng, Mỵ Châu Trọng Thuỷ, Mị Châu Trọng Thuỷ, Hoàng Liên Sơn`;
+export const unmark = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D");
 const TERM_OF = new Map(TERMS.split(/\s*,\s*/).filter((t) => t.includes(" ")).map((t) => [unmark(t).toLowerCase(), t]));
 const oneOf = (terms: string[]) => `(?<![\\p{L}\\p{M}])(?:${terms.sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}\\p{M}])`;
 const TERM_RE = new RegExp(oneOf([...TERM_OF.keys()]), "giu");
 // Cụm hai tiếng chỉ thêm dấu khi cả chủ đề là thuật ngữ và chữ nối: "dao dong tu do", "tet trung thu cung gia dinh", "yeu cau ke ten" đều chứa một cụm như vậy (review 27/12).
-const LONG_RE = new RegExp(oneOf([...TERM_OF.keys()].filter((t) => t.split(" ").length > 2)), "giu");
-const JOINING = /(?<!\p{L})(?:phan biet|on tap|luyen tap|bai tap|nhan biet|tim hieu|va|voi|hay|hoac|cac|trong cau|(?:lop|bai|tiet|tuan) \d+)(?!\p{L})/giu;
+// Vài cụm ba tiếng cũng vậy: "moi quan he tu nhien", "tu tuong thanh nien", "tu dong am thanh", "mua thu cung cua em".
+const WHOLE_ONLY = /^(?:quan he tu|tu tuong (?:hinh|thanh)|tu dong am|thu cung cua em)$/;
+const LONG_RE = new RegExp(oneOf([...TERM_OF.keys()].filter((t) => t.split(" ").length > 2 && !WHOLE_ONLY.test(t))), "giu");
+const JOINING = /(?<!\p{L})(?:phan biet|on tap|luyen tap|bai tap|nhan biet|tim hieu|ve|dat cau|nhan vat|tac gia|nha tho|nha van|vua|anh hung|khoi nghia|chien thang|va|voi|hay|hoac|cac|trong cau|(?:lop|bai|tiet|tuan) \d+)(?!\p{L})/giu;
 const MARKED_RE = new RegExp(`(?<!\\p{L})(?:${[...TERM_OF.values()].sort((a, b) => b.length - a.length).join("|")})(?!\\p{L})`, "giu");
 /** Phần chủ đề ngoài các thuật ngữ đã có dấu: "trạng ngữ chi noi chon" còn "chi noi chon" để model đọc nốt. */
 export const withoutTerms = (topic: string) => topic.normalize("NFC").replace(MARKED_RE, " ");

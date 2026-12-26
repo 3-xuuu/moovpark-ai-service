@@ -70,6 +70,7 @@ import {
     letterExplanation,
     bankedBlanks,
     bankInitials,
+    misreadTopic,
     fixSpellingOptions,
     spellingRule,
     refillLetters,
@@ -2062,7 +2063,7 @@ describe("activity output validation", () => {
         expect(blankInitials("Bé {{1}} sách.", b("đọc"), ["ch", "tr"])).toBe("Bé {{1}} sách.");
         expect(blankInitials("Cây {{1}} xanh.", b("tre"), ["t", "tr"])).toBe("Cây {{1}}e xanh.");
         expect(blankInitials("Con {{1}}âu.", b("tr"), ["ch", "tr"])).toBe("Con {{1}}âu.");
-        expect(blankInitials("Bé {{1}} mẹ.", b("chờ đợi"), ["ch", "tr"])).toBe("Bé {{1}}ờ đợi mẹ.");
+        expect(blankInitials("Bé {{1}} mẹ.", b("chờ đợi"), ["ch", "tr"])).toBe("Bé {{1}} mẹ.");
         expect(lessonInitials({ content_language: "vi", topic: "Phân biệt s hay x" })).toEqual(["s", "x"]);
         expect(lessonInitials({ content_language: "vi", topic: "Chính tả: nghe viết" })).toEqual([]);
         // Review 21/12: đơn vị, công thức, mệnh đề không phải bài âm đầu; chuỗi 3 âm đủ cả.
@@ -2281,6 +2282,8 @@ describe("activity output validation", () => {
         };
         const reading = "Gà trống báo thức cho mọi người bằng tiếng {{1}}. Chú có bộ lông màu {{2}}.";
         expect((await run({ topic: "Đọc hiểu: Gà Trống Choai", objective: "Đọc trôi chảy; làm đúng bài tập phân biệt l/n" }, reading, ["gáy", "vàng"])).text).toBe(reading);
+        const words = "Nơi cô giáo dạy học sinh là {{1}}. Em đến trường lúc {{2}}.";
+        expect((await run({ topic: "Từ ngữ về nhà trường", objective: "Mở rộng vốn từ; phân biệt l/n" }, words, ["lớp học", "năm giờ sáng"])).text).toBe(words);
         const four = "Con {{1}}oi rất to. Bé đi đôi {{2}}ép. Trời có {{3}}ó mát. Bé {{4}}ẽ tranh.";
         expect((await run({ topic: "Phân biệt v/d/gi" }, four, ["v", "d", "gi", "v"])).text).toBe(four);
         const sourced = await run({ topic: "Phân biệt s/x", source: { kind: "TEXT", text: "Hoa sim tím. Quả sung chín. Chim sáo hót. Xóm em vui." } as ActivityGenerateRequestT["source"] }, "Hoa {{1}}im tím. Quả {{2}}ung chín. Chim {{3}}áo hót.", ["s", "s", "s"], [2]);
@@ -2313,7 +2316,9 @@ describe("activity output validation", () => {
         const banked = (over: Partial<ActivityGenerateRequestT>) => bankInitials(ofType("FILL_BLANK", { content_language: "vi", subject: "Tiếng Việt", objective: null, instructions: null, source: null, ...over }));
         expect(banked({ topic: "phan biet s x", objective: "Đọc trôi chảy" })).toEqual(["s", "x"]);
         expect(banked({ topic: null, objective: "Phân biệt s/x" })).toEqual(["s", "x"]);
+        for (const topic of ["Phân biệt tiếng có âm đầu l và n", "Quy tắc viết c và k", "Phân biệt cách viết g và gh", "Chính tả (s, x)", "Phân biệt l và n, ôn tập tuần 3", "Phân biệt s và x, có hình ảnh", "Phân biệt c/k trước i, e, ê"]) expect(banked({ topic }), topic).toHaveLength(2);
         for (const over of [
+            { topic: "phan biet l/n, an ang" }, { topic: "Phân biệt c/k", subject: "Tiếng Anh" }, { topic: "Phân biệt c/k trong tiếng Anh" }, { topic: "Phân biệt C/K", subject: "Vật lí" },
             { topic: "Đọc hiểu: Gà Trống Choai", objective: "Đọc trôi chảy; làm đúng bài tập phân biệt l/n" }, { topic: "Từ ngữ về gia đình", instructions: "Kèm phân biệt l/n" }, { topic: "Phân biệt l/n, s/x" }, { topic: "Phân biệt v/d/gi" },
             { topic: "Phân biệt l/n, an/ang" }, { topic: "Phân biệt l/n, vần ang" }, { topic: "Phân biệt l/n, dấu hỏi/dấu ngã" }, { topic: "Phân biệt s/x", source: { text: "Hoa sim tím. Quả sung chín." } as ActivityGenerateRequestT["source"] },
         ]) expect(banked(over), JSON.stringify(over)).toEqual([]);
@@ -2326,7 +2331,7 @@ describe("activity output validation", () => {
         expect(turn({ topic: "Từ láy" })).not.toContain("spelling_bank");
         const pick = () => [{ text: "con cá", correct: true }, { text: "kẻ vở", correct: false }, { text: "cái kốc", correct: false }];
         const options = pick();
-        expect(fixSpellingOptions("Từ nào viết **đúng** chính tả?", options, ["c", "k"])).toBe('Viết đúng: "con cá". Quy tắc: viết k trước i, e, ê; viết c trước các chữ còn lại.');
+        expect(fixSpellingOptions("Từ nào viết **đúng** chính tả?", options, ["c", "k"])).toBe('Viết đúng: "con cá". Quy tắc: viết k trước i, y, e, ê; viết c trước các chữ còn lại.');
         expect(options.map((o) => o.text)).toEqual(["con cá", "cẻ vở", "cái kốc"]);
         for (const q of ["Từ nào viết sai chính tả?", "Từ nào bắt đầu bằng chữ k?", "Từ nào không viết đúng chính tả?"]) expect(fixSpellingOptions(q, pick(), ["c", "k"]), q).toBeNull();
         expect(fixSpellingOptions("Từ nào viết đúng chính tả?", [{ text: "quả xoài", correct: true }, { text: "quả soài", correct: false }], ["s", "x"])).toBeNull();
@@ -2336,12 +2341,14 @@ describe("activity output validation", () => {
         ]);
         const letterBlanks = (answers: string[]) =>
             toActivity({ ...input, requested_type: "FILL_BLANK", topic: "c hay k" }, { title: "Điền c hay k", text: "Bé ăn viên {{1}}ẹo. Mẹ mua {{2}}á.", blanks: answers.map((a) => ({ answers: [a] })), explanation: "Viết k trước a, o." }).content.explanation;
-        expect(letterBlanks(["k", "c"])).toBe("Quy tắc: viết k trước i, e, ê; viết c trước các chữ còn lại.");
+        expect(letterBlanks(["k", "c"])).toBe("Quy tắc: viết k trước i, y, e, ê; viết c trước các chữ còn lại.");
         expect(turn({ requested_type: "ORDER" })).toContain("the words of one short, natural sentence");
-        expect(turn({ topic: "g hay gh" })).toContain("k, gh and ngh are written before i, e, ê");
-        expect(turn({ topic: "phân biệt s x" })).not.toContain("The rule: k, gh");
+        expect(turn({ topic: "g hay gh" })).toContain("k is written before i, y, e, ê; gh and ngh before i, e, ê");
+        expect(turn({ topic: "phân biệt s x" })).not.toContain("The rule: k");
         expect(turn({ requested_type: "MATCH", topic: "từ láy" })).toContain("exactly one word of each kind");
-        expect(turn({ requested_type: "MATCH", topic: "thành ngữ" })).not.toContain("exactly one word of each kind");
+        for (const over of [{ topic: "thành ngữ" }, { topic: "từ ghép" }]) expect(turn({ requested_type: "MATCH", ...over })).not.toContain("exactly one word of each kind");
+        expect(turn({ requested_type: "MATCH", topic: "từ ghép" })).toContain("Pair each word with its short meaning");
+        expect([turn({ requested_type: "ORDER", topic: "tục ngữ" }), turn({ requested_type: "ORDER", topic: "từ láy" })].map((t) => t.includes("parts of one phrase of word_bank"))).toEqual([true, false]);
         const spelled = toActivity({ ...input, topic: "c hay k" }, { title: "Chọn từ đúng", question: "Từ nào viết đúng chính tả?", options: pick(), multiple: false, explanation: "\"Con cá\"形容 đúng." }).content;
         expect(spelled.explanation).toContain("Viết đúng");
         expect(toActivity({ ...input, topic: "Thành ngữ" }, { title: "Thành ngữ", question: "Thành ngữ nào chỉ sự gan dạ?", options: [{ text: "Gan vàng dạ sắt", correct: true }, { text: "Nhát như cáy", correct: false }], multiple: false, explanation: '"Gan vàng dạ sắt"形容 người gan dạ.' }).content.explanation).toBe('"Gan vàng dạ sắt" chỉ người gan dạ.');
@@ -2359,22 +2366,36 @@ describe("activity output validation", () => {
         expect(bankedBlanks(refilled.text, refilled.blanks, ["s", "x"]).size).toBe(4);
         for (const g of INITIAL_PHRASES) expect(refillLetters({ text: "", blanks: [] }, Object.keys(g), 12).blanks, Object.keys(g).join()).toHaveLength(12);
         const blanks = [{ answers: ["xà phòng"] }, { answers: ["cái chổi"] }];
-        expect(blankInitials("Mẹ mua {{1}} để rửa tay. Bố dùng {{2}}.", blanks, ["x", "ch"])).toBe("Mẹ mua {{1}}à phòng để rửa tay. Bố dùng cái {{2}}ổi.");
+        expect(blankInitials("Mẹ mua {{1}} để rửa tay. Bố dùng {{2}}.", blanks, ["x", "ch"], true)).toBe("Mẹ mua {{1}}à phòng để rửa tay. Bố dùng cái {{2}}ổi.");
         expect(blanks.map((b) => b.answers)).toEqual([["x"], ["ch"]]);
-        expect(blankInitials("Bé đọc {{1}} Mẹ cười.", [{ answers: ["quyển sách."] }], ["s", "x"])).toBe("Bé đọc {{1}} Mẹ cười.");
+        expect(blankInitials("Bé đọc {{1}} Mẹ cười.", [{ answers: ["quyển sách."] }], ["s", "x"], true)).toBe("Bé đọc {{1}} Mẹ cười.");
     });
 
     it("chủ đề gõ không dấu: thuật ngữ nhà trường được code thêm dấu trước khi soạn; cụm có nghĩa khác thì để nguyên", async () => {
         for (const [typed, marked] of [["chu ngu vi ngu", "chủ ngữ vị ngữ"], ["Trang ngu", "Trạng ngữ"], ["THANH NGU", "THÀNH NGỮ"], ["mo bai gian tiep", "mở bài gián tiếp"], ["tuc nuoc vo bo", "tức nước vỡ bờ"], ["thu cung", "thú cưng"], ["dau cham phay", "dấu chấm phẩy"],
-            ["dai tu", "đại từ"], ["trang ngu chi noi chon", "trạng ngữ chỉ nơi chốn"], ["Bai 5: phan biet tu lay va tu ghep", "Bai 5: phan biet từ láy va từ ghép"], ["thu cung cua em", "thú cưng của em"], ["dat cau voi tu dong nghia", "dat cau voi từ đồng nghĩa"]] as const) expect(markTerms(typed)).toBe(marked);
+            ["dai tu", "đại từ"], ["trang ngu chi noi chon", "trạng ngữ chỉ nơi chốn"], ["Bai 5: phan biet tu lay va tu ghep", "Bai 5: phan biet từ láy va từ ghép"], ["thu cung cua em", "thú cưng của em"], ["ly thuong kiet", "Lý Thường Kiệt"], ["hien tuong phan xa anh sang", "hien tuong phản xạ ánh sáng"], ["khoi nghia cua hai ba trung", "khoi nghia cua Hai Bà Trưng"], ["le loi", "Lê Lợi"], ["Nha van Nam Cao", "Nha van Nam Cao"], ["dat cau voi tu dong nghia", "dat cau voi từ đồng nghĩa"]] as const) expect(markTerms(typed)).toBe(marked);
         for (const same of ["hoat dong tu do", "chieu dai tu 5cm den 9cm", "hoan thanh ngu lieu", "so tu nhien", "cau don gian", "gia tri cau don vi", "phep nhan hoa hoc", "van uong", "my pet", "Từ láy va tu ghep", "", null, undefined,
-            "dao dong tu do", "hien tuong phan xa anh sang", "suat dien dong tu cam", "do dai tu A den B", "keo dai tu 1945 den 1954", "thoi dai tu ban chu nghia", "ren luyen tinh tu lap", "tet trung thu cung gia dinh", "mua thu cung be", "yeu cau ke ten 5 con vat", "yeu cau do chieu dai",
+            "moi quan he tu nhien va con nguoi", "quan he tu do", "giao duc tu tuong thanh nien", "he thong tu dong am thanh", "mua thu cung cua em", "nam cao nhat", "ba trieu", "le loi hoa dang", "dao dong tu do", "suat dien dong tu cam", "do dai tu A den B", "keo dai tu 1945 den 1954", "thoi dai tu ban chu nghia", "ren luyen tinh tu lap", "tet trung thu cung gia dinh", "mua thu cung be", "yeu cau ke ten 5 con vat", "yeu cau do chieu dai",
             "tat ca voi nhau", "dan ca boi trong ao", "nhan hoa don dien tu", "van dong tu nhien", "dien tro tu 10 den 20", "be tu ngu mot minh", "chung ta nguoi Viet Nam", "doi tuong phan loai"]) expect(markTerms(same), String(same)).toBe(same);
         // Còn phần chưa có dấu thì vẫn nhờ model đọc nốt; đã đủ dấu thì không nhắc.
         const asks = (topic: string) => /"topic_read"/.test(String(buildActivityMessages(ofType("MCQ", { topic: markTerms(topic) })).at(-1)!.content));
         for (const t of ["trang ngu trong cau tho", "tuc ngu ve tinh ban", "tet trung thu cung gia dinh"]) expect(asks(t), t).toBe(true);
         for (const t of ["chu ngu vi ngu", "thanh ngu", "Trạng ngữ chỉ nơi chốn", "Tục ngữ về tình bạn"]) expect(asks(t), t).toBe(false);
+        // Model đổi hẳn chữ của chủ đề thì làm lại; chỉ thêm dấu, dấu câu hay chú thích thì được.
+        for (const [topic, read] of [["ly thuong kiet", "Lý thuyết kết"], ["le loi", "lễ phép"]] as const) expect(misreadTopic(topic, { topic_read: read })).toBe(read);
+        for (const [topic, read] of [["vi ngu trong cau ke", "Vị ngữ trong câu kể"], ["truong dinh", "Trương Định (nhân vật lịch sử)"], ["my pet", "my pet"], ["he mat troi?", "Hệ Mặt Trời"], ["le loi", undefined], ["le loi", ""], ["bai 5 quang hop", "Quang hợp"], ["bt phan so", "Bài tập phân số"], ["phep nahn", "phép nhân"]] as const) expect(misreadTopic(topic, { topic_read: read }), topic).toBeNull();
         const gateway = await import("../src/llm/gateway.js");
+        const lesson = { title: "Bài", question: "Ai lãnh đạo trận đánh?", options: [{ text: "Trương Định", correct: true }, { text: "Ngô Quyền", correct: false }], multiple: false, explanation: "Theo sách." };
+        const retried: string[] = [];
+        const twice = vi.spyOn(gateway, "streamChat").mockImplementation(async (o) => {
+            const user = String(o.messages.at(-1)!.content);
+            retried.push(user);
+            const reply = user.includes("mcq_check_input") ? { options: [] } : user.includes("That output is invalid") ? { topic_read: "Người anh hùng làng em", ...lesson } : { topic_read: "Ngôi trường em", ...lesson };
+            return { content: JSON.stringify(reply), usage: { promptTokens: 1, completionTokens: 1 }, model: "m" } as Awaited<ReturnType<typeof gateway.streamChat>>;
+        });
+        await generateActivity(ofType("MCQ", { content_language: "vi", topic: "nguoi anh hung lang em", objective: null, instructions: null, source: null })).catch(() => null);
+        expect(retried.some((u) => u.includes('"Ngôi trường em" is a wrong reading of "nguoi anh hung lang em"'))).toBe(true);
+        twice.mockRestore();
         const spy = vi.spyOn(gateway, "streamChat").mockRejectedValue(new Error("stop"));
         await expect(generateActivity(ofType("CONTENT", { content_language: "vi", topic: "chu ngu vi ngu", objective: "trang ngu", instructions: null, source: null }))).rejects.toThrow();
         expect(JSON.stringify(spy.mock.calls[0]![0].messages)).toContain('\\"topic\\":\\"chủ ngữ vị ngữ\\",\\"objective\\":\\"trạng ngữ\\"');
