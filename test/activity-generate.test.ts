@@ -3491,7 +3491,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         check(agree, ["dang agree or disagree", "đề dạng agree/disagree nha", "opinion essay", "dạng đồng ý hay không", "IELTS Writing Task 2 question, agree or disagree", "dung dang agree or disagree", "de tranh luan agree or disagree", "opinion essay ve social problems", "không quá khó, dạng agree or disagree",
             "The best way to solve traffic problems is to raise petrol prices. To what extent do you agree or disagree?", "Both parents should share housework. To what extent do you agree?"]);
         check(both, ["discuss both views and give your own opinion", "dang discuss both views", "dạng discussion", "ban hai quan diem", "nêu 2 ý kiến trái chiều"]);
-        check(pros, ["advantages and disadvantages", "do the advantages outweigh the disadvantages", "ưu nhược điểm", "ưu/nhược điểm", "uu diem va nhuoc diem", "lợi ích và tác hại của du lịch", "pros and cons"]);
+        check(pros, ["advantages and disadvantages", "do the advantages outweigh the disadvantages", "To what extent do the advantages of tourism outweigh its disadvantages?", "ưu nhược điểm", "ưu/nhược điểm", "uu diem va nhuoc diem", "lợi ích và tác hại của du lịch", "pros and cons"]);
         check(causes, ["dang nguyen nhan giai phap", "problem - solution", "causes of obesity", "Obesity affects both children and adults. What are the causes and solutions?"]);
         check(twoPart, ["two-part question", "double question", "dạng 2 câu hỏi", "tra loi hai cau hoi"]);
         expect(wrong).toEqual([]);
@@ -3499,7 +3499,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         // Không rõ dạng, hoặc dặn tránh một dạng: vẫn bốc ngẫu nhiên.
         const random = vi.spyOn(Math, "random").mockReturnValue(0);
         try {
-            for (const t of ["Task 2 question about education", "use both simple and complex sentences", "không ra dạng discuss both views nữa", "tránh dạng advantages and disadvantages", "smoking causes cancer", "không phải dạng nguyên nhân giải pháp"]) expect(question(t), t).toBe(agree);
+            for (const t of ["Task 2 question about education", "writing task  2 question", "part 2 question", "To what extent is this a positive or negative development?", "use both simple and complex sentences", "không ra dạng discuss both views nữa", "tránh dạng advantages and disadvantages", "smoking causes cancer", "không phải dạng nguyên nhân giải pháp"]) expect(question(t), t).toBe(agree);
             random.mockReturnValue(0.99);
             expect(question("dung ra de agree/disagree")).toBe(causes);
         } finally {
@@ -3583,7 +3583,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(asked("3 cau hoi")).toBe("ask THREE questions");
         for (const t of ["a", "b", "c", "d", "e"]) expect(toeicReplyTasks({ ...toeic, topic: t, instructions: "2 goi y" })).toEqual(["make TWO suggestions", "ask ONE question"]);
         const free = (instructions: string) => new Set([..."abcdefghijklmnopqrstuvwxyz"].map((t) => toeicReplyTasks({ ...toeic, topic: t, instructions }).join())).size;
-        for (const text of ["email from a manager, ask for 2 pieces of information", "de co 2 yeu cau", "12 câu hỏi", "viet 2 cau"]) expect(free(text), text).toBe(TOEIC_REPLY_TASKS.length);
+        for (const text of ["email from a manager, ask for 2 pieces of information", "hoi them 2 thong tin", "trả lời 2 câu hỏi của khách hàng", "TOEIC writing part 2 question 6", "de co 2 yeu cau", "12 câu hỏi", "viet 2 cau"]) expect(free(text), text).toBe(TOEIC_REPLY_TASKS.length);
         // Thân thư nhắc "minutes" vẫn có câu thời gian; giáo viên dặn "2 từ nối" không phải độ dài.
         expect(markdown(toActivity({ ...toeic, instructions: "dùng 2 từ nối" }, { ...reply, email: { ...reply.email, body: "The meeting took 30 minutes." } }))).toMatch(/30 minutes\.[\s\S]*You have 10 minutes to read and answer the e-mail\.$/);
         // Model viết "task" như dạng khác → lỗi cứng (làm lại).

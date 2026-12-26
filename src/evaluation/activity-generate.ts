@@ -635,9 +635,9 @@ export const TOEIC_REPLY_TASKS = [
 ] as const;
 // Việc giáo viên dặn: "hỏi 2 câu và đưa 1 gợi ý". "2 yêu cầu" không đọc (thường chỉ số việc của đề).
 const TOEIC_ASKED: [RegExp, (n: string, s: string) => string][] = [
-    [/(?<!\p{L})(?:hỏi|hoi|ask) ([1-3]|one|two|three|một|mot|hai|ba) (?:câu|cau)(?!\p{L})|(?<![\p{L}\d])([1-3]|one|two|three|một|mot|hai|ba) (?:câu hỏi|cau hoi|questions?)(?!\p{L})/iu, (n, s) => `ask ${n} question${s}`],
+    [/(?<!\p{L})(?:hỏi|hoi|ask) ([1-3]|one|two|three|một|mot|hai|ba) (?:câu|cau)(?!\p{L})|(?<!(?:trả lời|tra loi|answer|part)\s*)(?<![\p{L}\d])([1-3]|one|two|three|một|mot|hai|ba) (?:câu hỏi|cau hoi|questions?)(?!\p{L})/iu, (n, s) => `ask ${n} question${s}`],
     [/(?<![\p{L}\d])([1-3]|one|two|three|một|mot|hai|ba) (?:gợi ý|goi y|đề xuất|de xuat|suggestions?)(?!\p{L})/iu, (n, s) => `make ${n} suggestion${s}`],
-    [/(?<![\p{L}\d])(?<!(?:ask for|hỏi|hoi) )([1-3]|one|two|three|một|mot|hai|ba) (?:thông tin|thong tin|pieces? of information)(?!\p{L})/iu, (n, s) => `give ${n} piece${s} of information`],
+    [/(?<![\p{L}\d])(?<!(?:ask for|hỏi|hoi)(?: thêm| them)? )([1-3]|one|two|three|một|mot|hai|ba) (?:thông tin|thong tin|pieces? of information)(?!\p{L})/iu, (n, s) => `give ${n} piece${s} of information`],
 ];
 export const toeicReplyTasks = (input: ActivityGenerateRequestT): readonly string[] => {
     const asked = TOEIC_ASKED.flatMap(([re, task]) => {
@@ -656,11 +656,11 @@ const toeicRequestTask = (email: Record<string, string>, name: string, points: r
 export const IELTS_QUESTIONS = ["agree or disagree", "discuss both views and give your own opinion", "advantages and disadvantages", "causes and solutions"] as const;
 // Kiểu câu hỏi giáo viên dặn: tên dạng trong lời dặn, kiểu gửi model, chữ đề phải có. Chỉ nhận tên dạng đầy đủ: giáo viên hay dán cả đề vào chủ đề, chữ lẻ ("both parents", "traffic problems") không phải tên dạng.
 const IELTS_ASKED: [RegExp, string, RegExp][] = [
-    [/\bagree[\s/&-]+(?:(?:or|and)\s+)?disagree|to what extent/iu, IELTS_QUESTIONS[0], /agree|do you think/i],
+    [/\bagree[\s/&-]+(?:(?:or|and)\s+)?disagree|to what extent do you/iu, IELTS_QUESTIONS[0], /agree|do you think/i],
     [/\bboth\s+(?:of\s+)?(?:these\s+|the\s+)?(?:views|sides|opinions|perspectives)\b|\bdiscussion essay\b|(?:dạng|dang|đề|de) discuss(?:ion)?\b|(?<!\p{L})(?:hai|2) (?:quan điểm|quan diem|ý kiến|y kien|luồng|luong|phía|phia|phe|chiều|chieu)(?!\p{L})/iu, IELTS_QUESTIONS[1], /\b(?:both|two)\s+(?:of\s+)?(?:these\s+|the\s+)?(?:views|sides|opinions|perspectives|points of view)\b/i],
     [/advantage|outweigh|\bpros\b|(?<!\p{L})(?:(?:ưu|uu)(?: điểm| diem)?[\s,/-]+(?:(?:và|va) )?(?:nhược|nhuoc|khuyết|khuyet)|lợi(?: ích)?[\s,/-]+(?:và )?(?:tác )?hại|loi ich[\s,/-]+(?:va )?tac hai)(?!\p{L})/iu, IELTS_QUESTIONS[2], /advantage|benefit|drawback|outweigh|\bpros\b/i],
     [/\bcauses? (?:of|and)\b|\bproblems?(?: and |[\s/&-]+)solutions?\b|(?<!\p{L})(?:nguyên nhân|nguyen nhan|giải pháp|giai phap)(?!\p{L})/iu, IELTS_QUESTIONS[3], /\b(?:caused?|causes|reasons?(?! for your)|why|factors|solutions?|solved?|measures|address(?:ed)?|tackled?|can be done)\b/i],
-    [/(?<!task )(?<![\p{L}\d])(?:(?:two|double|2)[\s-]?(?:part|(?:direct )?questions?)|(?:hai|2) (?:câu hỏi|cau hoi))(?!\p{L})/iu, "two direct questions about one situation (two-part question)", /\?[^?]+\?/],
+    [/(?<!(?:task|part)[\s-]*)(?<![\p{L}\d])(?:(?:two|double|2)[\s-]?(?:part|(?:direct )?questions?)|(?:hai|2) (?:câu hỏi|cau hoi))(?!\p{L})/iu, "two direct questions about one situation (two-part question)", /\?[^?]+\?/],
     [/\bopinion essay\b|(?:dạng|dang) (?:opinion|đồng ý|dong y)(?!\p{L})/iu, IELTS_QUESTIONS[0], /agree|do you think/i],
 ];
 // "không ra dạng agree or disagree nữa": không phải dạng giáo viên muốn. Chữ gõ không dấu "dung dang" thường là "dùng dạng".
