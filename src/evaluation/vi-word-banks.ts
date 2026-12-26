@@ -66,11 +66,9 @@ Thất bại là mẹ thành công = rút kinh nghiệm từ thất bại thì s
 Kiến tha lâu cũng đầy tổ = góp từng chút một, lâu ngày thành nhiều
 Ăn quả nhớ kẻ trồng cây = biết ơn người tạo ra thứ mình đang hưởng
 Uống nước nhớ nguồn = nhớ ơn những người đi trước
-Lá lành đùm lá rách = người đủ đầy giúp đỡ người khó khăn
 Thương người như thể thương thân = yêu thương người khác như chính mình
 Một con ngựa đau, cả tàu bỏ cỏ = một người gặp nạn, cả tập thể cùng lo
 Một miếng khi đói bằng một gói khi no = giúp đúng lúc khó khăn thì rất quý
-Chị ngã em nâng = anh chị em giúp đỡ nhau lúc khó khăn
 Bán anh em xa, mua láng giềng gần = nên sống hoà thuận với hàng xóm
 Gần mực thì đen, gần đèn thì sáng = bạn bè, môi trường sống ảnh hưởng đến tính nết
 Tốt gỗ hơn tốt nước sơn = phẩm chất bên trong quý hơn vẻ ngoài
@@ -114,26 +112,30 @@ export const TU_GHEP: Record<string, string[]> = {
  * Chủ đề gõ không dấu: model tự đoán dấu sai ở cả chủ đề rất hay gặp ("chu ngu vi ngu" → bài về chữ N và M, "trang ngu" → dấu gạch ngang, "thu cung" → thư hỏi mua quà),
  * nên code thêm dấu sẵn cho các cụm chỉ có một cách đọc trong nhà trường. Cụm đọc được hai cách ("van uong" = uông/ương, "so tu" = số từ/số tự nhiên, "luong tu" = lượng từ/lượng tử, "noi qua" = nói quá/nói qua) không ghi vào đây.
  */
-const TERMS = `chủ ngữ, vị ngữ, trạng ngữ, bổ ngữ, định ngữ, khởi ngữ, thành ngữ, tục ngữ, quán ngữ, điệp ngữ, ngữ pháp, danh từ, động từ, tính từ, đại từ, phó từ, thán từ, trợ từ,
+const TERMS = `chủ ngữ, vị ngữ, trạng ngữ, bổ ngữ, định ngữ, khởi ngữ, trạng ngữ chỉ nơi chốn, trạng ngữ chỉ thời gian, trạng ngữ chỉ nguyên nhân, trạng ngữ chỉ mục đích, trạng ngữ chỉ phương tiện, thành ngữ, tục ngữ, quán ngữ, điệp ngữ, ngữ pháp, danh từ, động từ, tính từ, đại từ, phó từ, thán từ, trợ từ,
     tình thái từ, quan hệ từ, kết từ, cụm từ, từ láy, từ ghép, từ đơn, từ phức, từ tượng hình, từ tượng thanh, từ mượn, từ Hán Việt, từ đồng nghĩa, từ trái nghĩa, từ đồng âm, từ nhiều nghĩa, từ đa nghĩa, từ vựng,
     từ chỉ sự vật, từ chỉ hoạt động, từ chỉ đặc điểm, từ chỉ trạng thái, từ ngữ, câu ghép, câu đơn, câu phức, câu khiến, câu cầu khiến, câu cảm, câu cảm thán, câu kể, câu trần thuật, câu hỏi, câu nghi vấn, câu phủ định,
     câu ghép chính phụ, câu ghép đẳng lập, câu bị động, câu chủ động, câu rút gọn, câu đặc biệt, dấu chấm, dấu phẩy, dấu hỏi, dấu ngã, dấu hai chấm, dấu chấm phẩy, dấu chấm hỏi, dấu chấm than, dấu chấm lửng,
     dấu gạch ngang, dấu gạch nối, dấu ngoặc kép, dấu ngoặc đơn, nhân hoá, so sánh, ẩn dụ, hoán dụ, nói giảm nói tránh, liệt kê, tương phản, biện pháp tu từ, chính tả, tập làm văn, tập đọc, kể chuyện,
     luyện từ và câu, mở rộng vốn từ, mở bài, thân bài, kết bài, trực tiếp, gián tiếp, đoạn văn, bài văn, văn bản, văn miêu tả, văn tự sự, văn biểu cảm, văn nghị luận, văn thuyết minh, nghị luận xã hội, nghị luận văn học,
-    tả cảnh, tả người, tả con vật, tả đồ vật, tả cây cối, viết thư, thơ lục bát, truyện ngắn, truyện cổ tích, truyện ngụ ngôn, truyện cười, truyền thuyết, ca dao, dân ca, câu đố,
+    tả cảnh, tả người, tả con vật, tả đồ vật, tả cây cối, viết thư, thơ lục bát, truyện ngắn, truyện cổ tích, truyện ngụ ngôn, truyện cười, truyền thuyết, ca dao,
     truyện Kiều, lão Hạc, tức nước vỡ bờ, tắt đèn, chí Phèo, vợ chồng A Phủ, tấm Cám, thánh Gióng, dế Mèn phiêu lưu kí, chiếc lược ngà, lặng lẽ Sa Pa, bình Ngô đại cáo, nam quốc sơn hà,
-    bảng chữ cái, nguyên âm, phụ âm, âm đầu, vần, thanh điệu, thú cưng, đồ ăn nhanh, làm thêm giờ, cá voi, cá heo, cá mập, ô nhiễm môi trường, bảo vệ môi trường, biến đổi khí hậu`;
+    bảng chữ cái, nguyên âm, phụ âm, âm đầu, vần, thanh điệu, thú cưng, thú cưng của em, đồ ăn nhanh, làm thêm giờ, cá voi, cá heo, cá mập, ô nhiễm môi trường, bảo vệ môi trường, biến đổi khí hậu`;
 const unmark = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D");
 const TERM_OF = new Map(TERMS.split(/\s*,\s*/).filter((t) => t.includes(" ")).map((t) => [unmark(t).toLowerCase(), t]));
-// Cụm dài trước ("câu ghép chính phụ" trước "câu ghép"); chữ đứng trước làm cụm thành nghĩa khác: "hoat dong tu do", "chieu dai tu", "hoan thanh ngu"; chữ đứng sau cũng vậy: "cau don gian", "phep nhan hoa hoc".
-const TERM_RE = new RegExp(`(?<![\\p{L}\\p{M}])(?<!\\b(?:hoat|hanh|chuyen|cong|lao|chieu|hoan|gia|tu|phep) )(?:${[...TERM_OF.keys()].sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}\\p{M}]| (?:gian(?! tiep)|hoc|hong|vi(?! ngu))(?!\\p{L}))`, "giu");
+const oneOf = (terms: string[]) => `(?<![\\p{L}\\p{M}])(?:${terms.sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}\\p{M}])`;
+const TERM_RE = new RegExp(oneOf([...TERM_OF.keys()]), "giu");
+// Cụm hai tiếng chỉ thêm dấu khi cả chủ đề là thuật ngữ và chữ nối: "dao dong tu do", "tet trung thu cung gia dinh", "yeu cau ke ten" đều chứa một cụm như vậy (review 27/12).
+const LONG_RE = new RegExp(oneOf([...TERM_OF.keys()].filter((t) => t.split(" ").length > 2)), "giu");
+const JOINING = /(?<!\p{L})(?:phan biet|on tap|luyen tap|bai tap|nhan biet|tim hieu|va|voi|hay|hoac|cac|trong cau|(?:lop|bai|tiet|tuan) \d+)(?!\p{L})/giu;
 const MARKED_RE = new RegExp(`(?<!\\p{L})(?:${[...TERM_OF.values()].sort((a, b) => b.length - a.length).join("|")})(?!\\p{L})`, "giu");
 /** Phần chủ đề ngoài các thuật ngữ đã có dấu: "trạng ngữ chi noi chon" còn "chi noi chon" để model đọc nốt. */
 export const withoutTerms = (topic: string) => topic.normalize("NFC").replace(MARKED_RE, " ");
-/** Thêm dấu cho thuật ngữ nhà trường gõ không dấu; chủ đề đã có dấu (người gõ có bộ gõ tiếng Việt) thì để nguyên. */
+/** Thêm dấu cho thuật ngữ nhà trường gõ không dấu; chủ đề đã có dấu (người gõ có bộ gõ tiếng Việt) thì để nguyên. Phần không chắc thì model đọc (TOPIC_READ). */
 export function markTerms<T extends string | null | undefined>(text: T): T | string {
     if (!text || unmark(text) !== text.normalize("NFC")) return text;
-    return text.replace(TERM_RE, (hit) => {
+    const whole = !/[\p{L}\d]/u.test(text.replace(TERM_RE, " ").replace(JOINING, " "));
+    return text.replace(whole ? TERM_RE : LONG_RE, (hit) => {
         const term = TERM_OF.get(hit.toLowerCase())!;
         return hit === hit.toUpperCase() ? term.toUpperCase() : /^\p{Lu}/u.test(hit) ? term[0]!.toUpperCase() + term.slice(1) : term;
     });
@@ -159,9 +161,9 @@ export const INITIAL_PHRASES: Record<string, string[]>[] = [
         n: phrases("quả na, nấu cơm, nước uống, ngọn núi, cái nón, nụ hoa, trời nắng, trời nóng, nằm ngủ, năm học, cái nồi, cái nơ, nói chuyện, nải chuối, bác nông dân, màu nâu, cái nôi"),
     },
     {
-        r: phrases("rau cải, cá rô, cái rổ, rửa tay, rừng cây, con rùa, con rắn, rạp xiếc, răng sữa, rèm cửa, rét buốt, mưa rào, củ riềng, ra chơi, hàng rào, bộ râu, rót nước"),
-        d: phrases("dưa hấu, con dế, đôi dép, cây dừa, con dê, dạy học, sợi dây, quả dứa, thả diều, con dao, dắt xe, dấu phẩy, dỗ em, nhảy dây, dép nhựa, cái dù"),
-        gi: phrases("gia đình, cô giáo, giúp đỡ, giấc mơ, tờ giấy, đôi giày, gió mát, cái giếng, giọt nước, giờ học, giá sách, cái giường, con gián, giã gạo, giỏ hoa, giặt quần áo, tháng giêng"),
+        r: phrases("rau cải, cá rô, cái rổ, rửa tay, rừng cây, con rùa, con rắn, rạp xiếc, răng sữa, rèm cửa, rét buốt, mưa rào, ra chơi, hàng rào, bộ râu, rót nước"),
+        d: phrases("dưa hấu, con dế, đôi dép, cây dừa, con dê, dạy học, sợi dây, quả dứa, thả diều, con dao, dắt xe, dấu phẩy, nhảy dây, dép nhựa, cái dù"),
+        gi: phrases("cô giáo, giúp đỡ, giấc mơ, tờ giấy, đôi giày, gió mát, cái giếng, giọt nước, giờ học, giá sách, con gián, giã gạo, giỏ hoa, giặt quần áo, tháng giêng"),
     },
     {
         c: phrases("con cá, cái cốc, cô giáo, con cua, cây cối, nồi cơm, củ cải, lá cờ, quả cam, cổng trường, cầu vồng, cánh diều, cái cặp, con công"),
@@ -186,7 +188,8 @@ export const misspell = (phrase: string, from: string, to: string) => {
         if (i !== at) return s;
         // "giếng" là gi + iêng, "giềng" viết một chữ i: "riếng", không phải "rếng"; "củ giềng", không phải "giiềng".
         const rest = from === "gi" && /^ê/u.test(s.slice(2).normalize("NFD").replace(/[\u0300\u0301\u0303\u0309\u0323]/g, "").normalize("NFC")) ? s.slice(1) : s.slice(from.length);
-        return (to === "gi" && /^i/u.test(rest.normalize("NFD")) ? "g" : to) + rest;
+        const start = to === "gi" && /^i/u.test(rest.normalize("NFD")) ? "g" : to;
+        return (/^\p{Lu}/u.test(s) ? start[0]!.toUpperCase() + start.slice(1) : start) + rest;
     }).join(" ");
 };
 /** Cụm từ của các âm đầu bài đang luyện; các âm không cùng một nhóm dễ lẫn thì không có. */

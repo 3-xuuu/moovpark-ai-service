@@ -780,10 +780,11 @@ function rhymeWords(input: ActivityGenerateRequestT): Record<string, string[]> |
 /** Kho thành ngữ, tục ngữ, từ láy, từ ghép theo chủ đề của bài Tiếng Việt; có tài liệu thì ví dụ lấy từ tài liệu nên không gửi. */
 export function wordBank(input: ActivityGenerateRequestT): Record<string, string[] | Record<string, string>> | undefined {
     if (input.content_language !== "vi" || scrubSource(input.source?.text)?.trim()) return undefined;
-    const t = `${input.topic ?? ""} . ${input.objective ?? ""} . ${teacherInstructions(input.instructions)}`.normalize("NFC");
+    // Chỉ đọc chủ đề: mục tiêu là của cả bài học, gửi kèm cả bài đọc; lời dặn có "tu lay vi du" (tự lấy ví dụ), "không dùng thành ngữ" (review 27/12).
+    const t = (input.topic?.trim() || input.objective || "").normalize("NFC");
     if (/tieng (?:anh|phap|nhat|trung|han)|english|idiom/.test(plain(`${t} ${input.subject ?? ""}`))) return undefined;
     // Có dấu thì phải đúng dấu: "học sinh tự lấy ví dụ", "hoàn thành ngữ liệu" không phải bài từ láy, thành ngữ.
-    const about = (re: string) => new RegExp(`(?<!\\p{L})(?<!(?:hoàn|hoan) )(?:${re})(?!\\p{L})`, "iu").test(t);
+    const about = (re: string) => new RegExp(`(?<!\\p{L})(?<!(?:hoàn|hoan|hình|hinh) )(?:${re})(?!\\p{L})`, "iu").test(t);
     const idioms = about("(?:thành|thanh|tục|tuc) (?:ngữ|ngu)");
     // Cặp câu → nghĩa, không nối thành một chuỗi: model chép luôn cả nghĩa vào lựa chọn (đo 27/12).
     const say = (list: [string, string][]) => Object.fromEntries(rotated(list));
@@ -797,16 +798,27 @@ export function wordBank(input: ActivityGenerateRequestT): Record<string, string
     };
     return Object.keys(bank).length ? bank : undefined;
 }
+const RHYME_PAIR = /(?<!\p{L})(?:vần|[aăâeêioôơuưy]{1,3}(?:ch|nh|ng|[cmnpt])?(?:\s*[/,–-]\s*|\s+(?:hay|hoặc|hoac|và|va)\s+)[aăâeêioôơuưy]{1,3}(?:ch|nh|ng|[cmnpt])?)(?!\p{L})/u;
+/**
+ * Âm đầu mà bài được dùng kho cụm từ. Chính chủ đề phải nêu âm (mục tiêu là của cả bài học, gửi kèm cả bài đọc hiểu: ô "gáy", "vàng" bị thay hết), không tài liệu,
+ * và bài không luyện thêm dấu hỏi/ngã hay vần (ô luyện dấu, vần bị coi là ô lạc) (review 27/12).
+ */
+export function bankInitials(input: LessonText & Pick<ActivityGenerateRequestT, "source">): string[] {
+    const topic = input.topic?.trim() || input.objective;
+    if (scrubSource(input.source?.text)?.trim() || practisedTones(input).length || RHYME_PAIR.test((topic ?? "").normalize("NFC").toLowerCase())) return [];
+    const initials = lessonInitials({ ...input, topic, objective: null, instructions: null });
+    return initialPhrases(initials) ? initials : [];
+}
 /** Kho cụm từ cho bài phân biệt âm đầu (mọi dạng bài): cụm viết đúng → các cách viết sai âm đầu do code đổi (model tự đổi thì ra "sai lúa", "trái chim"). */
 function spellingBank(input: ActivityGenerateRequestT): Record<string, Record<string, string[]>> | undefined {
-    const bank = scrubSource(input.source?.text)?.trim() ? undefined : initialPhrases(lessonInitials(input));
+    const bank = initialPhrases(bankInitials(input));
     return bank && Object.fromEntries(Object.entries(bank).map(([x, list]) => [x, Object.fromEntries(rotated(list).map((p) => [p, Object.keys(bank).filter((y) => y !== x).map((y) => misspell(p, x, y))]))]));
 }
 /**
- * Ô chỉ để trống âm đầu mà cả tiếng có trong kho: đáp án chắc đúng, không hỏi lại model (model nghi oan "Bé ăn {{1}}ẹo" → bỏ câu hoặc 422, đo 27/12).
- * `whole`: cả cụm của kho nằm trong câu ("quả {{1}}oài"), nên câu cũng có nghĩa.
+ * Ô chỉ để trống âm đầu mà cả cụm của kho nằm trong câu ("quả {{1}}oài"): đáp án chắc đúng, không hỏi lại model (model nghi oan "viên {{1}}ẹo" → bỏ câu hoặc 422, đo 27/12).
+ * Chỉ tiếng khớp thì chưa đủ: "Mẹ nấu {{1}}ôi" là xôi hay sôi đều được.
  */
-export function bankedBlanks(text: string, blanks: readonly { answers: readonly string[] }[], initials: readonly string[], whole: boolean): Set<number> {
+export function bankedBlanks(text: string, blanks: readonly { answers: readonly string[] }[], initials: readonly string[]): Set<number> {
     const bank = initialPhrases(initials) ?? {};
     const word = (s: string) => s.normalize("NFC").toLowerCase();
     return new Set(blanks.flatMap((b, i) => {
@@ -818,7 +830,7 @@ export function bankedBlanks(text: string, blanks: readonly { answers: readonly 
         const around = ` ${word(m[1]!)}\n${syllable}${word(m[3]!)} `;
         const known = bank[x].some((p) => {
             const parts = word(p).split(" ");
-            return parts.some((s, k) => s === syllable && (!whole || new RegExp(`(?<!\\p{L})${parts.map((t, j) => (j === k ? `\n${t}` : t)).join(" ")}(?!\\p{L})`, "u").test(around)));
+            return parts.some((s, k) => s === syllable && new RegExp(`(?<!\\p{L})${parts.map((t, j) => (j === k ? `\n${t}` : t)).join(" ")}(?!\\p{L})`, "u").test(around));
         });
         return known ? [i + 1] : [];
     }));
@@ -851,19 +863,20 @@ export function fixSpellingOptions(question: string, options: { text: string; co
     return changed || rule ? `Viết đúng: ${right.map((o) => `"${o.text}"`).join(", ")}. ${rule ?? "Các từ còn lại viết sai âm đầu."}` : null;
 }
 /** Thêm cụm từ của kho, mỗi dòng một ô ("quyển {{4}}ách"), cho đủ `count` ô khi lượt kiểm nghĩa đã bỏ câu; âm nào ít ô hơn thì thêm trước. */
-export function refillLetters(c: { text: string; blanks: { answers: string[] }[] }, initials: readonly string[], count: number): { text: string; blanks: { answers: string[] }[] } {
+export function refillLetters(c: { text: string; blanks: { answers: string[]; caseSensitive: boolean }[] }, initials: readonly string[], count: number): typeof c {
     const bank = Object.entries(initialPhrases(initials) ?? {}).map(([x, list]) => [x, rotated(list)] as const);
     const out = { ...c, blanks: [...c.blanks] };
     while (out.blanks.length < count) {
-        const used = ([x]: readonly [string, unknown]) => out.blanks.filter((b) => b.answers[0]?.toLowerCase() === x).length;
-        const [x, list] = [...bank].sort((a, b) => used(a) - used(b))[0] ?? [];
-        // "giếng" là gi + iêng: để trống "gi" thì còn "ếng", trông lạ với trẻ.
-        const next = list?.map((p) => p.split(" ")).map((parts) => ({ parts, at: parts.findIndex((s) => s.toLowerCase().startsWith(x!) && !/^gi[êế]/iu.test(s) && initialOf(s) === x) }))
-            .find(({ parts, at }) => at >= 0 && !out.text.toLowerCase().includes(parts[at]!.slice(x!.length).toLowerCase()));
-        if (!x || !next) break;
-        const line = next.parts.map((s, i) => (i === next.at ? `{{${out.blanks.length + 1}}}${s.slice(x.length)}` : s)).join(" ");
+        const used = (x: string) => out.blanks.filter((b) => b.answers[0]?.toLowerCase() === x).length;
+        const next = [...bank].sort(([a], [b]) => used(a) - used(b)).flatMap(([x, list]) => list.map((p) => ({ x, parts: p.split(" ") })))
+            // "giếng" là gi + iêng: để trống "gi" thì còn "ếng", trông lạ với trẻ.
+            .map((p) => ({ ...p, at: p.parts.findIndex((s) => s.toLowerCase().startsWith(p.x) && !/^gi[êế]/iu.test(s) && initialOf(s) === p.x) }))
+            .find(({ x, parts, at }) => at >= 0 && !out.text.toLowerCase().includes(parts[at]!.slice(x.length).toLowerCase()));
+        const line = next?.parts.map((s, i) => (i === next.at ? `{{${out.blanks.length + 1}}}${s.slice(next.x.length)}` : s)).join(" ");
+        // 1000: trần `text` của hợp đồng.
+        if (!next || !line || out.text.length + line.length >= 1000) break;
         out.text = `${out.text.trim()}\n${line}`.trim();
-        out.blanks.push({ answers: [next.parts[next.at]!.slice(0, x.length)] });
+        out.blanks.push({ answers: [next.parts[next.at]!.slice(0, next.x.length)], caseSensitive: false });
     }
     return out;
 }
@@ -968,7 +981,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
                     : input.requested_type === "MATCH"
                       ? "Pair each phrase with its short meaning."
                       : "A misspelled option is one of the misspellings listed there, copied exactly; a correct option is one of the phrases."
-          }${spellingRule(lessonInitials(input)) ? " The rule: k, gh and ngh are written before i, e, ê; c, g and ng before every other letter. State no other rule." : ""} Invent no word. Never mention spelling_bank.`
+          }${spellingRule(bankInitials(input)) ? " The rule: k, gh and ngh are written before i, e, ê; c, g and ng before every other letter. State no other rule." : ""} Invent no word. Never mention spelling_bank.`
         : null;
     const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling].filter(Boolean).join("\n");
     return [
@@ -2041,20 +2054,24 @@ export function lessonInitials(input: LessonText, title = ""): string[] {
     const t = lessonText(input, title);
     const cue = SPELLING_CUE.test(t) || /tiếng việt|tieng viet/u.test((input.subject ?? "").normalize("NFC").toLowerCase());
     const chains = [...t.matchAll(/(?<!\p{L})(?<![\d=]\s*)\p{L}{1,3}(?:\s*(?:\/|hay|hoặc|hoac)\s*\p{L}{1,3})+(?![\p{L}\d]|\s*[=\d])/gu)];
-    // "phân biệt s x", "l và n", "r, d hoặc gi", "s - x": dấu ngăn mơ hồ nên chỉ nhận trong bài chính tả, và các âm phải cùng một nhóm dễ lẫn ("Âm b, c" là bài chữ cái).
+    // "phân biệt s x", "l và n", "r, d hoặc gi", "s - x": dấu ngăn mơ hồ nên chỉ nhận khi đứng đầu chủ đề hay ngay sau "phân biệt", "điền"… ("Phân biệt vitamin C, K",
+    // "bạn N và L", "chữ hoa L, N" không phải), và các âm phải cùng một nhóm dễ lẫn ("Âm b, c" là bài chữ cái).
     const SEP = String.raw`(?:\s*[/,–-]\s*|\s+(?:(?:hay|hoặc|hoac|và|va|với|voi)\s+)?)`;
-    const loose = cue || /(?<!\p{L})(?:phân biệt|phan biet|điền|dien)(?!\p{L})/u.test(t);
-    const listed = loose ? INITIAL_PHRASES.map((g) => {
+    const subject = (input.subject ?? "").normalize("NFC").toLowerCase();
+    const vietnamese = (!subject || /tiếng việt|tieng viet|ngữ văn|ngu van/u.test(subject)) && !/(?:tiếng|tieng) anh|english/u.test(t);
+    const BEFORE = String.raw`(?:${cue ? "^|" : ""}(?<!\p{L})(?:phân biệt|phan biet|điền|dien|luyện|luyen|chính tả|chinh ta)\s*:?\s+)(?:(?:các|cac|cặp|cap)\s+)?(?:(?:phụ|phu)\s+)?(?:(?:âm|am|chữ|chu)\s+(?:(?:đầu|dau)\s+)?)?`;
+    const listed = vietnamese ? INITIAL_PHRASES.map((g) => {
         const x = `(?:${Object.keys(g).sort((a, b) => b.length - a.length).join("|")})(?!\\p{L})`;
-        return new RegExp(`(?<!\\p{L})(?<![\\d=]\\s*)${x}(?:${SEP}${x})+(?!\\d|\\s*[=\\d])`, "u").exec(t)?.[0].split(new RegExp(SEP, "u"));
+        return new RegExp(`${BEFORE}(${x}(?:${SEP}${x})+)(?!\\d|\\s*[=\\d]|\\s*[/,–-]\\s*\\p{L}{1,2}(?!\\p{L}))`, "u").exec(t)?.[1]!.split(new RegExp(SEP, "u"));
     }).find(Boolean) : undefined;
-    if (listed) return [...new Set(listed)];
-    return [...new Set(chains.flatMap((m) => {
+    const chained = [...new Set(chains.flatMap((m) => {
         const parts = m[0].split(/\s*(?:\/|hay|hoặc|hoac)\s*/u);
         // "phân biệt" chỉ tính khi đứng ngay trước chuỗi ("Phân biệt s/x"); "Phân biệt đơn vị m/s và km/h" là bài Vật lý (review 21/12).
         const named = /(?:phân biệt|phan biet)\s+(?:(?:âm|am|chữ|chu)\s+)?$/u.test(t.slice(0, m.index));
         return parts.every((x) => VI_INITIALS.has(x)) && (cue || named || parts.some((x) => x.length > 1)) ? parts : [];
     }))];
+    // "l/n, s/x", "c/k/q" có âm ngoài nhóm: giữ đủ âm giáo viên nêu.
+    return listed && chained.every((x) => listed.includes(x)) ? [...new Set(listed)] : chained;
 }
 export function letterLesson(input: LessonText, title = ""): boolean {
     if (input.content_language !== "vi") return false;
@@ -2156,7 +2173,7 @@ export function blankInitials(text: string, blanks: { answers: string[] }[], ini
         const tag = `{{${i + 1}}}`;
         // Ô cả cụm ("mua {{1}} để rửa tay", đáp án "xà phòng"): viết sẵn cụm, chỉ để trống âm đầu của tiếng cuối mang âm đang luyện.
         const parts = word.split(/\s+/);
-        const at = parts.length > 1 ? parts.map((x) => longestFirst.some((y) => x.toLowerCase().startsWith(y) && /^[aeiouy]/i.test(noMarks(x.slice(y.length))))).lastIndexOf(true) : -1;
+        const at = parts.length > 1 ? parts.map((x) => longestFirst.some((y) => x.toLowerCase().startsWith(y) && /^[aeiouy]\p{L}*$/iu.test(noMarks(x.slice(y.length))))).lastIndexOf(true) : -1;
         if (at >= 0) {
             text = text.replace(tag, [...parts.slice(0, at), tag, ...parts.slice(at + 1)].join(" "));
             word = parts[at]!;
@@ -2263,7 +2280,7 @@ function inReadingOrder(c: { text: string; blanks: { answers: string[] }[] }): v
     if (ordered) Object.assign(c, ordered);
 }
 /** Bỏ các câu chứa ô `ns` (câu vô nghĩa), đánh số lại ô còn lại; không còn ô nào thì null. */
-export function dropSentences(c: { text: string; blanks: { answers: string[] }[] }, ns: number[]): { text: string; blanks: { answers: string[] }[] } | null {
+export function dropSentences<B extends { answers: string[] }>(c: { text: string; blanks: B[] }, ns: number[]): { text: string; blanks: B[] } | null {
     const spans = ns.flatMap((n) => {
         const at = c.text.indexOf(`{{${n}}}`);
         if (at < 0) return [];
@@ -2473,7 +2490,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
     MCQ(o, rng, input) {
         const multiple = o.multiple === true;
         const options = choices(o.options, "options", 2, 8, multiple, rng);
-        const spelled = multiple ? null : fixSpellingOptions(String(o.question), options, lessonInitials(input));
+        const spelled = multiple ? null : fixSpellingOptions(String(o.question), options, bankInitials(input));
         return {
             prompt: [{ type: "TEXT", markdown: unboldAnswer(fixVerseQuestion(str(o.question, "question", 4000), options.filter((x) => x.correct).map((x) => x.text)), options) }],
             options,
@@ -3884,14 +3901,18 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
     const letters = input.requested_type === "FILL_BLANK" && !tones.length && letterLesson(input);
     // Bài luyện vần ("Vần ao, au"): ô phải là chữ mang vần, cũng qua lượt kiểm nghĩa.
     const rhymes = input.requested_type === "FILL_BLANK" && !tones.length ? lessonRhymes(input) : [];
-    const bankLetters = letters && initialPhrases(lessonInitials(input)) ? lessonInitials(input) : [];
+    const bankLetters = letters ? bankInitials(input) : [];
     const checkTone = async (a: Activity): Promise<{ activity: Activity } | { error: string }> => {
-        const content = structuredClone(a.content) as { text: string; blanks: { answers: string[] }[]; explanation?: unknown };
+        const content = structuredClone(a.content) as { text: string; blanks: { answers: string[]; caseSensitive: boolean }[]; explanation?: unknown };
         const problem = tones.length ? fitToneLesson(content, tones, input.content_language) : rhymes.length ? fitRhymeLesson(content, rhymes) : null;
         if (problem) return { error: problem };
-        const sure = letters ? bankedBlanks(content.text, content.blanks, lessonInitials(input), true) : new Set<number>();
-        // Có kho thì ô để trống âm khác âm đang luyện ("kể {{4}}uyện" trong bài c/k) cũng là câu hỏng.
-        const stray = bankLetters.length ? content.blanks.flatMap((b, i) => (bankLetters.includes((b.answers[0] ?? "").trim().toLowerCase()) ? [] : [{ n: i + 1, answer: b.answers[0] ?? "", better: "" }])) : [];
+        const sure = letters ? bankedBlanks(content.text, content.blanks, bankLetters) : new Set<number>();
+        // Có kho thì ô để trống âm khác âm đang luyện ("kể {{4}}uyện" trong bài c/k), hay một nửa âm khác ("{{3}}hữ cái" đáp án "c"), cũng là câu hỏng.
+        const stray = bankLetters.length ? content.blanks.flatMap((b, i) => {
+            const answer = b.answers[0] ?? "", x = answer.trim().toLowerCase();
+            const rest = new RegExp(`\\{\\{${i + 1}\\}\\}(\\p{L}+)`, "u").exec(content.text)?.[1];
+            return bankLetters.includes(x) && (!rest || initialOf(x + rest) === x) ? [] : [{ n: i + 1, answer, better: "" }];
+        }) : [];
         const judged = sure.size === content.blanks.length ? [] : (await oddToneBlanks(content, usage, signal)).filter((v) => !sure.has(v.n));
         const odd = [...stray, ...judged.filter((v) => !stray.some((s) => s.n === v.n))];
         const left = odd.length ? dropSentences(content, odd.map((v) => v.n)) : content;
@@ -3978,9 +3999,9 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             }
         }
         if (activity.type === "FILL_BLANK" && !checkedBlanks.has(activity)) {
-            const fill = activity.content as { text: string; blanks: { answers: string[] }[] };
+            const fill = activity.content as { text: string; blanks: { answers: string[]; caseSensitive: boolean }[] };
             // Phán của lượt kiểm đứng trước: ô vừa "đổi chỗ được" vừa "đáp án sai" phải giữ "sai" (repairBlanks không điền sẵn đáp án sai).
-            const sure = letters ? bankedBlanks(fill.text, fill.blanks, lessonInitials(input), false) : new Set<number>();
+            const sure = letters ? bankedBlanks(fill.text, fill.blanks, bankLetters) : new Set<number>();
             const checked = sure.size === fill.blanks.length ? [] : (await undeterminedBlanks(activity, input, usage, signal)).filter((v) => !sure.has(v.n));
             const loose = [...checked, ...listedBlanks(fill.text, fill.blanks).filter((x) => !checked.some((v) => v.n === x.n))];
             checkedBlanks.add(activity);
