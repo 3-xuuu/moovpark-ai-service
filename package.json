@@ -28,6 +28,7 @@
     "eval:sales-message-draft": "tsx evals/run-eval-sales-message-draft.ts",
     "eval:activity-generate": "tsx evals/run-eval-activity-generate.ts",
     "eval:hint": "tsx evals/run-eval-hint.ts",
+    "eval:mcq-check": "tsx evals/run-eval-mcq-check.ts",
     "eval:code-debug": "tsx evals/run-eval-code-debug.ts",
     "eval:buddy": "tsx evals/run-eval-buddy.ts",
     "eval:parent-pulse": "tsx evals/run-eval-parent-pulse.ts",

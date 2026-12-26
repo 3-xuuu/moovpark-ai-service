@@ -3,7 +3,7 @@ import { config } from "../config.js";
 import { Type, type Static, type TSchema } from "@sinclair/typebox";
 import { maskPii, VN_PHONE_DIGITS } from "../chat/pii.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
-import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, SOURCE_TOPICS_PROMPT, TFNG_CHECK_PROMPT, TOPIC_COVERAGE_PROMPT } from "../prompt/builder.js";
+import { ACTIVITY_GENERATE_PROMPT, BLANK_CHECK_PROMPT, MCQ_CHECK_PROMPT, SENSE_CHECK_PROMPT, SOURCE_SAFETY_PROMPT, SOURCE_TOPICS_PROMPT, TFNG_CHECK_PROMPT, TOPIC_COVERAGE_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
@@ -760,6 +760,8 @@ function repeats(values: string[], field: string, caseSensitive = false): string
 /** Bài ghép cặp mà builder đã bỏ cặp trùng → lời nhắn cho lượt làm lại (toActivity đổi thành lỗi mềm, bản đã bỏ là bài dự phòng)
  *  và số cặp model viết: luật "giáo viên dặn N cặp" đếm số này, thiếu cặp do chính việc bỏ không được che các luật sau nó (review 24/12). */
 const repairedPairs = new WeakMap<object, { note: string; before: number }>();
+/** Câu MCQ mà code đã tính ra đúng lựa chọn đánh dấu (wrongMcqAnswer): chắc hơn model → khỏi qua lượt kiểm `disputedOptions`. */
+const computedMcq = new WeakSet<object>();
 
 function shuffle<T>(xs: T[], rng: () => number): T[] {
     const a = [...xs];
@@ -984,8 +986,13 @@ function wrongMcqAnswer(c: C, vi: boolean): { message: string; soft: boolean } |
     const computed = expression === null ? [] : expressionValues(expression, question, vi);
     if (!c.multiple && right.values.length && computed.length) {
         const equal = (o: { values: number[] }) => o.values.some((r) => computed.some((v) => sameNumber(v, r)));
+        // Một số đứng riêng ("12") là số đọc thẳng, không phải phép tính: "Số nào là số chẵn?" vẫn có thể có hai đáp án.
+        const confirmed = () => {
+            if ((expression!.match(/\d+(?:\.\d+)?/g) ?? []).length >= 2) computedMcq.add(c);
+            return null;
+        };
         // Xét lựa chọn đánh dấu đúng trước: hai lựa chọn cùng giá trị ("3 × 4", "4 × 3") thì kết quả không phụ thuộc thứ tự xáo (review 12/12).
-        if (equal(right)) return null;
+        if (equal(right)) return confirmed();
         // Lựa chọn ghi kết quả đã làm tròn theo số chữ số nó ghi (28,27 cho 28,274…); tới số nguyên thì đề phải nói làm tròn/ít nhất/nhiều nhất.
         const rounding = ROUNDING.test(question);
         const rounded = right.values.some((r) => {
@@ -994,7 +1001,7 @@ function wrongMcqAnswer(c: C, vi: boolean): { message: string; soft: boolean } |
             return computed.some((v) => Math.abs(v - r) <= 0.5 * 10 ** -decimals + 1e-9 * Math.max(1, Math.abs(r)) || (decimals === 0 && (r === Math.ceil(v - 1e-9) || r === Math.floor(v + 1e-9))));
         });
         const other = options.find((o) => !o.correct && equal(o));
-        if (rounded && (!other || rounding)) return null;
+        if (rounded && (!other || rounding)) return confirmed();
         const shown = `answer_expression "${String(c.answer_expression).trim()}" equals ${[...new Set(computed.map((v) => +v.toPrecision(12)))].join(" or ")}`;
         if (other) return { soft: false, message: `${shown}, which is the option "${other.text}", but "${right.text}" is marked correct; check the calculation against the question again, then mark only the option equal to its result as correct and make the explanation agree` };
         const message = `${shown}, but the option marked correct is "${right.text}" and no option has that value; work the calculation out again step by step, make exactly one option equal to the result (in the unit the options use), mark only it correct and make the explanation agree`;
@@ -3171,6 +3178,50 @@ async function disputedTfng(activity: Activity, usage: { promptTokens: number; c
     });
 }
 
+type McqOption = { id: string; text: string; correct: boolean };
+/**
+ * MCQ: một lượt model riêng tự xét từng lựa chọn (không thấy đáp án đánh dấu), trả các lựa chọn nó chấm khác với bài. 26/12: "Câu nào có từ
+ * chỉ đặc điểm của bông hoa?" (thơm, vàng, đẹp đều đúng), "The dog is ___ the bed" (on, under đều được) → học sinh chọn đúng vẫn bị chấm sai.
+ * Output kiểm tra hỏng hay đề có ảnh (lượt kiểm không thấy ảnh) → coi như không lệch (không chặn bài vì lỗi của bước kiểm).
+ */
+export async function disputedOptions(content: Record<string, unknown>, input: Pick<ActivityGenerateRequestT, "topic" | "objective" | "source" | "learner_age">, usage: { promptTokens: number; completionTokens: number }, signal?: AbortSignal) {
+    type Disputed = McqOption & { why: string };
+    const c = content as { prompt: { type: string; markdown: string }[]; options: McqOption[] };
+    if (computedMcq.has(content)) return [] as Disputed[];
+    if (c.prompt.some((b) => b.type !== "TEXT")) return [] as Disputed[];
+    const data = {
+        topic: scrub(input.topic ?? input.objective) ?? null,
+        learner_age: input.learner_age ?? null,
+        source_text: scrubSource(input.source?.text) ?? null,
+        question: c.prompt.map((b) => b.markdown).join("\n\n"),
+        options: c.options.map((o) => ({ id: o.id, text: o.text })),
+    };
+    const result = await streamChat({
+        purpose: "activity-generate",
+        messages: [
+            { role: "system", content: MCQ_CHECK_PROMPT },
+            { role: "user", content: `<data type="mcq_check_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>` },
+        ],
+        thinking: false,
+        temperature: 0,
+        maxTokens: 1000,
+        jsonMode: true,
+        signal,
+    });
+    usage.promptTokens += result.usage.promptTokens;
+    usage.completionTokens += result.usage.completionTokens;
+    try {
+        const verdicts = (parseJson(result.content) as { options?: { id?: unknown; verdict?: unknown; why?: unknown }[] }).options ?? [];
+        return c.options.flatMap((o): Disputed[] => {
+            const v = verdicts.find((x) => String(x?.id).toLowerCase() === o.id);
+            const verdict = String(v?.verdict).toLowerCase();
+            return (verdict === "right" || verdict === "wrong") && (verdict === "right") !== o.correct ? [{ ...o, why: String(v?.why ?? "").slice(0, 120) }] : [];
+        });
+    } catch {
+        return [] as Disputed[];
+    }
+}
+
 /**
  * Bài điền: ô học sinh không suy ra được từ chữ nhìn thấy và chủ đề (prod 09/12, 5/8 bài điền toán): số liệu đề cho bị khoét
  * ("Một bao gạo nặng {{1}} kg…"), hay số nào cũng đúng ("{{1}} × 4 nghĩa là lấy số {{2}}…") → học sinh nghĩ đúng vẫn bị chấm sai.
@@ -3384,6 +3435,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
     let fallbackSoft = false;
     let fallbackBanked = false;
     const checkedBlanks = new WeakSet<Activity>();
+    const checkedMcq = new WeakSet<Activity>();
     let model = "";
     // Trùng đáp số được làm lại tới 2 lần (prod 09/12: làm lại 1 lần vẫn còn 2 đáp số trùng trong 1 job 5 câu); lỗi khác 1 lần như cũ.
     let last = 2;
@@ -3449,7 +3501,9 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 // Bài dự phòng là bài ghép cặp đã bỏ cặp trùng mà còn lỗi khác (lastError là lời nhắn của chính nó) hay chỉ còn 2 cặp: lượt làm lại chỉ lỗi mềm
                 // thì dùng được hơn; chỉ thiếu cặp thì giữ (lượt làm lại có thể bỏ nhiều cặp hơn hay mang lỗi mới, review 24/12).
                 const repaired = repairedPairs.get(fallback.content);
-                const weak = repaired && (lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2);
+                // Câu trắc nghiệm đã bị cắt lựa chọn (mất cả lời giải) cũng vậy: lượt làm lại đủ lựa chọn mà chỉ lỗi mềm thì hơn, bước kiểm bên dưới xét tiếp.
+                const trimmed = fallbackSoft && checkedMcq.has(fallback);
+                const weak = trimmed || (repaired && (lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
                 activity = (fallbackBanked || weak) && softError.soft && softError.activity ? softError.activity : fallback;
             } else {
                 if (error instanceof AiActionError) throw error;
@@ -3524,6 +3578,53 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                         throw Object.assign(new AiActionError(422, { error: GENERATION_INVALID }, "fill-in answer miscalculated after retry"), { usage });
                     }
                 } else logger.warn({ loose }, "FILL_BLANK still has blanks the learner cannot work out after retry");
+            }
+        }
+        // Trắc nghiệm có lựa chọn cũng đúng mà không đánh dấu, hay đánh dấu sai → làm lại; lượt cuối bỏ các lựa chọn còn lệch. Trước bước kiểm trùng như bài điền.
+        if (activity.type === "MCQ" && !checkedMcq.has(activity)) {
+            const disputes = await disputedOptions(activity.content, input, usage, signal);
+            checkedMcq.add(activity);
+            if (disputes.length) {
+                const options = activity.content.options as McqOption[];
+                const kept = options.filter((o) => !disputes.some((d) => d.id === o.id));
+                // Bỏ xong vẫn phải là câu trắc nghiệm: còn lựa chọn sai và lựa chọn đúng (câu nhiều đáp án không tụt còn một). Lời giải viết cho cả lựa chọn đã bỏ → bỏ luôn như câu TFNG.
+                const right = (os: McqOption[]) => os.filter((o) => o.correct).length;
+                const fixed = kept.some((o) => !o.correct) && right(kept) >= Math.min(2, right(options)) ? { ...activity, content: { ...activity.content, options: kept, explanation: null } } : null;
+                if (fixed) checkedMcq.add(fixed);
+                logger.warn({ attempt, disputes, droppable: !!fixed }, "MCQ options disputed");
+                if (attempt < last) {
+                    const list = (ds: typeof disputes) => ds.map((d) => `"${d.text}" (${d.why})`).join(", ");
+                    const [also, wrong] = [disputes.filter((d) => !d.correct), disputes.filter((d) => d.correct)];
+                    // Đổi lựa chọn không cứu được "Câu nào có từ chỉ sự vật?" (câu nào cũng có, 26/12: 2/2 lượt làm lại hỏng y như cũ): phải đổi cách hỏi.
+                    const cure = activity.content.multiple
+                        ? "mark every option that is right as correct and make the explanation agree"
+                        : fixed
+                          ? "keep the question and replace each of these options with one that is clearly not an answer to it"
+                          : "nearly everything is an answer to this question, so changing options does not help: ask it another way, for example give one short sentence and ask which single WORD of it is the answer, with words of that sentence as options";
+                    // Không dặn "chỉ một lựa chọn đúng": model viết luôn đáp án vào đề (đo 26/12).
+                    const remark = activity.content.multiple
+                        ? "mark exactly the options that answer it (write them in if none does)"
+                        : also.length === 1
+                          ? "mark the option that answers it"
+                          : also.length
+                            ? "mark one of them and replace the others with options that are clearly wrong"
+                            : "write the right answer as one of the options and mark only it";
+                    lastError = wrong.length
+                        ? `the option marked correct, ${list(wrong)}, does not answer the question${also.length ? `, but ${list(also)} could` : ""}; work the question out again, ${remark}, and make the explanation agree`
+                        : `a learner could also pick ${list(also)} and be right, but it is marked wrong; ${cure}. Do not write the answer or a hint of it into the question`;
+                    lastOutput = result.content;
+                    // Chỉ lượt 1 tới đây (lượt 2 là lượt cuối, lượt 3 chỉ có khi trùng câu) nên chưa có bài dự phòng nào khác.
+                    if (fixed) [fallback, fallbackSoft] = [fixed, true];
+                    continue;
+                }
+                // Không trả câu đã biết là chấm sai em làm đúng: dùng bài dự phòng qua được bước kiểm (lỗi mềm lượt trước thì chưa kiểm: kiểm lúc này), không có thì 422.
+                if (fixed) activity = fixed;
+                else if (fallback && fallback !== activity && (checkedMcq.has(fallback) || !(await disputedOptions(fallback.content, input, usage, signal)).length)) activity = fallback;
+                else {
+                    lastOutput = result.content;
+                    lastError = "MCQ options still disputed after retry";
+                    break;
+                }
             }
         }
         const fresh = activity !== fallback;
