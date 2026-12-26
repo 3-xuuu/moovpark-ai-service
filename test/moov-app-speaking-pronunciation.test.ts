@@ -96,8 +96,11 @@ describe("POST /api/moov-app/speaking/pronunciation", () => {
         expect(r.body).toEqual(RESULT);
         expect(seen?.headers["x-pronun-key"]).toBe("svc-key");
         // phone_caps: mức chấm chặt âm user chốt 25/12 (máy chấm kẹp điểm âm đọc thành âm khác)
-        // deadline_s: máy chấm thôi giữ lượt khi ai-service sắp hết chờ (12 giây còn chưa tới 12 → 11, trừ 1 giây đường truyền)
-        expect(seen?.body).toEqual({ text: "I like apples", audio_b64: Buffer.from([1, 2, 3, 4]).toString("base64"), phone_caps: [[-3, 70], [-5, 55]], deadline_s: 10 });
+        // deadline_s: máy chấm thôi giữ lượt khi ai-service sắp hết chờ (giây còn chờ làm tròn xuống, trừ 1 giây đường truyền:
+        // còn 11,99 giây → 10; máy CI nhanh tới mức còn trọn 12 giây → 11)
+        const { deadline_s, ...rest } = seen!.body;
+        expect(rest).toEqual({ text: "I like apples", audio_b64: Buffer.from([1, 2, 3, 4]).toString("base64"), phone_caps: [[-3, 70], [-5, 55]] });
+        expect([10, 11]).toContain(deadline_s);
     });
 
     it("gate key; kiểm đầu vào trước khi gọi máy chấm", async () => {
@@ -158,11 +161,11 @@ describe("POST /api/moov-app/speaking/pronunciation", () => {
         const passage = "Good morning everyone. ".repeat(10).trim(); // 229 ký tự, 30 từ
         const r = await send({ ...ok, text: passage });
         expect([r.status, r.body.words.length]).toEqual([200, 150]);
-        expect(seen?.body.deadline_s).toBe(48);
+        expect([48, 49]).toContain(seen?.body.deadline_s); // 49 khi máy nhanh tới mức còn trọn 50 giây
         await send({ ...ok, text: "a ".repeat(61).trim() }); // 121 ký tự nhưng 61 từ
-        expect(seen?.body.deadline_s).toBe(48);
+        expect([48, 49]).toContain(seen?.body.deadline_s);
         await send({ ...ok, text: "a ".repeat(60).trim() });
-        expect(seen?.body.deadline_s).toBe(10);
+        expect([10, 11]).toContain(seen?.body.deadline_s);
         next = { status: 200, body: { ...RESULT, words: words(151) } };
         const over = await send({ ...ok, text: passage });
         expect([over.status, over.body.error.code]).toEqual([502, "AI_FAILED"]);
