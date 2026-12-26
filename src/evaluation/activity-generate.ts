@@ -589,13 +589,14 @@ const MIN_BEFORE =
 // "trên", "hơn", "min" nhiều nghĩa ("gợi ý trên viết 100 từ", "không hơn 100 từ", bạn Min): chỉ nhận khi từ đầu ý tới đó toàn chữ vô hại ("viết đoạn văn trên 100 từ").
 const OVER_BEFORE =
     /^\s*(?:(?:em|hãy|hay|phải|phai|yêu cầu|yeu cau|viết|viet|một|mot|đoạn|doan|bài|bai|văn|van|độ dài|do dai|nhiều|nhieu|dài|dai|write|an?|paragraph|essay|of)[\s:]+)*(?:trên|tren|hơn|hon|more than|over|min)[\s:*]*$/iu;
+const PENALTY_AFTER = /^\s*(?:(?:thì|thi|sẽ|se|là|la)\s+)*(?:bị|bi|trừ|tru|không|khong)(?!\p{L})/iu;
 const MIN_AFTER = /^\**\s*(?:trở lên|tro len|or more|(?:minimum|at least)(?!\s*[\p{L}\d]))/iu;
 const LENGTH_BEFORE =
     /(?<!\p{L})(?:tối đa|toi da|không quá|khong qua|dưới|duoi|giới hạn|gioi han|viết|viet|up to|max(?:imum)?|no more than|at most|under|write)(?:\s+(?:khoảng|khoang|about))?[\s:*]*$/iu;
 /** Độ dài nêu sau thay được độ dài nêu trước: hết khoảng ("80 từ đến 100 từ") hoặc nói về cả bài. */
 const WHOLE_BEFORE = /^\s*(?:-|–|đến|den|tới|toi|to)\s*$|(?<!\p{L})(?:cả bài|ca bai|tổng|tong)(?!\p{L})/iu;
 type Lengths = { min: number; max: number };
-/** Độ dài nêu trong câu: `min` = mức tối thiểu lớn nhất, `max` = độ dài đầu tiên không phải tối thiểu (tối đa, khoảng, đúng; số sau thường là của phần nhỏ hay bài đọc); 0 = không nêu. Dưới 20 chỉ tính khi ghi rõ là độ dài ("viết 15 từ"): "dùng 5 từ trong bài" thì không (prod 27/12 ra trần 5 từ). */
+/** Độ dài nêu trong câu: `min` = mức tối thiểu lớn nhất, `max` = độ dài đầu tiên không phải tối thiểu (tối đa, khoảng, đúng; số sau thường là của phần nhỏ hay bài đọc); 0 = không nêu. Dưới 20 chỉ tính khi ghi rõ là độ dài ("viết 15 từ", "khoảng 15 từ"): "dùng 5 từ trong bài" thì không (prod 27/12 ra trần 5 từ). */
 function statedLengths(raw: string): Lengths {
     const text = raw.normalize("NFC");
     const out = { min: 0, max: 0 };
@@ -604,8 +605,9 @@ function statedLengths(raw: string): Lengths {
         const before = text.slice(from, m.index).split(/[.,;\n]/).at(-1)!;
         from = m.index + m[0].length;
         const n = Number(m[1]);
-        if (n < 20 && !LENGTH_BEFORE.test(before)) continue;
-        if (MIN_BEFORE.test(before) || OVER_BEFORE.test(before) || MIN_AFTER.test(text.slice(from))) out.min = Math.max(out.min, n);
+        if (n < 20 && !LENGTH_BEFORE.test(before) && !(n >= 10 && /^[\s~]*(?:(?:khoảng|khoang|tầm|tam)\s+)?$/iu.test(before))) continue;
+        const after = text.slice(from);
+        if (MIN_BEFORE.test(before) || (OVER_BEFORE.test(before) && !PENALTY_AFTER.test(after)) || MIN_AFTER.test(after)) out.min = Math.max(out.min, n);
         else if (!out.max || WHOLE_BEFORE.test(before)) out.max = n;
     }
     return out;
@@ -639,6 +641,17 @@ const toeicRequestTask = (email: Record<string, string>, name: string, points: r
 };
 /** IELTS Task 2: server chọn kiểu câu hỏi (model tự chọn thì 7/8 đề "agree or disagree", có đề nêu hai quan điểm mà vẫn hỏi agree). */
 export const IELTS_QUESTIONS = ["agree or disagree", "discuss both views and give your own opinion", "advantages and disadvantages", "causes and solutions"] as const;
+// Kiểu câu hỏi giáo viên dặn: chữ trong lời dặn, kiểu gửi model, chữ đề phải có. "discuss both views and give your opinion" phải xét trước "opinion".
+const IELTS_ASKED: [RegExp, string, RegExp][] = [
+    [/\bboth\b|\bdiscussion\b|(?:dạng|dang|đề|de|bài|bai) discuss\b|(?<!\p{L})(?:hai|2) (?:quan điểm|quan diem|ý kiến|y kien|luồng|luong|phía|phia|phe|chiều|chieu)(?!\p{L})/iu, IELTS_QUESTIONS[1], BOTH_VIEWS],
+    [/advantage|outweigh|drawback|\bpros\b|(?<!\p{L})(?:(?:ưu|uu)(?: điểm| diem)?,? (?:và |va )?(?:nhược|nhuoc|khuyết|khuyet)|(?:lợi|loi)(?: ích| ich)?,? (?:và |va )?(?:tác |tac )?(?:hại|hai))(?!\p{L})/iu, IELTS_QUESTIONS[2], /advantage|benefit|drawback|outweigh/i],
+    [/\bcauses?\b|\bsolutions?\b|\bproblems?\b|nguyên nhân|nguyen nhan|giải pháp|giai phap/iu, IELTS_QUESTIONS[3], /\b(?:causes?|reasons?|why|solutions?|solve|measures|address|tackle)\b/i],
+    [/(?:two|double|2)[- ]?(?:part|(?:direct )?questions?)\b|(?<!\p{L})(?:hai|2) (?:câu hỏi|cau hoi)(?!\p{L})/iu, "two direct questions about one situation (two-part question)", /\?[^?]+\?/],
+    [/agree|\bopinion\b|đồng ý|dong y/iu, IELTS_QUESTIONS[0], /agree|do you think/i],
+];
+/** Lời dặn (rồi tới chủ đề) nêu dạng nào thì dùng dạng đó, không nêu mới bốc ngẫu nhiên: bốc cả khi giáo viên đã dặn thì 6/12 đề ra sai dạng dù prompt bảo ưu tiên lời dặn (prod 27/12). */
+const askedIeltsQuestion = (input: Pick<ActivityGenerateRequestT, "instructions" | "topic">) =>
+    [teacherInstructions(input.instructions), (input.topic ?? "").normalize("NFC")].map((s) => IELTS_ASKED.find(([re]) => re.test(s))).find(Boolean);
 /** Luật input không diễn được bằng schema. Chặn trước khi gọi LLM để khỏi tốn tiền. */
 export function validateActivityInput(input: ActivityGenerateRequestT): ApiError | null {
     if (!(SUPPORTED_TYPES as readonly string[]).includes(input.requested_type)) {
@@ -824,7 +837,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
                   exam: input.writing_guide.rubric,
                   task_type: input.writing_guide.task_type,
                   length_words: WRITING_TASKS[writingTaskKey(input.writing_guide)],
-                  question: input.writing_guide.task_type === "IELTS_TASK_2" ? IELTS_QUESTIONS[Math.floor(Math.random() * IELTS_QUESTIONS.length)] : undefined,
+                  question: input.writing_guide.task_type === "IELTS_TASK_2" ? (askedIeltsQuestion(input)?.[1] ?? IELTS_QUESTIONS[Math.floor(Math.random() * IELTS_QUESTIONS.length)]) : undefined,
                   reply_tasks: input.writing_guide.task_type === "TOEIC_W_WRITTEN_REQUEST" ? toeicReplyTasks(input) : undefined,
               }
             : undefined,
@@ -3044,6 +3057,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     // IELTS Task 2 nêu hai phe mà câu hỏi không phải "discuss both views": người học không biết bàn hai phe hay chỉ nêu ý mình (người thật xem 24/12; server chọn kiểu câu hỏi + luật prompt vẫn lọt).
     if (type === "WRITING" && input.writing_guide?.task_type === "IELTS_TASK_2") {
         const task = learnerTexts(type, c).join("\n");
+        const asked = askedIeltsQuestion(input);
+        if (asked && !asked[2].test(task)) return soft(`the teacher asked for the question type "${asked[1]}", your task asks something else; write the statement and the question for that type`);
         if (TWO_VIEWS.test(task) && !BOTH_VIEWS.test(task)) return soft('the question does not ask the learner to discuss both views, so the statement must not give two opposing views ("while others think ..."): give only the one view, trend or problem that the question is about');
     }
     // Giáo viên dặn "mo bai than bai ket bai" mà đề ra "một đoạn văn 5-7 câu" (prod 27/12, 3/4 lượt gõ không dấu).

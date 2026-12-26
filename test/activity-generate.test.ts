@@ -3170,14 +3170,14 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             "dựa vào gợi ý trên viết khoảng 100 từ", "dua vao tranh tren viet 100 tu", "viet dai hon khoang 100 tu", "đề khó hơn 100 từ", "tả bạn Min 100 từ", "tránh viết hơn 100 từ", "won't be more than 100 words",
             // Độ dài của bài đọc, của phần nhỏ, của câu sau.
             "viet 100 tu, khong chep bai mau 150 tu", "write 100 words about a 300 words article", "mỗi đoạn 50 từ, cả bài 100 từ", "write 100 words minimum 3 paragraphs", "write 100 words at least three sentences",
-            "viết 100 từ nối tiếp câu chuyện sau", "viết đủ 100 từ mới đủ điểm", "ta con meo va so thich cua no duoi 100 tu",
+            "Viết bài văn 100 từ. Bài trên 150 từ bị trừ điểm", "viet 100 tu, bai dai hon 150 tu khong cham", "viết 100 từ nối tiếp câu chuyện sau", "viết đủ 100 từ mới đủ điểm", "ta con meo va so thich cua no duoi 100 tu",
             // Chữ "không", "ít nhất" nói về chuyện khác.
             "viết đoạn văn về ô nhiễm không khí dưới 100 từ", "ta khong gian lop hoc duoi 100 tu", "khong can mo bai ket bai viet duoi 100 tu", "viết đoạn văn có ít nhất một phép so sánh khoảng 100 từ", "neu it nhat hai ly do viet duoi 100 tu",
-            "viet 100 tu noi ve gia dinh", "viết 100 từ mới được điểm tối đa", "trên lớp viết 100 từ", "write for 15 min about 100 words", "dung 5 tu moi, viet 100 tu", "viết 100 từ, dùng 2 từ nối",
+            "viet 100 tu noi ve gia dinh", "viết 100 từ mới được điểm tối đa", "trên lớp viết 100 từ", "write for 15 min about 100 words", "dung 5 tu moi, viet 100 tu", "5 từ trong bài, viết 100 từ", "viết 100 từ, dùng 2 từ nối",
         ]);
         // Không phải độ dài: giữ số model đặt.
         check(70, ["dung 5 tu moi da hoc", "viết 5 câu, dùng 2 từ nối", "dung it nhat 20 tu vung", "viết đoạn văn dựa trên 20 từ vựng Unit 3", "dua tren 30 tu da hoc, viet doan van ngan", "dựa vào 20 từ gợi ý viết đoạn văn", "dùng 5 từ trong bài", "dùng tối đa 5 từ mới", null]);
-        check(15, ["viết 15 từ", "toi da 15 tu", "dưới 15 từ", "viet khoang 15 tu", "at most 15 words"]);
+        check(15, ["viết 15 từ", "toi da 15 tu", "dưới 15 từ", "viet khoang 15 tu", "at most 15 words", "khoảng 15 từ", "15 tu"]);
         expect(wrong).toEqual([]);
 
         // Đề model viết tự nêu độ dài.
@@ -3482,6 +3482,18 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         // IELTS Task 2: server chọn kiểu câu hỏi gửi model.
         const ielts = String(buildActivityMessages(ofType("WRITING", { content_language: "en", writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } }))[1]?.content);
         expect(IELTS_QUESTIONS.some((q) => ielts.includes(`"question":"${q}"`))).toBe(true);
+        // Giáo viên dặn dạng đề (lời dặn trước, rồi tới chủ đề) thì không bốc ngẫu nhiên (prod 27/12: 6/12 đề ra sai dạng).
+        const question = (instructions: string | null, topic = "zoos") => /"question":"([^"]*)"/.exec(String(buildActivityMessages(ofType("WRITING", { content_language: "en", topic, instructions, writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } }))[1]?.content))?.[1];
+        const [agree, both, pros, causes] = IELTS_QUESTIONS;
+        const wrong: unknown[] = [];
+        const check = (want: string, texts: string[]) => { for (const t of texts) for (const got of [question(t), question("viet it nhat 280 tu", t)]) if (got !== want) wrong.push([t, got]); };
+        check(agree, ["dang agree or disagree", "đề dạng agree/disagree nha", "opinion essay", "dạng đồng ý hay không"]);
+        check(both, ["discuss both views and give your own opinion", "dang discuss both views", "dạng discussion", "ban hai quan diem", "nêu 2 ý kiến trái chiều"]);
+        check(pros, ["advantages and disadvantages", "do the advantages outweigh the disadvantages", "ưu nhược điểm", "uu diem va nhuoc diem", "lợi ích và tác hại của du lịch", "pros and cons"]);
+        check(causes, ["dang nguyen nhan giai phap", "problem - solution", "causes of obesity"]);
+        check("two direct questions about one situation (two-part question)", ["two-part question", "double question", "dạng 2 câu hỏi"]);
+        expect(wrong).toEqual([]);
+        expect(question("advantages and disadvantages", "causes of obesity")).toBe(pros);
         expect(String(buildActivityMessages(ofType("WRITING", en))[1]?.content)).not.toContain('"question"');
         // Dạng đề G1 không có hình: ảnh tài liệu không gửi model (bài viết thường vẫn gửi).
         const media = { source: { kind: "TEXT" as const, text: "Look and write. [ẢNH img-1]" }, available_media: [{ mediaId: "0b6f8f2e-3c1a-4d2b-9a7e-1f2d3c4b5a69", kind: "IMAGE" as const, description: "A red apple", source_ref: "img-1" }] };
@@ -3574,6 +3586,22 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(essay("Some people believe the government should act, while others think individuals are responsible. To what extent do you agree or disagree?")).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("must not give two opposing views") }));
         expect(essay("Some people believe the government should act. Others think individuals are responsible. Discuss both these views and give your own opinion.")).not.toThrow();
         expect(essay("Some people say that helping others is the best way to be happy. To what extent do you agree or disagree?")).not.toThrow();
+    });
+
+    it("IELTS Task 2: đề ra khác dạng giáo viên dặn → lỗi mềm (prod 27/12)", () => {
+        const tasks = {
+            "agree or disagree": "Some people believe zoos should be closed. To what extent do you agree or disagree?",
+            "discuss both views": "Some people like zoos, while others want them closed. Discuss both these views and give your own opinion.",
+            "advantages and disadvantages": "Many people now work from home. Do the benefits outweigh the drawbacks?",
+            "causes and solutions": "Traffic is getting worse. Why is this happening, and what measures can governments take?",
+            "two-part question": "People read fewer books now. Has this changed how children learn? Is it a good or a bad change?",
+        };
+        const make = (instructions: string | null, task: string) => () => toActivity(ofType("WRITING", { content_language: "en", topic: "zoos", instructions, writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } }), { title: "Essay", task: `${task}\n\nWrite at least 250 words.`, content_points: ["answer the question"] });
+        for (const [asked, task] of Object.entries(tasks)) {
+            expect(make(asked, task), asked).not.toThrow();
+            expect(make(null, task), asked).not.toThrow();
+            expect(make(asked, asked === "discuss both views" ? tasks["agree or disagree"] : tasks["discuss both views"]), asked).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("the teacher asked for the question type") }));
+        }
     });
 
     it("PASSAGE ≥ 3 câu TFNG mà thiếu NOT_GIVEN → lỗi mềm (làm lại 1 lần, vẫn thiếu thì vẫn trả bài)", () => {
