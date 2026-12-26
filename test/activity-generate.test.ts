@@ -97,6 +97,7 @@ const CONTENT_KEYS: Record<(typeof SUPPORTED_TYPES)[number], string[]> = {
     WRITING: ["maxWords", "prompt"],
     SPEAKING: ["prompt", "sentences"],
     PASSAGE: ["blocks", "explanation", "questions"],
+    LISTENING: ["audioMediaId", "explanation", "maxPlays", "questions", "script"],
     CODE_GRID: ["allowedBlocks", "explanation", "maxBlocks", "prompt", "rows", "sampleSolution", "starBlocks"],
     APP_BUILDER: ["audioMediaIds", "blocks", "design", "explanation", "imageMediaIds", "prompt", "rubric"],
     CODE_TEXT: ["explanation", "language", "prompt", "sampleSolution", "starterCode", "tests", "timeLimitSeconds"],
@@ -2417,6 +2418,81 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(c.questions[0]).toEqual({ id: "q1", kind: "TFNG", prompt: "Tom likes red.", options: null, multiple: false, answer: "NOT_GIVEN", answers: null, caseSensitive: false });
         expect(c.questions[1]).toMatchObject({ id: "q2", kind: "FILL", options: null, answer: null, answers: ["blue"], caseSensitive: false });
         expect(c.questions[2]).toMatchObject({ id: "q3", kind: "MCQ", multiple: false, answer: null, answers: null });
+    });
+
+    describe("LISTENING (BE issue #14)", () => {
+        const line = (speaker: string | null, voice: string, text: string) => ({ speaker, voice, text });
+        const listening = (script: unknown[], questions: unknown[] = [{ kind: "MCQ", prompt: "How many apples does Tom have?", options: [{ text: "Two", correct: true }, { text: "One", correct: false }] }]) =>
+            ({ title: "Listening", script, questions, explanation: "Tom says it." });
+        const input = ofType("LISTENING", { content_language: "en", instructions: null });
+
+        it("lời băng có id, giọng theo người nói, bỏ emoji; audioMediaId null, nghe 2 lần; câu con như PASSAGE", () => {
+            const c = toActivity(input, listening([
+                line("Mai", "female", "Hi Tom! 🍎 What do you   have?"),
+                line("Tom", "male", "I have two apples."),
+                // Cùng người nói ghi giọng khác: theo dòng đầu của người đó.
+                line("Mai", "male", "Nice!"),
+            ], [
+                { kind: "TFNG", prompt: "Tom has a banana.", answer: "not given" },
+                { kind: "FILL", prompt: "Tom has two ___.", answers: ["apples"] },
+            ])).content as Record<string, unknown>;
+            expect(c.script).toEqual([
+                { id: "l1", speaker: "Mai", voice: "female", text: "Hi Tom! What do you have?" },
+                { id: "l2", speaker: "Tom", voice: "male", text: "I have two apples." },
+                { id: "l3", speaker: "Mai", voice: "female", text: "Nice!" },
+            ]);
+            expect([c.audioMediaId, c.maxPlays]).toEqual([null, 2]);
+            expect(c.questions).toEqual([
+                { id: "q1", kind: "TFNG", prompt: "Tom has a banana.", options: null, multiple: false, answer: "NOT_GIVEN", answers: null, caseSensitive: false },
+                { id: "q2", kind: "FILL", prompt: "Tom has two ___.", options: null, multiple: false, answer: null, answers: ["apples"], caseSensitive: false },
+            ]);
+            // Một người kể (speaker null) cũng được.
+            expect(toActivity(input, listening([line(null, "male", "Tom has two apples.")])).content.script).toEqual([{ id: "l1", speaker: null, voice: "male", text: "Tom has two apples." }]);
+        });
+
+        const bad: [string, unknown, RegExp][] = [
+            ["3 người nói", listening([line("Mai", "female", "Hi."), line("Tom", "male", "Hi."), line("Ann", "female", "Hi.")]), /at most 2 speakers, you used 3/],
+            ["2 người cùng giọng", listening([line("Mai", "female", "Hi."), line("Lan", "female", "Hi.")]), /different voices/],
+            ["giọng lạ", listening([line("Mai", "child", "Hi.")]), /voice must be "female" or "male"/],
+            ["lời băng quá 1500 ký tự", listening([line("Mai", "female", "a ".repeat(240)), line("Tom", "male", "b ".repeat(240)), line("Mai", "female", "c ".repeat(240)), line("Tom", "male", "d ".repeat(240))]), /more than 1500; shorten it/],
+            ["21 dòng", listening(Array.from({ length: 21 }, () => line("Mai", "female", "Hi."))), /script must have 1-20/],
+            ["dòng chỉ có emoji", listening([line("Mai", "female", "🍎🍎")]), /script\[0\]\.text is empty/],
+            // Tên người nói không được đọc: đáp án chỉ có ở nhãn thì học sinh không nghe thấy.
+            ["đáp án điền chỉ có ở tên người nói", listening([line("Mai", "female", "Hello, I like cats.")], [{ kind: "FILL", prompt: "The girl's name is ___.", answers: ["Mai"] }]), /FILL question q1 is not in the script/],
+            ["11 câu hỏi", listening([line("Mai", "female", "Hi.")], Array(11).fill({ kind: "TFNG", prompt: "Mai says hi.", answer: "TRUE" })), /questions must have 1-10/],
+        ];
+        for (const [name, raw, reason] of bad) it(`từ chối: ${name}`, () => expect(() => toActivity(input, raw)).toThrow(reason));
+
+        it("lỗi mềm: câu hỏi bảo đọc bài, lời băng/câu hỏi nhắc hình học sinh không thấy", () => {
+            const soft = (raw: unknown, text: string) => expect(() => toActivity(input, raw)).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining(text) }));
+            const tom = [line("Mai", "female", "Hi Tom! What do you have?"), line("Tom", "male", "I have two apples.")];
+            soft(listening(tom, [{ kind: "TFNG", prompt: "According to the passage, Tom has two apples.", answer: "TRUE" }]), 'do not write "the passage"');
+            soft(listening([line("Mai", "female", "Look at the picture. Tom has two apples.")]), 'do not mention one ("Look at the picture")');
+            soft(listening(tom, [{ kind: "TFNG", prompt: "In the picture, Tom has two apples.", answer: "TRUE" }]), '("In the picture")');
+            // Câu về chuyện đọc sách/xem tranh của nhân vật thì được.
+            expect(() => toActivity(input, listening([line("Mai", "female", "I like to read books and draw pictures.")], [{ kind: "TFNG", prompt: "Mai likes to read books.", answer: "TRUE" }]))).not.toThrow();
+        });
+
+        it("đề thi: câu con nhắc câu khác trong cùng bài nghe vẫn được; giáo viên đòi số câu thì đếm câu con", () => {
+            const raw = listening([line("Mai", "female", "Hi Tom! What do you have?"), line("Tom", "male", "I have two apples.")], [
+                { kind: "TFNG", prompt: "Tom has two apples.", answer: "TRUE" },
+                { kind: "TFNG", prompt: "As in question 1, Tom has apples.", answer: "TRUE" },
+            ]);
+            expect(() => toActivity({ ...input, lesson_kind: "EXAM" }, raw)).not.toThrow();
+            expect(() => toActivity({ ...input, instructions: "3 câu hỏi" }, raw)).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("asked for 3 questions, you wrote 2") }));
+        });
+
+        it("sinh bài qua mock + bước kiểm TFNG đọc lời băng kèm tên người nói", async () => {
+            const { activity } = await generateActivity(ofType("LISTENING", { instructions: null }));
+            expect(activity.type).toBe("LISTENING");
+            expect((activity.content.script as unknown[]).length).toBe(2);
+            const gateway = await import("../src/llm/gateway.js");
+            const llm = vi.spyOn(gateway, "streamChat");
+            await generateActivity(ofType("LISTENING", { instructions: null }));
+            // Mock không có câu TFNG: không gọi lượt kiểm.
+            expect(llm.mock.calls.filter(([p]) => JSON.stringify(p.messages).includes("tfng_check_input"))).toHaveLength(0);
+            llm.mockRestore();
+        });
     });
 
     it("PASSAGE: bước kiểm tự trả lời câu TFNG; lệch đáp án → làm lại 1 lần, vẫn lệch → bỏ câu đó", async () => {

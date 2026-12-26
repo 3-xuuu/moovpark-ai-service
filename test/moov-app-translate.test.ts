@@ -98,6 +98,15 @@ describe("POST /api/moov-app/activities/translate", () => {
         } as Activity;
         expect(() => applyTranslations(passage, ["Reading", "Tom likes blue.", "Tom likes the color.", "blue", "Text."], "en")).toThrow(/___ blank/);
         expect(() => applyTranslations(passage, ["Reading", "Tom likes blue.", "Tom likes ____.", "blue", "Text."], "en")).not.toThrow();
+        // LISTENING: dịch lời băng, giữ tên người nói và giọng; file nghe cũ đọc lời cũ → bỏ audioMediaId để moov-app đọc lại.
+        const listening = {
+            type: "LISTENING", title: "Listen",
+            content: { script: [{ id: "l1", speaker: "Mai", voice: "female", text: "Hi Tom!" }], audioMediaId: "11111111-2222-3333-4444-555555555555", maxPlays: 2, questions: [{ id: "q1", kind: "TFNG", prompt: "Mai says hi.", options: null, multiple: false, answer: "TRUE", answers: null, caseSensitive: false }], explanation: "Mai says hi." },
+        } as Activity;
+        expect(applyTranslations(listening, ["Nghe", "Chào Tom!", "Mai chào.", "Mai chào Tom."], "vi").content).toEqual({
+            script: [{ id: "l1", speaker: "Mai", voice: "female", text: "Chào Tom!" }], audioMediaId: null, maxPlays: 2,
+            questions: [{ id: "q1", kind: "TFNG", prompt: "Mai chào.", options: null, multiple: false, answer: "TRUE", answers: null, caseSensitive: false }], explanation: "Mai chào Tom.",
+        });
         // Các đáp án của 1 ô phải giữ khác nhau ("Hà Nội"/"HN" → "Hanoi"/"Hanoi" làm học sinh gõ "HN" bị chấm sai).
         const capital = { type: "FILL_BLANK", title: "Điền từ", content: { text: "Thủ đô của VN là {{1}}.", blanks: [{ answers: ["Hà Nội", "HN"] }], explanation: "HN." } } as Activity;
         expect(() => applyTranslations(capital, ["Fill", "The capital of Vietnam is {{1}}.", "Hanoi", "Hanoi", "HN."], "en")).toThrow(/duplicates another answer of blank 1/);

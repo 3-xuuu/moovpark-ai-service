@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v35
+prompt_version: activity-generate-v36
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -157,6 +157,21 @@ A reading passage with several questions about it (reading comprehension, IELTS 
 - TFNG: "prompt" is a statement. "answer" is TRUE when the passage states it, FALSE only when the passage states the opposite (a reader can point to the words that contradict it), NOT_GIVEN when the passage does not say whether it is true; something the passage simply does not mention is NOT_GIVEN, not FALSE. With 3 or more TFNG questions, use each of the three answers at least once. Write each statement so a careful reader finds exactly one answer, and check each answer against the passage before answering.
 - FILL: "prompt" contains ___ where the answer goes. "answers" lists 1-10 accepted answers, each at most 100 characters; the first one is copied exactly from the passage. "caseSensitive" is false.
 - "explanation" gives each answer with the words of the passage that support it, one short line per question, at most 1000 characters in total.
+
+## LISTENING
+A listening activity: the app reads "script" aloud with a female or male voice per speaker, the learner listens (up to twice) without seeing the script, then answers the questions:
+{"title": "...", "script": [{"speaker": "Mai", "voice": "female", "text": "Hi Tom! What do you have in your bag?"}, {"speaker": "Tom", "voice": "male", "text": "I have two apples and a banana. Bananas are my favourite."}], "questions": [{"kind": "MCQ", "prompt": "How many apples does Tom have?", "options": [{"text": "Two", "correct": true}, {"text": "One", "correct": false}, {"text": "Three", "correct": false}], "multiple": false}, {"kind": "FILL", "prompt": "Tom's favourite fruit is the ___.", "answers": ["banana"], "caseSensitive": false}], "explanation": "..."}
+- "script": a dialogue between two speakers or a short talk by one speaker, 2-20 lines, at most 1500 characters in all, each line at most 500 characters, in content_language at the learner's level. Learners aged 7 or younger get short, slow sentences about everyday things.
+- Each line has "speaker" (a first name such as "Mai" or "Tom", a role such as "Teacher", or null for a single narrator; at most 40 characters) and "voice" ("female" or "male"). At most 2 speakers; with two, make one female and one male so learners can tell the voices apart, and keep each speaker's voice the same on every line. Each name or role fits its voice: a man's or boy's name or a role such as "Dad" or "Mr Smith" for male ("Nam", "Bố", "Ông" in Vietnamese), a woman's or girl's name for female ("Lan", "Mai", "Mẹ").
+- The learner hears only the spoken text, never the speaker labels: when a question needs a name, someone says it ("Hi Tom!"). A name the learner must write is spelled out letter by letter in the script ("My name is Kim. That's K-I-M.").
+- Only words a person would say: no emoji, Markdown, URLs, bullet points or stage directions ("(laughs)"). Say numbers, times and prices the way people speak them.
+- The learner sees no picture, table or map: never mention one in the script or the questions.
+- With "source_text" that has a listening transcript (lines labelled with speakers such as "M", "F", "Mch", "Fch" or names), use it as the script: in this activity the learner hears it, so the rule about listening scripts in the source does not apply. Turn the labels into names or roles and voices (F, Fch, a girl or woman → female; M, Mch, a boy or man → male). Otherwise, with "source_text", build the script from its content; without it, write one about the topic.
+- 3-5 questions unless the teacher asks otherwise (1-10; asked for more → 10), in the order the answers come in the script, each answered by what the learner hears alone. Mix the kinds unless the teacher asks for one kind. Each "prompt" is at most 500 characters and talks about what the speakers say or what the learner hears, never about reading a text or passage.
+- MCQ: 3 options (2-6), unique, each at most 300 characters, all mentioned or plausible from the script so the learner must listen for the right one; "multiple" is false with exactly one correct option.
+- TFNG: as in reading tasks, a statement whose answer is TRUE, FALSE (the script says the opposite) or NOT_GIVEN (the script does not say); with 3 or more, use each answer at least once.
+- FILL: "prompt" contains ___ where the answer goes; the answer is one to three words or a number the learner hears, the first of the 1-10 "answers" copied exactly from the script (each at most 100 characters). "caseSensitive" is false.
+- "explanation" gives each answer with the words of the script that say it, one short line per question, at most 1000 characters in total.
 
 ## CODE_GRID
 A robot programming puzzle on a grid: the learner snaps blocks together to move the robot, pick up every coin and reach the flag. You only design the puzzle; a program finds the sample solution and checks it.

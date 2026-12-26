@@ -92,6 +92,79 @@ describe("POST /api/moov-app/tts", () => {
         await app.close();
     });
 
+    it("bài nghe `lines`: mỗi dòng một giọng, trả một file mp3 có khoảng lặng; cache theo dòng", async () => {
+        const { app, speak, post } = await setup();
+        speak.mockClear();
+        const lines = [
+            { text: "Hi Tom! Where are you going?", voice: "female" },
+            { text: "I'm going to the park. 🌳", voice: "male" },
+            { text: "Can I come too?" },
+        ];
+        const res = await post({ language: "en", lines, pause_ms: 500, speed: 1 });
+        expect([res.statusCode, res.headers["content-type"], res.headers["x-tts-cached"], res.headers["x-tts-model"]]).toEqual([200, "audio/mpeg", "false", "mock"]);
+        expect(speak.mock.calls.map(([i]) => [i.text, i.voice, i.rate])).toEqual([
+            ["Hi Tom! Where are you going?", "Aoede", 1],
+            ["I'm going to the park.", "Iapetus", 1],
+            ["Can I come too?", "Aoede", 1],
+        ]);
+        // Mock = khung MPEG-1 44,1 kHz 417 byte: 500 ms = 19 khung im lặng mỗi chỗ nối.
+        expect(res.rawPayload.length).toBe(417 * 3 + 2 * 19 * 417);
+        // Giọng chung `voice` dùng cho dòng không ghi giọng; mặc định chỗ nối 700 ms (27 khung).
+        const again = await post({ language: "en", voice: "male", speed: 1, lines: [lines[0], { text: "Can I come too?", voice: null }] });
+        expect([again.statusCode, again.rawPayload.length]).toEqual([200, 417 * 2 + 27 * 417]);
+        expect(speak.mock.calls.at(-1)?.[0]).toMatchObject({ text: "Can I come too?", voice: "Iapetus" });
+        // Dòng đầu đã đọc ở lượt trước: chỉ đọc dòng mới.
+        expect(speak).toHaveBeenCalledTimes(4);
+        const cached = await post({ language: "en", lines, pause_ms: 500, speed: 1 });
+        expect([cached.headers["x-tts-cached"], speak.mock.calls.length]).toEqual(["true", 4]);
+        await app.close();
+    });
+
+    it("bài nghe `lines`: lỗi đầu vào 400, dòng hỏng nêu số dòng", async () => {
+        const { app, speak, post } = await setup();
+        speak.mockClear();
+        const line = { text: "Hello." };
+        for (const [bad, code, message] of [
+            [{ language: "en" }, "INVALID_REQUEST", /text hoặc lines/],
+            [{ language: "en", text: "Hello.", lines: [line] }, "INVALID_REQUEST", /text hoặc lines/],
+            [{ language: "en", lines: [] }, "INVALID_REQUEST", null],
+            [{ language: "en", lines: Array(21).fill(line) }, "INVALID_REQUEST", null],
+            [{ language: "en", lines: [line], pause_ms: 3001 }, "INVALID_REQUEST", null],
+            [{ language: "en", lines: [line], pause_ms: 1.5 }, "INVALID_REQUEST", null],
+            [{ language: "en", lines: [{ text: "Hello.", speaker: "Mai" }] }, "INVALID_REQUEST", null],
+            [{ language: "en", lines: [line, { text: "Bye.", voice: "giọng lạ" }] }, "VOICE_NOT_FOUND", /^lines\[1\]: /],
+            [{ language: "en", lines: [line, { text: "🌳🌳" }] }, "INVALID_REQUEST", /^lines\[1\]: /],
+            [{ language: "de", lines: [line] }, "LANGUAGE_NOT_SUPPORTED", /^lines\[0\]: /],
+            [{ language: "en", lines: [{ text: "a ".repeat(400) }, { text: "b ".repeat(400) }] }, "INVALID_REQUEST", /tối đa 1500/],
+        ] as const) {
+            const r = await post(bad);
+            expect([r.statusCode, r.json().error.code]).toEqual([400, code]);
+            if (message) expect(r.json().error.message).toMatch(message);
+        }
+        expect(speak).not.toHaveBeenCalled();
+        await app.close();
+    });
+
+    it("bài nghe `lines`: một dòng đọc bằng máy dự phòng (khác định dạng) → 503, dòng Google đã đọc vẫn trong cache", async () => {
+        const { app, speak, post } = await setup();
+        const google = Buffer.concat([Buffer.from([0xff, 0xf3, 0x44, 0xc4]), Buffer.alloc(92)]);
+        speak.mockClear().mockImplementation(async (input) =>
+            input.voice === "Iapetus"
+                ? { audio: silent, contentType: "audio/mpeg", model: "qwen-audio-3.1-tts-flash", characters: input.text.length, costUsd: 0, fallback: true }
+                : { audio: google, contentType: "audio/mpeg", model: "chirp3-hd", characters: input.text.length, costUsd: 0 },
+        );
+        const payload = { language: "en", lines: [{ text: "Where is the cat?", voice: "female" }, { text: "Under the table.", voice: "male" }] };
+        const res = await post(payload);
+        expect([res.statusCode, res.json().error.code]).toEqual([503, "TTS_UNAVAILABLE"]);
+        speak.mockClear().mockImplementation(async (input) => ({ audio: google, contentType: "audio/mpeg", model: "chirp3-hd", characters: input.text.length, costUsd: 0 }));
+        const retry = await post(payload);
+        expect([retry.statusCode, retry.headers["x-tts-model"], retry.rawPayload.length]).toEqual([200, "chirp3-hd", 96 * 2 + 29 * 96]);
+        // Dòng giọng nữ đã cache từ lượt 503: lượt thử lại chỉ đọc dòng giọng nam.
+        expect(speak.mock.calls.map(([i]) => i.voice)).toEqual(["Iapetus"]);
+        speak.mockRestore();
+        await app.close();
+    });
+
     it("bản dự phòng Alibaba không cache: lượt sau thử lại Google", async () => {
         const { app, speak, post } = await setup();
         speak.mockClear().mockImplementation(async (input) => ({ audio: silent, contentType: "audio/mpeg", model: "qwen-audio-3.1-tts-flash", characters: input.text.length, costUsd: 0, fallback: true }));
