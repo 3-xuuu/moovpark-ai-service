@@ -632,6 +632,8 @@ export function hideSolution(starter: string, solution: string): string {
 // Số khối giáo viên (hoặc đề model viết) đặt ra: "tối đa 3 khối", "3 câu lệnh", "3-block", "Số khối tối đa: 3" (nhãn Studio), "max blocks: 3" (review 25/12).
 // (?<!\d) và mỗi \s* thứ hai nằm trong nhóm tuỳ chọn: chuỗi dài toàn số và dấu cách không làm regex chạy hàng giây.
 const BLOCK_LIMIT = /(?<!\d)\d+\s*(?:-\s*)?(?:(?:câu|cau)\s+)?(?:khối|khoi|lệnh|lenh|blocks?|commands?|instructions?)(?![\p{L}])|(?:khối|khoi|blocks?)\s*(?:tối đa|toi da|max(?:imum)?|limit)\s*(?:(?:là|la|[:=])\s*)?\d|max(?:imum)?\s*blocks?\s*(?:(?:là|la|[:=])\s*)?\d/iu;
+/** Số khối tối đa giáo viên cho: "tối đa 5 khối", "không quá 5 câu lệnh", "at most 5 blocks", "Số khối tối đa: 5"; "ít nhất 5 khối" thì không. */
+const TEACHER_MAX_BLOCKS = /(?:tối đa|toi da|không quá|khong qua|at most|up to|no more than|max(?:imum)?)(?:\s+(?:là|la|of))?\s*(\d{1,2})\s*(?:(?:câu|cau)\s+)?(?:khối|khoi|lệnh|lenh|blocks?|commands?)(?![\p{L}])|(?:khối|khoi|blocks?)\s*(?:tối đa|toi da|max(?:imum)?|limit)\s*(?:(?:là|la|[:=])\s*)?(\d{1,2})(?!\d)/iu;
 /** Đề nêu hai phe ("…, while others think …"): chỉ hợp với câu hỏi "discuss both views". */
 const TWO_VIEWS = /\b(?:while|whereas|but)\s+others\b|\bothers\s+(?:think|believe|argue|feel|say|claim|disagree)\b|\bother people\s+(?:think|believe|argue|feel|say)\b/i;
 const BOTH_VIEWS = /\bboth\s+(?:(?:of\s+)?these\s+|the\s+)?(?:views|opinions|sides)\b/i;
@@ -2761,18 +2763,29 @@ const BUILDERS: Record<SupportedType, Builder> = {
         if (wanted !== null && coinsIn(rows) !== wanted) {
             rows = setCoins(rows, moves, wanted);
             if (wanted > 0) allowed.add("PICK");
-            moves = solveGrid(rows, allowed)!;
         }
         // Bài dạy khối nào thì khối đó phải có trong khay; bài dạy câu lệnh nếu thì lời giải mẫu dùng khối nếu khi lưới cho phép.
         // Lời giải có khối nếu cần ít nhất 4 khối: giáo viên giới hạn ít hơn thì giữ lời giải ngắn, không để thành lỗi cứng.
-        const found = taught.includes("IF_OBSTACLE") ? solveWithIf(rows) : null;
-        const withIf = found && BLOCK_LIMIT.test(teacherInstructions(input.instructions)) && countBlocks(found) > Number(o.maxBlocks ?? MAX_BLOCKS) ? null : found;
-        const sampleSolution = withIf ?? toProgram(moves, allowed.has("REPEAT") || taught.includes("REPEAT"));
+        const typed = TEACHER_MAX_BLOCKS.exec(teacherInstructions(input.instructions));
+        const teacherMax = typed ? Number(typed[1] ?? typed[2]) : null;
+        const solve = (map: string[]) => {
+            const found = taught.includes("IF_OBSTACLE") ? solveWithIf(map) : null;
+            const withIf = found && teacherMax !== null && countBlocks(found) > teacherMax ? null : found;
+            return withIf ?? toProgram(solveGrid(map, allowed)!, allowed.has("REPEAT") || taught.includes("REPEAT"));
+        };
+        let sampleSolution = solve(rows);
+        // Vượt số khối giáo viên cho: bớt xu (còn ít nhất 1, đề có nói tới xu) rồi mới bắt model vẽ lại; giáo viên gõ số xu thì giữ đủ xu.
+        while (teacherMax !== null && !askedCoins && countBlocks(sampleSolution) > teacherMax && coinsIn(rows) > 1) {
+            const cells = rows.flatMap((r, y) => [...r].flatMap((cell, x) => (cell === "o" ? [[x, y] as const] : [])));
+            const maps = cells.map(([x, y]) => rows.map((r, i) => (i === y ? `${r.slice(0, x)}.${r.slice(x + 1)}` : r)));
+            rows = maps.reduce((best, m) => (countBlocks(solve(m)) < countBlocks(solve(best)) ? m : best));
+            sampleSolution = solve(rows);
+        }
         for (const b of [...taught, ...usedBlocks(sampleSolution)]) allowed.add(b);
         const starBlocks = countBlocks(sampleSolution);
         if (starBlocks > MAX_BLOCKS) throw new Error(`the solution needs ${starBlocks} blocks, more than ${MAX_BLOCKS}; use a smaller grid or allow REPEAT`);
         const roomy = Math.min(MAX_BLOCKS, starBlocks + 3);
-        let maxBlocks = o.maxBlocks == null ? roomy : o.maxBlocks;
+        let maxBlocks = teacherMax ?? (o.maxBlocks == null ? roomy : o.maxBlocks);
         if (!Number.isInteger(maxBlocks) || (maxBlocks as number) > MAX_BLOCKS) throw new Error(`maxBlocks must be an integer up to ${MAX_BLOCKS}`);
         if ((maxBlocks as number) < starBlocks) {
             // Model đếm khối kém (prod 25/12: 2/4 bài "Loops with REPEAT" 422 vì maxBlocks nhỏ hơn lời giải server tìm, lượt sửa vẫn nhỏ):

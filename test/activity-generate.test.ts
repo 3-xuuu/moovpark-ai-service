@@ -3571,6 +3571,12 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(make("robot", { rows: [">..", "..*"], allowedBlocks: ["FORWARD", "TURN_LEFT"] }, { instructions: "chỉ cho khối quay trái" }).allowedBlocks).not.toContain("TURN_RIGHT");
         // Giáo viên giới hạn 3 khối: lời giải có khối nếu cần 4 → bài vẫn dùng được (lỗi mềm), không thành lỗi cứng.
         expect(() => make("câu lệnh nếu", { rows: [">B.*"], allowedBlocks: ["FORWARD", "JUMP"], maxBlocks: 3 }, { instructions: "tối đa 3 khối" })).toThrow(expect.objectContaining({ soft: true }));
+        // Số khối tối đa giáo viên gõ thắng số của model; vượt thì bớt xu cho vừa, giáo viên gõ số xu thì không bớt.
+        const five = make("Vòng lặp", { rows: [">..o.o.*"], allowedBlocks: ["FORWARD", "PICK"], maxBlocks: 6, task: "Nhặt xu rồi tới cờ." }, { instructions: "toi da 5 khoi" });
+        expect(five).toMatchObject({ maxBlocks: 5, starBlocks: 5 });
+        expect(coinsIn(five.rows as string[])).toBe(1);
+        expect(() => make("Vòng lặp", { rows: [">..o.o.*"], allowedBlocks: ["FORWARD", "PICK"], maxBlocks: 6 }, { instructions: "tối đa 5 khối, nhặt 2 xu" })).toThrow(/needs 6 blocks but maxBlocks is 5/);
+        expect(make("robot", { rows: [">..*"], maxBlocks: 9 }, { instructions: "dùng ít nhất 2 khối" }).maxBlocks).toBe(9);
         expect(make("robot", { rows: [">.*", "..."], task: "Robot ơi... hãy tới lá cờ!" }).rows).toEqual([">.*", "..."]);
         expect(() => make("robot", { rows: [">...*"], task: "Bản đồ:\n- '.' là cát" })).toThrow(/drawn map/);
         expect(() => make("robot", { rows: [">...*"], task: "Bản đồ: >...*" })).toThrow(/drawn map/);
