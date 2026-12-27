@@ -3803,7 +3803,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(kept("Tỉ số của 12 và 16 là bao nhiêu? (Viết kết quả dưới dạng phân số tối giản)", 0.75, "12 / 16")).toBe("Tỉ số của 12 và 16 là bao nhiêu?");
         expect(kept("Find 4 3/5 − 1 2/5. Give your answer as a mixed number.", 3.2, "23/5 - 7/5")).toBe("Find 4 3/5 − 1 2/5.");
         // Câu đòi phân số cũng là câu hỏi thì không xoá (review 27/12).
-        for (const q of ["Viết tổng 1/2 + 1/4 dưới dạng phân số.", "Viết kết quả của phép tính 1/2 + 1/4 dưới dạng phân số tối giản.", "Give the result of 1/2 + 1/4 as a fraction."]) expect(kept(q, 0.75, "1/2 + 1/4")).toBe(q);
+        for (const q of ["Viết tổng 1/2 + 1/4 dưới dạng phân số.", "Viết kết quả của phép tính 1/2 + 1/4 dưới dạng phân số tối giản.", "Give the result of 1/2 + 1/4 as a fraction.", "Lan đang ôn phép cộng. Viết kết quả của phép tính 1/2 + 1/4 dưới dạng phân số."]) expect(kept(q, 0.75, "1/2 + 1/4")).toBe(q);
         expect(kept("**Tính 1/2 + 1/4. Viết kết quả dưới dạng phân số.**", 0.75, "1/2 + 1/4")).toBe("Tính 1/2 + 1/4.");
         // Đề đúng, không được đụng tới (review 27/12).
         for (const [lang, q, a, e, over] of [
