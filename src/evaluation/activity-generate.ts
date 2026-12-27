@@ -2669,6 +2669,79 @@ function chemSynonyms(answers: string[], text: string): string[] {
     });
 }
 
+/** Chữ chèn vào đề NUMERIC khi đáp số đã làm tròn mà đề không nói (đo 27/12: "2/3 : 4/5 = ?" lưu 0,83). */
+const ROUND_NOTE: Record<string, (n: number) => string> = {
+    vi: (n) => `(Làm tròn đến ${n} chữ số thập phân.)`,
+    en: (n) => `(Round your answer to ${n} decimal place${n === 1 ? "" : "s"}.)`,
+};
+const SAYS_ROUND = /làm tròn|chữ số thập phân|xấp xỉ|gần (?:đúng|bằng)|(?:đến|tới) hàng|\bround|decimal place|nearest|approximat|significant figure|≈/iu;
+/** Đề NUMERIC: bỏ ví dụ cách nhập trùng luôn đáp số ("ví dụ: 3", đo 27/12), thêm câu dặn làm tròn. */
+function numericQuestion(question: string, answer: number, computed: number, language: string): string {
+    // Số cuối trong ngoặc ví dụ là số được bảo nhập: "(ví dụ: nếu là 8 giờ 35 phút thì nhập 35)".
+    const text = question.replace(/\s*\([^()]*(?:ví dụ|\bvd|\be\.g\.|\bfor example)[^()]*\)/giu, (m) => (Number(m.match(/-?\d+(?:[.,]\d+)?(?!.*\d)/s)?.[0].replace(",", ".") ?? NaN) === answer ? "" : m));
+    const decimals = (String(answer).split(".")[1] ?? "").length;
+    const note = ROUND_NOTE[language];
+    return note && decimals > 0 && Math.abs(computed - answer) > 1e-9 * Math.max(1, Math.abs(answer)) && !SAYS_ROUND.test(text) ? `${text}\n\n${note(decimals)}` : text;
+}
+const FRACTION_FORM = /(?:dạng|thành) (?:một )?(?:phân số|hỗn số)|\b(?:as|into|to) (?:an? )?(?:\w+ )?(?:fraction|mixed (?:number|numeral))\b/iu;
+const IN_PI = /in terms of \s*(?:\\pi|π|pi)(?!\p{L})|theo \s*(?:\\pi|π|pi)(?!\p{L})/iu;
+/**
+ * Ô đáp số của moov-app chỉ nhận số nguyên hay số thập phân: đề đòi "viết dưới dạng hỗn số", "tính theo π" thì học sinh gõ "3 1/5", "10π" không
+ * nộp được (đo 27/12: 12/88 bài của các chủ đề phân số, tỉ số, π).
+ */
+function numericFormProblem(c: C): string | null {
+    const text = (c.prompt as { markdown: string }[]).map((b) => b.markdown).join("\n").replace(/[*$]/g, "");
+    const box = "the answer box only takes a whole number or a decimal number";
+    const fraction = FRACTION_FORM.exec(text);
+    if (fraction && !/(?<!\p{L})(?:tử|mẫu|phần nguyên|số nguyên)(?!\p{L})|numerator|denominator|whole[- ](?:number )?part|\binteger/iu.test(text)) {
+        // Bài này thành bài dự phòng nếu lượt làm lại hỏng: bỏ câu dặn không làm được, học sinh nhập số thập phân.
+        for (const block of c.prompt as { markdown: string }[]) {
+            block.markdown = block.markdown.replace(/\s*\(([^()]*)\)|(?<=(?:^|[.?!\n])\s*)(?:hãy )?(?:viết|ghi|nhập|give|write|express|enter)\b[^.?!\n]*(?:kết quả|đáp (?:số|án)|câu trả lời|answer|result)[^.?!\n]*(?:[.?!]|$)/giu, (m) => (FRACTION_FORM.test(m) ? "" : m)).trim();
+        }
+        return `${box}, so the learner cannot type a fraction or a mixed number ("${fraction[0]}"): keep the topic but ask for one whole number of the result, for example the numerator of the result in lowest terms, and make answer, answer_expression and explanation agree`;
+    }
+    if (IN_PI.test(text) && !/hệ số|coefficient/iu.test(text) && !String(c.unit ?? "").includes("π")) {
+        // Đáp số là hệ số của π: để "π cm" cạnh ô, học sinh chỉ gõ số.
+        const unit = `π ${c.unit ?? ""}`.trim();
+        if (!/pi|π/iu.test(String(c.answer_expression)) && unit.length <= 20) c.unit = unit;
+        else return `${box}, so the learner cannot type π: write the result as k × π in the question and ask for the number k, or ask for the value rounded with π = 3.14`;
+    }
+    // "Bây giờ là mấy giờ? Viết bằng số phút tính từ nửa đêm" = 990 cho bé 8 tuổi.
+    if (/kim (?:ngắn|dài|giờ|phút)|\b(?:hour|minute|short|long) hand\b/iu.test(text) && /phút|minute/iu.test(String(c.unit ?? "")) && Math.abs(c.answer as number) >= 60) {
+        return "a learner who reads a clock does not count minutes from midnight or noon: give the hour in the question and ask only for the minutes (0-59), or ask only for the hour";
+    }
+    return null;
+}
+
+const CLOCK_FACE = /[\u{1F550}-\u{1F567}]/gu;
+/**
+ * Model vẽ 🕒 cho mọi giờ (đo 27/12: 11/17 bài hình đồng hồ khác giờ trong đề): đổi sang mặt đồng hồ đúng giờ; giờ lẻ hay nhiều giờ một lúc thì
+ * dùng ⏰. Đề không nêu giờ nào thì giữ: hình chính là câu hỏi.
+ */
+export function clockFaces(text: string): string {
+    if (text.search(CLOCK_FACE) < 0) return text;
+    const face = (part: string): string | null => {
+        const plain = part.replace(/[*$]/g, "");
+        const times = [
+            ...plain.matchAll(/(?:kim ngắn|\b(?:hour|short) hand)[^\d\n]{0,40}(\d{1,2})[^\d]{1,60}(\d{1,2})(?!\d)/giu),
+        ].map((m) => [Number(m[1]), Number(m[2]) * 5 % 60]);
+        if (!times.length) {
+            for (const m of plain.matchAll(/(?<![\d:])(\d{1,2})(?::(\d{2})(?!\d)| giờ(?: (\d{1,2})(?= phút)| (rưỡi))?(?!\p{L})| o['’]clock)|half past (\d{1,2})/giu)) times.push([Number(m[1] ?? m[5]), m[4] || m[5] ? 30 : Number(m[2] ?? m[3] ?? 0)]);
+        }
+        if (!times.length) return /kim (?:ngắn|dài)|\bhand\b/iu.test(plain) ? "⏰" : null;
+        const [hour, minute] = times[0]!;
+        if (times.some((t) => t[0] !== hour || t[1] !== minute) || (minute !== 0 && minute !== 30) || hour! > 24) return "⏰";
+        return String.fromCodePoint((minute ? 0x1f55c : 0x1f550) + ((hour! + 11) % 12));
+    };
+    let last = 0;
+    return text.replace(CLOCK_FACE, (m, at: number) => {
+        const before = text.slice(last, at);
+        last = at + m.length;
+        const whole = face(text);
+        return (whole === "⏰" ? face(before) ?? whole : whole) ?? m;
+    });
+}
+
 /** Lời giải của MCQ, NUMERIC: nhận dài hơn mức app cho, `contentProblem` bắt viết lại hoặc bỏ. */
 const EXPLANATION_DRAFT_MAX = 30_000;
 type Builder = (o: Record<string, unknown>, rng: () => number, input: ActivityGenerateRequestT) => Record<string, unknown>;
@@ -2978,7 +3051,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
     CONTENT(o) {
         return { blocks: textBlocks(o.blocks, "blocks", 30) };
     },
-    NUMERIC(o) {
+    NUMERIC(o, _rng, input) {
         const answer = typeof o.answer === "string" && /^\s*-?\d+(\.\d+)?\s*$/.test(o.answer) ? Number(o.answer) : o.answer;
         if (typeof answer !== "number" || !Number.isFinite(answer)) throw new Error('answer must be a JSON number without unit (put the unit in "unit")');
         const tolerance = o.tolerance ?? 0;
@@ -2997,7 +3070,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
             throw new Error(`answer_expression "${expression}" equals ${+computed.toPrecision(12)}, but answer is ${answer}; redo the calculation step by step and make answer, answer_expression and explanation agree`);
         }
         return {
-            prompt: [{ type: "TEXT", markdown: str(o.question, "question", 4000) }],
+            prompt: [{ type: "TEXT", markdown: numericQuestion(str(o.question, "question", 3900), answer, computed, input.content_language) }],
             answer,
             tolerance,
             unit: optionalStr(o.unit, "unit", 20),
@@ -3713,6 +3786,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
             return soft('the question speaks of marked letters but no letters are marked: end the question with one line that lists the words of the options with only those letters in bold, for example "h**o**me · n**o**se · d**o**g · g**o**", and keep the options as plain words');
         }
     }
+    const form = type === "NUMERIC" ? numericFormProblem(c) : null;
+    if (form) return soft(form);
     const skill = type === "MCQ" || type === "NUMERIC" ? offSkill(c, input.topic, input.content_language === "vi") : null;
     if (skill) return soft(skill);
     const draft = type === "MATCH" ? (c.pairs as { left: string; right: string }[]).flatMap((p) => [p.left, p.right]).find((x) => DRAFT_NOTE.test(x)) : undefined;
@@ -3835,8 +3910,8 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
         if (type === "FILL_BLANK" && typeof content.text === "string") content.text = stripLeadRef(content.text);
     }
     const nouns: string[] = [];
-    if (type === "FILL_BLANK" && typeof content.text === "string") content.text = dropSentenceCounters(content.text, nouns);
-    if (type === "MCQ" || type === "NUMERIC") for (const block of content.prompt as { markdown: string }[]) block.markdown = dropSentenceCounters(block.markdown, nouns);
+    if (type === "FILL_BLANK" && typeof content.text === "string") content.text = clockFaces(dropSentenceCounters(content.text, nouns));
+    if (type === "MCQ" || type === "NUMERIC") for (const block of content.prompt as { markdown: string }[]) block.markdown = clockFaces(dropSentenceCounters(block.markdown, nouns));
     if (type === "CONTENT") for (const block of content.blocks as { markdown?: unknown }[]) if (typeof block.markdown === "string") block.markdown = iconLines(dropSentenceCounters(block.markdown));
     // Cụm của kho chép nguyên vào câu: "Chúng ta đi **đi chợ**" (đo 27/12).
     if (type === "CONTENT" && bankInitials(input).length) for (const block of content.blocks as { markdown?: unknown }[]) if (typeof block.markdown === "string") block.markdown = block.markdown.replace(/(?<!\p{L})(\p{L}+) \*\*\1(?= )/gu, "**$1");
