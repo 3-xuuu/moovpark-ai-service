@@ -1463,7 +1463,7 @@ export function mathValue(text: string, decimalComma = false): number | null {
     }
 }
 // Cụm "$…$" có ô {{n}} và trông như công thức: bỏ lệnh \…, \text{…} và ô trống thì không còn từ ≥ 2 chữ cái ("$5 for {{1}} and $3" là tiền đô).
-const looksMathWithBlank = (p: string) => /\{\{\d+\}\}/.test(p) && !/\p{L}{2,}/u.test(p.replace(/\\text\{[^{}]*\}|\\[a-zA-Z]+|\{\{\d+\}\}/g, ""));
+const looksMathWithBlank = (p: string) => /\{\{\d+\}\}/.test(p) && !/\p{L}{2,}/u.test(p.replace(/\\text\{[^{}]*\}|\\[a-zA-Z]+|\{\{\d+\}\}|(?<!\p{L})(?:sin|cos|tan|cot|log|ln|d[xyt]|\p{Lu}{2,4})(?!\p{L})/gu, ""));
 /** Các cụm công thức chứa ô trống; số dấu $ lẻ (có thể là tiền đô) thì không đoán. */
 export const blankInMath = (text: string) => text.split("$").filter((p, i, all) => all.length % 2 === 1 && i % 2 === 1 && looksMathWithBlank(p));
 /**
@@ -1474,8 +1474,8 @@ export function unmathBlanks(raw: string, language: string): string {
     // "$$ 3/7 + 2/7 = \\frac{{1}}{7} $$" (đo 27/12: 4/72 bài): cụm khối có ô trống xử như cụm trong dòng.
     const text = dollarMath(raw).replace(/\$\$([^$]+)\$\$/g, (span, p: string) => (/\{\{\d+\}\}/.test(p) ? `$${p}$` : span));
     const parts = text.split("$");
-    if (parts.length % 2 === 0) return text;
-    return parts.map((p, i) => {
+    if (parts.length % 2 === 0) return unmathLines(text, language);
+    return unmathLines(parts.map((p, i) => {
         if (i % 2 === 0) return p;
         const plain = p.replace(/\\text\{([^{}]*)\}/g, "$1").replace(/\\times/g, "×").replace(/\\div/g, language === "vi" ? ":" : "÷").replace(/\\cdot/g, "·").replace(/\\left|\\right/g, "").replace(/\s+/g, " ").trim();
         if (!looksMathWithBlank(p)) return `$${p}$`;
@@ -1483,7 +1483,21 @@ export function unmathBlanks(raw: string, language: string): string {
         // "\\frac{{{1}}}{{{2}}}", "\\frac{{1}}{{2}}": ô trống thành một ký tự lạ để đổi như một chữ, đổi xong trả lại.
         const shown = latexToPlain(p.replace(/\{\{(\d+)\}\}/g, (_, n: string) => String.fromCodePoint(0xe000 + Number(n))));
         return shown === null ? `$${p}$` : (language === "vi" ? shown.replace(/÷/g, ":") : shown).replace(/[\ue000-\uf8ff]/g, (ch) => `{{${ch.codePointAt(0)! - 0xe000}}}`);
-    }).join("");
+    }).join(""), language);
+}
+/** Mã LaTeX trần còn lại trên dòng có ô trống ("\\(2/3 × 9/4 = \\frac{{1}}" thiếu mẫu, thiếu "\\)"; đo 27/12): đổi ký hiệu đổi được, bỏ dấu mở công thức. Dòng có code hay biểu thức chính quy thì giữ. */
+function unmathLines(text: string, language: string): string {
+    return text.replace(/[^\n]+/g, (line) => {
+        if (!/\\/.test(line) || !/\{\{\d+\}\}/.test(line) || /`|\\[dwsbDWSBnt"'](?![a-zA-Z])/.test(line)) return line;
+        const plainPart = (part: string) => {
+            const marked = part.replace(/(\\[dt]?frac)\{\{([^{}\d][^{}]*)\}\}/g, "$1{$2}").replace(/\{\{(\d+)\}\}/g, (_, n: string) => String.fromCodePoint(0xe000 + Number(n))).replace(/\\[()[\]]/g, "");
+            const shown = bareLatexToPlain(marked).replace(/\\[dt]?frac(?=[\ue000-\uf8ff]\s*(?![{\ue000-\uf8ff\s]))/g, "").replace(/\\[,;:! ]/g, " ");
+            return (language === "vi" ? shown.replace(/÷/g, ":") : shown).replace(/[\ue000-\uf8ff]/g, (ch) => `{{${ch.codePointAt(0)! - 0xe000}}}`);
+        };
+        // Cụm $…$ không có ô trống đã có bước đổi riêng (displayPlain).
+        const parts = line.split("$");
+        return parts.map((part, i) => (parts.length % 2 === 1 && i % 2 === 1 ? part : /\\/.test(part) ? plainPart(part) : part)).join("$");
+    });
 }
 /** Đổi số cuối của lựa chọn (±1, ±2, +3, bỏ qua số trong `avoid`) tới khi giá trị khác mọi giá trị trong `taken`; không được thì null. */
 export function shiftLastNumber(text: string, taken: number[], avoid: number[] = []): { text: string; value: number } | null {
@@ -2119,7 +2133,7 @@ const SINGLE_DOLLAR_MATH = /(?<!\$)\$(?!\$)([^$\r\n]{1,200})\$(?!\$)/g;
 /** Cụm giữa hai dấu $ là công thức (không phải tiền "$5 and $10", "$5-$10", "$5 + $3"). */
 function looksMath(expression: string, before = ""): boolean {
     // Phép tính bỏ ngỏ kết quả ("$4 + 2 =$ ?", tester 21/12: hiện nguyên dấu $) là toán.
-    if (/^\d[\d\s.,+\-×÷*/()]*=$/u.test(expression)) return true;
+    if (/^\d[\d\s.,+\-×÷*/()]*=$/u.test(expression) || /^\\[a-z]+[^\s].*=$/i.test(expression)) return true;
     // Dấu + - đầu công thức là toán ("$-20 - 10 = -30$", prod 18/12; "$+8/3$", "$-(1/2)sin(2x) + C$", 27/12), trừ khi $ đứng sau số ("5$+3$": tiền). Dấu ở cuối là tiền ("$5-$10").
     if (/^\s|\s$/u.test(expression) || /^[×÷=/]|(?<!\^)[-–+×÷=/]$/u.test(expression) || (/^[+-]/.test(expression) && /\d/.test(before))) return false;
     if (/\{\{\d+\}\}/u.test(expression)) return false;
@@ -2884,7 +2898,9 @@ const BUILDERS: Record<SupportedType, Builder> = {
     FILL_BLANK(o, _rng, input) {
         // "\\frac{{12}}{{18}}" với 3 ô: ngoặc của \\frac viết đôi chứ không phải ô 12, 18 (prod 27/12: 422); "\\frac{{{{2}}}}{{{{3}}}}" là ô viết thừa ngoặc.
         const count = Array.isArray(o.blanks) ? o.blanks.length : 0;
-        const fractions = str(o.text, "text", 1000).replace(/\{{4}(\d+)\}{4}/g, (_, n: string, at: number, whole: string) => (/(?:\\[dt]?frac(?:\{[^{}]*\}|\{{2,4}\d+\}{2,4})?|\^)$/.test(whole.slice(0, at)) ? `{{{${n}}}}` : `{{${n}}}`))
+        // "2^{\\{1\\}}": model thoát ngoặc của mọi ô (đo 27/12: 422).
+        const typed = str(o.text, "text", 1000);
+        const fractions = (/\{\{\d+\}\}/.test(typed) ? typed : typed.replace(/\\\{(?:\\\{)?(\d+)\\\}(?:\\\})?/g, "{{$1}}")).replace(/\{{4}(\d+)\}{4}/g, (_, n: string, at: number, whole: string) => (/(?:\\[dt]?frac(?:\{[^{}]*\}|\{{2,4}\d+\}{2,4})?|\^)$/.test(whole.slice(0, at)) ? `{{{${n}}}}` : `{{${n}}}`))
             .replace(/(\\[dt]?frac)\{\{(\d+)\}\}\{\{(\d+)\}\}/g, (span, op: string, a: string, b: string) => (Number(a) > count && Number(b) > count ? `${op}{${a}}{${b}}` : span));
         let text = unmathBlanks(fractions, input.content_language);
         // Đáp án hiện cho học sinh viết dấu nhân như sách ("2 × 3"); model hay gõ "2 x 3" (web prod 08/12: 6/10 ô).
@@ -2961,7 +2977,11 @@ const BUILDERS: Record<SupportedType, Builder> = {
             const start = sentenceAround(text, m.index)[0];
             const same = at.slice(0, i).filter((x) => x[1] === m[1]);
             const repeats = same.filter((x) => x.index >= start);
-            return repeats.length > 0 && !(repeats.length < same.length && [...repeats, m].every((x) => /[/=]\s*$/.test(text.slice(0, x.index)) && !/^\s*[-+×:·*/]/.test(text.slice(x.index + x[0].length))));
+            // "√25 = {{1}} vì {{1}}² = 25": vế trước dấu "=" đã cho đáp án.
+            const before = (x: { index: number }, sign: RegExp) => sign.test(text.slice(0, x.index));
+            const after = (x: { index: number; 0: string }, sign: RegExp) => sign.test(text.slice(x.index + x[0].length));
+            const known = repeats.length < same.length || (repeats.length > 0 && before(repeats[0]!, /=\s*$/));
+            return repeats.length > 0 && !(known && [...repeats, m].every((x) => (before(x, /[/=]\s*$/) && !after(x, /^\s*[-+×:·*/]/)) || (before(x, /\p{L}\s+$/u) && after(x, /^(?:²|\^2)\s*=/))));
         });
         if (all.length > blanks.length && all.length <= 20 && all.every((n) => n >= 1 && n <= blanks.length) && blanks.every((_, i) => all.includes(i + 1)) && !clash) {
             let k = 0;
@@ -3764,7 +3784,9 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
             return soft(message);
         }
     }
-    const latexBlank = type === "FILL_BLANK" ? blankInMath(String(c.text))[0] : undefined;
+    const latexBlank = type !== "FILL_BLANK" ? undefined : blankInMath(String(c.text))[0]
+        // Môn lập trình có "\\n", đường dẫn: không xét.
+        ?? (subjectKind(input.subject) === "coding" ? undefined : displayPlain(String(c.text)).split("\n").find((line) => /\{\{\d+\}\}/.test(line) && /\\(?:[a-zA-Z]{2,}|[()[\]])/.test(line))?.slice(0, 200));
     if (latexBlank !== undefined) return soft(`put every {{n}} outside $...$ math (found "$${latexBlank}$"): the app draws the blank separately, so write the expression around a blank as plain text, for example "2 × {{1}} = 6"`);
     const mulOrder = input.content_language === "vi" ? mulOrderProblem(type, c) : null;
     if (mulOrder) {

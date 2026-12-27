@@ -616,6 +616,7 @@ describe("friendly emoji and display math", () => {
         const make = (text: string) => () => (toActivity(ofType("FILL_BLANK", { content_language: "en", instructions: null, source: null }), { title: "Fractions", explanation: "Both fractions use 12.", text, blanks: [{ answers: ["12"] }] }).content as { text: string }).text;
         expect(make("The least common multiple of 3 and 4 is {{1}}. So, 2/3 becomes 8/{{1}} and 3/4 becomes 9/{{1}}.")()).toBe("The least common multiple of 3 and 4 is {{1}}. So, 2/3 becomes 8/{{2}} and 3/4 becomes 9/{{3}}.");
         expect(make("Lan has {{1}} pens. We know {{1}} + {{1}} is a big number.")).toThrow(/exactly once/);
+        expect(make("Ví dụ: √144 = {{1}} vì {{1}}² = 144.")()).toBe("Ví dụ: √144 = {{1}} vì {{2}}² = 144.");
         for (const x of ["Then 2/3 becomes 8/{{1}} and 3/4 becomes 9/{{1}}.", "Each bag weighs {{1}} kg. {{1}} kg + {{1}} kg = 16 kg.", "Tom has {{1}} apples. {{1}} red apples and {{1}} green apples make 16 apples.", "Lan has {{1}} pens. We know 24 = {{1}} + {{1}}.", "Lan has {{1}} pens. We know 24 = {{1}} + 0 = {{1}} + 1."])
             expect(make(x), x).toThrow(/exactly once/);
     });
@@ -1533,6 +1534,13 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(fillIn("Tính: $$ 3/4 + 0 = \\frac{{1}}{4} $$")).toBe("Tính: 3/4 + 0 = {{1}}/4");
         expect(fillIn("Cho $$x + 1 = 4$$ Vậy x = {{1}} và $$y = 2$$ là nghiệm.")).toBe("Cho $$x + 1 = 4$$ Vậy x = {{1}} và $$y = 2$$ là nghiệm.");
         expect(fillIn("Có {{{{1}}}} quả.")).toBe("Có {{1}} quả.");
+        expect(fillIn("Tính: $$ \\int_0^1 (2x + 3) \\, dx = {{1}} $$")).toBe("Tính: ∫₀¹ (2x + 3) dx = {{1}}");
+        expect(displayPlain("Vì 7² = 49 nên $\\sqrt{49} =$ {{1}}.")).toBe("Vì 7² = 49 nên √49 = {{1}}.");
+        expect(fillIn("Khi đó $\\tan B = AC/AB = {{1}}$.")).toBe("Khi đó tan B = AC/AB = {{1}}.");
+        expect(fillIn("1. \\(\\frac{2}{3} \\times \\frac{9}{4} = \\frac{{1}}\n2. Hết.")).toBe("1. 2/3 × 9/4 = {{1}}\n2. Hết.");
+        expect(fillIn("tan α = \\frac{{sin α}}{{1}}")).toBe("tan α = (sin α)/{{1}}");
+        expect(fillIn("Ví dụ: $2^3 \\times 2^4 = 2^{\\{1\\}}$")).toBe("Ví dụ: 2³ × 2⁴ = 2^{{1}}");
+        expect(() => fillIn("Viết \\foo{4} = {{1}}")).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("outside $...$") }));
         expect(fillIn("Phân số \\(\\frac{{12}}{{18}}\\) có tử số là $\\frac{{{{1}}}}{3}$.")).toBe("Phân số $\\frac{12}{18}$ có tử số là {{1}}/3.");
         // Lệnh lạ: không viết lại được bằng chữ → model viết lại 1 lần.
         expect(() => fillIn("Viết $\\foo{{{1}}}{4} = 0.75$")).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("outside $...$") }));
