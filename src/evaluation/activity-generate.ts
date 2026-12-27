@@ -988,6 +988,11 @@ const wordFormLesson = (input: ActivityGenerateRequestT) => input.requested_type
 /** Bài điền tiếng Anh "điền chữ cái còn thiếu": server in từ khuyết chữ sau mỗi ô (letter-gaps.ts). */
 const gapLesson = (input: ActivityGenerateRequestT) => input.requested_type === "FILL_BLANK" && input.content_language === "en" && subjectKind(input.subject) === "language" && letterGapLesson(input, teacherInstructions(input.instructions));
 
+/** Ô đáp số không ghi được "9 giờ 55 phút": model làm tròn hay bắt đếm phút từ nửa đêm (đo 27/12: 6/20 bài; có câu này 1/60). */
+const clockAnswerNote = (input: ActivityGenerateRequestT): string =>
+    input.requested_type === "NUMERIC" && /đồng hồ|(?<!\p{L})giờ(?!\p{L})|thời gian|\b(?:dong ho|gio|thoi gian|clock|time|hours?)\b/iu.test(`${input.topic ?? ""} ${input.objective ?? ""}`.normalize("NFC"))
+        ? `The learner types one number, and a time such as 9:55 is two. ${input.content_language === "vi" ? 'Ask "mấy giờ" only when the answer is a whole hour. For any other time, give the hour in the question and ask only for the minutes, with unit "phút": "Phim kết thúc lúc 9 giờ bao nhiêu phút?" (answer 55).' : 'Ask "what time" only when the answer is a whole hour. For any other time, give the hour in the question and ask only for the minutes, with unit "minutes": "The film ends at 9 o\'clock and how many minutes?" (answer 55).'} Asking how many minutes something lasts is fine too. Never ask for minutes counted from midnight, a decimal hour such as 9.5, or a time written as one number.\n`
+        : "";
 export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWritten: string[] = []): LlmMessage[] {
     const labels = mediaLabels(input.available_media, input.source?.text);
     // writing_guide chỉ có dạng đề không hình; máy chấm chỉ đọc chữ của đề.
@@ -1081,7 +1086,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
             role: "user",
-            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\n${images ? `${images.rule}\n` : ""}${notes ? `${notes}\n` : ""}Write one ${input.requested_type} activity: ${languages}. ${topicReadNote(input.topic, "write the activity")}Return only the JSON object.`,
+            content: `<data type="activity_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\n${images ? `${images.rule}\n` : ""}${notes ? `${notes}\n` : ""}${clockAnswerNote(input)}Write one ${input.requested_type} activity: ${languages}. ${topicReadNote(input.topic, "write the activity")}Return only the JSON object.`,
         },
     ];
 }
@@ -2705,9 +2710,6 @@ function fitNumericBox(c: C, language: string): string | null {
         const unit = `π ${c.unit ?? ""}`.trim();
         if (!/pi|π/iu.test(String(c.answer_expression)) && unit.length <= 20) c.unit = unit;
         else problem = `${box}, so the learner cannot type π: write the result as k × π in the question and ask for the number k, or ask for the value rounded with π = 3.14`;
-    } else if (/kim (?:ngắn|dài|giờ|phút)|\b(?:hour|minute|short|long) hand\b/iu.test(text) && /mấy giờ|what time|nửa đêm|midnight|\bnoon\b|tính từ (?:0|12)/iu.test(text) && /phút|minute/iu.test(String(c.unit ?? "")) && Math.abs(answer) >= 60) {
-        // "Bây giờ là mấy giờ? Viết bằng số phút tính từ nửa đêm" = 990 cho bé 8 tuổi.
-        problem = "a learner who reads a clock does not count minutes from midnight or noon: give the hour in the question and ask only for the minutes (0-59), or ask only for the hour";
     }
     const note = ROUND_NOTE[language];
     // "0,(1) + 0,(2) = ?" lưu 0.3333333333333333, sai số 1e-16: không ai gõ đúng (đo 27/12).
@@ -2723,6 +2725,21 @@ function fitNumericBox(c: C, language: string): string | null {
     } catch { /* phép tính kiểu lập trình (//, %): đáp số là số nguyên, không cần câu dặn */ }
     if (note && decimals > 0 && !SAYS_ROUND.test(plain(block.markdown)) && Math.abs(exact - answer) > 1e-9 * Math.max(1, Math.abs(answer))) block.markdown += `\n\n${note(decimals)}`;
     return problem;
+}
+
+/**
+ * Hỏi "mấy giờ" mà kết quả có phút lẻ: một ô số không ghi được, model làm tròn thành đáp án sai ("8 giờ, nấu cơm 30 phút, bây giờ là mấy giờ?" → 9) hay
+ * bịa cách ghi ("8 giờ 30 phút ghi là 830"); đo 27/12: 3/20 bài về giờ rưỡi. Lỗi cứng vì dưới lớp 6 không có lượt giải lại.
+ */
+function oddMinutes(question: string, answer: number): boolean {
+    if (!/mấy giờ|what time/iu.test(question) || /(?:bao nhiêu|mấy|số) \**phút|minutes|kém|trước đó|(?:quarter|half|minutes?) to\b/iu.test(question.replace(/(\d+)\** minutes/giu, "$1 min"))) return false;
+    const plain = question.replace(/[*$]/g, "");
+    if (!Number.isInteger(answer)) return true;
+    if (/mấy giờ rưỡi/iu.test(plain)) return false;
+    const minutes = [...plain.matchAll(/(\d+) (?:phút|minutes?)|\d:(\d\d)(?!\d)|(giờ rưỡi|half past|half an hour|nửa (?:giờ|tiếng))/giu)].map((m) => (m[3] ? 30 : Number(m[1] ?? m[2])));
+    // Kim dài chỉ số 6 là 30 phút: đáp số thành 3,5 hay 3.
+    for (const m of plain.matchAll(/(?:kim (?:dài|phút)|\b(?:minute|long) hand)[^\d\n.;{]{0,40}(\d{1,2})(?!\d)/giu)) minutes.push(Number(m[1]) * 5);
+    return minutes.reduce((a, b) => a + b, 0) % 60 !== 0;
 }
 
 const CLOCK_FACE = /[\u{1F550}-\u{1F567}]/gu;
@@ -3631,6 +3648,9 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const soft = (message: string) => ({ message, soft: true });
     // Sửa đề trước mọi lỗi khác: bài nào có lỗi mềm cũng có thể thành bài dự phòng.
     const form = type === "NUMERIC" ? fitNumericBox(c, input.content_language) : null;
+    if (type === "NUMERIC" && oddMinutes((c.prompt as { markdown: string }[])[0]!.markdown, c.answer as number) && !/phút|minute/iu.test(String(c.unit ?? ""))) {
+        return { soft: false, message: `the time asked for is not a whole hour, and the answer box takes only one number. Keep the same story but give the hour and ask only for the minutes, with ${input.content_language === "vi" ? 'unit "phút", for example "Bây giờ là 8 giờ bao nhiêu phút?" (answer 30)' : 'unit "minutes", for example "It is 8 o\'clock and how many minutes?" (answer 30)'}; never ask "${input.content_language === "vi" ? "mấy giờ" : "what time"}" and never invent a way to type a time as one number` };
+    }
     // moov-app nhận lời giải tới 1.000 ký tự. Bài tính lớp 12 hay viết dài hơn: làm lại, vẫn dài thì trả bài không có lời giải thay vì 422.
     // Lời giải tự sửa lời mình cũng vậy (prod 27/12: "Wait, let me re-calculate… My previous calculation was wrong" hiện cho học sinh).
     const long = typeof c.explanation === "string" && c.explanation.length > 1000;

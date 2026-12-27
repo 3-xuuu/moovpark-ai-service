@@ -3780,8 +3780,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             ["en", "What is 1/2 + 1/4? Write your answer as a simplified fraction.", 0.75, "1/2 + 1/4", {}],
             ["vi", "Tỉ số của 12 và 16 là bao nhiêu? (Viết kết quả dưới dạng phân số tối giản)", 0.75, "12 / 16", {}],
             ["vi", "Hình tròn có bán kính 5 cm. Tính chu vi theo π.", 31.4, "2 * pi * 5", {}],
-            ["vi", "Kim ngắn chỉ giữa số 4 và số 5, kim dài chỉ số 6. Viết câu trả lời bằng số phút tính từ 12 giờ trưa.", 270, "4 * 60 + 30", { unit: "phút" }],
-        ] as const) expect(() => make(lang, q, a, e, over), q).toThrow(expect.objectContaining({ soft: true, message: expect.stringMatching(/answer box only takes|reads a clock/) }));
+        ] as const) expect(() => make(lang, q, a, e, over), q).toThrow(expect.objectContaining({ soft: true, message: expect.stringMatching(/answer box only takes/) }));
         for (const [lang, q, a, e, over] of [
             ["vi", "Tính 1/4 + 2/5. Viết kết quả dưới dạng phân số tối giản. Nhập tử số của phân số đó.", 13, "1*5 + 2*4", {}],
             ["en", "Write 6/8 as a fraction in lowest terms. What is the numerator?", 3, "6 / 2", {}],
@@ -3790,7 +3789,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             ["en", "The circumference of a circle with radius 5 cm is $k\\pi$ cm. What is k?", 10, "2 * 5", {}],
             ["vi", "Kim ngắn chỉ giữa số 4 và số 5, kim dài chỉ số 6. Đồng hồ chỉ 4 giờ bao nhiêu phút?", 30, "6 * 5", { unit: "phút" }],
             ["vi", "Bộ phim dài 2 giờ. Hỏi bộ phim dài bao nhiêu phút?", 120, "2 * 60", { unit: "phút" }],
-        ] as const) expect(() => make(lang, q, a, e, over), q).not.toThrow(/answer box only takes|reads a clock/);
+        ] as const) expect(() => make(lang, q, a, e, over), q).not.toThrow(/answer box only takes/);
         // Hệ số của π: "π cm" đứng cạnh ô.
         expect(make("en", "A circle has a radius of 5 cm. What is its circumference in terms of $\\pi$?", 10, "2 * 5", { unit: "cm" }).content.unit).toBe("π cm");
         expect(make("vi", "Hình tròn có bán kính 5 cm. Tính chu vi theo π.", 10, "2 * 5").content.unit).toBe("π");
@@ -3822,6 +3821,21 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(shown("en", "Six friends share a round table and 4 pizzas. How many pizzas does each get?", 0.67, "4 / 6", { tolerance: 0.005 })).toContain("2 decimal places");
         // Bỏ ví dụ trùng đáp số thì đơn vị nói thay.
         expect(make("en", "A circle has a radius of 5 cm. Give its circumference as a multiple of π (e.g., if the answer is 10π, enter 10).", 10, "2 * 5", { unit: "cm" }).content).toMatchObject({ unit: "π cm", prompt: [{ markdown: "A circle has a radius of 5 cm. Give its circumference as a multiple of π." }] });
+    });
+
+    it("NUMERIC chủ đề giờ giấc: dặn trước ô chỉ ghi được một số", () => {
+        const sent = (type: "NUMERIC" | "MCQ", topic: string) => String(buildActivityMessages(ofType(type, { content_language: "vi", topic, objective: null })).at(-1)!.content);
+        for (const topic of ["Xem đồng hồ", "xem dong ho", "Giờ, phút", "tính thời gian"]) expect(sent("NUMERIC", topic), topic).toContain("The learner types one number");
+        expect(sent("NUMERIC", "Bảng nhân 3")).not.toContain("The learner types one number");
+        expect(sent("MCQ", "Xem đồng hồ")).not.toContain("The learner types one number");
+    });
+
+    it("NUMERIC hỏi mấy giờ mà kết quả có phút lẻ → soạn lại (đo 27/12: 8 giờ + 30 phút = 9)", () => {
+        const clock = (question: string, answer: number, unit: string | null = null) => () => toActivity(ofType("NUMERIC", { content_language: /[à-ỹ]/i.test(question) ? "vi" : "en", subject: "Toán", source: null, topic: null, instructions: null, learner_age: 8 }), { title: /[à-ỹ]/i.test(question) ? "Xem đồng hồ" : "Clock", question, answer, answer_expression: String(answer), tolerance: 0, unit, explanation: /[à-ỹ]/i.test(question) ? "Ta cộng giờ." : "Add the time." });
+        for (const [q, a] of [["Đồng hồ chỉ **8 giờ**. Mẹ nấu cơm trong **30 phút**. Bây giờ là mấy giờ?", 9], ["Đồng hồ chỉ 7 giờ 15 phút, đi thêm 20 phút nữa. Hỏi bây giờ là mấy giờ? (8 giờ 30 phút ghi là 830)", 735], ["The film starts at 3:00 and lasts 45 minutes. What time does it end?", 4], ["Kim ngắn chỉ giữa số 3 và số 4. Kim dài chỉ đúng số 6. Đồng hồ đang chỉ mấy giờ?", 3.5], ["Kim ngắn nằm giữa số 3 và số 4. Kim dài chỉ số 6. Đồng hồ đang chỉ mấy giờ rưỡi?", 3.5]] as const)
+            expect(clock(q, a), q).toThrow(expect.objectContaining({ soft: false, message: expect.stringContaining("not a whole hour") }));
+        for (const [q, a, unit] of [["Đồng hồ chỉ 8 giờ 30 phút. Mẹ nấu cơm trong 30 phút. Bây giờ là mấy giờ?", 9], ["Đồng hồ chỉ 7 giờ. Lan chơi đàn trong 1 giờ. Bây giờ là mấy giờ?", 8], ["Lúc 5 giờ rưỡi, An học thêm nửa giờ. Bây giờ là mấy giờ?", 6], ["Đồng hồ chỉ 2 giờ 10 phút, thêm 45 phút nữa. Bây giờ là 2 giờ bao nhiêu phút?", 55, "phút"], ["Đồng hồ chỉ 8 giờ kém 15 phút. 15 phút nữa là mấy giờ?", 8], ["It is 3:30. What time is it 30 minutes later?", 4], ["Kim ngắn chỉ số 3, kim dài chỉ số 12. Đồng hồ đang chỉ mấy giờ?", 3], ["Kim ngắn nằm giữa số 3 và số 4. Kim dài chỉ số 6. Đồng hồ đang chỉ mấy giờ rưỡi?", 3]] as const)
+            expect(clock(q, a, unit ?? null), q).not.toThrow(/not a whole hour/);
     });
 
     it("mặt đồng hồ đúng giờ trong đề (đo 27/12: model vẽ 🕒 cho mọi giờ)", () => {
