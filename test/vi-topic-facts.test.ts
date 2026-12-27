@@ -62,10 +62,12 @@ describe("kiến thức Tiếng Việt AI hay dạy sai: c/k/q, g/gh, ng/ngh, h�
         expect(fixSpellingRule("Viết gh trước e (ghế), viết ng trước u (ngủ) và viết ng trước e (nghe).")).toBe("Quy tắc: viết gh trước i, e, ê; viết g trước các chữ còn lại. Viết ngh trước i, e, ê; viết ng trước các chữ còn lại.");
         expect(wrongSpellingRule('Chữ **c** đứng trước các nguyên âm a, o, ê.')).toContain("c đứng trước các nguyên âm a, o, ê");
         expect(wrongSpellingRule("k luôn đứng trước a và o")).not.toBeNull();
-        for (const ok of ["Âm c đứng trước i, e, ê viết là **k**.", "Khi ng đứng trước i, e, ê, ta thêm h thành ngh.", "Lỗi hay gặp: viết ng trước e, ê, i.", "Khi g đứng trước i, hai chữ ghép thành gi.", "Đừng viết ng trước e.", "Viết g trước i trong từ gì, gìn.", "Viết gh trước e, viết ng trước ô (ngồi).", 'Chữ "k" được viết trước các nguyên âm i, y, e, ê.', "Chữ c không đứng trước i, e, ê.", "Không viết ng trước e.", "Ta viết ngh trước nguyên âm i, e và ê.", "Bé đi học trước anh."]) {
+        for (const ok of ["Âm c đứng trước i, e, ê viết là **k**.", "Khi ng đứng trước i, e, ê, ta thêm h thành ngh.", "Lỗi hay gặp: viết ng trước e, ê, i.", "Khi g đứng trước i, hai chữ ghép thành gi.", "Đừng viết ng trước e.", "Khi c đứng trước i, e, ê, ta dùng chữ k.", "Khi âm ng đứng trước i, e, ê, em viết ngh.", "Âm c đứng trước i, e, ê ghi là k.", "Âm c trước i, e, ê: viết k.", "Viết g trước i trong từ gì, gìn.", "Viết gh trước e, viết ng trước ô (ngồi).", 'Chữ "k" được viết trước các nguyên âm i, y, e, ê.', "Chữ c không đứng trước i, e, ê.", "Không viết ng trước e.", "Ta viết ngh trước nguyên âm i, e và ê.", "Bé đi học trước anh."]) {
             expect(wrongSpellingRule(ok), ok).toBeNull();
             expect(fixSpellingRule(ok)).toBe(ok);
         }
+        expect(wrongSpellingRule("Viết g trước e, ê, i và viết gh trước a, o.")).not.toBeNull();
+        expect(wrongSpellingRule("Viết ng trước e, ê, i còn ngh đứng trước các âm còn lại.")).not.toBeNull();
         const fill = (subject: string) => toActivity(input({ requested_type: "FILL_BLANK", topic: "Quy tắc viết g, gh, ng, ngh", subject }), { title: "Chính tả", text: "Chị thích {{1}}e nhạc.", blanks: [{ answers: ["ngh"], caseSensitive: false }], explanation: "Viết ng trước e (nghe)." }).content as { explanation: string };
         expect(fill("Tiếng Việt").explanation).toBe("Quy tắc: viết ngh trước i, e, ê; viết ng trước các chữ còn lại.");
         // Bài khác nói về thứ tự chữ cái: không phải luật chính tả.
@@ -96,7 +98,15 @@ describe("kiến thức Tiếng Việt AI hay dạy sai: c/k/q, g/gh, ng/ngh, h�
         // Không lựa chọn nào chắc sai → cách viết sai của chính đáp án.
         expect(texts(["cá", "kí", "ki"])).toEqual(["cá", "ká", "qá"]);
         // Đáp án đánh dấu nhầm (hay code không biết): không đụng tới lựa chọn nào.
-        for (const list of [["cuyển sách", "quyển sách", "kuyển sách"], ["cuả cam", "quả cam", "kuả cam"], ["cuyển sách", "kuyển sách", "qyển sách"], ["cuốc", "quốc", "kuốc"], ["con ká", "con cá", "con qá"], ["cua", "qua", "kua"], ["quốc ca", "cuốc ca", "kuốc ca", "quấc ca"]]) expect(texts(list), list[0]).toEqual([...list].sort());
+        for (const list of [["cuyển sách", "quyển sách", "kuyển sách"], ["cuả cam", "quả cam", "kuả cam"], ["cuyển sách", "kuyển sách", "qyển sách"], ["cuốc", "quốc", "kuốc"], ["con ká", "con cá", "con qá"], ["cua", "qua", "kua"], ["quả cam", "cuả cam", "quã cam"], ["quốc ca", "cuốc ca", "kuốc ca", "quấc ca"]]) expect(texts(list), list[0]).toEqual([...list].sort());
+        // Câu hỏi còn ngữ cảnh khác: code không chắc.
+        const asked = (question: string, topic: string, list: string[]) => {
+            const a = toActivity(input({ requested_type: "MCQ", topic }), { title: "Chính tả", question, options: list.map((text, i) => ({ text, correct: i === 0 })), explanation: "Nhớ luật chính tả." }, () => 0.99).content as { options: { text: string }[] };
+            expect(settledByCode(a), question).toBe(false);
+            expect((a as unknown as { explanation: string }).explanation).toBe("Nhớ luật chính tả.");
+            return a.options.map((o) => o.text).sort();
+        };
+        for (const [q, topic, list] of [["Điền vào chỗ trống: Bé ___ ngơi. Từ nào viết đúng chính tả?", "Âm ngh", ["nghĩ", "nghỉ", "ngỉ"]], ["Mẹ ___ chuyện cho bé. Chọn từ viết đúng.", "Quy tắc viết c, k, q", ["kẻ", "kể", "cể"]], ["Từ nào viết đúng chính tả?", "Quy tắc viết c, k, q", ["cuyển sách", "quyển sách", "kuyển sách"]]] as const) expect(asked(q, topic, [...list])).toEqual([...list].sort());
         for (const wrong of ["nghĩ ngơi", "nghi ngơi"]) expect(texts([wrong, "nghỉ ngơi", "ngỉ ngơi"], { topic: "Âm ngh" }), wrong).toEqual([wrong, "nghỉ ngơi", "ngỉ ngơi"].sort());
         expect(texts(["nghỉ ngơi", "nghi ngơi"], { topic: "Âm ngh" })).toEqual(["nghỉ ngơi", "ngỉ ngơi"].sort());
         expect(texts(["nghỉ ngơi", "nghi ngơi"], { topic: "Quy tắc viết g, gh, ng, ngh" })).toEqual(["nghỉ ngơi", "ngỉ ngơi"].sort());
@@ -106,7 +116,7 @@ describe("kiến thức Tiếng Việt AI hay dạy sai: c/k/q, g/gh, ng/ngh, h�
     });
 
     it("câu hỏi từ viết CHƯA đúng: giữ nguyên lựa chọn", () => {
-        for (const [topic, list] of [["Quy tắc viết g, gh, ng, ngh", ["nge nhạc", "ghế gỗ", "ngôi nhà"]], ["Quy tắc viết c, k, q", ["cuyển sách", "kéo", "cá vàng"]], ["Phân biệt c/k", ["céo", "con cá", "mắt kính"]]] as const) for (const ask of ["chưa đúng", "sai", "không đúng"]) {
+        for (const [topic, list] of [["Quy tắc viết g, gh, ng, ngh", ["nge nhạc", "ghế gỗ", "ngôi nhà"]], ["Quy tắc viết c, k, q", ["cuyển sách", "kéo", "cá vàng"]], ["Phân biệt c/k", ["céo", "con cá", "mắt kính"]]] as const) for (const ask of ["chưa đúng", "sai", "không đúng", "cần sửa lại để viết đúng"]) {
             const a = toActivity(input({ requested_type: "MCQ", topic }), { title: "Chính tả", question: `Từ nào viết ${ask} chính tả?`, options: list.map((text, i) => ({ text, correct: i === 0 })), explanation: "Nhớ luật chính tả." }, () => 0.99).content as { options: { text: string }[]; explanation: string };
             expect(a.options.map((o) => o.text).sort(), topic + ask).toEqual([...list].sort());
             expect(a.explanation).toBe("Nhớ luật chính tả.");
@@ -126,6 +136,7 @@ describe("kiến thức Tiếng Việt AI hay dạy sai: c/k/q, g/gh, ng/ngh, h�
         for (const [q, o] of [["Điền chữ: ...ua", ["c", "k", "q"]], ["Từ nào là đồ vật?", ["kéo", "ki"]], ["Từ nào có âm ng?", ["ngủ", "nghỉ ngơi"]], ["Từ nào không có âm ngh?", ["ngủ", "nghe"]],
             // "học", "bóng" cũng có chữ đó; câu hỏi còn điều kiện khác; tên riêng, từ mượn; câu hỏi về luật chứ không phải điền vào từ.
             ["Từ nào có chữ c?", ["cá", "học", "kẹo"]], ["Từ nào có chữ ng?", ["ngủ", "bo\u0301ng", "ghế"]], ["Từ nào có chữ ng?", ["bóng", "ghế", "kẹo"]], ["Từ nào có chữ c ở cuối?", ["cá", "học", "kẹo"]], ["Từ nào bắt đầu bằng chữ c và chỉ con vật?", ["cốc", "kiến", "quạ"]],
+            ["Chỉ con vật: từ nào bắt đầu bằng chữ c?", ["cốc", "kiến", "quạ"]], ["Trước a, o, u,...em viết chữ nào?", ["c", "k", "q"]], ["Điền chữ: tỉnh ...on Tum", ["K", "C", "Q"]],
             ["Từ nào chỉ con vật và bắt đầu bằng chữ c?", ["cốc", "kiến", "quạ"]], ["Từ nào chỉ con vật và viết đúng chính tả?", ["kéo", "cá"]], ["Từ nào viết đúng chính tả?", ["cuyển sách", "kuyển sách", "qyển sách"]],
             ["Trước các nguyên âm a, ă, â, o, ô, ơ, u, ư… em viết chữ nào?", ["c", "k", "q"]], ["Khi đứng trước i, e, ê… âm “cờ” được viết bằng chữ nào?", ["k", "c", "q"]], ["Điền chữ: chim ...u gáy", ["c", "k", "q"]],
             ["Điền chữ: Bắc ...ạn", ["k", "c", "q"]], ["Điền chữ: quần ...a-ki", ["k", "c", "q"]], ["Điền chữ: hát ...araoke", ["k", "c", "q"]], ["Chữ nào không điền được vào ...éo?", ["c", "k"]]] as const) expect(settledByCode(mcq(q, o)), q).toBe(false);
@@ -142,7 +153,13 @@ describe("kiến thức Tiếng Việt AI hay dạy sai: c/k/q, g/gh, ng/ngh, h�
         expect(answers("Bạn {{1}}uyễn An ở {{2}}on Tum. Anh mặc quần {{3}}a-ki, hát {{4}}araoke.", "Ng", "K", "k", "k")).toEqual(["Ng", "K", "k", "k"]);
         const en = toActivity(input({ requested_type: "FILL_BLANK", topic: "Âm c, k", subject: "Tiếng Anh" }), { title: "Chữ c và k", text: "Thành phố là {{1}}ity.", blanks: [{ answers: ["c"], caseSensitive: false }], explanation: "Nhớ mặt chữ tiếng Anh." }).content as { blanks: { answers: string[] }[] };
         expect(en.blanks[0]!.answers[0]).toBe("c");
+        for (const text of ["Bắc {{1}}ạn rất đẹp.", "Hồng {{1}}ông rất đông.", "Nhà em ở {{1}}on Tum."]) {
+            const name = toActivity(input({ requested_type: "FILL_BLANK", topic: "Quy tắc viết c, k, q" }), { title: "Chính tả", text, blanks: [{ answers: ["k"], caseSensitive: false }], explanation: "Tên riêng này viết bằng chữ k." }).content as { blanks: { answers: string[] }[]; explanation: string };
+            expect([name.blanks[0]!.answers[0], name.explanation], text).toEqual(["k", "Tên riêng này viết bằng chữ k."]);
+        }
         const well = toActivity(input({ requested_type: "FILL_BLANK", topic: "Quy tắc viết g, gh, ng, ngh" }), { title: "Chính tả", text: "Nước {{1}}iếng rất mát.", blanks: [{ answers: ["g"], caseSensitive: false }], explanation: "Giếng viết bằng gi." }).content as { explanation: string };
         expect(well.explanation).toBe("Giếng viết bằng gi.");
+        const copy = toActivity(input({ requested_type: "FILL_BLANK", topic: "Quy tắc viết c, k, q" }), { title: "Chính tả", text: "Chép lại từ trong ngoặc: {{1}} (con cá)", blanks: [{ answers: ["con cá"], caseSensitive: false }], explanation: "Chép đúng từng chữ." }).content as { text: string };
+        expect(copy.text).toContain("(con cá)");
     });
 });
