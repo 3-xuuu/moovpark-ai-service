@@ -106,10 +106,13 @@ describe("kiến thức Tiếng Việt AI hay dạy sai: c/k/q, g/gh, ng/ngh, h�
             expect((a as unknown as { explanation: string }).explanation).toBe("Nhớ luật chính tả.");
             return a.options.map((o) => o.text).sort();
         };
-        for (const [q, topic, list] of [["Điền vào chỗ trống: Bé ___ ngơi. Từ nào viết đúng chính tả?", "Âm ngh", ["nghĩ", "nghỉ", "ngỉ"]], ["Mẹ ___ chuyện cho bé. Chọn từ viết đúng.", "Quy tắc viết c, k, q", ["kẻ", "kể", "cể"]], ["Từ nào viết đúng chính tả?", "Quy tắc viết c, k, q", ["cuyển sách", "quyển sách", "kuyển sách"]]] as const) expect(asked(q, topic, [...list])).toEqual([...list].sort());
+        for (const [q, topic, list] of [["Điền vào chỗ trống: Bé ___ ngơi. Từ nào viết đúng chính tả?", "Âm ngh", ["nghĩ", "nghỉ", "ngỉ"]], ["Mẹ ___ chuyện cho bé. Chọn từ viết đúng.", "Quy tắc viết c, k, q", ["kẻ", "kể", "cể"]], ["Từ nào viết đúng chính tả?", "Quy tắc viết c, k, q", ["cuyển sách", "quyển sách", "kuyển sách"]],
+            ["Từ nào viết đúng theo quy tắc viết chữ k?", "Quy tắc viết c, k, q", ["cá", "kẻ", "cẻ"]]] as const) expect(asked(q, topic, [...list])).toEqual([...list].sort());
         for (const wrong of ["nghĩ ngơi", "nghi ngơi"]) expect(texts([wrong, "nghỉ ngơi", "ngỉ ngơi"], { topic: "Âm ngh" }), wrong).toEqual([wrong, "nghỉ ngơi", "ngỉ ngơi"].sort());
         expect(texts(["nghỉ ngơi", "nghi ngơi"], { topic: "Âm ngh" })).toEqual(["nghỉ ngơi", "ngỉ ngơi"].sort());
         expect(texts(["nghỉ ngơi", "nghi ngơi"], { topic: "Quy tắc viết g, gh, ng, ngh" })).toEqual(["nghỉ ngơi", "ngỉ ngơi"].sort());
+        // Thay không đủ thì giữ cả câu, không để còn hai lựa chọn.
+        expect(texts(["nghỉ ngơi", "nghĩ ngơi", "nghi ngơi", "ngỉ ngơi"], { topic: "Âm ngh" })).toEqual(["nghỉ ngơi", "nghĩ ngơi", "nghi ngơi", "ngỉ ngơi"].sort());
         // "gi" không theo luật g/gh, bài khác: giữ nguyên.
         expect(texts(["giếng", "gì", "gế"], { topic: "Quy tắc viết g, gh" })).toEqual(["giếng", "gì", "gế"].sort());
         expect(texts(["kéo", "ki", "céo"], { topic: "Từ chỉ đồ vật" })).toEqual(["céo", "ki", "kéo"]);

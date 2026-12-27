@@ -904,7 +904,7 @@ const breaksRule = (text: string) =>
 const ASKS_WRONG = /(?<!\p{L})(?:sai|không|chưa|chẳng|nhầm|lỗi|sửa|hỏng|trừ)(?!\p{L})/u;
 // Khớp từ đầu tới cuối câu hỏi: "Bé ___ ngơi. Từ nào viết đúng chính tả?", "Chỉ con vật: từ nào…" còn điều kiện khác nên code không chắc.
 const ASKS_WORD = String.raw`^[^\p{L}]*(?:(?:em )?(?:hãy )?(?:chọn|tìm) )?(?:trong (?:các|những) (?:từ|tiếng)(?: (?:sau|dưới))?(?: đây)?,? )?(?:từ|tiếng) (?:nào )?(?:(?:sau|dưới) đây )?(?:được )?`;
-const ASKS_RIGHT = new RegExp(String.raw`${ASKS_WORD}viết đúng(?: quy tắc)?(?: chính tả)?(?: theo quy tắc [^?.]*)?[^\p{L}]*$`, "u");
+const ASKS_RIGHT = new RegExp(String.raw`${ASKS_WORD}viết đúng(?: quy tắc)?(?: chính tả)?(?: theo quy tắc (?:chính tả|đã học))?[^\p{L}]*$`, "u");
 const ASKS_INITIAL = new RegExp(String.raw`${ASKS_WORD}(?:viết|có|bắt đầu|mở đầu)(?: bằng| với)? (?:(?:phụ|âm|chữ|đầu) )*["“]?(ngh|gh|ng|g|k|c)["”]?[^\p{L}]*$`, "u");
 /** "...éo" chọn c, k hay q: phần sau chỗ trống; null khi không phải câu đó, hay là tên riêng, từ mượn ("Bắc ...ạn", "...on Tum", "...araoke") không theo luật. */
 function gapRest(input: ActivityGenerateRequestT, question: string, options: { text: string; correct: boolean }[]): string | null {
@@ -937,6 +937,8 @@ function ruleSpelled(input: ActivityGenerateRequestT, question: string, options:
     const wrong = ({ c: ["k", "q"], k: ["c", "q"], g: ["gh"], gh: ["g"], ng: ["ngh"], ngh: ["ng"] }[x] ?? []).map((y) => misspell(key, x, y));
     const sure = options.filter((o) => !o.correct && breaksRule(o.text));
     const spare = wrong.filter((w) => breaksRule(w) && !sure.some((o) => o.text.toLowerCase() === w.toLowerCase()));
+    // Bỏ lựa chọn không chắc mà còn 2 thì em đoán mò cũng trúng: để nguyên cho lượt kiểm của model.
+    if (Math.min(options.length, 1 + sure.length + spare.length) < Math.min(options.length, 3)) return false;
     for (const o of options) if (!o.correct && !sure.includes(o) && spare.length) sure.push(Object.assign(o, { text: spare.shift()! }));
     if (!sure.length || (sure.length < options.length - 1 && requestedCount("MCQ", input.instructions))) return false;
     options.splice(0, options.length, ...options.filter((o) => o.correct || sure.includes(o)).map((o, i) => ({ ...o, id: "abcdefgh"[i]! })));
