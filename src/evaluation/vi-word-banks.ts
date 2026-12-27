@@ -128,6 +128,8 @@ const TERMS = `chủ ngữ, vị ngữ, trạng ngữ, bổ ngữ, định ngữ
     Ngô Quyền, Lê Lợi, Quang Trung, Nguyễn Huệ, Nguyễn Trãi, Lý Bí, Phùng Hưng, Trương Định, Lê Hoàn, Kim Đồng, Bác Hồ, Hùng Vương, Hồ Xuân Hương, Bà Huyện Thanh Quan, Đoàn Thị Điểm, Nguyễn Đình Chiểu, Nguyễn Khuyến, Trần Tế Xương, Tố Hữu,
     Xuân Diệu, Huy Cận, Hàn Mặc Tử, Chế Lan Viên, Nam Cao, Ngô Tất Tố, Vũ Trọng Phụng, Thạch Lam, Tô Hoài, Xuân Quỳnh, Phạm Tiến Duật, Nguyễn Quang Sáng, Nguyễn Thành Long, Nguyễn Minh Châu, Lê Minh Khuê, Trần Đăng Khoa,
     Thục Phán, Yết Kiêu, Sọ Dừa, Huỳnh Thúc Kháng, Mỵ Châu Trọng Thuỷ, Mị Châu Trọng Thuỷ, Hoàng Liên Sơn`;
+/** Bỏ thanh điệu, giữ ă â ê ô ơ ư. */
+export const toneless = (s: string) => s.normalize("NFD").replace(/[\u0300\u0301\u0303\u0309\u0323]/g, "").normalize("NFC");
 export const unmark = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D");
 const TERM_OF = new Map(TERMS.split(/\s*,\s*/).filter((t) => t.includes(" ")).map((t) => [unmark(t).toLowerCase(), t]));
 const oneOf = (terms: string[]) => `(?<![\\p{L}\\p{M}])(?:${terms.sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}\\p{M}])`;
@@ -199,11 +201,17 @@ export const misspell = (phrase: string, from: string, to: string) => {
     return syllables.map((s, i) => {
         if (i !== at) return s;
         // "giếng" là gi + iêng, "giềng" viết một chữ i: "riếng", không phải "rếng"; "củ giềng", không phải "giiềng".
-        const rest = from === "gi" && /^ê/u.test(s.slice(2).normalize("NFD").replace(/[\u0300\u0301\u0303\u0309\u0323]/g, "").normalize("NFC")) ? s.slice(1) : s.slice(from.length);
+        const rest = from === "gi" && /^ê/u.test(toneless(s.slice(2))) ? s.slice(1) : s.slice(from.length);
         const start = to === "gi" && /^i/u.test(rest.normalize("NFD")) ? "g" : to;
         return (/^\p{Lu}/u.test(s) ? start[0]!.toUpperCase() + start.slice(1) : start) + rest;
     }).join(" ");
 };
+// Từ chắc chắn viết đúng của bài c/k, g/gh, ng/ngh: cụm trong kho, từng tiếng của cụm có âm đầu đó, và các từ AI hay lấy làm đáp án (đo 27/12).
+const KNOWN_SPELLINGS = new Set([
+    ...INITIAL_PHRASES.flatMap((g) => ["c", "k", "g", "gh", "ng", "ngh"].flatMap((x) => (g[x] ?? []).flatMap((p) => [p, ...p.split(" ").filter((s) => initialOf(s) === x)]))),
+    ...phrases("nghỉ ngơi, nghĩ ngợi, nghi ngờ, nghề, người, ngồi, kính, kê, cáo, cô, cửa, ghé, ghép, gạo, gấu"),
+]);
+export const knownSpelling = (text: string) => KNOWN_SPELLINGS.has(text.normalize("NFC").toLowerCase().trim());
 /** Cụm từ của các âm đầu bài đang luyện; các âm không cùng một nhóm dễ lẫn thì không có. */
 export function initialPhrases(initials: readonly string[]): Record<string, string[]> | undefined {
     const group = initials.length >= 2 ? INITIAL_PHRASES.find((g) => initials.every((x) => x in g)) : undefined;
