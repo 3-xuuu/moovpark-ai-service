@@ -169,6 +169,8 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   `near_miss` + câu mẫu dự phòng (hint-v2), sinh bài theo đúng số lượng gõ tắt (v3), dịch giữ đáp án viết tắt (v2). Đọc file:
   nhận loại theo nội dung (`%PDF-`, zip có `word/document.xml`) trước đuôi file, `.txt` UTF-16/windows-1258, chuẩn hoá NFC
   (`src/kb/extract.ts`, dùng chung KB). Eval có case `human-*`. Còn: "15 chỗ trống" mới ra 8–10 ô.
+  27/12: từ tiếng Anh viết đúng mà sai dạng ("play" ở ô "plays", "run" ở ô "ran") KHÔNG phải `near_miss` "spelling" (`otherForm`), để model gợi ý ngữ pháp;
+  gợi ý kể tên mọi lựa chọn sai = lộ (`findLeak`); câu trọng âm, phát âm có câu mẫu riêng (`LISTEN_TEMPLATES`).
   **2026-11-28 — chấm phát âm (nhánh `feat/moov-app-pronunciation`)**: tính năng 3. User chốt máy chấm nói Alibaba
   (智能科教内容生成平台 → 口语评测, chỉ aliyun.com bản Trung Quốc, 0,004 tệ/lượt) vì rẻ hơn Azure ~6 lần. Tài liệu Alibaba
   không có API server "gửi file nhận điểm" → app gọi Alibaba bằng SDK; `POST /api/moov-app/pronunciation/warrant` cấp vé

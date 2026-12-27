@@ -203,6 +203,27 @@ describe("sai gần đúng (học sinh gõ thật: thiếu dấu, gõ nhầm, th
         expect(numericNearMiss(-60, 6)).toBeNull();
     });
 
+    it("từ tiếng Anh viết đúng nhưng sai dạng không phải sai chính tả (prod 27/12)", () => {
+        const forms = [["play", "plays"], ["plays", "play"], ["finish", "finished"], ["run", "ran"], ["man", "men"], ["write", "wrote"], ["watch", "watches"], ["study", "studies"], ["study", "studied"],
+            ["dance", "danced"], ["stop", "stopped"], ["big", "bigger"], ["quick", "quickly"], ["easy", "easily"], ["have live", "have lived"], ["has lived", "have lived"], ["don't like", "doesn't like"], ["don’t like", "doesn’t like"], ["his", "him"],
+            ["photo", "photos"], ["photos", "photo"], ["am playing", "is playing"], ["was playing", "is playing"], ["isn't", "wasn't"], ["a apple", "an apple"], ["two hundreds", "two hundred"], ["rain", "rainy"]];
+        for (const [given, answer] of forms) expect(blankNearMiss(given!, [answer!], false), `${given} → ${answer}`).toBeNull();
+        // Gõ sai thật (kể cả thêm đuôi sai luật) vẫn nhắc chính tả.
+        const typos = [["writeing", "writing"], ["gos", "goes"], ["stoped", "stopped"], ["studyed", "studied"], ["babys", "babies"], ["swiming", "swimming"], ["knifes", "knives"], ["realy", "really"], ["gras", "grass"], ["clas", "class"], ["pensils", "pencils"], ["becouse", "because"], ["wich", "which"], ["ha", "has"], ["have livd", "have lived"], ["alway", "always"], ["potatos", "potatoes"], ["realy", "really"], ["biếts", "biết"], ["it’s", "it's"]];
+        for (const [given, answer] of typos) expect(blankNearMiss(given!, [answer!], false), `${given} → ${answer}`).toBe("spelling");
+    });
+
+    it("sai dạng từ: bậc 1, 2 không nêu đuôi phải thêm, bậc 3 thì được", () => {
+        const verb = (given: string, hint_level: number) => prep(req({ type: "FILL_BLANK", title: "Grammar", content: { text: "Tom {{1}} TV every evening.", blanks: [{ answers: ["watches"], caseSensitive: false }] } }, { blanks: [given] }, { language: "en", hint_level }));
+        for (const hint of ["Tom is one person. Try adding 'es' to the verb.", "Tom is one person, so the verb takes -es.", "Chủ ngữ là số ít, em thêm đuôi -es nhé."]) {
+            expect(slipProblem(hint, verb("watch", 1)), hint).toMatch(/which ending to add/);
+            expect(slipProblem(hint, verb("watch", 3)), hint).toBeNull();
+        }
+        const run = prep(req({ type: "FILL_BLANK", title: "Grammar", content: { text: "He {{1}} to school yesterday.", blanks: [{ answers: ["ran"], caseSensitive: false }] } }, { blanks: ["run"] }, { language: "en", hint_level: 1 }));
+        expect(slipProblem("This verb is irregular: it does not take -ed.", run)).toBeNull();
+        expect(slipProblem("Who watches TV? What does that change in the verb?", verb("watch", 2))).toBeNull();
+    });
+
     it("gửi kiểu sai gần đúng cho model theo từng ô", () => {
         const p = prep(req(fill, { blanks: ["la cay", "re"] }));
         const data = JSON.parse(/<data type="hint_input">(.*)<\/data>/s.exec(String(buildHintMessages(p)[1]?.content))![1]!);
