@@ -17,14 +17,16 @@ describe("bài \"điền chữ cái còn thiếu\" tiếng Anh: server in từ k
         for (const topic of ["Fill letters: shoulder, stomach, neck", "Fill in the missing letters: waterfall", "Missing letters: balcony", "điền chữ cái còn thiếu pineapple, onion", "chinh ta dien chu cai thieu sunny cloudy",
             "chính tả trường học điền chữ cái library homework", "h_sp_tal, c_nema", "kitch_n", "c_t, d_g", "b__k", "Nhìn tranh điền chữ cái còn thiếu: cat", "Fill in the letters to complete the words",
             "Fill in missing vowels", "Dùng dạng điền chữ cái còn thiếu", "Fill in the missing letters a, e, i, o, u", "Fill letters: a cat, a dog",
-            "Hoàn thành từ bằng chữ cái còn thiếu", "Điền thêm chữ cái để hoàn thành từ", "Fill in the missing letters (first letter given): neck"]) expect(letterGapLesson({ topic }), topic).toBe(true);
+            "Hoàn thành từ bằng chữ cái còn thiếu", "Điền thêm chữ cái để hoàn thành từ", "Fill in the missing letters (first letter given): neck", "Fill in the missing letters: country and capital city",
+            "Điền chữ cái còn thiếu: các từ em hay bị sai", "Fill in the missing letters: go or do, make, play", "Fill in the missing letters: neck. Use lower case letters", "v_t, v_n", "dr_v_r"]) expect(letterGapLesson({ topic }), topic).toBe(true);
         for (const topic of ["Fill in the letter to your friend", "Writing letters and emails", "Capital letters and full stops", "Điền chữ cái A, B, C vào ô trống", "Fill in the blanks: present simple", "Chữ cái A đến M", "She ___ to school",
             // Chữ cái chính là đáp án: bảng chữ cái, ghép theo chữ, chọn A–D; luyện âm sh/ch, chữ đầu, chữ câm.
             "Alphabet: fill in the missing letters", "bảng chữ cái: điền chữ cái còn thiếu", "Fill in the correct letters A-H", "Điền chữ cái A-D", "Điền chữ cái A, B, C hoặc D", "Điền chữ cái A hoặc B",
             "Fill in the missing letters: sh or ch", "Fill in the missing letters: first letter", "điền chữ cái đầu của từ", "silent letters: fill in the missing letters",
             // Tên bài, tên file có gạch dưới; giáo viên bảo đừng ra dạng này.
-            "Fill in the missing letters A - Z", "Fill in the missing letters: s or es", "Fill in the missing letters: b or d", "Fill in the letters T or F", "Fill in the missing capital letters", "wh_questions", "th_words", "ch_sh_sounds", "T_shirt",
+            "Fill in the missing letters A - Z", "Fill in the missing letters: s or es", "Fill in the missing letters: b or d", "Fill in the letters T or F", "Fill in the missing capital letters", "Fill in the missing letters: tr or dr", "like + V_ing", "Would like + to_V", "S_V_O", "wh_questions", "th_words", "ch_sh_sounds", "T_shirt",
             "I___a student", "present_simple", "Unit_two_vocab.pdf", "be_going_to", "part_b", "Không dùng dạng điền chữ cái còn thiếu", "Do not use missing letters", "đừng cho điền chữ cái", "Don't fill letters"]) expect(letterGapLesson({ topic }), topic).toBe(false);
+        for (const note of ["Không phân biệt chữ hoa, chữ thường", "Nhớ viết hoa tên riêng", "khong viet hoa", "no capital letters"]) expect(letterGapLesson({ topic: "Điền chữ cái còn thiếu: neck, shoulder" }, note), note).toBe(true);
         // Mục tiêu là của cả bài học: chỉ xét khi chủ đề trống. Lời dặn của giáo viên thì xét.
         expect(letterGapLesson({ topic: "Present simple", objective: "Fill in the missing letters" })).toBe(false);
         expect(letterGapLesson({ topic: " ", objective: "Fill in the missing letters" })).toBe(true);
@@ -91,6 +93,12 @@ for (const leak of ["The missing letter is **e**.", "The missing letter is E.", 
         for (const [ok, n, word] of [["The missing letter is a vowel.", 1, "balcony"], ['The word "a" before the blank tells you it is one thing.', 1, "balcony"], ['The word starts with "e". Two letters are missing in the middle.', 2, "elephant"]] as const) expect(namesMissingLetter(ok, other, n, word), ok).toBe(false);
         // Nhắc lại chữ em đã gõ thì không lộ thêm gì.
         expect(namesMissingLetter('You typed "e", but the blank needs the whole word.', text, 1, "neck", "e")).toBe(false);
+        const house = "My {{1}} (h _ _ s e) is big.";
+        for (const leak of ['The missing letters are "ou".', 'Hai chữ còn thiếu là "ou".']) expect(namesMissingLetter(leak, house, 1, "house"), leak).toBe(true);
+        expect(namesMissingLetter('It starts with "h" and ends with "se".', house, 1, "house")).toBe(false);
+        // Model dịch viết lại từ khuyết khác đi: vẫn bỏ. Đáp án giữ nguyên thì giữ.
+        for (const note of ["( n _ c k )", "(N _ c k)", "(c _)"]) expect(dropStaleGaps(`Cái {{1}} ${note} đau.`, blanks("cổ"), blanks("neck")), note).toBe("Cái {{1}} đau.");
+        expect(dropStaleGaps("My {{1}} (n _ c k) hurts.", blanks("neck"), blanks("neck"))).toBe("My {{1}} (n _ c k) hurts.");
         expect(dropStaleGaps("Cái {{1}} của em (n _ c k) và {{2}} (e l _ v _ n).", blanks("cổ", "eleven"), blanks("neck", "eleven"))).toBe("Cái {{1}} của em và {{2}} (e l _ v _ n).");
     });
 
@@ -131,6 +139,8 @@ describe("lỗi soạn bài khác thấy ở giáo trình Explorer A1 (prod 27/1
         expect(prompt("Which word in \"I **went** home\" is a verb?", "went", "home")).not.toContain("___");
         // Chữ in đậm trong lời dặn, hay sau "the verb": chữ được hỏi tới (động từ, danh từ không đổi dạng thì trùng đáp án).
         expect(prompt("What is the correct past simple form of **cut**?", "cut", "cutted", "cuted")).not.toContain("___");
+        for (const [q, right] of [["Choose the correct past simple form: **cut**", "cut"], ["What is the correct past simple form? **put**", "put"], ["Choose the correct form of the verb: **read** (past simple)", "read"],
+            ["Choose the correct form of the verb in bold.\n\nYesterday I **put** my bag on the chair.", "put"]] as const) expect(prompt(q, right, `${right}ed`), q).toContain(right);
         expect(prompt("Choose the correct past form. The verb **read** never changes its spelling.", "read", "readed")).not.toContain("___");
         expect(prompt("**Hit** is an irregular verb. Which is the correct past form?", "hit", "hitted")).not.toContain("___");
         // Đề không bảo điền: chữ in đậm là chữ được hỏi tới.
@@ -160,6 +170,11 @@ describe("lỗi soạn bài khác thấy ở giáo trình Explorer A1 (prod 27/1
         expect(dialogueOf("Did you watch TV?", "Yes, I did.", "No, I didn't.", "Use did in short answers. \"No, I didn't.\" is wrong here.").explanation).toBe("Use did in short answers.");
         expect(dialogueOf("Did you watch TV?", "Yes, I did.", "No, I didn't.", "\"No, I didn't.\" says the opposite.").explanation).toBe("\"Yes, I did.\" is the reply that fits.");
         expect(dialogueOf("Did you watch TV?", "Yes, I did.", "No, I didn't.", "Use the past. We use did, e.g. No, I didn't.").explanation).toBe("Use the past.");
+        // Không để lại câu cụt, câu dính liền, hay số thứ tự trơ trọi.
+        const long = (e: string) => dialogueOf("Did you watch TV?", "Yes, I did.", "No, I didn't.", e).explanation;
+        expect(long('We use did to ask about the past. We answer "Yes, I did." or "No, I didn\'t." The verb after did does not change.')).toBe("We use did to ask about the past.");
+        expect(long('Say it politely. "No, I didn\'t." is the opposite. Please smile.')).toBe("Say it politely.");
+        expect(long('1. Use did for the past.\n2. "No, I didn\'t." does not fit.\n3. Listen again.')).toBe("1. Use did for the past.\n3. Listen again.");
         // Câu sai vốn đã lệch, câu hỏi về người khác (đoạn trước đã nói), và lời từ chối khi đáp án đúng cũng là từ chối: giữ.
         expect(dialogue("Did you watch TV?", "No, I didn't.", "Yes, I do.")).toBe("Yes, I do.");
         expect(dialogue("I am very sad. Did he win?", "No, he didn't.", "Yes, he did.")).toBe("Yes, he did.");
@@ -182,6 +197,7 @@ describe("lỗi soạn bài khác thấy ở giáo trình Explorer A1 (prod 27/1
         expect(() => passage("Mia wanted to ___ the boats in the ___.", ["see", "sea"])).toThrow(/questions\[0\] has 2 gaps/);
         // Một từ có gạch nối là một chỗ trống, dù nhận hai cách viết.
         expect(passage("Her ___-___ is blue.", ["T-shirt", "T shirt"]).type).toBe("PASSAGE");
+        expect(() => passage("Mia ___ in New ___.", ["lives"])).toThrow(/has 2 gaps/);
         for (const [prompt, answer] of [["Mia wanted to see the boats in the ______.", "sea"], ["Mia lives in ___ ___.", "New York"], ["Mia went to the ___. At the ___ she saw boats.", "beach"], ["The method __init__ makes ___.", "boats"]]) expect(passage(prompt!, [answer!]).type).toBe("PASSAGE");
     });
 

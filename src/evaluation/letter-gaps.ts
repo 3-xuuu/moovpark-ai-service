@@ -12,14 +12,17 @@ const TASK = String.raw`(?:\bfill(?: in)?(?: with)?(?: the| all)?(?: missing| co
 // "Không dùng dạng điền chữ cái còn thiếu", "Do not use missing letters".
 const NEGATED = new RegExp(String.raw`(?:\b(?:khong(?! qua)|not|never|without|avoid)\b|n['’]t\b)[^.,;:\n]{0,40}?${TASK}|\bno (?=missing|fill)${TASK}`, "gu");
 // Bảng chữ cái, điền chữ A–H để ghép cặp hay chọn đáp án: chữ cái là đáp án. Luyện âm (sh/ch), chữ đầu, chữ cuối, chữ câm: từ khuyết in ra sẽ cho luôn chữ đang luyện.
-const LETTER_ANSWER = /\balphabet|\bbang chu cai\b|\b(?:capital|upper ?case|lower ?case) |\b(?:chu|viet) hoa\b|\ba *(?:-|–|den|to) *[b-z]\b|\ba *[,/] *[bcdfgh]\b|\b[a-z]{1,2} (?:or|hoac|hay) [a-z]{1,2}\b|\b(?:first|last|final|initial|beginning|silent|double) (?:letter|consonant|sound)s?\b|\b(?:chu cai|chu|am) (?:dau|cuoi|cam|doi)\b|(?<![\p{L}_])(?:sh|ch|th|wh|ph|ck|kn|wr|qu|ng|ee|oo|ea|oa|ou|ow)(?![\p{L}_])/u;
+const LETTER_ANSWER = /\balphabet|\bbang chu cai\b|\bmissing (?:capital|upper ?case|lower ?case)\b|\bdien (?:them |cac |nhung )*chu (?:cai )?(?:viet )?hoa\b|\ba *(?:-|–|den|to) *[b-z]\b|\ba *[,/] *[bcdfgh]\b|\b(?:[a-z] (?:or|hoac|hay) [a-z]{1,2}|[a-z]{1,2} (?:or|hoac|hay) [a-z]|[b-df-hj-np-tv-z]{2} (?:or|hoac|hay) [b-df-hj-np-tv-z]{2})\b|\b(?:first|last|final|initial|beginning|silent|double) (?:letter|consonant|sound)s?\b|\b(?:chu cai|chu|am) (?:dau|cuoi|cam|doi)\b|(?<![\p{L}_])(?:sh|ch|th|wh|ph|ck|kn|wr|qu|ng|ee|oo|ea|oa|ou|ow)(?![\p{L}_])/u;
 // Giáo viên gõ sẵn từ khuyết: "h_sp_tal", "c_nema", "kitch_n". "present_simple", "be_going_to", "part_b", "wh_questions" là tên bài, tên file.
 const TYPED = /(?<![\p{L}\p{N}_])(?![\p{L}_]*_(?:questions?|words?|sounds?|blends?|verbs?|nouns?|shirts?)(?!\p{L}))(?:[b-df-hj-np-tv-xz]{1,3}(?:_{1,2}\p{L}+)+|\p{L}+_{1,2}(?:[b-df-hj-np-tv-xz]{1,3}(?:_{1,2}\p{L}+)+|[j-np-tv-xz]))(?![\p{L}\p{N}_])/u;
+
+// "like + V_ing", "would like + to_V", "S_V_O" là công thức ngữ pháp.
+const typedPuzzle = (x: string) => [...x.matchAll(new RegExp(TYPED.source, "gu"))].some((m) => !/^v_(?:ing|ed|s|es|inf)$|_v$|^s_v_o$/.test(m[0]));
 
 export function letterGapLesson(input: { topic?: string | null; objective?: string | null }, teacher = ""): boolean {
     // Mục tiêu là của cả bài học (job gửi kèm mọi bài tập): chỉ xét khi chủ đề trống.
     const asked = [input.topic?.trim() || input.objective, teacher].map((x) => plain(x ?? "").replace(NEGATED, " "));
-    return asked.some((x) => new RegExp(TASK, "u").test(x) || TYPED.test(x)) && !asked.some((x) => LETTER_ANSWER.test(x));
+    return asked.some((x) => new RegExp(TASK, "u").test(x) || typedPuzzle(x)) && !asked.some((x) => LETTER_ANSWER.test(x));
 }
 
 export const LETTER_GAP_RULE = `This lesson practises spelling: the learner sees each word with some letters missing and writes the whole word. The app prints that gapped word next to every blank by itself, so you never write single letters, dashes or underscores, and never blank only part of a word. For each word the teacher lists (no list: 5 useful words of the topic) write one short, natural sentence that only that word completes, on its own line, with the whole word replaced by one blank: "Look at the {{1}} on the wall to know the time." with the answer "clock", "The farmer built a wooden {{2}} so the cows stay in the field." with the answer "fence". Never write a practised word itself in the title, in any sentence or as a picture caption: the learner would only copy it. No numbering and no instruction line.`;
@@ -67,11 +70,12 @@ export function printGaps(text: string, blanks: { answers: string[] }[]): string
     return `${HOW_TO}\n${clean.replace(/\{\{(\d+)\}\}/g, (tag, n: string) => (blanks[Number(n) - 1] ? `${tag} (${gapped(blanks[Number(n) - 1]!.answers[0]!)})` : tag)).replace(/[ \t]{2,}/g, " ").trim()}`;
 }
 
-/** Bản dịch đổi đáp án thì từ khuyết của từ cũ không còn đúng, dù model dịch dời nó đi chỗ khác trong câu. */
+/** Bản dịch đổi đáp án thì từ khuyết cạnh ô không còn đúng, dù model dịch viết lại nó ("( N _ c k )") hay dời đi chỗ khác trong câu. */
 export const dropStaleGaps = (text: string, blanks: { answers: string[] }[], before: { answers: string[] }[]) =>
     before.reduce((t, b, i) => {
         const old = gapped(b.answers[0] ?? "");
-        return !old.includes("_") || old === gapped(blanks[i]?.answers[0] ?? "") ? t : t.replaceAll(` (${old})`, "").replaceAll(`(${old})`, "");
+        if (!old.includes("_") || old === gapped(blanks[i]?.answers[0] ?? "")) return t;
+        return t.replace(new RegExp(String.raw`(\{\{${i + 1}\}\})[ \t]*\([^(){}\n]*_[^(){}\n]*\)`, "g"), "$1").replaceAll(` (${old})`, "").replaceAll(`(${old})`, "");
     }, text);
 
 /** Từ đang luyện mà bài viết sẵn ở tên bài hay câu khác: em chỉ việc chép. */
@@ -93,7 +97,9 @@ export function namesMissingLetter(hint: string, text: string, n: number, word: 
     const letters = [...word.toLowerCase().replace(/[^\p{L}]/gu, "")];
     const slots = [...gapped(word).toLowerCase().replace(/[^\p{L}_]/gu, "")];
     const missing = letters.filter((_, i) => slots[i] === "_");
-    if (new RegExp(`(?<!\\p{L})${letters.join("[-–·, ]+")}(?!\\p{L})`, "iu").test(hint)) return true;
+    // Đánh vần cả từ, hay viết liền các chữ khuyết cạnh nhau ("The missing letters are "ou"" của "house").
+    const runs = [...slots.join("").matchAll(/_{2,}/g)].map((m) => letters.slice(m.index, m.index + m[0].length).join(""));
+    if (new RegExp(`(?<!\\p{L})${letters.join("[-–·, ]+")}(?!\\p{L})`, "iu").test(hint) || runs.some((r) => new RegExp(`["'“‘*]${r}["'”’*]`, "iu").test(hint))) return true;
     return hint.toLowerCase().split(/(?<=[.!?])\s+|\n/).some((sentence) =>
         NAMED_LETTER.flatMap((re) => [...sentence.matchAll(re)].map((m) => m[1]!))
             .some((x) => missing.includes(x) && x !== typed.trim().toLowerCase() && (!slots.includes(x) || /missing|thiếu/u.test(sentence))));

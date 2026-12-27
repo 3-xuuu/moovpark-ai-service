@@ -1229,8 +1229,14 @@ function reopenGaps(asked: string, options: { text: string; correct: boolean }[]
     const sentence = question.slice(from + end + 1);
     if ([...sentence.matchAll(bold)].some((m) => others.includes(choiceKey(m[1]!.trim())))) return asked;
     let k = 0;
+    // Chữ in đậm đứng một mình ("the correct past form: **cut**") hay được lời dặn gọi tới ("the verb in bold") là chữ được hỏi, không phải chỗ đã điền sẵn.
+    if (/\bbold\b|in đậm/iu.test(question)) return asked;
+    const inSentence = (at: number, m: string) => {
+        const line = sentence.slice(sentence.lastIndexOf("\n", at) + 1).split("\n")[0]!.replace(m, " ");
+        return (line.match(/\p{L}+/gu) ?? []).length >= 3;
+    };
     const text = sentence.replace(bold, (m, inner: string, at: number) =>
-        k < parts.length && choiceKey(inner.trim()) === parts[k] && !/(?:\b(?:verbs?|words?|nouns?|adjectives?|forms?|of)|(?<!\p{L})(?:từ|chữ|tiếng))\s*["“']?$/iu.test(sentence.slice(0, at)) ? (k++, "___") : m);
+        k < parts.length && inSentence(at, m) && choiceKey(inner.trim()) === parts[k] && !/(?:\b(?:verbs?|words?|nouns?|adjectives?|forms?|of)|(?<!\p{L})(?:từ|chữ|tiếng))\s*["“']?$/iu.test(sentence.slice(0, at)) ? (k++, "___") : m);
     return k === parts.length ? question.slice(0, from + end + 1) + text : asked;
 }
 
@@ -1249,10 +1255,14 @@ function fixReplies(asked: string, options: { text: string; correct: boolean }[]
         const text = replies.find((r) => !options.some((x) => choiceKey(x.text) === choiceKey(r)));
         if (!text) return;
         const old = o.text.trim().replace(/[.!?]+$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['’]/g, "['’]");
-        kept = kept.replace(/\b([ei])\.([ge])\./gi, "$1\uE001$2\uE001").replace(new RegExp(`${old}[.!?]*`, "giu"), "\uE000").split("\n").flatMap((line) => {
-            const left = line.replace(/[^.!?]*\uE000[^.!?]*[.!?]*["'”’]?[ \t]*/g, "").trim();
-            return left || !line.includes("\uE000") ? [line.includes("\uE000") ? left : line] : [];
-        }).join("\n").replaceAll("\uE001", ".");
+        // Chỉ giữ các câu trọn vẹn đứng trước chỗ nhắc tới, bỏ hết phần sau của dòng: cắt giữa dòng dễ để lại câu cụt ("We answer \"Yes, I did.").
+        kept = kept.split("\n").flatMap((line) => {
+            const at = line.search(new RegExp(old, "iu"));
+            if (at < 0) return [line];
+            const head = line.slice(0, at);
+            const ends = [...head.matchAll(/(?<!\d|\be\.g|\bi\.e)[.!?]["'”’)]*(?=\s+["'“‘(]?(?:\p{Lu}|$))/gu)].map((m) => m.index + m[0].length).filter((end) => (head.slice(0, end).match(/["“”]/g) ?? []).length % 2 === 0);
+            return ends.length ? [head.slice(0, ends.at(-1))] : [];
+        }).join("\n");
         o.text = text;
     };
     for (const o of options) {
@@ -2711,8 +2721,9 @@ function readingQuestions(raw: unknown, rng: () => number, input: ActivityGenera
             out.caseSensitive = q.caseSensitive === true;
             // Một ô trả lời mà câu có hai chỗ trống ("Mia wanted to ___ the boats in the ___.", answers ["see", "sea"], prod 27/12): máy nhận "see" hay "sea" đều đúng.
             // "Mia lives in ___ ___." (đáp án "New York") là một chỗ trống; "__init__" không phải chỗ trống.
-            const gaps = out.prompt.match(/(?<![\p{L}\p{N}_])_{2,}(?:(?:[ \t]+|-)_{2,})*(?![\p{L}\p{N}_])/gu) ?? [];
-            if (gaps.length > 1 && (out.answers?.length ?? 0) > 1) throw new Error(`${f} has ${gaps.length} gaps but the learner types one answer: keep only one gap in each FILL question and write the other words out`);
+            const gapsIn = (x: string) => x.match(/(?<![\p{L}\p{N}_])_{2,}(?:(?:[ \t]+|-)_{2,})*(?![\p{L}\p{N}_])/gu) ?? [];
+            const gaps = gapsIn(out.prompt);
+            if (gaps.length > 1 && ((out.answers?.length ?? 0) > 1 || out.prompt.split(/[.!?]\s/).some((x) => gapsIn(x).length > 1))) throw new Error(`${f} has ${gaps.length} gaps but the learner types one answer: keep only one gap in each FILL question and write the other words out`);
         } else {
             throw new Error(`${f}.kind must be MCQ, TFNG or FILL`);
         }
