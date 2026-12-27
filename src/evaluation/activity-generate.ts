@@ -16,7 +16,7 @@ import { bareLatexToPlain, latexToPlain } from "./latex-plain.js";
 export { latexToPlain };
 import { fixVerseQuestion, poemRules } from "./vi-poem-rules.js";
 import { RHYME_WORDS } from "./vi-rhyme-words.js";
-import { INITIAL_PHRASES, initialOf, initialPhrases, markTerms, misspell, soundFacts, THANH_NGU, TONE_FACTS, topicFacts, TU_GHEP, TU_LAY, TUC_NGU, unmark, withoutTerms } from "./vi-word-banks.js";
+import { INITIAL_PHRASES, initialOf, initialPhrases, markTerms, misspell, soundFacts, THANH_NGU, TONE_FACTS, topicFacts, topicLetters, TU_GHEP, TU_LAY, TUC_NGU, unmark, withoutTerms } from "./vi-word-banks.js";
 import { fixStressQuestion } from "./en-stress.js";
 
 /**
@@ -858,10 +858,67 @@ export function bankedBlanks(text: string, blanks: readonly { answers: readonly 
         return known ? [i + 1] : [];
     }));
 }
+const RULE_PAIRS = [["c", "k", "i, y, e, ê"], ["g", "gh", "i, e, ê"], ["ng", "ngh", "i, e, ê"]] as const;
 /** Luật c/k, g/gh, ng/ngh. Code viết sẵn vì model hay nói ngược ("g đứng trước e, ê, i"; 3/24 lời giải, đo 27/12); các cặp âm khác (s/x, tr/ch…) không có luật. */
 export function spellingRule(initials: readonly string[]): string | null {
-    const pair = [["c", "k", "i, y, e, ê"], ["g", "gh", "i, e, ê"], ["ng", "ngh", "i, e, ê"]].find((p) => initials.length === 2 && initials.every((x) => p.includes(x)));
+    const pair = RULE_PAIRS.find((p) => initials.length === 2 && initials.every((x) => p[0] === x || p[1] === x));
     return pair ? `Quy tắc: viết ${pair[1]} trước ${pair[2]}; viết ${pair[0]} trước các chữ còn lại.` : null;
+}
+const RULE_CLAIM = /(?<!không (?:\p{L}+ ){0,3})(?<!\p{L})(ngh|ng|gh|g|k|c)\s+(?:(?:luôn|thường|được|dùng|đi|đứng|viết)\s+){0,3}trước\s+(?:(?:các|nguyên|âm|chữ|cái|là)\s+){0,4}([aăâeêioôơuưy](?:(?:\s*,\s*(?:và\s+|hay\s+|hoặc\s+)?|\s+(?:và|hay|hoặc)\s+)[aăâeêioôơuưy](?!\p{L}))*)(?!\p{L})/gu;
+const ruleClaims = (text: string) => [...text.normalize("NFC").toLowerCase().replace(/["'“”‘’*_]/g, "").matchAll(RULE_CLAIM)];
+/** "Viết ng trước e (nghe)" (đo 27/12: 2/3 lời giải bài g/gh/ng/ngh): câu nêu luật ngược; null khi không có. */
+export function wrongSpellingRule(text: string): string | null {
+    return ruleClaims(text).find(([, x, vowels]) => vowels!.match(/(?<!\p{L})\p{L}(?!\p{L})/gu)!.some((v) => /[ieêy]/.test(v) !== ["k", "gh", "ngh"].includes(x!)))?.[0] ?? null;
+}
+/** Luật của mọi cặp chữ có trong `letters`; null khi có chữ không thuộc cặp nào. */
+function spellingRules(letters: readonly string[]): string | null {
+    const pairs = RULE_PAIRS.filter((p) => letters.includes(p[0]) || letters.includes(p[1]));
+    if (!pairs.length || letters.some((x) => !pairs.some((p) => p[0] === x || p[1] === x))) return null;
+    return pairs.map((p, i) => (i ? spellingRule([p[0], p[1]])!.replace("Quy tắc: viết", "Viết") : spellingRule([p[0], p[1]])!)).join(" ");
+}
+/** Lời giải nêu luật ngược → luật đúng của các chữ nó nhắc. */
+export const fixSpellingRule = (explanation: string) => (wrongSpellingRule(explanation) && spellingRules(ruleClaims(explanation).map((m) => m[1]!))) || explanation;
+const ruleLesson = (input: ActivityGenerateRequestT) => input.content_language === "vi" && vietnameseLesson(input) && !input.source?.text?.trim() && topicLetters(input.topic?.trim() || (input.objective ?? "")).size > 0;
+/** Cặp chữ có luật (ng/ngh…) của đáp án đúng, khi bài nói về nhiều cặp hay một chữ ("Âm ngh", "g, gh, ng, ngh") nên `bankInitials` không nhận. */
+function rulePair(input: ActivityGenerateRequestT, options: { text: string; correct: boolean }[]): string[] {
+    if (!ruleLesson(input)) return [];
+    const x = initialOf(options.find((o) => o.correct)?.text.trim().split(/\s+/)[0] ?? "");
+    const pair = RULE_PAIRS.find((p) => p[0] === x || p[1] === x);
+    return pair ? [pair[0], pair[1]] : [];
+}
+/** Tiếng viết sai luật c/k/q, g/gh, ng/ngh: "cính", "gế", "ngỉ", "kà", "qá". "gi" (gì, giếng) là phụ âm khác. */
+const breaksRule = (text: string) =>
+    (text.normalize("NFD").toLowerCase().replace(/\p{M}/gu, "").match(/\p{L}+/gu) ?? []).some((w) => /^(?:c|ng)[iey]|^g[ey]|^(?:k|gh|ngh)[aou]|^q(?!u)/.test(w));
+/**
+ * Bài c/k/q, g/gh, ng/ngh mà code chắc cả câu thì khỏi hỏi lại model (đo 27/12: 5/26 bài bị nghi mãi → 422):
+ * - "Từ nào viết đúng chính tả?": lựa chọn sai phải trái luật; lựa chọn không chắc ("ki", "nghi ngơi", "kinh") thay bằng cách viết sai của chính đáp án.
+ * - "Từ nào viết bằng âm ngh?".
+ * - "...éo": chọn c, k hay q; trước "u" thì cua, qua đều được nên không chắc.
+ */
+function ruleSpelled(input: ActivityGenerateRequestT, question: string, options: { id?: string; text: string; correct: boolean }[]): boolean {
+    const right = options.filter((o) => o.correct);
+    if (right.length !== 1 || !ruleLesson(input)) return false;
+    const q = question.replaceAll("**", "").normalize("NFC").toLowerCase();
+    const gaps = [...q.matchAll(/(?:\.{2,}|_+|…)\s*(\p{L}+)/gu)];
+    if (gaps.length === 1 && options.every((o) => /^[ckq]$/i.test(o.text.trim()))) {
+        // "...ê (nơi ở)" đáp án "q" (đo 27/12: 2/30): ghép lại thành "qê".
+        const word = right[0]!.text.trim().toLowerCase() + gaps[0]![1]!;
+        if (breaksRule(word) || gaps[0]![1] === "u") throw new Error(`the correct option put into the gap gives "${word}", which is not a Vietnamese word: write everything that follows the letter right after the gap ("...uê" for "quê") and check which letter is correct`);
+        return options.every((o) => breaksRule(o.text.trim() + gaps[0]![1]!) !== o.correct);
+    }
+    if (/(?<!\p{L})(?:sai|không)(?!\p{L})/u.test(q) || breaksRule(right[0]!.text)) return false;
+    // "Từ nào viết bằng âm ngh?": nhìn âm đầu của từng tiếng là biết.
+    const asked = /(?:bằng|với|có)\s+(?:(?:phụ|âm|chữ|đầu)\s+)*["“]?(ngh|gh|ng|g|k|c)["”]?(?!\p{L})/u.exec(q)?.[1];
+    if (asked && /từ nào|tiếng nào/u.test(q)) return options.every((o) => !breaksRule(o.text) && (o.text.toLowerCase().match(/\p{L}+/gu) ?? []).some((w) => initialOf(w) === asked) === o.correct);
+    if (!/viết đúng|đúng (?:quy tắc )?chính tả|cách viết nào đúng/u.test(q)) return false;
+    const x = initialOf(right[0]!.text.trim().split(/\s+/)[0] ?? "");
+    const wrong = ({ c: ["k", "q"], k: ["c", "q"], g: ["gh"], gh: ["g"], ng: ["ngh"], ngh: ["ng"] }[x ?? ""] ?? []).map((y) => misspell(right[0]!.text.trim(), x!, y));
+    const sure = options.filter((o) => !o.correct && breaksRule(o.text));
+    const spare = wrong.filter((w) => breaksRule(w) && !sure.some((o) => o.text.toLowerCase() === w.toLowerCase()));
+    for (const o of options) if (!o.correct && !sure.includes(o) && spare.length) sure.push(Object.assign(o, { text: spare.shift()! }));
+    if (!sure.length || (sure.length < options.length - 1 && requestedCount("MCQ", input.instructions))) return false;
+    options.splice(0, options.length, ...options.filter((o) => o.correct || sure.includes(o)).map((o, i) => ({ ...o, id: "abcdefgh"[i]! })));
+    return true;
 }
 /**
  * Câu "từ nào viết đúng chính tả?": lựa chọn sai mà kho biết là viết đúng ("kẻ vở", đo 27/12: 1/24 câu có hai đáp án đúng) → đổi thành cách viết sai của chính nó,
@@ -1135,6 +1192,7 @@ function sameValue(values: (number | null)[]): string | null {
 const repairedPairs = new WeakMap<object, { note: string; before: number; clash: boolean }>();
 /** Câu MCQ mà code đã tính ra đúng lựa chọn đánh dấu (wrongMcqAnswer): chắc hơn model → khỏi qua lượt kiểm `disputedOptions`. */
 const computedMcq = new WeakSet<object>();
+export const settledByCode = (content: object) => computedMcq.has(content);
 
 function shuffle<T>(xs: T[], rng: () => number): T[] {
     const a = [...xs];
@@ -2238,7 +2296,7 @@ export function lessonInitials(input: LessonText, title = ""): string[] {
 }
 export function letterLesson(input: LessonText, title = ""): boolean {
     if (input.content_language !== "vi") return false;
-    return /chính tả|chinh ta|âm đầu|am dau|phụ âm|phu am/u.test(lessonText(input, title)) || lessonInitials(input, title).length > 0;
+    return /chính tả|chinh ta|âm đầu|am dau|phụ âm|phu am/u.test(lessonText(input, title)) || lessonInitials(input, title).length > 0 || (vietnameseLesson(input) && topicLetters(input.topic ?? "").size > 0);
 }
 // Vần tiếng Việt viết không thanh điệu: nguyên âm (kể cả ă â ê ô ơ ư) + âm cuối. Dấu mũ/móc/trăng là chữ, không phải thanh điệu.
 const VI_RHYME = /^[aăâeêioôơuưy]{1,3}(?:ch|nh|ng|[cmnpt])?$/u;
@@ -2687,15 +2745,20 @@ const BUILDERS: Record<SupportedType, Builder> = {
             computedMcq.add(content);
             return content;
         }
-        const spelled = multiple ? null : fixSpellingOptions(question, options, bankInitials(input));
-        return {
-            prompt: [{ type: "TEXT", markdown: (language ? markedLetters : (q: string) => q)(unboldAnswer(fixVerseQuestion(question, options.filter((x) => x.correct).map((x) => x.text)), options), options) }],
+        const spelled = multiple ? null : fixSpellingOptions(question, options, bankInitials(input).length ? bankInitials(input) : rulePair(input, options));
+        const certain = !multiple && ruleSpelled(input, question, options);
+        // "...ính (dụng cụ cắt giấy)" (đo 27/12: 4/24 gợi nghĩa sai): luật chính tả đủ để chọn, bỏ lời gợi nghĩa trong ngoặc.
+        const shown = certain ? question.replace(/((?:\.{2,}|_+|…)\**\s?\p{L}+\**)\s*\([^()\n]*\)/u, "$1") : question;
+        const content = {
+            prompt: [{ type: "TEXT", markdown: (language ? markedLetters : (q: string) => q)(unboldAnswer(fixVerseQuestion(shown, options.filter((x) => x.correct).map((x) => x.text)), options), options) }],
             options,
             multiple,
             explanation: spelled ?? nameOptions(str(o.explanation, "explanation", EXPLANATION_DRAFT_MAX), question, o.options),
             // Chỉ để contentProblem kiểm đáp số (không bắt buộc); toActivity xoá trước khi trả BE.
             answer_expression: multiple ? null : typeof o.answer_expression === "number" ? String(o.answer_expression) : typeof o.answer_expression === "string" ? o.answer_expression.slice(0, 300) : null,
         };
+        if (certain) computedMcq.add(content);
+        return content;
     },
     FILL_BLANK(o, _rng, input) {
         let text = unmathBlanks(str(o.text, "text", 1000), input.content_language);
@@ -2807,7 +2870,14 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const shown = reduplication ? text : dropEchoes(text, blanks, letters);
         const initials = lessonInitials(input, title);
         const spelled = letters ? blankInitials(shown, blanks, initials, bankInitials(input).length > 0) : shown;
-        const rule = letters && blanks.every((b) => initials.includes(b.answers[0]!.toLowerCase())) ? spellingRule(initials) : null;
+        // "Con {{4}}ười" đáp án "ngh" (đo 27/12): chữ đứng sau ô cho biết chắc phải viết chữ nào.
+        if (input.content_language === "vi" && letters) blanks.forEach((b, i) => {
+            const next = new RegExp(String.raw`(?<!\p{L})\{\{${i + 1}\}\}(\p{L})`, "u").exec(spelled)?.[1]?.normalize("NFD")[0]!.toLowerCase();
+            const pair = RULE_PAIRS.find((p) => p[0] === b.answers[0]!.toLowerCase() || p[1] === b.answers[0]!.toLowerCase());
+            if (pair && next && /[aouiey]/.test(next) && !(pair[0] === "g" && next === "i")) b.answers = [/[iey]/.test(next) ? pair[1] : pair[0]];
+        });
+        const asked = [...new Set(blanks.map((b) => b.answers[0]!.toLowerCase()))];
+        const rule = letters && asked.every((x) => initials.includes(x)) ? spellingRule(initials) : ruleLesson(input) ? spellingRules(asked) : null;
         return { text: spelled, blanks, explanation: rule ?? str(explanation, "explanation", 1000) };
     },
     MATCH(o, _rng, input) {
@@ -3474,6 +3544,10 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         if (!VI_MARKS.test(title)) return soft('write "title" in Vietnamese (content_language "vi"), even when the source is in another language');
         if (typeof c.explanation === "string" && !VI_MARKS.test(c.explanation)) return soft('write "explanation" in Vietnamese (content_language "vi"), quoting content-language words when needed');
     }
+    // Chỉ xét phần dạy kiến thức: lựa chọn sai của trắc nghiệm có thể cố ý nêu luật ngược.
+    const taught = type === "CONTENT" ? (c.blocks as { markdown?: string }[]).map((b) => b.markdown ?? "") : type === "FLASHCARD" ? (c.cards as { back?: string; example?: string | null }[]).flatMap((x) => [x.back ?? "", x.example ?? ""]) : [];
+    const misrule = input.content_language === "vi" && vietnameseLesson(input) ? taught.map(wrongSpellingRule).find(Boolean) : null;
+    if (misrule) return soft(`the spelling rule "${misrule}" is wrong: k is written before i, y, e, ê; gh and ngh before i, e, ê; c, g and ng before every other vowel`);
     // IELTS Task 2 nêu hai phe mà câu hỏi không phải "discuss both views": người học không biết bàn hai phe hay chỉ nêu ý mình (người thật xem 24/12; server chọn kiểu câu hỏi + luật prompt vẫn lọt).
     if (type === "WRITING" && input.writing_guide?.task_type === "IELTS_TASK_2") {
         const task = learnerTexts(type, c).join("\n");
@@ -3727,6 +3801,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     }
     // Qwen hay chen đúng chữ này vào lời giải thành ngữ ("Gan vàng dạ sắt"形容 người…, 2/54 bài đo 27/12), làm lại vẫn còn: đổi thẳng, chữ Hán khác thì luật CJK bên dưới bắt.
     if (input.content_language === "vi" && typeof content.explanation === "string") content.explanation = content.explanation.replace(/\s*形容\s*/g, " chỉ ");
+    if (input.content_language === "vi" && vietnameseLesson(input) && typeof content.explanation === "string") content.explanation = fixSpellingRule(content.explanation);
     // Prompt chưa ngăn được cụm này; xóa trực tiếp rẻ hơn gọi model thử lại.
     if (type !== "PASSAGE" && type !== "LISTENING") {
         if (typeof content.explanation === "string") content.explanation = stripLeadRef(content.explanation);

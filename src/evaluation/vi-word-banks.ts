@@ -250,18 +250,23 @@ const LETTER_FACTS: [string[], string][] = [
     [["g", "gh"], `gh is written before i, e, ê (ghế, ghi, ghé, ghép); g is written before ${BACK_VOWELS} (gà, gỗ, gạo, gấu)`],
     [["ng", "ngh"], `ngh is written before i, e, ê (nghỉ, nghe, nghề, nghĩ); ng is written before ${BACK_VOWELS} (ngủ, ngồi, người, ngày)`],
 ];
-export function topicFacts(topic: string): string | null {
+/** Các chữ c/k/q, g/gh, ng/ngh mà bài chính tả nhắc tới; rỗng khi không phải bài về các chữ này. */
+export function topicLetters(topic: string): Set<string> {
     const t = topic.normalize("NFC").toLowerCase().replace(/\s+/g, " ");
     const letters = new Set(t.match(LETTER));
     // "gh", "ngh", "qu" đứng riêng chỉ có thể là bài chính tả; "c, k" thì cần chữ báo hiệu, hoặc chủ đề không còn gì ngoài các chữ đó ("Bài 5: c, k, q").
     const bare = !/\p{L}/u.test(t.replace(LETTER, " ").replace(/(?<!\p{L})(?:bài|bai|ôn tập|on tap|luyện tập|luyen tap|và|va|hay|hoặc|hoac)(?!\p{L})/gu, " "));
-    if (!NOT_SPELLING.test(t) && (["gh", "ngh", "qu"].some((x) => letters.has(x)) || CKQ.test(t) || (letters.size >= 2 && (bare || SPELLING_CUE.test(t))))) {
+    return !NOT_SPELLING.test(t) && (["gh", "ngh", "qu"].some((x) => letters.has(x)) || CKQ.test(t) || (letters.size >= 2 && (bare || SPELLING_CUE.test(t)))) ? letters : new Set();
+}
+export function topicFacts(topic: string): string | null {
+    const letters = topicLetters(topic);
+    if (letters.size) {
         // Chỉ nêu điều đúng và ví dụ có sẵn: dặn "nghe không phải ví dụ của ng" thì model lôi ra bàn trong bài ("Tôi sẽ tránh dùng từ nghe…", đo 27/12: 4/10 bài).
         const facts = LETTER_FACTS.filter(([group]) => group.some((x) => letters.has(x))).map(([, fact]) => fact);
         if (letters.has("c") && (letters.has("q") || letters.has("qu"))) facts.push('before u both c and q are found ("cuốc", "quốc"), so the spelling of such a word has to be remembered');
         return `Everything this activity says about these letters must agree with these facts: ${facts.join("; ")}. Unless the teacher asks for other words, take the examples of each letter from the brackets after it. State no other rule or exception, and compare these letters only with each other.`;
     }
-    if (FAMILY.test(t)) {
+    if (FAMILY.test(topic.normalize("NFC").toLowerCase().replace(/\s+/g, " "))) {
         // Chỉ nêu cách gọi giống nhau ở mọi miền: chị của bố là "bác" (Bắc) hay "cô" (Nam), chồng của dì là "chú" hay "dượng".
         return "Whatever this activity says about relatives must agree with these facts: ông bà nội là bố mẹ của bố; ông bà ngoại là bố mẹ của mẹ; bác là anh của bố; chú là em trai của bố; cô là em gái của bố; cậu là em trai của mẹ; dì là em gái của mẹ; thím là vợ của chú; mợ là vợ của cậu. When this activity explains or asks about relatives beyond parents, grandparents, brothers and sisters, use only those listed here, worded as here, unless the teacher names others. Never mix up the father's side and the mother's side, in example sentences too.";
     }

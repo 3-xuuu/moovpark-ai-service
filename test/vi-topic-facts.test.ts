@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildActivityMessages, type ActivityGenerateRequestT } from "../src/evaluation/activity-generate.js";
+import { buildActivityMessages, fixSpellingRule, settledByCode, toActivity, wrongSpellingRule, type ActivityGenerateRequestT } from "../src/evaluation/activity-generate.js";
 import { topicFacts } from "../src/evaluation/vi-word-banks.js";
 
 const input = (over: Partial<ActivityGenerateRequestT>) => ({
@@ -56,5 +56,64 @@ describe("kiến thức Tiếng Việt AI hay dạy sai: c/k/q, g/gh, ng/ngh, h�
         const turn = String(buildActivityMessages(input({ topic: "Phân biệt c/k", requested_type: "FILL_BLANK" })).at(-1)!.content);
         expect(turn).toContain("spelling_bank");
         expect(turn).not.toContain("must agree with these facts");
+    });
+
+    it("lời giải nêu luật ngược → code viết lại; nêu đúng hay phủ định thì giữ", () => {
+        expect(fixSpellingRule("Viết gh trước e (ghế), viết ng trước u (ngủ) và viết ng trước e (nghe).")).toBe("Quy tắc: viết gh trước i, e, ê; viết g trước các chữ còn lại. Viết ngh trước i, e, ê; viết ng trước các chữ còn lại.");
+        expect(wrongSpellingRule('Chữ **c** đứng trước các nguyên âm a, o, ê.')).toContain("c đứng trước các nguyên âm a, o, ê");
+        expect(wrongSpellingRule("k luôn đứng trước a và o")).not.toBeNull();
+        for (const ok of ["Viết gh trước e, viết ng trước ô (ngồi).", 'Chữ "k" được viết trước các nguyên âm i, y, e, ê.', "Chữ c không đứng trước i, e, ê.", "Không viết ng trước e.", "Ta viết ngh trước nguyên âm i, e và ê.", "Bé đi học trước anh."]) {
+            expect(wrongSpellingRule(ok), ok).toBeNull();
+            expect(fixSpellingRule(ok)).toBe(ok);
+        }
+        const fill = (subject: string) => toActivity(input({ requested_type: "FILL_BLANK", topic: "Quy tắc viết g, gh, ng, ngh", subject }), { title: "Chính tả", text: "Chị thích {{1}}e nhạc.", blanks: [{ answers: ["ngh"], caseSensitive: false }], explanation: "Viết ng trước e (nghe)." }).content as { explanation: string };
+        expect(fill("Tiếng Việt").explanation).toBe("Quy tắc: viết ngh trước i, e, ê; viết ng trước các chữ còn lại.");
+        const card = () => toActivity(input({ topic: "Âm ngh", requested_type: "FLASHCARD" }), { title: "Âm ngh", cards: [{ front: "ngh", back: "Đứng trước i, e, ê." }, { front: "ng", back: "Viết ng trước e." }] });
+        expect(card).toThrow(/"ng trước e" is wrong/);
+        const quiz = toActivity(input({ topic: "Âm ngh", requested_type: "MCQ" }), { title: "Âm ngh", question: "Câu nào đúng?", options: [{ text: "Viết ngh trước e", correct: true }, { text: "Viết ng trước e", correct: false }], explanation: "Viết ngh trước e." });
+        expect((quiz.content as { options: { text: string }[] }).options.map((o) => o.text)).toContain("Viết ng trước e");
+        const lesson = () => toActivity(input({ topic: "Quy tắc viết g, gh, ng, ngh" }), { title: "Quy tắc chính tả", blocks: [{ type: "TEXT", markdown: "Viết **g** trước e, ê, i." }] });
+        expect(lesson).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining('the spelling rule "g trước e, ê, i" is wrong') }));
+    });
+
+    it("lựa chọn sai mà viết đúng chính tả → đổi thành cách viết sai", () => {
+        const c = (topic: string, over = {}) => toActivity(input({ requested_type: "MCQ", topic, ...over }), { title: "Chính tả", question: "Từ nào được viết **đúng** chính tả?", options: [{ text: "nghe nhạc", correct: false }, { text: "ngỉ ngơi", correct: false }, { text: "nghỉ ngơi", correct: true }], explanation: "Vì viết ngh trước i." }, () => 0.99).content as { options: { text: string; correct: boolean }[]; explanation: string };
+        for (const topic of ["Âm ngh", "Quy tắc viết g, gh, ng, ngh"]) {
+            expect(c(topic).options.map((o) => o.text).sort(), topic).toEqual(["nghỉ ngơi", "nge nhạc", "ngỉ ngơi"].sort());
+            expect(c(topic).explanation).toContain("viết ngh trước i, e, ê");
+        }
+        expect(c("Từ ngữ về âm nhạc").options.map((o) => o.text)).toContain("nghe nhạc");
+    });
+
+    it("câu \"viết đúng chính tả\": chỉ giữ lựa chọn sai chắc chắn trái luật", () => {
+        const c = (options: string[], over = {}) => (toActivity(input({ requested_type: "MCQ", topic: "Quy tắc viết c, k, q", ...over }), { title: "Chính tả", question: "Từ nào được viết **đúng** chính tả?", options: options.map((text, i) => ({ text, correct: i === 0 })), explanation: "Viết k trước e." }, () => 0.99).content as { options: { id: string; text: string }[] }).options;
+        const texts = (...a: Parameters<typeof c>) => c(...a).map((o) => o.text).sort();
+        expect(texts(["kéo", "ki", "céo", "qéo"])).toEqual(["céo", "kéo", "qéo"]);
+        expect(c(["kéo", "ki", "céo", "qéo"]).map((o) => o.id)).toEqual(["a", "b", "c"]);
+        // Không lựa chọn nào chắc sai → cách viết sai của chính đáp án.
+        expect(texts(["cá", "kí", "ki"])).toEqual(["cá", "ká", "qá"]);
+        expect(texts(["nghỉ ngơi", "nghi ngơi"], { topic: "Âm ngh" })).toEqual(["nghỉ ngơi", "ngỉ ngơi"].sort());
+        // "gi" không theo luật g/gh; bài khác giữ nguyên.
+        expect(texts(["giếng", "gì", "gế"], { topic: "Quy tắc viết g, gh" })).toEqual(["giếng", "gế"]);
+        expect(texts(["kéo", "ki", "céo"], { topic: "Từ chỉ đồ vật" })).toEqual(["céo", "ki", "kéo"]);
+    });
+
+    it("câu code chắc thì không hỏi lại model", () => {
+        const mcq = (question: string, options: string[]) => toActivity(input({ requested_type: "MCQ", topic: "Điền c/k/q" }), { title: "Chính tả", question, options: options.map((text, i) => ({ text, correct: i === 0 })), explanation: "Nhớ luật chính tả." }).content;
+        for (const [q, o] of [["Điền chữ vào chỗ trống: **...éo** (dụng cụ cắt giấy)", ["k", "c", "q"]], ["Điền chữ: **...**á", ["c", "k", "q"]], ["Điền chữ: __éo", ["k", "c", "q"]], ["Từ nào viết đúng chính tả?", ["kéo", "ki"]],
+            ["Từ nào được viết với âm **ngh**?", ["nghe nhạc", "người", "ngủ"]]] as const) expect(settledByCode(mcq(q, [...o])), q).toBe(true);
+        for (const [q, o, word] of [["Điền chữ: ...éo", ["c", "k", "q"], "céo"], ["Điền chữ: **...ê** (nơi ở)", ["q", "c", "k"], "qê"], ["Điền chữ: ...u (trái cây)", ["q", "c", "k"], "qu"]] as const) expect(() => mcq(q, [...o]), q).toThrow(`gives "${word}"`);
+        const shown = (q: string, o: string[]) => (mcq(q, o) as { prompt: { markdown: string }[] }).prompt[0]!.markdown;
+        expect(shown("Điền chữ vào từ: **...ính** (dụng cụ cắt giấy).", ["k", "c", "q"])).toBe("Điền chữ vào từ: **...ính**.");
+        expect(shown("Điền chữ vào từ: **...ua** (con vật có càng).", ["c", "k", "q"])).toContain("(con vật có càng)");
+        // "cua", "qua" đều là từ nên code không chắc.
+        for (const [q, o] of [["Điền chữ: ...ua", ["c", "k", "q"]], ["Từ nào là đồ vật?", ["kéo", "ki"]], ["Từ nào có âm ng?", ["ngủ", "nghỉ ngơi"]], ["Từ nào không có âm ngh?", ["ngủ", "nghe"]]] as const) expect(settledByCode(mcq(q, [...o])), q).toBe(false);
+    });
+
+    it("ô điền: đáp án trái luật thì sửa theo chữ đứng sau ô", () => {
+        const answers = (text: string, ...a: string[]) => (toActivity(input({ requested_type: "FILL_BLANK", topic: "Quy tắc viết g, gh, ng, ngh" }), { title: "Chính tả", text, blanks: a.map((x) => ({ answers: [x], caseSensitive: false })), explanation: "Nhớ luật chính tả." }).content as { blanks: { answers: string[] }[] }).blanks.map((b) => b.answers[0]);
+        expect(answers("Con {{1}}ười bơi rất nhanh. Em {{2}}ỉ ngơi. Cái {{3}}ế.", "ngh", "ng", "gh")).toEqual(["ng", "ngh", "gh"]);
+        expect(answers("Cái {{1}} ghế.", "gh")).toEqual(["gh"]);
+        expect(answers("Nước {{1}}iếng rất mát. Bé {{2}}ồi học.", "g", "ng")).toEqual(["g", "ng"]);
     });
 });
