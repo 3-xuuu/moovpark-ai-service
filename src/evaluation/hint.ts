@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { HINT_PROMPT } from "../prompt/builder.js";
-import { CJK, COMPARE_WORDS_ALL, compareGroup, displayPlain, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, viShare, type ApiError } from "./activity-generate.js";
+import { CJK, COMPARE_WORDS_ALL, compareGroup, displayPlain, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, viShare, withoutWordBox, type ApiError } from "./activity-generate.js";
 import { LEGACY_BLOCK_LABELS } from "../blocks/index.js";
 import { APP_NAMES, BLOCK_NAMES, blockGroup, JR_IDS } from "./block-projects.js";
 
@@ -673,7 +673,8 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
                 : null;
         }
         case "FILL_BLANK": {
-            const visible = `${v.title}\n${v.sentence.replace(/\{\{\d+\}\}/g, " ")}`;
+            // Khung từ cho sẵn (`withWordBox`) có mọi đáp án: chữ trong đó không phải "đề đã nói ra", nêu tên một từ vẫn là lộ.
+            const visible = `${v.title}\n${withoutWordBox(v.sentence).replace(/\{\{\d+\}\}/g, " ")}`;
             for (const n of g.wrongBlanks) {
                 const b = v.blanks[n - 1];
                 const asked = b && compareGroup(b.answers) ? hint.normalize("NFC").replace(COMPARE_QUESTION, " ") : hint;
@@ -747,6 +748,13 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
     }
 }
 
+/** Kiểu sai gần đúng của ô n. Điền từ của ô khác ("mother" vào ô "father", hay gặp ở bài có khung từ) là đổi chỗ, không phải sai chính tả. */
+function blankMissAt(blanks: { answers: string[]; caseSensitive: boolean }[], given: string, n: number): NearMiss | null {
+    const b = blanks[n - 1];
+    const miss = b ? blankNearMiss(given, b.answers, b.caseSensitive) : null;
+    return miss === "spelling" && blanks.some((x) => x !== b && x.answers.some((t) => norm(t, false) === norm(given, false))) ? null : miss;
+}
+
 /** Kiểu sai gần đúng khi học sinh chỉ sai đúng 1 chỗ (1 ô hoặc đáp số); MCQ không có. */
 /** `allBlanks`: nhiều ô cùng sai một kiểu vẫn tính (câu mẫu dự phòng; bài chính tả 2 ô gõ không dấu trước đây ra 422, eval 09/12). */
 function nearMissOf(p: PreparedHint, allBlanks = false): NearMiss | null {
@@ -758,10 +766,7 @@ function nearMissOf(p: PreparedHint, allBlanks = false): NearMiss | null {
         return q?.kind === "FILL" && given && "text" in given ? blankNearMiss(given.text, q.answers, q.caseSensitive) : null;
     }
     if (v.type !== "FILL_BLANK" || !("blanks" in a) || (g.wrongBlanks.length !== 1 && !allBlanks)) return null;
-    const kinds = new Set(g.wrongBlanks.map((n) => {
-        const b = v.blanks[n - 1];
-        return b ? blankNearMiss(a.blanks[n - 1] ?? "", b.answers, b.caseSensitive) : null;
-    }));
+    const kinds = new Set(g.wrongBlanks.map((n) => blankMissAt(v.blanks, a.blanks[n - 1] ?? "", n)));
     return kinds.size === 1 ? ([...kinds][0] ?? null) : null;
 }
 
@@ -1122,11 +1127,7 @@ export function buildHintMessages(p: PreparedHint): LlmMessage[] {
                     sentence: scrub(v.sentence),
                     answer_key: v.blanks.map((b, i) => ({ blank: i + 1, answers: b.answers })),
                     student_answer: "blanks" in a ? a.blanks.map((s, i) => ({ blank: i + 1, answer: scrub(s) })) : [],
-                    wrong: g.wrongBlanks.map((n) => {
-                        const b = v.blanks[n - 1];
-                        const given = "blanks" in a ? (a.blanks[n - 1] ?? "") : "";
-                        return { blank: n, near_miss: b ? blankNearMiss(given, b.answers, b.caseSensitive) : null };
-                    }),
+                    wrong: g.wrongBlanks.map((n) => ({ blank: n, near_miss: blankMissAt(v.blanks, "blanks" in a ? (a.blanks[n - 1] ?? "") : "", n) })),
                 }
               : v.type === "NUMERIC" && {
                     question: scrub(v.question || v.title),

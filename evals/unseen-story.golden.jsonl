@@ -1,0 +1,24 @@
+{"id":"mcq-ten-meo","type":"MCQ","title":"Pets","question":"What is the name of Nina's new cat?","options":["*Pepper","Cloud","Button"],"verdict":"story"}
+{"id":"mcq-truoc-khi","type":"MCQ","title":"Saturday","question":"What did Leo do before he went to the cinema?","options":["*He washed the car.","He read a comic.","He made a cake."],"verdict":"story"}
+{"id":"mcq-vi-truyen","type":"MCQ","title":"Buổi sáng ở quê","question":"Vì sao bạn Hoà dậy sớm hơn mọi ngày?","options":["*Vì bạn muốn ra vườn với ông.","Vì bạn phải đi học.","Vì trời mưa to."],"verdict":"story"}
+{"id":"mcq-vi-nhan-vat","type":"MCQ","title":"Chú Gà Trống","question":"Trong câu chuyện, Gà Trống đã nói gì với Vịt?","options":["*Hãy cùng qua sông nhé!","Tôi đói quá!","Trời sắp tối rồi."],"verdict":"story"}
+{"id":"fill-gioi-ve","type":"FILL_BLANK","title":"What are they good at?","text":"Nina is good at {{1}}. Leo is good at {{2}}. They are both 9.","answers":["drawing","singing"],"verdict":"story","blanks":[1,2]}
+{"id":"fill-mot-o","type":"FILL_BLANK","title":"Leo's bag","text":"It is raining, so Leo opens his {{1}}. In his bag there is a {{2}}.","answers":["umbrella","torch"],"verdict":"story","blanks":[2]}
+{"id":"fill-vi-truyen","type":"FILL_BLANK","title":"Bà và cháu","text":"Bà tặng Hoà một {{1}}. Hoà đặt món quà lên {{2}}.","answers":["quyển sách","kệ"],"verdict":"story","blanks":[1,2]}
+{"id":"fill-khung-doi-cho","type":"FILL_BLANK","title":"Hobbies","text":"Use each word once: drawing · singing\n\nNina is good at {{1}}. Leo is good at {{2}}.","answers":["drawing","singing"],"verdict":"story","blanks":[1,2]}
+{"id":"match-nguoi","type":"MATCH","title":"Who likes what?","pairs":[["Nina","likes swimming"],["Leo","likes painting"],["Mr Dale","likes cooking"]],"verdict":"story"}
+{"id":"match-vi-nguoi","type":"MATCH","title":"Ai làm gì?","pairs":[["Bạn Hoà","tưới cây"],["Bạn Mai","quét sân"],["Bạn Tú","cho gà ăn"]],"verdict":"story"}
+{"id":"order-ngay","type":"ORDER","title":"Leo's Sunday","items":["Leo visited his aunt.","Leo played chess.","Leo bought some apples."],"verdict":"story"}
+{"id":"ok-mcq-co-loi","type":"MCQ","title":"Pets","question":"Nina: \"I have a new cat. Her name is Pepper.\"\n\nWhat is the cat called?","options":["*Pepper","Nina","Button"],"verdict":"ok"}
+{"id":"ok-mcq-nghia","type":"MCQ","title":"Animals","question":"What do we call a baby cat?","options":["*a kitten","a puppy","a lamb"],"verdict":"ok"}
+{"id":"ok-mcq-loai-tru","type":"MCQ","title":"In town","question":"\"Where is the bank?\"","options":["*It is opposite the school.","I like bananas.","Yes, he is tall."],"verdict":"ok"}
+{"id":"ok-mcq-ngu-phap","type":"MCQ","title":"Yesterday","question":"Leo ______ a film last night.","options":["*watched","watches","watching"],"verdict":"ok"}
+{"id":"ok-mcq-vi-dac-diem","type":"MCQ","title":"Từ chỉ đặc điểm","question":"Từ nào chỉ đặc điểm?","options":["*cao","chạy","cái bàn"],"verdict":"ok"}
+{"id":"ok-fill-manh-moi","type":"FILL_BLANK","title":"Rainy day","text":"It is raining, so Nina takes her {{1}}. She does not want to get {{2}}.","answers":["umbrella","wet"],"verdict":"ok"}
+{"id":"ok-fill-qua-khu","type":"FILL_BLANK","title":"Past simple","text":"go: Leo {{1}} to the park yesterday. eat: He {{2}} an ice cream.","answers":["went","ate"],"verdict":"ok"}
+{"id":"ok-fill-khung","type":"FILL_BLANK","title":"Nina's day","text":"Use each word once: drank · rode · wrote\n\nNina {{1}} her bike. She {{2}} some milk. She {{3}} a letter.","answers":["rode","drank","wrote"],"verdict":"ok"}
+{"id":"ok-fill-vi-chinh-ta","type":"FILL_BLANK","title":"Điền ch hay tr","text":"con {{1}}âu, cây {{2}}e, quả {{3}}anh","answers":["tr","tr","ch"],"verdict":"ok"}
+{"id":"ok-match-nghia","type":"MATCH","title":"Jobs","pairs":[["dentist","looks after your teeth"],["farmer","grows food"],["pilot","flies planes"]],"verdict":"ok"}
+{"id":"ok-match-tra-loi","type":"MATCH","title":"Answer the question","pairs":[["How old are you?","I'm nine."],["What's the weather like?","It's cloudy."],["Can you swim?","No, I can't."]],"verdict":"ok"}
+{"id":"ok-order-cau","type":"ORDER","title":"Make a sentence","items":["My brother","is","taller","than me."],"verdict":"ok"}
+{"id":"ok-order-buoc","type":"ORDER","title":"Đánh răng","items":["Lấy kem ra bàn chải.","Chải răng.","Súc miệng bằng nước sạch."],"verdict":"ok"}

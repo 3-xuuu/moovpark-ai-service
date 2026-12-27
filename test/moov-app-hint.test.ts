@@ -1,6 +1,6 @@
 import Fastify from "fastify";
 import { describe, expect, it, vi } from "vitest";
-import { blankNearMiss, buildHintMessages, findLeak, gapLeak, generateHint, gradeAnswer, HINT_INVALID, numericNearMiss, prepareHint, assertsMark, describesToneSound, scriptProblem, slipProblem, unseenMedia, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
+import { blankNearMiss, buildHintMessages, findLeak, gapLeak, generateHint, gradeAnswer, HINT_INVALID, nearMissHint, numericNearMiss, prepareHint, assertsMark, describesToneSound, scriptProblem, slipProblem, unseenMedia, type HintRequestT, type PreparedHint } from "../src/evaluation/hint.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 
 /** POST /api/moov-app/activities/hint — gợi ý từng bậc khi học sinh làm sai, không lộ đáp án. */
@@ -126,6 +126,20 @@ describe("gợi ý ô so sánh có từ cùng nghĩa (live 22/12)", () => {
         expect(leak("Số 3 nhỏ hơn 5 hay lớn hơn 5?")).toBeNull();
         expect(leak("Em chọn từ nào? Vì 3 nhỏ hơn 5.")).toMatch(/answer of blank 1/);
     });
+    it("điền ngược hai từ gần giống (father ↔ mother) là đổi chỗ, không bảo xem lại chính tả; gõ sai thật thì vẫn bảo", () => {
+        const content = { text: "My {{1}} is a man. My {{2}} is a woman.", blanks: ["father", "mother"].map((a) => ({ answers: [a], caseSensitive: false })), explanation: "x" };
+        const sent = (blanks: string[]) => String(buildHintMessages(prep(req({ type: "FILL_BLANK", title: "Family", content }, { blanks }, { language: "en" })))[1]!.content);
+        expect(sent(["mother", "father"])).toContain('"wrong":[{"blank":1,"near_miss":null},{"blank":2,"near_miss":null}]');
+        expect(sent(["fathar", "mother"])).toContain('"wrong":[{"blank":1,"near_miss":"spelling"}]');
+        expect(nearMissHint(prep(req({ type: "FILL_BLANK", title: "Family", content }, { blanks: ["mother", "father"] }, { language: "en" })))).toBeNull();
+    });
+    it("bài điền có khung từ cho sẵn: nêu tên từ đúng trong khung vẫn là lộ, từ có sẵn trong câu thì không", () => {
+        const content = { text: "Use each word once: bought · played · sent\n\nTom {{1}} football. He {{2}} a present for his friend. He {{3}} an email.", blanks: ["played", "bought", "sent"].map((a) => ({ answers: [a], caseSensitive: false })), explanation: "x" };
+        const r = prep(req({ type: "FILL_BLANK", title: "Tom's day", content }, { blanks: ["sent", "bought", "played"] }));
+        expect(findLeak("Try the word played here.", r.view, r.grade, "en", r)).toMatch(/answer of blank 1/);
+        expect(findLeak("What do we do with football?", r.view, r.grade, "en", r)).toBeNull();
+    });
+
     it("câu hỏi để em tự so sánh không lộ, kể cả khi chữ là đáp án đầu (prod 22/12: \"nhóm nào ít hơn\" → 422)", () => {
         const fewer = { type: "FILL_BLANK", title: "So sánh", content: { text: "Có 3 con mèo và 5 con chó.\nSố mèo {{1}} số chó.", blanks: [{ answers: ["ít hơn", "bé hơn", "nhỏ hơn", "<"], caseSensitive: false }], explanation: "3 ít hơn 5." } };
         const p = prep(req(fewer, { blanks: ["nha"] }));
