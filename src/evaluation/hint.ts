@@ -681,7 +681,7 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
                 const asked = b && compareGroup(b.answers) ? hint.normalize("NFC").replace(COMPARE_QUESTION, " ") : hint;
                 const given = b?.answers.find((ans) => mentions(asked, ans, visible, b.caseSensitive, 0, language));
                 if (given) return `the hint writes the answer of blank ${n}; remove that word and point at the slip without writing the word`;
-                if (b && namesMissingLetter(hint, v.sentence, n, b.answers[0] ?? "")) return `the hint names a missing letter of blank ${n}; help the student recall the word from its meaning, without naming any missing letter`;
+                if (b && namesMissingLetter(hint, v.sentence, n, b.answers[0] ?? "", p && "blanks" in p.answer ? p.answer.blanks[n - 1] : "")) return `the hint names a missing letter of blank ${n}; help the student recall the word from its meaning, without naming any missing letter`;
                 // Ô âm đầu "{{1}}ợ" đáp án "ch": viết cả chữ "chợ" là lộ âm đầu (live 21/12: "Em thử đọc to từ "chợ"").
                 const [, head = "", tail = ""] = v.sentence.match(new RegExp(String.raw`(\p{L}*)\{\{${n}\}\}(\p{L}*)`, "u")) ?? [];
                 if ((head || tail) && b?.answers.some((ans) => mentions(hint, head + ans + tail, visible, false, 0, language))) {

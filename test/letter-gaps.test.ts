@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import { buildActivityMessages, fillInBlanks, toActivity, type ActivityGenerateRequestT } from "../src/evaluation/activity-generate.js";
 import { findLeak } from "../src/evaluation/hint.js";
 import { latexToPlain } from "../src/evaluation/latex-plain.js";
-import { applyTranslations } from "../src/evaluation/translate.js";
 import { dropStaleGaps, gapped, letterGapLesson, namesMissingLetter, printGaps, shownWord } from "../src/evaluation/letter-gaps.js";
 
 const input = (type: string, topic: string, over: Partial<ActivityGenerateRequestT> = {}) => ({
@@ -17,18 +16,22 @@ describe("bài \"điền chữ cái còn thiếu\" tiếng Anh: server in từ k
     it("nhận ra chủ đề người thật gõ: tiếng Anh, tiếng Việt có dấu, không dấu, từ khuyết sẵn", () => {
         for (const topic of ["Fill letters: shoulder, stomach, neck", "Fill in the missing letters: waterfall", "Missing letters: balcony", "điền chữ cái còn thiếu pineapple, onion", "chinh ta dien chu cai thieu sunny cloudy",
             "chính tả trường học điền chữ cái library homework", "h_sp_tal, c_nema", "kitch_n", "c_t, d_g", "b__k", "Nhìn tranh điền chữ cái còn thiếu: cat", "Fill in the letters to complete the words",
-            "Fill in missing vowels", "Dùng dạng điền chữ cái còn thiếu", "Fill in the missing letters a, e, i, o, u", "Fill letters: a cat, a dog"]) expect(letterGapLesson({ topic }), topic).toBe(true);
+            "Fill in missing vowels", "Dùng dạng điền chữ cái còn thiếu", "Fill in the missing letters a, e, i, o, u", "Fill letters: a cat, a dog",
+            "Hoàn thành từ bằng chữ cái còn thiếu", "Điền thêm chữ cái để hoàn thành từ", "Fill in the missing letters (first letter given): neck"]) expect(letterGapLesson({ topic }), topic).toBe(true);
         for (const topic of ["Fill in the letter to your friend", "Writing letters and emails", "Capital letters and full stops", "Điền chữ cái A, B, C vào ô trống", "Fill in the blanks: present simple", "Chữ cái A đến M", "She ___ to school",
             // Chữ cái chính là đáp án: bảng chữ cái, ghép theo chữ, chọn A–D; luyện âm sh/ch, chữ đầu, chữ câm.
             "Alphabet: fill in the missing letters", "bảng chữ cái: điền chữ cái còn thiếu", "Fill in the correct letters A-H", "Điền chữ cái A-D", "Điền chữ cái A, B, C hoặc D", "Điền chữ cái A hoặc B",
             "Fill in the missing letters: sh or ch", "Fill in the missing letters: first letter", "điền chữ cái đầu của từ", "silent letters: fill in the missing letters",
             // Tên bài, tên file có gạch dưới; giáo viên bảo đừng ra dạng này.
+            "Fill in the missing letters A - Z", "Fill in the missing letters: s or es", "Fill in the missing letters: b or d", "Fill in the letters T or F", "Fill in the missing capital letters", "wh_questions", "th_words", "ch_sh_sounds", "T_shirt",
             "I___a student", "present_simple", "Unit_two_vocab.pdf", "be_going_to", "part_b", "Không dùng dạng điền chữ cái còn thiếu", "Do not use missing letters", "đừng cho điền chữ cái", "Don't fill letters"]) expect(letterGapLesson({ topic }), topic).toBe(false);
         // Mục tiêu là của cả bài học: chỉ xét khi chủ đề trống. Lời dặn của giáo viên thì xét.
         expect(letterGapLesson({ topic: "Present simple", objective: "Fill in the missing letters" })).toBe(false);
         expect(letterGapLesson({ topic: " ", objective: "Fill in the missing letters" })).toBe(true);
         expect(letterGapLesson({ topic: "Family words" }, "dạng điền chữ cái còn thiếu")).toBe(true);
         expect(letterGapLesson({ topic: "Family words" }, "không cho điền chữ cái còn thiếu")).toBe(false);
+        expect(letterGapLesson({ topic: "Điền chữ cái còn thiếu: neck" }, "Cho sẵn chữ cái đầu")).toBe(true);
+        expect(letterGapLesson({ topic: "Family words" }, "Tạo không quá 5 câu điền chữ cái còn thiếu")).toBe(true);
     });
 
     it("chỉ bài điền tiếng Anh nhận câu nhắc; không kèm câu nhắc dạng của từ", () => {
@@ -48,6 +51,8 @@ describe("bài \"điền chữ cái còn thiếu\" tiếng Anh: server in từ k
         expect(fill("Fill letters: neck, fence", "Your {{1}} is under your head.\nA wooden {{2}} keeps the cows in.", "neck", "fence").text).toBe("Write the whole word in each blank.\nYour {{1}} (n _ c k) is under your head.\nA wooden {{2}} (f _ n c _) keeps the cows in.");
         expect(printGaps("The {{1}} n_ck.", blanks("neck"))).toBe("Write the whole word in each blank.\nThe {{1}} (n _ c k).");
         expect(printGaps("v_t: An animal doctor is a {{1}}.", blanks("vet"))).toBe("Write the whole word in each blank.\nAn animal doctor is a {{1}} (v _ t).");
+        // Từ khuyết và ô nằm chung ngoặc: không được xoá mất ô.
+        expect(printGaps("It is under your head (n_ck → {{1}}).\nIt has five fingers ({{2}}: h _ n d).", blanks("neck", "hand"))).toBe("Write the whole word in each blank.\nIt is under your head ({{1}} (n _ c k)).\nIt has five fingers ({{2}} (h _ n d)).");
         // Bài điền thường không in gì thêm.
         expect(fill("Body parts", "Your {{1}} is under your head.\nA wooden {{2}} keeps the cows in.", "neck", "fence").text).not.toContain("_");
     });
@@ -80,7 +85,13 @@ describe("bài \"điền chữ cái còn thiếu\" tiếng Anh: server in từ k
         const grade = { wrongBlanks: [1], missedOptions: [], wrong: [] } as unknown as Parameters<typeof findLeak>[2];
         expect(findLeak('The missing letter is "e".', view, grade, "en")).toContain("names a missing letter of blank 1");
         expect(findLeak("It holds up your head.", view, grade, "en")).toBeNull();
-        expect(dropStaleGaps("Cái {{1}} (n _ c k) và {{2}} (e l _ v _ n).", blanks("cổ", "eleven"))).toBe("Cái {{1}} và {{2}} (e l _ v _ n).");
+for (const leak of ["The missing letter is **e**.", "The missing letter is E.", "Spell it: n-e-c-k.", 'The word has "e" in the middle.']) expect(namesMissingLetter(leak, text, 1, "neck"), leak).toBe(true);
+        const other = "A {{1}} (b _ l c _ n y) and an {{2}} (e l _ p h _ n t).";
+        expect(namesMissingLetter("Hai chữ thiếu là a và o.", other, 1, "balcony")).toBe(true);
+        for (const [ok, n, word] of [["The missing letter is a vowel.", 1, "balcony"], ['The word "a" before the blank tells you it is one thing.', 1, "balcony"], ['The word starts with "e". Two letters are missing in the middle.', 2, "elephant"]] as const) expect(namesMissingLetter(ok, other, n, word), ok).toBe(false);
+        // Nhắc lại chữ em đã gõ thì không lộ thêm gì.
+        expect(namesMissingLetter('You typed "e", but the blank needs the whole word.', text, 1, "neck", "e")).toBe(false);
+        expect(dropStaleGaps("Cái {{1}} của em (n _ c k) và {{2}} (e l _ v _ n).", blanks("cổ", "eleven"), blanks("neck", "eleven"))).toBe("Cái {{1}} của em và {{2}} (e l _ v _ n).");
     });
 
     it("câu hay tên bài viết sẵn từ đang luyện → lỗi mềm; từ khuyết in ra không tính", () => {
@@ -91,6 +102,10 @@ describe("bài \"điền chữ cái còn thiếu\" tiếng Anh: server in từ k
         expect(shownWord("Farm", "He works in the fields.\nCows eat grass in the {{1}} (f _ _ l d).", blanks("field"))).toBe("field");
         // Câu dặn của server không tính.
         expect(shownWord("Spelling", printGaps("A {{1}} has letters.", blanks("word")), blanks("word"))).toBeNull();
+    });
+
+    it("câu thiếu hẳn một ô → báo lỗi rõ", () => {
+        expect(() => printGaps("Your {{1}} hurts.", blanks("neck", "elbow"))).toThrow("no {{2}} for blank 2");
     });
 
     it("điền sẵn một ô thì bỏ luôn từ khuyết của ô đó", () => {
@@ -109,10 +124,15 @@ describe("lỗi soạn bài khác thấy ở giáo trình Explorer A1 (prod 27/1
         expect(prompt("Complete the sentence: My cat **is** black.", "is", "are", "am")).toContain("My cat ___ black.");
         expect(prompt("Choose the correct past simple forms for **sleep** and **wear**.\n\nLast night, I **slept** well. She **wore** a hat.", "slept / wore", "sleeped / weared", "slept / weared")).toBe("Choose the correct past simple forms for **sleep** and **wear**.\n\nLast night, I ___ well. She ___ a hat.");
         expect(prompt("Which two words rhyme? **cat**, **hat**, **dog**", "cat / hat", "cat / dog")).toContain("**cat**");
+        expect(prompt("Which is the correct past form? Look at **went** and **go**.", "went", "go")).not.toContain("___");
         // Thiếu một phần, đã có chỗ trống, hay không bảo hoàn thành câu: giữ câu.
         expect(prompt("Complete the sentence: I **went** to the park and I saw a dog.", "went / saw", "go / see")).not.toContain("___");
         expect(prompt("Complete: I **went** home. She ___ home too.", "went", "goes")).toContain("I went home. She ___ home too.");
         expect(prompt("Which word in \"I **went** home\" is a verb?", "went", "home")).not.toContain("___");
+        // Chữ in đậm trong lời dặn, hay sau "the verb": chữ được hỏi tới (động từ, danh từ không đổi dạng thì trùng đáp án).
+        expect(prompt("What is the correct past simple form of **cut**?", "cut", "cutted", "cuted")).not.toContain("___");
+        expect(prompt("Choose the correct past form. The verb **read** never changes its spelling.", "read", "readed")).not.toContain("___");
+        expect(prompt("**Hit** is an irregular verb. Which is the correct past form?", "hit", "hitted")).not.toContain("___");
         // Đề không bảo điền: chữ in đậm là chữ được hỏi tới.
         expect(prompt("Which words are the past simple verbs? I **went** home and **saw** a dog.", "went, saw", "go, see")).toContain("**went**");
         expect(prompt("What did Anna do? Anna **completed** the race.", "completed", "complete")).toContain("Anna completed the race");
@@ -139,18 +159,30 @@ describe("lỗi soạn bài khác thấy ở giáo trình Explorer A1 (prod 27/1
         // Lời giải nhắc tới câu vừa bị đổi: bỏ câu đó.
         expect(dialogueOf("Did you watch TV?", "Yes, I did.", "No, I didn't.", "Use did in short answers. \"No, I didn't.\" is wrong here.").explanation).toBe("Use did in short answers.");
         expect(dialogueOf("Did you watch TV?", "Yes, I did.", "No, I didn't.", "\"No, I didn't.\" says the opposite.").explanation).toBe("\"Yes, I did.\" is the reply that fits.");
+        expect(dialogueOf("Did you watch TV?", "Yes, I did.", "No, I didn't.", "Use the past. We use did, e.g. No, I didn't.").explanation).toBe("Use the past.");
         // Câu sai vốn đã lệch, câu hỏi về người khác (đoạn trước đã nói), và lời từ chối khi đáp án đúng cũng là từ chối: giữ.
         expect(dialogue("Did you watch TV?", "No, I didn't.", "Yes, I do.")).toBe("Yes, I do.");
         expect(dialogue("I am very sad. Did he win?", "No, he didn't.", "Yes, he did.")).toBe("Yes, he did.");
         expect(dialogue("You are full. Would you like some cake?", "No, thank you.", "Yes, please.")).toBe("Yes, please.");
         const offer = mcq('Your friend asks: "Shall I buy some balloons?" Which is the best response?', "Yes, please!", "No, thank you.", "It is sunny today.");
+        const rude = mcq("Your friend asks: \"Would you like some cake?\" Which reply is NOT polite?", "Go away!", "Yes, please.", "No, thank you.");
+        expect(rude.options.map((o) => o.text)).toContain("No, thank you.");
+        // Lời giải gọi "Option B" là câu vừa bị đổi: bỏ câu đó, giữ xuống dòng của phần còn lại.
+        const named = toActivity(input("MCQ", "Offers"), { title: "Offers", question: "Shall I buy some balloons?", options: [{ text: "Yes, please!", correct: true }, { text: "No, thank you.", correct: false }], explanation: "Say yes to accept.\nOption B refuses the offer.\nUse please to be polite." }, () => 0.99).content as { explanation: string };
+        expect(named.explanation).toBe("Say yes to accept.\nUse please to be polite.");
+        // Bài trọng âm, chính tả có lời giải do code viết: model để trống cũng được.
+        const spelling = input("MCQ", "c hay k", { subject: "Tiếng Việt", content_language: "vi" });
+        expect(() => toActivity(spelling, { title: "Chọn từ đúng", question: "Từ nào viết đúng chính tả?", options: [{ text: "con cá", correct: true }, { text: "con ká", correct: false }], explanation: "" })).not.toThrow();
+        expect(() => toActivity(input("MCQ", "Word stress"), { title: "Word Stress", question: "Which word has a different stress pattern?", options: [{ text: "teacher", correct: false }, { text: "hotel", correct: true }, { text: "doctor", correct: false }, { text: "student", correct: false }], explanation: "" })).not.toThrow();
         expect(offer.options.filter((o) => !o.correct).map((o) => o.text).sort()).toEqual(["It is sunny today.", "You're welcome."]);
     });
 
     it("câu FILL của bài đọc có hai chỗ trống mà chỉ một ô trả lời → làm lại", () => {
-        const passage = (prompt: string, answers: string[]) => toActivity(input("PASSAGE", "At the beach"), { title: "At the Beach", passage: ["Mia lives in New York. Mia went to the beach to see the boats in the sea."], questions: [{ kind: "FILL", prompt, answers }], explanation: "Read the story again." });
+        const passage = (prompt: string, answers: string[]) => toActivity(input("PASSAGE", "At the beach"), { title: "At the Beach", passage: ["Mia lives in New York. Mia went to the beach to see the boats in the sea. Her T-shirt is blue."], questions: [{ kind: "FILL", prompt, answers }], explanation: "Read the story again." });
         expect(() => passage("Mia wanted to ___ the boats in the ___.", ["see", "sea"])).toThrow(/questions\[0\] has 2 gaps/);
-        for (const [prompt, answer] of [["Mia wanted to see the boats in the ______.", "sea"], ["Mia lives in ___ ___.", "New York"], ["The method __init__ makes ___.", "boats"]]) expect(passage(prompt!, [answer!]).type).toBe("PASSAGE");
+        // Một từ có gạch nối là một chỗ trống, dù nhận hai cách viết.
+        expect(passage("Her ___-___ is blue.", ["T-shirt", "T shirt"]).type).toBe("PASSAGE");
+        for (const [prompt, answer] of [["Mia wanted to see the boats in the ______.", "sea"], ["Mia lives in ___ ___.", "New York"], ["Mia went to the ___. At the ___ she saw boats.", "beach"], ["The method __init__ makes ___.", "boats"]]) expect(passage(prompt!, [answer!]).type).toBe("PASSAGE");
     });
 
     it("bài nghe: nhắc chỉ một, hai người nói", () => {

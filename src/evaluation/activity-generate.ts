@@ -1211,19 +1211,27 @@ function markedLetters(question: string, options: { text: string }[]): string {
 const COMPLETE = /\b(?:complete|fill)\b|\bmissing words?\b|\bcorrect (?:\w+ ){0,3}forms?\b|\bgaps?\b|\bblanks?\b|điền|hoàn (?:thành|chỉnh) (?:các )?(?:câu|đoạn)|chỗ trống/iu;
 /**
  * Đề bảo hoàn thành câu mà câu đã điền sẵn đáp án in đậm ("Yesterday, I **went** to the park and I **saw** a big dog.", đáp án "went / saw", prod 27/12: 2/6 bài động từ
- * bất quy tắc có 2–3 ô): trả lại chỗ trống. Chỉ khi lời dặn (phần không in đậm) bảo hoàn thành câu, mọi phần của đáp án đúng đều in đậm, đúng thứ tự, và không phần nào của lựa
- * chọn sai in đậm ("**cat**, **hat**, **dog**: từ nào vần với nhau?").
+ * bất quy tắc có 2–3 ô): trả lại chỗ trống. Chỉ xét chữ in đậm nằm trong câu đứng SAU lời dặn, khi mọi phần của đáp án đúng đều in đậm ở đó, đúng thứ tự, và không phần nào
+ * của lựa chọn sai in đậm. Chữ in đậm trong lời dặn hay sau "the verb", "of" là chữ được hỏi tới ("the past simple form of **cut**", đáp án cũng là "cut").
  */
-function reopenGaps(question: string, options: { text: string; correct: boolean }[]): string {
+function reopenGaps(asked: string, options: { text: string; correct: boolean }[]): string {
+    const question = asked.normalize("NFC");
     const right = options.filter((o) => o.correct);
-    if (right.length !== 1 || GAP.test(question) || !COMPLETE.test(question.replace(/\*\*.+?\*\*/gu, " ").normalize("NFC"))) return question;
+    const bold = /\*\*(.+?)\*\*/gu;
+    const told = COMPLETE.exec(question.replace(bold, (m) => " ".repeat(m.length)));
+    if (right.length !== 1 || GAP.test(question) || !told) return asked;
+    const from = told.index + told[0].length;
+    const end = question.slice(from).search(/[:.?!\n]/);
+    if (end < 0) return asked;
     const split = (o: { text: string }) => o.text.split(/\s*[/,;]\s*|\s+[–-]\s+/).filter(Boolean).map((x) => choiceKey(x));
     const parts = split(right[0]!);
     const others = options.filter((o) => !o.correct).flatMap(split).filter((x) => !parts.includes(x));
-    if ([...question.matchAll(/\*\*(.+?)\*\*/gu)].some((m) => others.includes(choiceKey(m[1]!.trim())))) return question;
+    const sentence = question.slice(from + end + 1);
+    if ([...sentence.matchAll(bold)].some((m) => others.includes(choiceKey(m[1]!.trim())))) return asked;
     let k = 0;
-    const text = question.replace(/\*\*(.+?)\*\*/gu, (m, inner: string) => (k < parts.length && choiceKey(inner.trim()) === parts[k] ? (k++, "___") : m));
-    return k === parts.length ? text : question;
+    const text = sentence.replace(bold, (m, inner: string, at: number) =>
+        k < parts.length && choiceKey(inner.trim()) === parts[k] && !/(?:\b(?:verbs?|words?|nouns?|adjectives?|forms?|of)|(?<!\p{L})(?:từ|chữ|tiếng))\s*["“']?$/iu.test(sentence.slice(0, at)) ? (k++, "___") : m);
+    return k === parts.length ? question.slice(0, from + end + 1) + text : asked;
 }
 
 const OWN_QUESTION = /\b(do|did|are|were|have|can|could|will|would)\s+you\b[^?]*\?\W*$/iu;
@@ -1241,7 +1249,10 @@ function fixReplies(asked: string, options: { text: string; correct: boolean }[]
         const text = replies.find((r) => !options.some((x) => choiceKey(x.text) === choiceKey(r)));
         if (!text) return;
         const old = o.text.trim().replace(/[.!?]+$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['’]/g, "['’]");
-        kept = kept.replace(new RegExp(`${old}[.!?]*`, "giu"), "\u0001").split(/(?<=[.!?])\s+/).filter((x) => !x.includes("\u0001")).join(" ");
+        kept = kept.replace(/\b([ei])\.([ge])\./gi, "$1\uE001$2\uE001").replace(new RegExp(`${old}[.!?]*`, "giu"), "\uE000").split("\n").flatMap((line) => {
+            const left = line.replace(/[^.!?]*\uE000[^.!?]*[.!?]*["'”’]?[ \t]*/g, "").trim();
+            return left || !line.includes("\uE000") ? [line.includes("\uE000") ? left : line] : [];
+        }).join("\n").replaceAll("\uE001", ".");
         o.text = text;
     };
     for (const o of options) {
@@ -2700,8 +2711,8 @@ function readingQuestions(raw: unknown, rng: () => number, input: ActivityGenera
             out.caseSensitive = q.caseSensitive === true;
             // Một ô trả lời mà câu có hai chỗ trống ("Mia wanted to ___ the boats in the ___.", answers ["see", "sea"], prod 27/12): máy nhận "see" hay "sea" đều đúng.
             // "Mia lives in ___ ___." (đáp án "New York") là một chỗ trống; "__init__" không phải chỗ trống.
-            const gaps = out.prompt.match(/(?<![\p{L}\p{N}_])_{2,}(?:[ \t]+_{2,})*(?![\p{L}\p{N}_])/gu) ?? [];
-            if (gaps.length > 1) throw new Error(`${f} has ${gaps.length} gaps but the learner types one answer: keep only one gap in each FILL question and write the other words out`);
+            const gaps = out.prompt.match(/(?<![\p{L}\p{N}_])_{2,}(?:(?:[ \t]+|-)_{2,})*(?![\p{L}\p{N}_])/gu) ?? [];
+            if (gaps.length > 1 && (out.answers?.length ?? 0) > 1) throw new Error(`${f} has ${gaps.length} gaps but the learner types one answer: keep only one gap in each FILL question and write the other words out`);
         } else {
             throw new Error(`${f}.kind must be MCQ, TFNG or FILL`);
         }
@@ -2737,8 +2748,6 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const language = subjectKind(input.subject) === "language";
         const written = dropListedOptions(str(o.question, "question", 4000), options);
         const question = language ? reopenGaps(written, options) : written;
-        const draft = str(o.explanation, "explanation", EXPLANATION_DRAFT_MAX);
-        const reason = language && !multiple && input.content_language === "en" && OFFER.test(question) ? fixReplies(question, options, draft) : draft;
         const stress = !multiple && language ? fixStressQuestion(question, options, input.content_language === "vi", rng, requestedCount("MCQ", input.instructions) ? 0 : 4) : null;
         if (stress) {
             const content = { prompt: [{ type: "TEXT", markdown: stress.question }], options: stress.options.map((x, i) => ({ id: "abcdefgh"[i]!, ...x })), multiple, explanation: stress.explanation, answer_expression: null };
@@ -2746,11 +2755,18 @@ const BUILDERS: Record<SupportedType, Builder> = {
             return content;
         }
         const spelled = multiple ? null : fixSpellingOptions(question, options, bankInitials(input));
+        // Đọc lời giải sau cùng: bài trọng âm, chính tả có lời giải do code viết nên model để trống cũng được. "Which reply is NOT polite?" thì "No, thank you." là lựa chọn sai đúng nghĩa.
+        const offer = language && !multiple && input.content_language === "en" && OFFER.test(question) && !/\bnot\b|n['’]t\b|\bwrong\b|\bincorrect\b|\bexcept\b/i.test(question);
+        const reason = () => {
+            const draft = nameOptions(str(o.explanation, "explanation", EXPLANATION_DRAFT_MAX), question, o.options);
+            return offer ? fixReplies(question, options, draft) : draft;
+        };
+        const explanation = spelled ?? reason();
         return {
             prompt: [{ type: "TEXT", markdown: (language ? markedLetters : (q: string) => q)(unboldAnswer(fixVerseQuestion(question, options.filter((x) => x.correct).map((x) => x.text)), options), options) }],
             options,
             multiple,
-            explanation: spelled ?? nameOptions(reason, question, o.options),
+            explanation,
             // Chỉ để contentProblem kiểm đáp số (không bắt buộc); toActivity xoá trước khi trả BE.
             answer_expression: multiple ? null : typeof o.answer_expression === "number" ? String(o.answer_expression) : typeof o.answer_expression === "string" ? o.answer_expression.slice(0, 300) : null,
         };
