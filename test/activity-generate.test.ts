@@ -3797,10 +3797,28 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const kept = (q: string, a: number, e: string) => {
             try { make(/[à-ỹ]/i.test(q) ? "vi" : "en", q, a, e); } catch (error) { return ((error as { activity: { content: { prompt: { markdown: string }[] } } }).activity.content.prompt[0]!.markdown); }
         };
-        expect(kept("Tính 1/2 + 1/3. Viết kết quả dưới dạng phân số tối giản.", 0.83, "1/2 + 1/3")).toBe("Tính 1/2 + 1/3. \n\n(Làm tròn đến 2 chữ số thập phân.)");
+        expect(kept("Tính 1/2 + 1/3. Viết kết quả dưới dạng phân số tối giản.", 0.83, "1/2 + 1/3")).toBe("Tính 1/2 + 1/3.\n\n(Làm tròn đến 2 chữ số thập phân.)");
         expect(kept("Tỉ số của 12 và 16 là bao nhiêu? (Viết kết quả dưới dạng phân số tối giản)", 0.75, "12 / 16")).toBe("Tỉ số của 12 và 16 là bao nhiêu?");
         expect(kept("Find 4 3/5 − 1 2/5. Give your answer as a mixed number.", 3.2, "23/5 - 7/5")).toBe("Find 4 3/5 − 1 2/5.");
-        expect(kept("Viết tổng 1/2 + 1/4 dưới dạng phân số.", 0.75, "1/2 + 1/4")).toBe("Viết tổng 1/2 + 1/4 dưới dạng phân số.");
+        // Câu đòi phân số cũng là câu hỏi thì không xoá (review 27/12).
+        for (const q of ["Viết tổng 1/2 + 1/4 dưới dạng phân số.", "Viết kết quả của phép tính 1/2 + 1/4 dưới dạng phân số tối giản.", "Give the result of 1/2 + 1/4 as a fraction."]) expect(kept(q, 0.75, "1/2 + 1/4")).toBe(q);
+        expect(kept("**Tính 1/2 + 1/4. Viết kết quả dưới dạng phân số.**", 0.75, "1/2 + 1/4")).toBe("Tính 1/2 + 1/4.");
+        // Đề đúng, không được đụng tới (review 27/12).
+        for (const [lang, q, a, e, over] of [
+            ["vi", "Tính 3/4 + 1/6. Viết kết quả dưới dạng phân số tối giản, sau đó chuyển thành số thập phân (làm tròn đến 2 chữ số thập phân).", 0.92, "3/4 + 1/6", { tolerance: 0.005 }],
+            ["vi", "Viết số thập phân 0,(3) dưới dạng phân số tối giản $\\frac{a}{b}$. Tính giá trị của **a + b**.", 4, "1 + 3", {}],
+            ["vi", "Tính 1/2 + 1/3. Viết kết quả dưới dạng phân số tối giản a/b. Tính a + b.", 11, "5 + 6", {}],
+            ["en", "Express the sum 1/2 + 1/3 as a fraction m/n in lowest terms. Find m + n.", 11, "5 + 6", {}],
+            ["vi", "Tính cạnh huyền theo Pi-ta-go, biết hai cạnh góc vuông dài 3 cm và 4 cm.", 5, "sqrt(3^2 + 4^2)", { unit: "cm" }],
+            ["vi", "Hình tròn có bán kính 5 cm. Tính chu vi theo π = 3,14.", 31.4, "2 * 3.14 * 5", { unit: "cm" }],
+            ["vi", "Diện tích đáy tính theo π là 9π cm². Tính bán kính đáy.", 3, "sqrt(9)", { unit: "cm" }],
+            ["en", "A cylinder has a volume, written in terms of π, of 36π cm³ and a height of 4 cm. What is its radius?", 3, "sqrt(36 / 4)", { unit: "cm" }],
+            ["vi", "Kim phút quay đúng một vòng thì hết bao nhiêu phút?", 60, "12 * 5", { unit: "phút" }],
+            ["en", "Find the density correct to 3 s.f.", 11.3, "34 / 3", { tolerance: 0.05 }],
+        ] as const) expect(make(lang, q, a, e, over).content, q).toMatchObject({ prompt: [{ markdown: q }], unit: (over as { unit?: string }).unit ?? null });
+        expect(shown("en", "Six friends share a round table and 4 pizzas. How many pizzas does each get?", 0.67, "4 / 6", { tolerance: 0.005 })).toContain("2 decimal places");
+        // Bỏ ví dụ trùng đáp số thì đơn vị nói thay.
+        expect(make("en", "A circle has a radius of 5 cm. Give its circumference as a multiple of π (e.g., if the answer is 10π, enter 10).", 10, "2 * 5", { unit: "cm" }).content).toMatchObject({ unit: "π cm", prompt: [{ markdown: "A circle has a radius of 5 cm. Give its circumference as a multiple of π." }] });
     });
 
     it("mặt đồng hồ đúng giờ trong đề (đo 27/12: model vẽ 🕒 cho mọi giờ)", () => {
@@ -3813,6 +3831,12 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             ["The hour hand is between 10 and 11. The minute hand points to 4. 🕒", "⏰"],
             ["An dậy lúc 6 giờ 20 phút. 🕒", "⏰"], ["Từ 7 giờ đến 9 giờ 🕒", "⏰"],
             ["Đồng hồ chỉ mấy giờ? 🕒", "🕒"],
+            // Review 27/12: hình là câu hỏi; hai kim viết ngược thứ tự; "giữa số 11 và số 12"; giờ kém.
+            ["🕘 chỉ 9 giờ. 🕒 chỉ {{1}} giờ. 🕕 chỉ {{2}} giờ.", "🕘🕒🕕"], ["Đồng hồ nào chỉ 3 giờ? 🕐 🕒 🕔", "🕐🕒🕔"],
+            ["Đồng hồ 🕓 chỉ mấy giờ? Trả lời theo mẫu: 7 giờ.", "🕓"],
+            ["Kim ngắn nằm giữa số 11 và số 12, kim dài chỉ số 6. 🕒", "🕦"], ["The hour hand is between 12 and 1 and the minute hand is on 6. 🕒", "🕧"],
+            ["Kim ngắn nằm giữa số 5 và số 6, kim dài chỉ số 3. 🕒", "⏰"], ["10 giờ kém 5 phút 🕒", "⏰"],
+            ["Kim dài chỉ số 12, kim ngắn chỉ số 5. 🕒 Hỏi 6 giờ nữa là mấy giờ?", "🕔"],
         ]) expect([...clockFaces(text!).matchAll(/[\u{1F550}-\u{1F567}⏰]/gu)].map((m) => m[0]).join(""), text).toBe(shown);
         expect(clockFaces("Kim ngắn chỉ số 3, kim dài chỉ số 12: {{1}} giờ. 🕒\nKim ngắn chỉ số 6, kim dài chỉ số 12: {{2}} giờ. 🕒")).toMatch(/🕒[\s\S]*🕕/u);
     });
