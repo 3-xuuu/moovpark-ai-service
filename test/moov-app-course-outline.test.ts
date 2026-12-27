@@ -470,7 +470,7 @@ describe("source_range: khối nguồn → vị trí trong source.text gốc", (
         const units = [19, 20, 21].map((n) => `BÀI ${n} (UNIT 2C - U${n})\n${body(320)}\n${table}\n${body(700)}`).join("\n");
         expect(slices(units).map((s) => s.split("\n")[0])).toEqual(["BÀI 19 (UNIT 2C - U19)", "BÀI 20 (UNIT 2C - U20)", "BÀI 21 (UNIT 2C - U21)"]);
         // In hai lần thì có thể là tiêu đề thật.
-        expect(slices([1, 2].map((n) => `${body(320)}\n# Luyện tập\n${body(700)}`).join("\n")).filter((s) => s.startsWith("# Luyện tập"))).toHaveLength(2);
+        expect(slices([1, 2].map(() => `${body(320)}\n# Luyện tập\n${body(700)}`).join("\n")).filter((s) => s.startsWith("# Luyện tập"))).toHaveLength(2);
         expect(slices(["BUỔI 1 · GÓI SRS 1", body(), "Buổi 2 · Gói 2", body(), "Week 3: Travel", body()].join("\n")).map((s) => s.split("\n")[0])).toEqual(["BUỔI 1 · GÓI SRS 1", "Buổi 2 · Gói 2", "Week 3: Travel"]);
         // Dòng ngắn có ở mọi Unit là tiêu đề mục.
         expect(slices([1, 2, 3].map(() => `${body(320)}\n# Grammar\n${body(700)}`).join("\n")).filter((s) => s.startsWith("# Grammar"))).toHaveLength(3);
