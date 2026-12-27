@@ -3826,7 +3826,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
     it("NUMERIC chủ đề giờ giấc: dặn trước ô chỉ ghi được một số", () => {
         const sent = (type: "NUMERIC" | "MCQ", topic: string) => String(buildActivityMessages(ofType(type, { content_language: "vi", topic, objective: null })).at(-1)!.content);
         for (const topic of ["Xem đồng hồ", "xem dong ho", "Giờ, phút", "tính thời gian"]) expect(sent("NUMERIC", topic), topic).toContain("The learner types one number");
-        expect(sent("NUMERIC", "Bảng nhân 3")).not.toContain("The learner types one number");
+        for (const topic of ["Bảng nhân 3", "Vận tốc, quãng đường, thời gian", "Speed, distance and time"]) expect(sent("NUMERIC", topic), topic).not.toContain("The learner types one number");
         expect(sent("MCQ", "Xem đồng hồ")).not.toContain("The learner types one number");
     });
 
@@ -3836,6 +3836,23 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             expect(clock(q, a), q).toThrow(expect.objectContaining({ soft: false, message: expect.stringContaining("not a whole hour") }));
         for (const [q, a, unit] of [["Đồng hồ chỉ 8 giờ 30 phút. Mẹ nấu cơm trong 30 phút. Bây giờ là mấy giờ?", 9], ["Đồng hồ chỉ 7 giờ. Lan chơi đàn trong 1 giờ. Bây giờ là mấy giờ?", 8], ["Lúc 5 giờ rưỡi, An học thêm nửa giờ. Bây giờ là mấy giờ?", 6], ["Đồng hồ chỉ 2 giờ 10 phút, thêm 45 phút nữa. Bây giờ là 2 giờ bao nhiêu phút?", 55, "phút"], ["Đồng hồ chỉ 8 giờ kém 15 phút. 15 phút nữa là mấy giờ?", 8], ["It is 3:30. What time is it 30 minutes later?", 4], ["Kim ngắn chỉ số 3, kim dài chỉ số 12. Đồng hồ đang chỉ mấy giờ?", 3], ["Kim ngắn nằm giữa số 3 và số 4. Kim dài chỉ số 6. Đồng hồ đang chỉ mấy giờ rưỡi?", 3]] as const)
             expect(clock(q, a, unit ?? null), q).not.toThrow(/not a whole hour/);
+        // Số phút của giờ, số trên mặt đồng hồ (đo 27/12).
+        const film = "Phim bắt đầu lúc 8 giờ và dài 95 phút. Phim kết thúc lúc 9 giờ bao nhiêu phút?";
+        expect(clock(film, 95, "phút")).toThrow(/0 to 59/);
+        expect(clock(film, 35, "phút")).not.toThrow();
+        expect(clock("Một bộ phim dài 45 phút và kết thúc lúc 10 giờ bao nhiêu phút?", 15, "phút")).toThrow(/no clock time/);
+        for (const q of ["Kim ngắn ở giữa số 7 và số 8, kim dài chỉ số 3. Lúc đó là 7 giờ bao nhiêu phút?", "95 phút bằng 1 giờ bao nhiêu phút?", "Phim hết lúc 10:00 và dài 45 phút. Phim bắt đầu lúc 9 giờ bao nhiêu phút?"]) expect(clock(q, 15, "phút"), q).not.toThrow();
+        expect(clock("Phim bắt đầu lúc 8 giờ, hết lúc 9 giờ 30 phút. Phim dài bao nhiêu phút?", 90, "phút")).not.toThrow();
+        expect(clock("Minh đi học lúc 8 giờ rưỡi. Hỏi kim phút chỉ số mấy?", 30, "phút")).toThrow(/from 1 to 12/);
+        expect(clock("Minh đi học lúc 8 giờ rưỡi. Hỏi kim phút chỉ số mấy?", 6)).not.toThrow();
+        // Câu đúng từng bị loại nhầm (review 27/12).
+        for (const [q, a, unit] of [
+            ["Bộ phim kết thúc lúc 9 giờ 45 phút và dài 1 giờ 45 phút. Phim bắt đầu lúc mấy giờ?", 8], ["A film ends at 8:45 and lasts 45 minutes. What time did it start?", 8],
+            ["Bây giờ là 7 giờ 30. Sau 30 phút nữa là mấy giờ?", 8], ["Bây giờ là 7h30. Sau 30 phút nữa là mấy giờ?", 8], ["Tiết 1 bắt đầu lúc 7 giờ. Mỗi tiết 45 phút, học 4 tiết liền. Tan học lúc mấy giờ?", 10],
+            ["Đồng hồ chỉ 8 giờ. Sau đó kim dài quay đúng 1 vòng. Bây giờ là mấy giờ?", 9], ["It is quarter past 3. What time will it be in 45 minutes?", 4], ["It is 3:30. What time will it be in thirty minutes?", 4],
+            ["Đồng hồ chỉ 8 giờ 30 phút (kim dài chỉ số 6). Sau 30 phút nữa là mấy giờ?", 9], ["Trận đấu bắt đầu lúc 7 giờ, có 2 hiệp, một hiệp 45 phút, nghỉ 30 phút. Trận đấu kết thúc lúc mấy giờ?", 9],
+            ["Một ô tô đi 90 km với vận tốc 60 km/giờ. Hỏi ô tô đi hết mấy giờ?", 1.5, "giờ"], ["90 phút bằng mấy giờ? Viết kết quả dưới dạng số thập phân.", 1.5], ["A ball is thrown upward at 15 m/s with g = 10 m/s². At what time does it reach its highest point?", 1.5, "s"],
+        ] as const) expect(clock(q, a, unit ?? null), q).not.toThrow(/not a whole hour/);
     });
 
     it("mặt đồng hồ đúng giờ trong đề (đo 27/12: model vẽ 🕒 cho mọi giờ)", () => {
@@ -3856,6 +3873,8 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             ["Đồng hồ 🕓 chỉ mấy giờ? Trả lời theo mẫu: 7 giờ.", "🕓"],
             ["Kim ngắn nằm giữa số 11 và số 12, kim dài chỉ số 6. 🕒", "🕦"], ["The hour hand is between 12 and 1 and the minute hand is on 6. 🕒", "🕧"],
             ["Kim ngắn nằm giữa số 5 và số 6, kim dài chỉ số 3. 🕒", "⏰"], ["10 giờ kém 5 phút 🕒", "⏰"],
+            ["Lan đi học lúc 7 giờ. 🕓 Bây giờ là {{1}} giờ.", "🕓"], ["School starts at 8 o'clock. 🕓 It is {{1}} o'clock now.", "🕓"], ["Lan ngủ 8 giờ mỗi ngày. 🕘 Lan đi ngủ lúc mấy giờ theo đồng hồ này?", "🕘"],
+            ["Đồng hồ chỉ mấy giờ? Trả lời theo mẫu: 7 giờ. 🕓", "🕓"], ["What time is it? (for example 7:00) 🕓", "🕓"], ["Đồng hồ chỉ 9 giờ. 🕒 Sau 3 giờ nữa là mấy giờ?", "🕘"],
             ["Kim dài chỉ số 12, kim ngắn chỉ số 5. 🕒 Hỏi 6 giờ nữa là mấy giờ?", "🕔"],
         ]) expect([...clockFaces(text!).matchAll(/[\u{1F550}-\u{1F567}⏰]/gu)].map((m) => m[0]).join(""), text).toBe(shown);
         expect(clockFaces("Kim ngắn chỉ số 3, kim dài chỉ số 12: {{1}} giờ. 🕒\nKim ngắn chỉ số 6, kim dài chỉ số 12: {{2}} giờ. 🕒")).toMatch(/🕒[\s\S]*🕕/u);

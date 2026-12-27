@@ -988,10 +988,13 @@ const wordFormLesson = (input: ActivityGenerateRequestT) => input.requested_type
 /** Bài điền tiếng Anh "điền chữ cái còn thiếu": server in từ khuyết chữ sau mỗi ô (letter-gaps.ts). */
 const gapLesson = (input: ActivityGenerateRequestT) => input.requested_type === "FILL_BLANK" && input.content_language === "en" && subjectKind(input.subject) === "language" && letterGapLesson(input, teacherInstructions(input.instructions));
 
+/** Bài về vận tốc, chuyển động hỏi "bao nhiêu giờ", đáp số 1,5 giờ là đúng: không dặn. */
+const MOTION = /vận tốc|quãng đường|chuyển động|tốc độ|vật l[íý]|\b(?:van toc|quang duong|chuyen dong|vat l[iy]|speed|velocity|distance|motion|physics|projectile|acceleration)\b/iu;
 /** Ô đáp số không ghi được "9 giờ 55 phút": model làm tròn hay bắt đếm phút từ nửa đêm (đo 27/12: 6/20 bài; có câu này 1/60). */
 const clockAnswerNote = (input: ActivityGenerateRequestT): string =>
     input.requested_type === "NUMERIC" && /đồng hồ|(?<!\p{L})giờ(?!\p{L})|thời gian|\b(?:dong ho|gio|thoi gian|clock|time|hours?)\b/iu.test(`${input.topic ?? ""} ${input.objective ?? ""}`.normalize("NFC"))
-        ? `The learner types one number, and a time such as 9:55 is two. ${input.content_language === "vi" ? 'Ask "mấy giờ" only when the answer is a whole hour. For any other time, give the hour in the question and ask only for the minutes, with unit "phút": "Phim kết thúc lúc 9 giờ bao nhiêu phút?" (answer 55).' : 'Ask "what time" only when the answer is a whole hour. For any other time, give the hour in the question and ask only for the minutes, with unit "minutes": "The film ends at 9 o\'clock and how many minutes?" (answer 55).'} Asking how many minutes something lasts is fine too. Never ask for minutes counted from midnight, a decimal hour such as 9.5, or a time written as one number.\n`
+        && !MOTION.test(`${input.subject ?? ""} ${input.topic ?? ""} ${input.objective ?? ""}`.normalize("NFC"))
+        ? `The learner types one number, and a time such as 9:55 is two. ${input.content_language === "vi" ? 'Ask "mấy giờ" only when the answer is a whole hour. For any other time, give the right hour in the question and ask only for the minutes (0 to 59), with unit "phút": "Phim kết thúc lúc 9 giờ bao nhiêu phút?" (answer 55).' : 'Ask "what time" only when the answer is a whole hour. For any other time, give the right hour in the question and ask only for the minutes (0 to 59), with unit "minutes": "The film ends at 9 o\'clock and how many minutes?" (answer 55).'} Asking how many minutes something lasts is fine too. Never ask for minutes counted from midnight, a decimal hour such as 9.5, or a time written as one number.\n`
         : "";
 export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWritten: string[] = []): LlmMessage[] {
     const labels = mediaLabels(input.available_media, input.source?.text);
@@ -2727,19 +2730,29 @@ function fitNumericBox(c: C, language: string): string | null {
     return problem;
 }
 
+/** Đề tính nhiều lượt, hay viết giờ kiểu code không đọc chắc ("7 giờ 30", "7h30", "quarter past", "ba mươi phút"): không xét số phút. */
+const MINUTES_UNSURE = /(?<!\p{L})(?:mỗi|cứ|gấp|kém|trước đó|\d+ (?:hiệp|tiết|bài|lần|lượt|ca|chuyến|vòng|tập)|(?:mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín|mười|mươi) phút)(?!\p{L})|một (?:hiệp|tiết|bài|lần|lượt|ca|chuyến|vòng|tập)|giờ \d\d(?!\d| phút)|\dh|\d[.,]\d|\b(?:each|every|per|quarter|twice|double|both|(?:half|minutes?) to|\d+ (?:lessons|times|halves|rounds|episodes|laps)|(?:five|ten|\p{L}+teen|\p{L}+ty) minutes)\b/iu;
 /**
  * Hỏi "mấy giờ" mà kết quả có phút lẻ: một ô số không ghi được, model làm tròn thành đáp án sai ("8 giờ, nấu cơm 30 phút, bây giờ là mấy giờ?" → 9) hay
- * bịa cách ghi ("8 giờ 30 phút ghi là 830"); đo 27/12: 3/20 bài về giờ rưỡi. Lỗi cứng vì dưới lớp 6 không có lượt giải lại.
+ * bịa cách ghi ("8 giờ 30 phút ghi là 830"); đo 27/12: 3/20 bài về giờ rưỡi. Lỗi cứng vì dưới lớp 6 không có lượt giải lại → chỉ bắt khi chắc:
+ * không cách cộng trừ nào của các số phút trong đề ra giờ chẵn (review 27/12: "phim hết lúc 8:45, dài 45 phút, bắt đầu lúc mấy giờ?" là câu đúng).
  */
 function oddMinutes(question: string, answer: number): boolean {
-    if (!/mấy giờ|what time/iu.test(question) || /(?:bao nhiêu|mấy|số) \**phút|minutes|kém|trước đó|(?:quarter|half|minutes?) to\b/iu.test(question.replace(/(\d+)\** minutes/giu, "$1 min"))) return false;
     const plain = question.replace(/[*$]/g, "");
-    if (!Number.isInteger(answer)) return true;
-    if (/mấy giờ rưỡi/iu.test(plain)) return false;
-    const minutes = [...plain.matchAll(/(\d+) (?:phút|minutes?)|\d:(\d\d)(?!\d)|(giờ rưỡi|half past|half an hour|nửa (?:giờ|tiếng))/giu)].map((m) => (m[3] ? 30 : Number(m[1] ?? m[2])));
-    // Kim dài chỉ số 6 là 30 phút: đáp số thành 3,5 hay 3.
-    for (const m of plain.matchAll(/(?:kim (?:dài|phút)|\b(?:minute|long) hand)[^\d\n.;{]{0,40}(\d{1,2})(?!\d)/giu)) minutes.push(Number(m[1]) * 5);
-    return minutes.reduce((a, b) => a + b, 0) % 60 !== 0;
+    if (!/mấy giờ|what time/iu.test(plain) || /(?:bao nhiêu|mấy|số) phút|(?<!\d )minutes/iu.test(plain)) return false;
+    // "Đi hết mấy giờ?", "At what time does the ball land?" đáp số 1,5 là đúng: chỉ xét giờ trên đồng hồ.
+    if (!Number.isInteger(answer)) return /đồng hồ|kim (?:ngắn|dài|giờ|phút)|\bclock\b|\b(?:hour|minute) hand|\d:\d\d/iu.test(plain) && /(?:là|chỉ|lúc) mấy giờ|what time (?:is it|will it be|does the clock)/iu.test(plain);
+    if (/mấy giờ rưỡi/iu.test(plain) || MINUTES_UNSURE.test(plain)) return false;
+    const minutes = [...plain.matchAll(/(\d+) (?:phút|minutes?)|\d:(\d\d)(?!\d)|((?:giờ|tiếng) rưỡi|half past|half an hour|and a half|nửa (?:giờ|tiếng))/giu)].map((m) => (m[3] ? 30 : Number(m[1] ?? m[2]))).filter((n) => n !== 0);
+    // Kim dài chỉ số 6 là 30 phút: đáp số thành 3.
+    for (const m of plain.matchAll(/(?:kim (?:dài|phút)[^\d\n.;{]{0,15}chỉ|\b(?:minute|long) hand[^\d\n.;{]{0,15}(?:point|\bon\b|\bat\b))[^\d\n.;{]{0,25}(\d{1,2})(?!\d)/giu)) minutes.push(Number(m[1]) * 5);
+    if (!minutes.length || minutes.length > 5) return false;
+    let sums = [0];
+    for (const n of minutes) {
+        sums = sums.flatMap((x) => [x, x + n, x - n]);
+        if (sums.filter((x) => x % 60 === 0).length > 1) return false;
+    }
+    return true;
 }
 
 const CLOCK_FACE = /[\u{1F550}-\u{1F567}]/gu;
@@ -2757,8 +2770,11 @@ export function clockFaces(text: string): string {
         const [a, b] = [Number(hours[0]![1]), Number(hours[0]![2] ?? hours[0]![1])];
         return draw(Math.abs(a - b) > 1 ? Math.max(a, b) : Math.min(a, b), (Number(minutes[0]![1]) * 5) % 60);
     };
-    const byTime = (before: string): string | null => {
+    const byTime = (before: string, after: string): string | null => {
+        // Câu sau hỏi chính giờ trên hình ("Lan đi học lúc 7 giờ. 🕓 Bây giờ là {{1}} giờ."), hay câu trước là mẫu trả lời: giữ hình.
+        if (after.split(/[.?!\n]/).some((x) => /(?:\}\}|mấy) (?:giờ|o['’]clock)|what time/iu.test(x) && !/nữa|(?<!\p{L})sau(?!\p{L})|later|\bin \d/iu.test(x))) return null;
         const said = /([^.?!\n]+)[.!:\s]*$/u.exec(before)?.[1] ?? "";
+        if (/ví dụ|mẫu|for example|e\.g|mỗi|every/iu.test(said)) return null;
         const times = [...said.matchAll(/(?<![\d:])(\d{1,2})(?::(\d{2})(?!\d)| giờ(?! (?:nữa|sau|trước|liền|đồng hồ))(?: (\d{1,2})(?= phút)| (rưỡi)| (kém))?(?!\p{L})| o['’]clock)|half past (\d{1,2})/giu)];
         if (times.length !== 1) return null;
         const m = times[0]!;
@@ -2769,7 +2785,7 @@ export function clockFaces(text: string): string {
     return text.replace(CLOCK_FACE, (m, at: number) => {
         const before = plain(text.slice(last, at));
         last = at + m.length;
-        return byHands(plain(text)) ?? byHands(before) ?? byTime(before) ?? m;
+        return byHands(plain(text)) ?? byHands(before) ?? byTime(before, plain(text.slice(last))) ?? m;
     });
 }
 
@@ -3650,6 +3666,14 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const form = type === "NUMERIC" ? fitNumericBox(c, input.content_language) : null;
     if (type === "NUMERIC" && oddMinutes((c.prompt as { markdown: string }[])[0]!.markdown, c.answer as number) && !/phút|minute/iu.test(String(c.unit ?? ""))) {
         return { soft: false, message: `the time asked for is not a whole hour, and the answer box takes only one number. Keep the same story but give the hour and ask only for the minutes, with ${input.content_language === "vi" ? 'unit "phút", for example "Bây giờ là 8 giờ bao nhiêu phút?" (answer 30)' : 'unit "minutes", for example "It is 8 o\'clock and how many minutes?" (answer 30)'}; never ask "${input.content_language === "vi" ? "mấy giờ" : "what time"}" and never invent a way to type a time as one number` };
+    }
+    if (type === "NUMERIC") {
+        // Đo 27/12: "kết thúc lúc 8 giờ bao nhiêu phút?" lưu 135; "kim phút chỉ số mấy?" lưu 30.
+        const question = (c.prompt as { markdown: string }[])[0]!.markdown.replace(/[*$]/g, "");
+        if ((c.answer as number) > 59 && /\d giờ (?:bao nhiêu|mấy) phút|o['’]clock and how many minutes/iu.test(question)) return { soft: false, message: "the minutes of a clock time must be 0 to 59: put the right hour in the question and work out the answer again" };
+        // "Phim dài 45 phút và kết thúc lúc 10 giờ bao nhiêu phút?": không cho giờ nào để tính (đo 27/12: 2/16).
+        if (/lúc \d+ giờ (?:bao nhiêu|mấy) phút/iu.test(question) && (question.match(/\d+ ?(?:giờ|h(?!\p{L}))|\d:\d\d/giu) ?? []).length === 1 && !/kim|đồng hồ|trưa|nửa đêm/iu.test(question)) return { soft: false, message: "the question gives no clock time to start from, so it cannot be solved: state the start time (or the end time) fully, and ask for the minutes of the other one" };
+        if ((c.answer as number) > 12 && /kim (?:phút|dài|giờ|ngắn) (?:đang )?(?:chỉ|ở)(?: đúng| vào)* số (?:mấy|nào)|which number (?:does|is) the (?:minute|hour|long|short) hand/iu.test(question)) return { soft: false, message: "a clock hand points to a number from 1 to 12, and the answer is not one: ask for that number, or ask for the minutes without mentioning where the hand points" };
     }
     // moov-app nhận lời giải tới 1.000 ký tự. Bài tính lớp 12 hay viết dài hơn: làm lại, vẫn dài thì trả bài không có lời giải thay vì 422.
     // Lời giải tự sửa lời mình cũng vậy (prod 27/12: "Wait, let me re-calculate… My previous calculation was wrong" hiện cho học sinh).
