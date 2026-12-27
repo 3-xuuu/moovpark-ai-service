@@ -4058,8 +4058,8 @@ const solvedAgain = (input: Pick<ActivityGenerateRequestT, "subject" | "learner_
  * thêm một lượt có suy nghĩ rồi mới kết luận.
  */
 const THINK_MS = 15_000;
-/** Lượt giải nhanh mất 2–4 giây ở giữa; treo thì bỏ, không để hết giờ mà mất bài đã soạn xong. */
-const QUICK_MS = 12_000;
+/** Lượt giải nhanh mất 2–4 giây ở giữa; treo thì bỏ, không để hết giờ mà mất bài đã soạn xong. Viết đầy 1.500 token (= không lựa chọn nào khớp) mất ~12 giây, nên để dài hơn. */
+const QUICK_MS = 20_000;
 async function solveAgain<T>(system: string, user: string, thinking: boolean, usage: { promptTokens: number; completionTokens: number }, signal: AbortSignal | undefined, read: (o: Record<string, unknown>, overflow: boolean) => T | undefined, limitMs = thinking ? THINK_MS : QUICK_MS): Promise<T | undefined> {
     try {
         const reply = await streamChat({
@@ -4147,7 +4147,9 @@ export function repairOrder(items: OrderItem[], quick: OrderIssue, sure: OrderIs
         if (steps && sure.loose.includes(it)) continue;
         const last = kept.at(-1);
         const text = [...(last ?? []), it].map((x) => x.text).join("; ");
-        if (steps && last && text.length <= 300 && sure.swaps.some((p) => p.includes(it) && p.includes(last.at(-1)!))) last.push(it);
+        // Cụm chữ của một câu ("my little sister Lan" + "and my best friend") không phải hai bước.
+        const phrase = /^\p{Ll}/u.test(it.text) || /,\s*$/.test(last?.at(-1)?.text ?? "");
+        if (steps && !phrase && last && text.length <= 300 && sure.swaps.some((p) => p.includes(it) && p.includes(last.at(-1)!))) last.push(it);
         else kept.push([it]);
     }
     const fixed = kept.map((group) => (group.length === 1 ? group[0]! : { id: group[0]!.id, text: group.map((x, i) => (i < group.length - 1 ? x.text.trim().replace(/[.;,]$/, "") : x.text)).join("; ") }));
@@ -4869,26 +4871,31 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             }
         }
         if (activity.type === "PASSAGE" && solvable(input.subject)) {
-            const { content } = activity;
-            const passage = (content.blocks as { markdown: string }[]).map((b) => b.markdown).join("\n\n");
-            const off = (await Promise.all(computedFills(content, passage, input.content_language).map(async (q) => {
-                const prompt = [{ type: "TEXT", markdown: `${passage}\n\n${q.prompt}` }];
-                const wrong = await wrongNumber({ prompt, answer: q.value, tolerance: 0, unit: null }, input, usage, signal);
-                return wrong ? [{ ...q, ...wrong }] : [];
-            }))).flat();
+            const offFills = async ({ content }: Activity) => {
+                const passage = (content.blocks as { markdown: string }[]).map((b) => b.markdown).join("\n\n");
+                return (await Promise.all(computedFills(content, passage, input.content_language).map(async (q) => {
+                    const prompt = [{ type: "TEXT", markdown: `${passage}\n\n${q.prompt}` }];
+                    const wrong = await wrongNumber({ prompt, answer: q.value, tolerance: 0, unit: null }, input, usage, signal);
+                    return wrong ? [{ ...q, ...wrong }] : [];
+                }))).flat();
+            };
+            const off = await offFills(activity);
             if (off.length) {
                 logger.warn({ attempt, off }, "PASSAGE computed answer disputed");
-                if (attempt < last) {
+                // Không trả đáp số đã biết là sai: bỏ câu đó như câu TFNG lệch (lời giải viết cho cả câu đã bỏ; thiếu số câu giáo viên đòi thì 422 — BE L2).
+                const questions = (activity.content.questions as { id: string }[]).filter((q) => !off.some((x) => x.id === q.id)).map((q, i) => ({ ...q, id: `q${i + 1}` }));
+                const dropped = { ...activity, content: { ...activity.content, questions, explanation: null } };
+                const droppable = questions.length > 0 && !contentProblem(input, dropped.type, dropped.title, dropped.content);
+                // Quá nửa hạn chờ mà bỏ câu được thì khỏi soạn lại, kẻo hết giờ.
+                if (attempt < last && (!droppable || Date.now() - started < config.chat.activityGenerateDeadlineMs / 2)) {
                     lastError = `${off.map((q) => `question ${q.id} ("${q.prompt.slice(0, 150)}"): ${q.result === null ? `it has no single answer (${q.why})` : `working it out again gives ${q.result}, not ${q.value}`}`).join("; ")}. Solve each of them once more from the passage, or ask for a number or word printed in the passage`;
                     if (activity === fallback) fallback = undefined;
                     else lastOutput = result.content;
                     continue;
                 }
-                // Không trả đáp số đã biết là sai: bỏ câu đó như câu TFNG lệch (lời giải viết cho cả câu đã bỏ; thiếu số câu giáo viên đòi thì 422 — BE L2).
-                const questions = (content.questions as { id: string }[]).filter((q) => !off.some((x) => x.id === q.id)).map((q, i) => ({ ...q, id: `q${i + 1}` }));
-                const dropped = { ...activity, content: { ...content, questions, explanation: null } };
-                if (!questions.length || contentProblem(input, dropped.type, dropped.title, dropped.content)) throw Object.assign(new AiActionError(422, { error: GENERATION_INVALID }, "PASSAGE computed answers still wrong after retry"), { usage });
-                activity = dropped;
+                if (droppable) activity = dropped;
+                else if (fallback && fallback !== activity && !(await offFills(fallback)).length) activity = fallback;
+                else throw Object.assign(new AiActionError(422, { error: GENERATION_INVALID }, "PASSAGE computed answers still wrong after retry"), { usage });
             }
         }
         // Hỏi về truyện học sinh không thấy: bài điền thì thêm khung từ, dạng khác thì làm lại; lượt cuối vẫn vậy thì dùng bài dự phòng, không có thì 422
@@ -4916,7 +4923,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             // Bài dùng được đang có trong tay: chỉ kiểm, soạn lại, nghĩ kỹ khi còn đủ giờ (nghĩ kỹ mất 19 giây ở giữa).
             const left = () => config.chat.activityGenerateDeadlineMs - (Date.now() - started) - 2000;
             // Bài dự phòng là bài đã bị nghi ở lượt trước: khỏi hỏi nhanh lần nữa.
-            const doubt = doubtedOrder.get(activity) ?? (left() > QUICK_MS ? await orderIssue(activity, input, false, usage, signal) : undefined);
+            const doubt = doubtedOrder.get(activity) ?? (left() > 12_000 ? await orderIssue(activity, input, false, usage, signal, Math.min(QUICK_MS, left())) : undefined);
             if (doubt && attempt < last && activity !== fallback && left() > 25_000) {
                 doubtedOrder.set(activity, doubt);
                 lastError = `the app accepts only one order, but ${doubt.why}. Write the items again so that exactly one order is right: give each item its date or what it needs from the step before, join two steps that could change places into one item (or leave one out), and leave out rules and remarks that are not steps`;
@@ -4930,7 +4937,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             // Lời giải viết cho thứ tự cũ → bỏ.
             const fixed = items && { ...activity, content: { ...activity.content, items: items.map((it, i) => ({ id: `w${i + 1}`, text: it.text })), explanation: null } };
             // Giáo viên dặn số bước, hay tên bài ghi số bước ("5 bước rửa tay") thì không bớt mục.
-            const counted = fixed && items.length !== before.length && new RegExp(`(?<![\\p{L}\\p{N}])(?:${before.length}|${enNumberForm(String(before.length))})(?![\\p{L}\\p{N}])`, "iu").test(activity.title);
+            const counted = fixed && items.length !== before.length && (activity.title.toLowerCase().match(/\p{L}+|\d+/gu) ?? []).some((w) => (NUMBER_WORDS[w] ?? Number(w)) === before.length);
             const usable = fixed && !counted && !contentProblem(input, fixed.type, fixed.title, fixed.content);
             if (doubt) logger.warn({ why: (sure ?? doubt).why, repaired: !!usable }, "ORDER still disputed after retry");
             if (usable) {

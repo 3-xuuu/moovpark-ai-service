@@ -2423,12 +2423,14 @@ describe("activity output validation", () => {
         });
 
         describe("Bài đọc Toán, khoa học hỏi số phải tính (27/12: bài phần trăm 3/10 lượt thành 422)", () => {
-            const shop = (answer: string, more: unknown[] = [{ kind: "MCQ", prompt: "Áo được giảm bao nhiêu phần trăm?", options: [{ text: "10%", correct: true }, { text: "20%", correct: false }], multiple: false }]) =>
-                say({ title: "Mua sắm", passage: "Chiếc áo có giá 200.000 đồng và được giảm giá 10%.", questions: [{ kind: "FILL", prompt: "Giá sau khi giảm là ___ đồng.", answers: [answer] }, ...more], explanation: "Giảm 10% là 20.000 đồng, em lấy giá cũ trừ đi số tiền đó." });
-            const play = async (topic: string, turns: unknown[], over: Partial<ActivityGenerateRequestT> = {}) => {
+            const shop = (answer: string, more: unknown[] = [{ kind: "MCQ", prompt: "Áo được giảm bao nhiêu phần trăm?", options: [{ text: "10%", correct: true }, { text: "20%", correct: false }], multiple: false }], explanation = "Giảm 10% là 20.000 đồng, em lấy giá cũ trừ đi số tiền đó.") =>
+                say({ title: "Mua sắm", passage: "Chiếc áo có giá 200.000 đồng và được giảm giá 10%.", questions: [{ kind: "FILL", prompt: "Giá sau khi giảm là ___ đồng.", answers: [answer] }, ...more], explanation });
+            const play = async (topic: string, turns: unknown[], over: Partial<ActivityGenerateRequestT> = {}, ms = 0) => {
                 const gateway = await import("../src/llm/gateway.js");
                 const queue = [...turns];
                 const sent: string[] = [];
+                const start = Date.now();
+                const clock = ms ? vi.spyOn(Date, "now").mockImplementation(() => start + ms * sent.length) : null;
                 const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
                     const user = String(p.messages.at(-1)!.content);
                     const next = queue.shift();
@@ -2443,6 +2445,7 @@ describe("activity output validation", () => {
                     return { sent, left: queue.length, status: (e as { status?: number }).status, content: undefined };
                 } finally {
                     spy.mockRestore();
+                    clock?.mockRestore();
                 }
             };
             const solved = (result: number | null) => say({ work: "…", result, why: null });
@@ -2462,6 +2465,14 @@ describe("activity output validation", () => {
                 const twice = [shop("190.000"), ...off, shop("190.000"), ...off];
                 expect((await play("Phần trăm 3", twice)).content).toMatchObject({ questions: [{ id: "q1", answers: null }], explanation: null });
                 expect((await play("Phần trăm 4", twice, { instructions: "2 câu hỏi" })).status).toBe(422);
+                // Lượt đầu chỉ lỗi mềm (lời giải): lượt sau sai đáp số, bỏ thì thiếu câu → trả bài lượt đầu nếu đáp số của nó đúng (review 27/12).
+                // Quá nửa hạn chờ (3 lượt × 10 giây): bỏ câu được thì bỏ luôn, không bỏ được thì vẫn soạn lại.
+                const fixed = [shop("190.000"), ...off, shop("180.000"), solved(180000)];
+                expect(await play("Phần trăm 11", fixed, {}, 10_000)).toMatchObject({ left: 2, content: { questions: [{ answers: null }] } });
+                expect(await play("Phần trăm 12", fixed, { instructions: "2 câu hỏi" }, 10_000)).toMatchObject({ left: 0, content: { questions: [{ answers: ["180.000", "180000"] }, {}] } });
+                const soft = (answer: string) => shop(answer, undefined, "200.000 − 20.000.");
+                expect((await play("Phần trăm 9", [soft("180.000"), shop("190.000"), ...off, solved(180000)], { instructions: "2 câu hỏi" })).content).toMatchObject({ questions: [{ answers: ["180.000", "180000"] }, {}] });
+                expect((await play("Phần trăm 10", [soft("190.000"), shop("190.000"), ...off, ...off], { instructions: "2 câu hỏi" })).status).toBe(422);
                 const alone = [shop("190.000", []), ...off, shop("190.000", []), ...off];
                 expect((await play("Phần trăm 5", alone)).status).toBe(422);
             });
@@ -2574,6 +2585,8 @@ describe("activity output validation", () => {
                 // Chữ rời của một câu: không gộp, không bỏ.
                 const fish = list(["Nam", "and", "Mai", "like", "fish."]);
                 expect(repairOrder(fish, issue([]), issue(fish, { swaps: [[fish[0]!, fish[2]!], [fish[0]!, fish[1]!]] }))).toBeNull();
+                const family = list(["This morning I met", "my little sister Lan", "and my best friend", "in the school yard."]);
+                expect(repairOrder(family, issue([]), issue(family, { swaps: [[family[1]!, family[2]!]] }))).toBeNull();
                 expect(repairOrder(fish, issue(fish.slice(1)), issue(fish.slice(1), { loose: [fish[0]!] }))).toBeNull();
             });
 
@@ -2586,6 +2599,8 @@ describe("activity output validation", () => {
                 expect(await play("Gióng gộp 2", turns, { instructions: "5 bước" })).toMatchObject({ items: GIONG, explanation: "Theo cốt truyện." });
                 const five = say({ title: "5 việc của Thánh Gióng", items: GIONG, explanation: "Theo cốt truyện." });
                 expect(await play("Gióng gộp 3", [five, pair, five, pair, pair])).toMatchObject({ items: GIONG });
+                const nam = say({ title: "Năm việc của Thánh Gióng", items: GIONG, explanation: "Theo cốt truyện." });
+                expect(await play("Gióng gộp 4", [nam, pair, nam, pair, pair])).toMatchObject({ items: GIONG });
             });
 
             it("không để mất bài đã soạn xong: lượt soạn lại lỗi mạng thì trả bài bị nghi; gần hết giờ thì thôi soạn lại, thôi kiểm; lượt kiểm treo thì bỏ", async () => {
