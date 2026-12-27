@@ -2688,7 +2688,7 @@ const PI_KNOWN = /3[.,]14|22\s*\/\s*7|(?:\p{N}|(?<!\p{L})[a-z])\s*(?:\\pi(?!\p{L
 function fitNumericBox(c: C, language: string): string | null {
     const block = (c.prompt as { markdown: string }[])[0]!;
     const plain = (x: string) => x.replace(/[*$]/g, "");
-    const answer = c.answer as number;
+    let answer = c.answer as number;
     // Ví dụ cách nhập trùng luôn đáp số ("ví dụ: 3", "ví dụ: nếu là 8 giờ 35 phút thì nhập 35"): số cuối trong ngoặc là số được bảo nhập.
     block.markdown = block.markdown.replace(/\s*\([^()]*(?:ví dụ|\bvd|\be\.g\.|\bfor example)[^()]*\)/giu, (m) => (Number(m.match(/-?\d+(?:[.,]\d+)?(?!.*\d)/s)?.[0].replace(",", ".") ?? NaN) === answer ? "" : m));
     const text = plain(block.markdown);
@@ -2709,8 +2709,13 @@ function fitNumericBox(c: C, language: string): string | null {
         // "Bây giờ là mấy giờ? Viết bằng số phút tính từ nửa đêm" = 990 cho bé 8 tuổi.
         problem = "a learner who reads a clock does not count minutes from midnight or noon: give the hour in the question and ask only for the minutes (0-59), or ask only for the hour";
     }
-    const decimals = /e/i.test(String(answer)) ? 0 : (String(answer).split(".")[1] ?? "").length;
     const note = ROUND_NOTE[language];
+    // "0,(1) + 0,(2) = ?" lưu 0.3333333333333333, sai số 1e-16: không ai gõ đúng (đo 27/12).
+    if (note && /\.\d{7,}$/.test(String(answer)) && Math.abs(answer) >= 0.1 && !SAYS_ROUND.test(text)) {
+        answer = c.answer = Number(answer.toFixed(2));
+        c.tolerance = Math.max(c.tolerance as number, 0.005);
+    }
+    const decimals = /e/i.test(String(answer)) ? 0 : (String(answer).split(".")[1] ?? "").length;
     let exact = answer;
     try {
         // Tính như lúc dựng bài: đề ghi "lấy π = 3,14" thì π là 3,14.
@@ -2818,7 +2823,10 @@ function readingQuestions(raw: unknown, rng: () => number, input: ActivityGenera
         return out;
     });
     const text = words(heard);
-    const missing = questions.filter((q) => q.answers && !text.includes(words(q.answers[0] ?? ""))).map((q) => q.id);
+    // Chữ Hán, Nhật, Thái viết liền; tiếng Hàn gắn trợ từ vào từ ("의사" trong "의사입니다"): so không theo ranh giới từ (đo 27/12: 7/12 bài đọc thành 422).
+    const joined = (x: string) => x.replace(/ /g, "");
+    const inText = (a: string) => text.includes(words(a)) || (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u.test(a) && joined(text).includes(joined(words(a))));
+    const missing = questions.filter((q) => q.answers && !inText(q.answers[0] ?? "")).map((q) => q.id);
     if (missing.length) throw new Error(`the first answer of FILL question ${missing.join(", ")} is not in the ${place}; copy it exactly from the ${place}`);
     return questions;
 }

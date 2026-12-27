@@ -1599,6 +1599,7 @@ describe("activity output validation", () => {
         ["SPEAKING có emoji", ofType("SPEAKING"), { title: "Tiêu đề", sentences: ["I love cats 🐱."] }, /cannot be read aloud/],
         ["SPEAKING câu trùng", ofType("SPEAKING"), { title: "Tiêu đề", sentences: ["The sky is blue.", "the sky is blue."] }, /sentences must not repeat/],
         ["PASSAGE TFNG đáp án lạ", ofType("PASSAGE"), passage([{ kind: "TFNG", prompt: "Tom likes blue.", answer: "YES" }]), /TRUE, FALSE or NOT_GIVEN/],
+        ["PASSAGE tiếng Hàn: đáp án không có trong bài", ofType("PASSAGE", { content_language: "ko" }), { ...passage([{ kind: "FILL", prompt: "아버지는 ___입니다.", answers: ["교사"] }]), passage: "저의 아버지는 의사입니다. 어머니는 요리사입니다. 우리 가족은 네 명입니다." }, /FILL question q1 is not in the passage/],
         ["PASSAGE câu điền đáp án không có trong bài đọc", ofType("PASSAGE"), passage([{ kind: "FILL", prompt: "Tom likes ___.", answers: ["green"] }]), /FILL question q1 is not in the passage/],
         ["PASSAGE câu MCQ 7 lựa chọn", ofType("PASSAGE"), passage([{ kind: "MCQ", prompt: "Q?", options: "abcdefg".split("").map((t, i) => ({ text: t, correct: i === 0 })) }]), /options must have 2-6/],
         ["PASSAGE dạng câu lạ", ofType("PASSAGE"), passage([{ kind: "ESSAY", prompt: "Q?" }]), /MCQ, TFNG or FILL/],
@@ -3769,6 +3770,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(shown("en", "Divide 2/3 by 4/5.", 0.83, "(2/3) / (4/5)", { tolerance: 0.005 })).toBe("Divide 2/3 by 4/5.\n\n(Round your answer to 2 decimal places.)");
         expect(shown("vi", "Biết sin α = 0,5 và α nhọn. Tính cos α.", 0.866, "sqrt(1 - 0.5^2)", { tolerance: 0.0005 })).toContain("(Làm tròn đến 3 chữ số thập phân.)");
         for (const [q, a, e] of [["Tính 2 : 3, làm tròn đến hàng phần mười.", 0.7, "2 / 3"], ["Tính 7 : 2.", 3.5, "7 / 2"], ["Có 10 quả, mỗi hộp 3 quả. Đóng đầy được mấy hộp?", 3, "10 / 3"]] as const) expect(shown("vi", q, a, e)).toBe(q);
+        expect(make("vi", "Tính 0,(1) + 0,(2).", 0.3333333333333333, "1/9 + 2/9", { tolerance: 1e-16 }).content).toMatchObject({ answer: 0.33, tolerance: 0.005, prompt: [{ markdown: "Tính 0,(1) + 0,(2).\n\n(Làm tròn đến 2 chữ số thập phân.)" }] });
         // Ví dụ cách nhập trùng đáp số thì bỏ, ví dụ khác thì giữ.
         expect(shown("vi", "Kim ngắn chỉ số 3, kim dài chỉ số 12. Đồng hồ chỉ mấy giờ? (Nhập số giờ, ví dụ: 3)", 3, "3")).toBe("Kim ngắn chỉ số 3, kim dài chỉ số 12. Đồng hồ chỉ mấy giờ?");
         expect(shown("vi", "Đồng hồ chỉ 8 giờ 15 phút, thêm 20 phút nữa. Nhập số phút (ví dụ: nếu là 8 giờ 35 phút thì nhập 35).", 35, "15 + 20")).not.toContain("ví dụ");
@@ -3819,6 +3821,11 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(shown("en", "Six friends share a round table and 4 pizzas. How many pizzas does each get?", 0.67, "4 / 6", { tolerance: 0.005 })).toContain("2 decimal places");
         // Bỏ ví dụ trùng đáp số thì đơn vị nói thay.
         expect(make("en", "A circle has a radius of 5 cm. Give its circumference as a multiple of π (e.g., if the answer is 10π, enter 10).", 10, "2 * 5", { unit: "cm" }).content).toMatchObject({ unit: "π cm", prompt: [{ markdown: "A circle has a radius of 5 cm. Give its circumference as a multiple of π." }] });
+    });
+
+    it("PASSAGE tiếng Hàn, Trung: đáp án dính trợ từ hay viết liền vẫn là có trong bài (đo 27/12)", () => {
+        for (const [lang, passage, prompt, answer] of [["ko", "저의 아버지는 의사입니다. 어머니는 요리사입니다.", "아버지는 ___입니다.", "의사"], ["zh", "我家有四口人。爸爸是医生，妈妈是老师。", "爸爸是___。", "医生"]] as const)
+            expect(() => toActivity(ofType("PASSAGE", { content_language: lang, instructions: null, source: null, topic: null }), { title: passage.slice(0, 6), passage, explanation: passage, questions: [{ kind: "FILL", prompt, answers: [answer] }] }), lang).not.toThrow(/not in the passage/);
     });
 
     it("mặt đồng hồ đúng giờ trong đề (đo 27/12: model vẽ 🕒 cho mọi giờ)", () => {
