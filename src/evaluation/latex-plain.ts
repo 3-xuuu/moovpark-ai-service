@@ -22,7 +22,7 @@ const FACTORS = ["frac", "dfrac", "tfrac", "sqrt", "left", ...FUNCTIONS, ...Obje
 const SETS: Record<string, string> = { R: "ℝ", N: "ℕ", Z: "ℤ", Q: "ℚ", C: "ℂ" };
 const ACCENTS: Record<string, string> = { bar: "\u0304", tilde: "\u0303", dot: "\u0307", ddot: "\u0308", vec: "\u20d7", overrightarrow: "\u20d7" };
 const zip = (from: string, to: string) => Object.fromEntries([...from].map((ch, i) => [ch, [...to][i]!]));
-const SUPERSCRIPT = zip("0123456789-−+abcdefghijklmnoprstuvwxyzABDEGHIJKLMNOPRTUW", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁻⁺ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁᵂ");
+export const SUPERSCRIPT = zip("0123456789-−+abcdefghijklmnoprstuvwxyzABDEGHIJKLMNOPRTUW", "⁰¹²³⁴⁵⁶⁷⁸⁹⁻⁻⁺ᵃᵇᶜᵈᵉᶠᵍʰⁱʲᵏˡᵐⁿᵒᵖʳˢᵗᵘᵛʷˣʸᶻᴬᴮᴰᴱᴳᴴᴵᴶᴷᴸᴹᴺᴼᴾᴿᵀᵁᵂ");
 const SUBSCRIPT = zip("0123456789-−+aehijklmnoprstuvx", "₀₁₂₃₄₅₆₇₈₉₋₋₊ₐₑₕᵢⱼₖₗₘₙₒₚᵣₛₜᵤᵥₓ");
 const SMALL = [...Object.values(SUPERSCRIPT), ...Object.values(SUBSCRIPT), "′", "°"].join("");
 // Ô trống "{{3}}" trong công thức được thay bằng một ký tự vùng riêng trước khi đổi, coi như một chữ.

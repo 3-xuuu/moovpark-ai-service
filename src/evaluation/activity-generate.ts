@@ -12,7 +12,7 @@ import { codeTextProblem } from "./code-text.js";
 import { attachMedia, hasMediaMark, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks, type MediaItem } from "./activity-media.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, faceForIf, flipRows, nameGridBlocks, padRows, repairGrid, runGrid, setCoins, solveGrid, solveWithIf, toProgram, type BlockType, type GridNode } from "./code-grid.js";
-import { bareLatexToPlain, latexToPlain } from "./latex-plain.js";
+import { bareLatexToPlain, latexToPlain, SUPERSCRIPT } from "./latex-plain.js";
 export { latexToPlain };
 import { fixVerseQuestion, poemRules } from "./vi-poem-rules.js";
 import { RHYME_WORDS } from "./vi-rhyme-words.js";
@@ -1471,7 +1471,8 @@ export const blankInMath = (text: string) => text.split("$").filter((p, i, all) 
  * Đổi cụm đó thành chữ thường khi chỉ có lệnh đơn giản; còn lệnh khác (\frac, mũ…) thì giữ để luật kiểm bắt model viết lại.
  */
 export function unmathBlanks(raw: string, language: string): string {
-    const text = dollarMath(raw);
+    // "$$ 3/7 + 2/7 = \\frac{{1}}{7} $$" (đo 27/12: 4/72 bài): cụm khối có ô trống xử như cụm trong dòng.
+    const text = dollarMath(raw).replace(/\$\$([^$]*\{\{\d+\}\}[^$]*)\$\$/g, "$$$1$$");
     const parts = text.split("$");
     if (parts.length % 2 === 0) return text;
     return parts.map((p, i) => {
@@ -2267,6 +2268,7 @@ export function displayActivityMath<T>(activity: T): T {
 
 // Model "nghĩ ra miệng" trong lời giải (prod 18/12: "count back: 5, 4, 3... wait, taking away 3 means…"). "wait," chỉ bắt ở đầu câu: "move, wait, turn"
 // là tên khối Scratch, "em cộng nhầm rồi" là lời dặn học sinh.
+const ADMITS_WRONG = /(?<!\p{L})(?:sửa|viết|đổi) lại (?:đề|câu hỏi)(?: bài)?(?!\p{L})|(?<!\p{L})đề bài mới\s*:|(?<!\p{L})(?:tôi|mình) sẽ (?:tạo|đổi|sửa|viết lại|chọn|điều chỉnh|cung cấp)(?!\p{L})|(?<!\p{L})I(?: will|'ll) (?:create|change|rewrite|adjust|correct) (?:the|this|a|another) (?:new |different )?(?:question|exercise|problem|text|numbers?)/iu;
 const THINKING_ALOUD = /(?:\.\.\.|…)\s*(?:wait|hmm+|oops|à|ơ)(?!\p{L})|(?<=(?:^|[.!?…;—–\n])\s*)(?:wait|hold on|oops|hmm+),|(?<!\p{L})actually,? no(?!\p{L})|(?<!\p{L})let me (?:re-?\s?(?:calculate|check|evaluate|do|compute|examine|think)|adjust)|my (?:previous|earlier|first) (?:calculation|answer|draft)|(?<!\p{L})để (?:tôi|mình) (?:tính|kiểm tra|xem|giải) lại(?!\p{L})|(?<!\p{L})(?:tôi|mình) đã tính (?:nhầm|sai)(?!\p{L})|điều chỉnh (?:lại )?(?:các )?(?:lựa chọn|phương án|đáp án)|(?<!\p{L})(?:à (?:không|nhầm)|(?:tôi|mình) nhầm rồi)(?!\p{L})|(?<=(?:^|[.!?…;—–\n])\s*)nhầm rồi(?!\p{L})|(?<!\p{L})(?:(?:sửa|đổi|chỉnh) lại (?:đề|cặp)|(?:để|cho) không trùng (?:đáp án|kết quả))(?!\p{L})/iu;
 
 /** Lời nháp lọt vào cặp nối: "2/3 (sai, cần khác)" (đo 27/12). */
@@ -2278,14 +2280,34 @@ const UNREADABLE = /https?:\/\/|www\.|\p{Extended_Pictographic}|[=+*/\\^<>{}[\]$
 // ---- Cách gõ tương đương của đáp án ô điền: học sinh gõ trên điện thoại (không có phím ×, ÷, −; dấu thập phân là dấu phẩy) ----
 // App và API gợi ý chấm bằng cách so chữ với `answers` (chỉ bỏ hoa/thường và khoảng trắng thừa) → mọi cách gõ phải có sẵn trong danh sách.
 
-/** Đáp án viết bằng công thức ("$5$", "$2 \times 3$") → chữ thường học sinh gõ được; còn lệnh khác (\frac…) thì giữ. */
+/** Đáp án viết bằng công thức ("$5$", "$2 \times 3$", "\frac{\sqrt{2}}{2}", "x^{n-1}") → chữ thường học sinh gõ được; lệnh lạ thì giữ. */
 function plainAnswer(a: string, language: string): string {
-    if (!/\$[^$]+\$|\\[a-z]/i.test(a)) return a;
+    if (!/\$[^$]+\$|\\[a-z]|\^\{/i.test(a)) return a;
     const plain = a.replace(/\$/g, "").replace(/\\[dt]?frac\{([^{}]+)\}\{([^{}]+)\}/g, "$1/$2").replace(/\\text\{([^{}]*)\}/g, "$1").replace(/\\times/g, "×").replace(/\\div/g, language === "vi" ? ":" : "÷").replace(/\\cdot/g, "·").replace(/\s+/g, " ").trim();
-    return plain && !plain.includes("\\") ? plain : a;
+    if (plain && !/\\|\^\{/.test(plain)) return plain;
+    return latexToPlain(a.replace(/\$/g, "")) || a;
+}
+const FROM_SUPER = Object.fromEntries(Object.entries(SUPERSCRIPT).map(([plain, small]) => [small, plain === "−" ? "-" : plain]));
+const SUPERS = new RegExp(`[${Object.keys(FROM_SUPER).join("")}]+`, "gu");
+const MATH_FORM = new RegExp(`[√π^]|${SUPERS.source}|(?<!\\p{L})(?:sin|cos|tan|cot|log|ln)\\s*\\(?\\p{L}(?!\\p{L})`, "u");
+/**
+ * Bàn phím không có √, π, ², mà moov-app so từng ký tự: "√3/2" ↔ "căn 3/2", "sqrt(3)/2"; "x²" ↔ "x^2"; "cos x" ↔ "cosx" (đo 27/12: 9/54 bài chỉ nhận ký hiệu hay mã LaTeX).
+ */
+function mathForms(t: string, language: string): string[] {
+    if (!MATH_FORM.test(t)) return [];
+    const power = t.replace(SUPERS, (m) => { const x = [...m].map((ch) => FROM_SUPER[ch]).join(""); return x.length > 1 ? `^(${x})` : `^${x}`; });
+    const small = t.replace(/\^(\d)(?!\d)/g, (_, d: string) => SUPERSCRIPT[d]!);
+    // "1/(cos² x)": học sinh hay bỏ ngoặc quanh một hàm.
+    const loose = power.replace(/\/\(((?:sin|cos|tan|cot|log|ln)[^()+-]*)\)/g, "/$1");
+    const root = (word: (x: string) => string) => (x: string) => x.replace(/([\p{L}\p{N}])?√(\([^()]*\)|\p{N}+|\p{L})/gu, (_, before: string | undefined, arg: string) => `${before ? `${before} ` : ""}${word(arg.replace(/^\(|\)$/g, ""))}`);
+    const spoken = !t.includes("√") ? [(x: string) => x] : [...(language === "vi" ? [root((x) => `căn ${x}`), root((x) => `can ${x}`)] : []), root((x) => `sqrt(${x})`), ...(language === "vi" ? [root((x) => `căn(${x})`)] : [root((x) => `sqrt ${x}`)])];
+    const typed = [...spoken.map((f) => f(power)), loose, power, small].map((x) => x.replace(/π/g, "pi"));
+    return [...typed, ...typed.map((x) => x.replace(/\s+/g, "")), t.replace(/\s+/g, "")];
 }
 /** Chỉ gồm số và phép tính, có ít nhất một phép tính giữa hai số ("6 + 6", "12:4"); giờ "7:30" không tính. */
-const isExpression = (t: string) => /^[\d\s.,()+\-×xX*·÷:/=]+$/.test(t) && /\d\s*[+\-×xX*·÷:/=]\s*-?\d/.test(t) && !/^\d{1,2}:\d{2}$/.test(t) && !/^\d+\/\d+(?:\/\d+)?$/.test(t);
+const isExpression = (t: string) => /^[\d\s.,()+\-×xX*·÷:/=]+$/.test(t) && /\d\s*[+\-×xX*·÷:/=]\s*-?\d/.test(t) && !/^\d{1,2}:\d{2}$/.test(t) && !/^\d+\/\d+(?:\/\d+)?$/.test(t)
+    // Hỗn số "2 1/3": coi là phép tính thì ghép thành "21/3" và nhận đáp án sai đó (đo 27/12).
+    && !/\d\s+\d+\s*\/\s*\d/.test(t);
 /** Hai kiểu đặt dấu thanh ở vần oa, oe, uy: "khỏe" ↔ "khoẻ" (SGK), "thủy" ↔ "thuỷ"; moov-app so từng chữ nên phải nhận cả hai. "của", "quý", "ngoái" không đổi. */
 function tonePlacements(answer: string): string[] {
     const d = answer.normalize("NFD");
@@ -2304,6 +2326,7 @@ export function typedForms(answer: string, language: string): string[] {
     const base = trimmed.replace(/(?<=[\p{L}\p{N})])[.!?;,]+$/u, "").replace(/[−–]/g, "-");
     forms.push(base);
     if (language === "vi") forms.push(...tonePlacements(base));
+    forms.push(...mathForms(base, language));
     if (isExpression(base)) {
         const tokens = base.match(/(?<=^\s*|[+\-×xX*·÷:/=(]\s*)-\d+(?:[.,]\d+)?|\d+(?:[.,]\d+)?|[+\-×xX*·÷:/=()]/g) ?? [];
         const muls = ["×", "x", "*"];
@@ -2321,9 +2344,11 @@ export function typedForms(answer: string, language: string): string[] {
         const m = /^(-?\d+(?:[.,]\d+)*)\s*(%|°[CF]?|\p{L}[\p{L}²³/]*)?$/u.exec(base);
         if (m) {
             const group = language === "vi" ? "." : ",";
-            const grouped = new RegExp(`^-?\\d{1,3}(?:\\${group}\\d{3})+$`).test(m[1]!);
+            // "0.707" là số thập phân, không phải nhóm hàng nghìn ("0707").
+            const zero = /^-?0[.,]\d+$/.test(m[1]!);
+            const grouped = !zero && new RegExp(`^-?\\d{1,3}(?:\\${group}\\d{3})+$`).test(m[1]!);
             // Đúng 3 chữ số sau dấu ("1,500", "1.500") thì đổi dấu là thành số khác ở ngôn ngữ kia → không đổi.
-            const numbers = grouped ? [m[1]!, m[1]!.replaceAll(group, "")] : (language === "vi" ? /^-?\d+[.,](?!\d{3}$)\d+$/ : /^-?\d+\.(?!\d{3}$)\d+$/).test(m[1]!) ? [m[1]!, m[1]!.replace(/[.,]/, (c) => (c === "," ? "." : ","))] : [m[1]!];
+            const numbers = grouped ? [m[1]!, m[1]!.replaceAll(group, "")] : zero || (language === "vi" ? /^-?\d+[.,](?!\d{3}$)\d+$/ : /^-?\d+\.(?!\d{3}$)\d+$/).test(m[1]!) ? [m[1]!, m[1]!.replace(/[.,]/, (c) => (c === "," ? "." : ","))] : [m[1]!];
             for (const n of numbers) forms.push(...(m[2] ? [`${n} ${m[2]}`, `${n}${m[2]}`] : [n]));
         }
     }
@@ -2845,7 +2870,11 @@ const BUILDERS: Record<SupportedType, Builder> = {
         };
     },
     FILL_BLANK(o, _rng, input) {
-        let text = unmathBlanks(str(o.text, "text", 1000), input.content_language);
+        // "\\frac{{12}}{{18}}" với 3 ô: ngoặc của \\frac viết đôi chứ không phải ô 12, 18 (prod 27/12: 422); "\\frac{{{{2}}}}{{{{3}}}}" là ô viết thừa ngoặc.
+        const count = Array.isArray(o.blanks) ? o.blanks.length : 0;
+        const fractions = str(o.text, "text", 1000).replace(/\{{4}(\d+)\}{4}/g, "{{{$1}}}")
+            .replace(/(\\[dt]?frac)\{\{(\d+)\}\}\{\{(\d+)\}\}/g, (span, op: string, a: string, b: string) => (Number(a) > count && Number(b) > count ? `${op}{${a}}{${b}}` : span));
+        let text = unmathBlanks(fractions, input.content_language);
         // Đáp án hiện cho học sinh viết dấu nhân như sách ("2 × 3"); model hay gõ "2 x 3" (web prod 08/12: 6/10 ô).
         // Có tài liệu thì giữ cách viết của tài liệu (đáp án đầu phải chép từ tài liệu). Ô điền chính dấu "×" thì nhận "x", "*".
         const product = (a: string) => /^\d+(?:\s*[×xX*]\s*\d+)+$/.test(a.trim());
@@ -2915,8 +2944,15 @@ const BUILDERS: Record<SupportedType, Builder> = {
         // đánh số lại theo thứ tự trong câu (moov-app liệt kê đáp án theo số ô), chỗ lặp chép đáp án, khỏi làm lại cả bài.
         // Thiếu ô, có số lạ, hay ô lặp trong cùng một câu ("{{1}} + {{1}} = 16": tách ra thì "7 + 9" cũng đúng mà máy chấm sai) → để lỗi bên dưới báo model.
         const all = placeholders();
-        const spots = [...text.matchAll(/\{\{(\d+)\}\}/g)].map((m) => `${m[1]}@${sentenceAround(text, m.index ?? 0)[0]}`);
-        if (all.length > blanks.length && all.length <= 20 && all.every((n) => n >= 1 && n <= blanks.length) && blanks.every((_, i) => all.includes(i + 1)) && new Set(spots).size === spots.length) {
+        // Ô lặp trong một câu mà câu trước đã hỏi số đó và giữa hai chỗ có chữ ("Mẫu chung là {{1}}. So, 2/3 becomes 8/{{1}} and 3/4 becomes 9/{{1}}.", đo 27/12: 2/72 bài
+        // thành 422) thì mỗi chỗ vẫn chỉ có một đáp án → tách được.
+        const clash = [...text.matchAll(/\{\{(\d+)\}\}/g)].some((m, i, at) => {
+            const start = sentenceAround(text, m.index)[0];
+            const before = at.slice(0, i).filter((x) => x[1] === m[1]);
+            const last = before.at(-1);
+            return last !== undefined && last.index >= start && !(before[0]!.index < start && /\p{L}{2,}/u.test(text.slice(last.index, m.index)));
+        });
+        if (all.length > blanks.length && all.length <= 20 && all.every((n) => n >= 1 && n <= blanks.length) && blanks.every((_, i) => all.includes(i + 1)) && !clash) {
             let k = 0;
             text = text.replace(/\{\{\d+\}\}/g, () => `{{${++k}}}`);
             blanks.splice(0, blanks.length, ...all.map((n) => ({ ...blanks[n - 1]!, answers: [...blanks[n - 1]!.answers] })));
@@ -3619,6 +3655,9 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     // moov-app nhận lời giải tới 1.000 ký tự. Bài tính lớp 12 hay viết dài hơn: làm lại, vẫn dài thì trả bài không có lời giải thay vì 422.
     // Lời giải tự sửa lời mình cũng vậy (prod 27/12: "Wait, let me re-calculate… My previous calculation was wrong" hiện cho học sinh).
     const long = typeof c.explanation === "string" && c.explanation.length > 1000;
+    // Model tự nhận đề của nó sai rồi viết đề khác vào lời giải ("12/18 … tối giản là 3/4", "Sửa lại đề bài chuẩn xác:", đo 27/12): sai ở đề, bỏ lời giải không đủ.
+    const admits = typeof c.explanation === "string" ? c.explanation.match(ADMITS_WRONG)?.[0] : undefined;
+    if (admits) return { soft: false, message: `the explanation says the exercise itself is wrong (found "${admits.trim()}"): write a new exercise whose text, numbers and answers agree, and an explanation that only solves it` };
     const aloud = typeof c.explanation === "string" ? c.explanation.match(THINKING_ALOUD)?.[0] : undefined;
     if (long || aloud) c.explanation = null;
     // Đáp số sai là lỗi cứng: kiểm trước mọi lỗi mềm, kẻo lượt cuối vướng lỗi mềm báo trước thì bài sai đáp án vẫn được trả.
