@@ -531,7 +531,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
     } else if (p.purpose === "speaking-grade") {
         // Chấm nói: mỗi tiêu chí trong "criteria" = 3, trích dẫn = 4 từ đầu bản chữ phần đầu, lỗi "like go"/"He go" nếu có (kèm response_id), một lỗi SPELLING (code phải bỏ).
         // Dấu trong bản chữ: [sg-broken] JSON hỏng mọi lượt; [sg-bad-quote] trích dẫn bịa mọi lượt; [sg-copied] NOT_RATEABLE COPIED_PROMPT; [sg-off-topic] cờ OFF_TOPIC mà điểm 5;
-        // [sg-blocked] bộ lọc nội dung chặn (400, mọi lượt); [sg-english-feedback] nhận xét tiếng Anh dù đòi tiếng Việt (mọi lượt); [sg-seed-score] mọi tiêu chí = seed − 1 (lượt 1–3 cho 0, 1, 2).
+        // [sg-blocked] bộ lọc nội dung chặn (400, mọi lượt); [sg-english-feedback] nhận xét tiếng Anh dù đòi tiếng Việt (mọi lượt); [sg-seed-score] mọi tiêu chí = seed − 1 (lượt 1–3 cho 0, 1, 2); [sg-sensitive] model gắn cờ SENSITIVE_CONTENT.
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const input = JSON.parse(/<data type="speaking_task">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}") as { criteria?: string[]; responses?: { id: string; transcript: string }[]; feedback_language?: string };
         const parts = input.responses ?? [];
@@ -553,7 +553,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             ? "not json"
             : JSON.stringify(said.includes("[sg-copied]")
                 ? { status: "NOT_RATEABLE", not_rateable_reason: "COPIED_PROMPT", corrections: [], criteria: [], flags: [], confidence: "HIGH", feedback: { strengths: [], next_steps: [vi ? "Em trả lời bằng lời của mình nhé." : "Answer in your own words."], summary: vi ? "Em đang đọc lại câu hỏi." : "You read the question aloud." } }
-                : { status: "GRADED", not_rateable_reason: null, corrections, criteria, flags: said.includes("[sg-off-topic]") ? ["OFF_TOPIC"] : [], confidence: "HIGH", feedback });
+                : { status: "GRADED", not_rateable_reason: null, corrections, criteria, flags: said.includes("[sg-off-topic]") ? ["OFF_TOPIC"] : said.includes("[sg-sensitive]") ? ["SENSITIVE_CONTENT"] : [], confidence: "HIGH", feedback });
         meta = {};
     } else if (p.purpose === "pronunciation") {
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
