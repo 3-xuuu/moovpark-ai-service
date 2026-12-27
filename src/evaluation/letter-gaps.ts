@@ -12,7 +12,7 @@ const TASK = String.raw`(?:\bfill(?: in)?(?: with)?(?: the| all)?(?: missing| co
 // "Không dùng dạng điền chữ cái còn thiếu", "Do not use missing letters".
 const NEGATED = new RegExp(String.raw`(?:\b(?:khong(?! qua)|not|never|without|avoid)\b|n['’]t\b)[^.,;:\n]{0,40}?${TASK}|\bno (?=missing|fill)${TASK}`, "gu");
 // Bảng chữ cái, điền chữ A–H để ghép cặp hay chọn đáp án: chữ cái là đáp án. Luyện âm (sh/ch), chữ đầu, chữ cuối, chữ câm: từ khuyết in ra sẽ cho luôn chữ đang luyện.
-const LETTER_ANSWER = /\balphabet|\bbang chu cai\b|\bmissing (?:capital|upper ?case|lower ?case)\b|\bdien (?:them |cac |nhung )*chu (?:cai )?(?:viet )?hoa\b|\ba *(?:-|–|den|to) *[b-z]\b|\ba *[,/] *[bcdfgh]\b|\b(?:[a-z] (?:or|hoac|hay) [a-z]{1,2}|[a-z]{1,2} (?:or|hoac|hay) [a-z]|[b-df-hj-np-tv-z]{2} (?:or|hoac|hay) [b-df-hj-np-tv-z]{2})\b|\b(?:first|last|final|initial|beginning|silent|double) (?:letter|consonant|sound)s?\b|\b(?:chu cai|chu|am) (?:dau|cuoi|cam|doi)\b|(?<![\p{L}_])(?:sh|ch|th|wh|ph|ck|kn|wr|qu|ng|ee|oo|ea|oa|ou|ow)(?![\p{L}_])/u;
+const LETTER_ANSWER = /\balphabet|\bbang chu cai\b|\bmissing (?:capital|upper ?case|lower ?case)\b|\bdien (?:them |cac |nhung )*chu (?:cai )?(?:viet )?hoa\b(?! qua)|\ba *(?:-|–|den|to) *[b-z]\b|\ba *[,/] *[bcdfgh]\b|\b(?:[a-z] (?:or|hoac|hay) [a-z]{1,2}|[a-z]{1,2} (?:or|hoac|hay) [a-z]|[b-df-hj-np-tv-z]{2} (?:or|hoac|hay) [b-df-hj-np-tv-z]{2})\b|\b(?:first|last|final|initial|beginning|silent|double) (?:letter|consonant|sound)s?\b|\b(?:chu cai|chu|am) (?:dau|cuoi|cam|doi)\b|(?<![\p{L}_])(?:sh|ch|th|wh|ph|ck|kn|wr|qu|ng|ee|oo|ea|oa|ou|ow)(?![\p{L}_])/u;
 // Giáo viên gõ sẵn từ khuyết: "h_sp_tal", "c_nema", "kitch_n". "present_simple", "be_going_to", "part_b", "wh_questions" là tên bài, tên file.
 const TYPED = /(?<![\p{L}\p{N}_])(?![\p{L}_]*_(?:questions?|words?|sounds?|blends?|verbs?|nouns?|shirts?)(?!\p{L}))(?:[b-df-hj-np-tv-xz]{1,3}(?:_{1,2}\p{L}+)+|\p{L}+_{1,2}(?:[b-df-hj-np-tv-xz]{1,3}(?:_{1,2}\p{L}+)+|[j-np-tv-xz]))(?![\p{L}\p{N}_])/u;
 
@@ -71,10 +71,11 @@ export function printGaps(text: string, blanks: { answers: string[] }[]): string
 }
 
 /** Bản dịch đổi đáp án thì từ khuyết cạnh ô không còn đúng, dù model dịch viết lại nó ("( N _ c k )") hay dời đi chỗ khác trong câu. */
-export const dropStaleGaps = (text: string, blanks: { answers: string[] }[], before: { answers: string[] }[]) =>
-    before.reduce((t, b, i) => {
+export const dropStaleGaps = (text: string, blanks: { answers: string[] }[], before: { text: string; blanks: { answers: string[] }[] }) =>
+    before.blanks.reduce((t, b, i) => {
         const old = gapped(b.answers[0] ?? "");
-        if (!old.includes("_") || old === gapped(blanks[i]?.answers[0] ?? "")) return t;
+        // Bài gốc không có từ khuyết đó thì ngoặc có gạch dưới là chữ của bài ("def {{1}}(num_a, num_b)").
+        if (!old.includes("_") || !before.text.includes(`{{${i + 1}}} (${old})`) || old === gapped(blanks[i]?.answers[0] ?? "")) return t;
         return t.replace(new RegExp(String.raw`(\{\{${i + 1}\}\})[ \t]*\([^(){}\n]*_[^(){}\n]*\)`, "g"), "$1").replaceAll(` (${old})`, "").replaceAll(`(${old})`, "");
     }, text);
 

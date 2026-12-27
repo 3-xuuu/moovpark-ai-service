@@ -18,7 +18,7 @@ describe("bài \"điền chữ cái còn thiếu\" tiếng Anh: server in từ k
             "chính tả trường học điền chữ cái library homework", "h_sp_tal, c_nema", "kitch_n", "c_t, d_g", "b__k", "Nhìn tranh điền chữ cái còn thiếu: cat", "Fill in the letters to complete the words",
             "Fill in missing vowels", "Dùng dạng điền chữ cái còn thiếu", "Fill in the missing letters a, e, i, o, u", "Fill letters: a cat, a dog",
             "Hoàn thành từ bằng chữ cái còn thiếu", "Điền thêm chữ cái để hoàn thành từ", "Fill in the missing letters (first letter given): neck", "Fill in the missing letters: country and capital city",
-            "Điền chữ cái còn thiếu: các từ em hay bị sai", "Fill in the missing letters: go or do, make, play", "Fill in the missing letters: neck. Use lower case letters", "v_t, v_n", "dr_v_r"]) expect(letterGapLesson({ topic }), topic).toBe(true);
+            "Điền chữ cái còn thiếu: các từ em hay bị sai", "điền chữ cái hoa quả: apple, banana", "dien chu cai hoa qua apple", "Fill in the missing letters: go or do, make, play", "Fill in the missing letters: neck. Use lower case letters", "v_t, v_n", "dr_v_r"]) expect(letterGapLesson({ topic }), topic).toBe(true);
         for (const topic of ["Fill in the letter to your friend", "Writing letters and emails", "Capital letters and full stops", "Điền chữ cái A, B, C vào ô trống", "Fill in the blanks: present simple", "Chữ cái A đến M", "She ___ to school",
             // Chữ cái chính là đáp án: bảng chữ cái, ghép theo chữ, chọn A–D; luyện âm sh/ch, chữ đầu, chữ câm.
             "Alphabet: fill in the missing letters", "bảng chữ cái: điền chữ cái còn thiếu", "Fill in the correct letters A-H", "Điền chữ cái A-D", "Điền chữ cái A, B, C hoặc D", "Điền chữ cái A hoặc B",
@@ -97,9 +97,11 @@ for (const leak of ["The missing letter is **e**.", "The missing letter is E.", 
         for (const leak of ['The missing letters are "ou".', 'Hai chữ còn thiếu là "ou".']) expect(namesMissingLetter(leak, house, 1, "house"), leak).toBe(true);
         expect(namesMissingLetter('It starts with "h" and ends with "se".', house, 1, "house")).toBe(false);
         // Model dịch viết lại từ khuyết khác đi: vẫn bỏ. Đáp án giữ nguyên thì giữ.
-        for (const note of ["( n _ c k )", "(N _ c k)", "(c _)"]) expect(dropStaleGaps(`Cái {{1}} ${note} đau.`, blanks("cổ"), blanks("neck")), note).toBe("Cái {{1}} đau.");
-        expect(dropStaleGaps("My {{1}} (n _ c k) hurts.", blanks("neck"), blanks("neck"))).toBe("My {{1}} (n _ c k) hurts.");
-        expect(dropStaleGaps("Cái {{1}} của em (n _ c k) và {{2}} (e l _ v _ n).", blanks("cổ", "eleven"), blanks("neck", "eleven"))).toBe("Cái {{1}} của em và {{2}} (e l _ v _ n).");
+        for (const note of ["( n _ c k )", "(N _ c k)", "(c _)"]) expect(dropStaleGaps(`Cái {{1}} ${note} đau.`, blanks("cổ"), { text: "My {{1}} (n _ c k) hurts.", blanks: blanks("neck") }), note).toBe("Cái {{1}} đau.");
+        // Bài thường có ngoặc chứa gạch dưới (tham số hàm, tên biến): giữ.
+        for (const [text, was, now] of [["def {{1}}(num_a, num_b):", "tinh_tong", "calculate_sum"], ["Use a {{1}} (for example user_name) to store a name.", "biến", "variable"]] as const) expect(dropStaleGaps(text, blanks(now), { text, blanks: blanks(was) })).toBe(text);
+        expect(dropStaleGaps("My {{1}} (n _ c k) hurts.", blanks("neck"), { text: "My {{1}} (n _ c k) hurts.", blanks: blanks("neck") })).toBe("My {{1}} (n _ c k) hurts.");
+        expect(dropStaleGaps("Cái {{1}} của em (n _ c k) và {{2}} (e l _ v _ n).", blanks("cổ", "eleven"), { text: "My {{1}} (n _ c k), {{2}} (e l _ v _ n).", blanks: blanks("neck", "eleven") })).toBe("Cái {{1}} của em và {{2}} (e l _ v _ n).");
     });
 
     it("câu hay tên bài viết sẵn từ đang luyện → lỗi mềm; từ khuyết in ra không tính", () => {
