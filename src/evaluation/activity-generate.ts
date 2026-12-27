@@ -1123,7 +1123,7 @@ export function refillCalcs(pairs: { left: string; right: string }[], keep: bool
             : shared !== undefined ? (a === shared ? second : first)
               : times(op) ? second : [...second, ...first];
         const fits = (c: Calc) => {
-            if (c.a < 1 || c.b < 1 || value(c) < 1 || used.has(value(c)) || traits.some((trait) => trait(c) !== trait(calcs[0]!))) return false;
+            if (c.a < 1 || c.b < 1 || value(c) < 1 || value(c) > max || used.has(value(c)) || traits.some((trait) => trait(c) !== trait(calcs[0]!))) return false;
             // Nhân, chia với 1 dễ quá, chỉ giữ khi bài đã có.
             if (divides(op) || times(op)) return value(c) > 1 && (c.a > 1 && c.b > 1 || a === 1 || b === 1);
             return String(c.a).length === String(a).length && String(c.b).length === String(b).length && carries(c) === carries(calc);
@@ -2748,13 +2748,13 @@ const BUILDERS: Record<SupportedType, Builder> = {
         };
         const gone = pairs.filter((_, i) => !keep[i]);
         // Phép tính giáo viên dặn hay tài liệu cho thì không tự đổi số.
-        const squash = (t: string) => t.replace(/\s+/g, "").replace(/[x*]/g, "×").replace(/÷/g, ":");
+        const squash = (t: string) => t.replace(/=\s*\?\s*$/, "").replace(/\\(?:times|cdot)/g, "×").replace(/\\div|÷/g, ":").replace(/[–−]/g, "-").replace(/[\s$]+/g, "").replace(/[x*]/g, "×");
         const given = squash([input.topic, input.objective, input.instructions, input.source?.text].join("\n"));
-        // Mọi phép cùng một kết quả mà chủ đề nêu đúng số đó hay nói "cùng kết quả" ("Các số có tổng bằng 10") thì đó là ý của bài. AI cũng hay tự viết
-        // "4 : 2, 6 : 3, 8 : 4, 10 : 5" đều bằng 2 (đo 27/12: 18/24 bài chia lớp 1): đổi được.
+        // Mọi phép cùng một kết quả thường là ý của bài ("Các số có tổng bằng mười", "Making ten"): không đổi. Riêng phép chia, AI hay tự viết
+        // "4 : 2, 6 : 3, 8 : 4, 10 : 5" đều bằng 2 (đo 27/12: 18/24 bài lớp 1): đổi được, trừ khi chủ đề nêu đúng số đó hay nói "cùng kết quả".
         const asked = plain([input.topic, input.objective, input.instructions].filter(Boolean).join("\n"));
         const total = new Set(pairs.map((p) => choiceKey(p.right))).size === 1 ? pairs[0]!.right.match(/\d+/)?.[0] : undefined;
-        const meant = gone.some((p) => given.includes(squash(p.left))) || (total && (new RegExp(`(?<!\\d)${total}(?!\\d)`).test(asked) || /cung (?:mot )?(?:ket qua|dap so|gia tri|tong|hieu|tich|thuong)|bang nhau|same/.test(asked)));
+        const meant = gone.some((p) => given.includes(squash(p.left))) || (total && (!pairs.every((p) => /[:÷]|\\div/.test(p.left)) || new RegExp(`(?<!\\d)${total}(?!\\d)`).test(asked) || /cung (?:mot )?(?:ket qua|dap so|gia tri|thuong)|bang nhau|same/.test(asked)));
         const range = Number(/pham vi (\d+)/.exec(asked)?.[1] ?? Infinity);
         const refilled = gone.length && !meant && !pairs.some(miscalculated) ? refillCalcs(pairs, keep, range) : null;
         if (refilled) [pairs, keep] = [refilled, keep.map(() => true)];

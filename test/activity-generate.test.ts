@@ -879,8 +879,12 @@ describe("activity contract shape (trang 3–6)", () => {
         const twenty = calcs("12 : 3 = 4; 20 : 5 = 4; 18 : 6 = 3");
         for (const over of [{ instructions: "Dùng đúng các phép tính: 12:3, 20:5, 18:6" }, { source: { kind: "TEXT" as const, text: "Nối phép tính: 12 : 3; 20 : 5; 18 : 6" } }]) expect(() => match(twenty, over)).toThrow(/pairs right must not repeat/);
         const tens = calcs("1 + 9 = 10; 2 + 8 = 10; 3 + 7 = 10");
-        for (const topic of ["Các số có tổng bằng 10", "Tách số 10", "Các phép cộng có cùng kết quả"]) expect(() => match(tens, { topic }), topic).toThrow(/pairs right must not repeat/);
-        expect(match(tens, { topic: "Phép cộng" }).rows.map((r) => r.join(" = ")).join("; ")).toBe("1 + 9 = 10; 2 + 7 = 9; 3 + 5 = 8");
+        for (const topic of ["Các số có tổng bằng 10", "Các phép cộng có tổng bằng mười", "Making ten", "Phép cộng"]) expect(() => match(tens, { topic }), topic).toThrow(/pairs right must not repeat/);
+        expect(() => match(calcs("4 : 2 = 2; 6 : 3 = 2; 8 : 4 = 2"), { topic: "Các phép chia có cùng kết quả" })).toThrow(/pairs right must not repeat/);
+        // Phép giáo viên cho viết kiểu khác (dấu gạch dài, công thức, "= ?") vẫn nhận ra.
+        for (const [given, left] of [["20 : 5", "20 : 5 = ?"], ["20 : 5", "$20 \\div 5$"], ["20 ÷ 5", "20 : 5"]] as const) expect(() => match([["12 : 3", "4"], [left, "4"], ["18 : 6", "3"]], { instructions: `Dùng phép ${given}` }), left).toThrow(/pairs right must not repeat/);
+        expect(() => match(calcs("9 - 4 = 5; 8 - 3 = 5; 7 - 5 = 2"), { instructions: "Có phép 8 – 3" })).toThrow(/pairs right must not repeat/);
+        for (const [left, right] of match(calcs("2 × 10 = 20; 4 × 5 = 20; 3 × 3 = 9"), { topic: "Phép nhân trong phạm vi 20" }).rows) expect(Number(right), left).toBeLessThanOrEqual(20);
         // "Trong phạm vi 20": phép chia cũng không vượt.
         const quarters = calcs("20 : 5 = 4; 16 : 4 = 4; 12 : 3 = 4; 8 : 2 = 4");
         for (const [left] of match(quarters, { topic: "Phép chia trong phạm vi 20" }).rows) expect(Number(left!.split(" : ")[0]), left).toBeLessThanOrEqual(20);
