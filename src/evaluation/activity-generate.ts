@@ -2674,10 +2674,10 @@ const ROUND_NOTE: Record<string, (n: number) => string> = {
     vi: (n) => `(Làm tròn đến ${n} chữ số thập phân.)`,
     en: (n) => `(Round your answer to ${n} decimal place${n === 1 ? "" : "s"}.)`,
 };
-const SAYS_ROUND = /làm tròn|chữ số (?:có nghĩa|(?:ở )?(?:phần )?thập phân|sau dấu)|xấp xỉ|gần (?:đúng|bằng)|(?:đến|tới) hàng|\bround(?:ed|ing)?\b[^.?!\n]{0,40}\b(?:to|off|up|down)\b|decimal place|nearest|approximat|significant fig|\b[sd]\.?[fp]\b/iu;
+const SAYS_ROUND = /làm tròn|chữ số (?:có nghĩa|(?:ở )?(?:phần )?thập phân|sau dấu)|xấp xỉ|gần (?:đúng|bằng)|(?:đến|tới) hàng|\bround(?:ed|ing)?\b(?! (?:trip|table))[^.?!\n]{0,40}\b(?:to|off|up|down)\b|decimal place|nearest|approximat|significant (?:fig|digit)|\d decimals|\b[sd]\.?[fp]\b/iu;
 const FRACTION_FORM = /(?:dạng|thành) (?:một )?(?:phân số|hỗn số)|\b(?:as|into|to) (?:an? )?(?:\w+ )?(?:fraction|mixed (?:number|numeral))\b/iu;
 /** Đề hỏi một số nguyên của phân số: tử, mẫu, phần nguyên, hay "dạng a/b, tính a + b". */
-const ASKS_PART = /(?<!\p{L})(?:tử|mẫu|phần nguyên|số nguyên)(?!\p{L})|numerator|denominator|whole[- ](?:number )?part|\binteger|(?:tính|tìm|find|what is|value of|giá trị(?: của)?|tổng|tích|hiệu|sum|product)\s+(?:of )?[abmnpq](?=\s*(?:[-+*/=?.,;]|và|and|$))/imu;
+const ASKS_PART = /(?<!\p{L})(?:tử|mẫu|phần nguyên|số nguyên)(?!\p{L})|numerator|denominator|whole[- ](?:number )?part|\binteger|(?:tính|tìm|find|what is|value of|giá trị(?: của)?|tổng|tích|hiệu|sum|product)\s+(?:of )?[abmnpq](?=\s*(?:[-+*/?.,;]|và|and|$))/imu;
 const IN_PI = /(?:in terms|multiple) of \s*(?:\\pi|π|pi)(?![\p{L}-])|theo \s*(?:\\pi|π|pi)(?![\p{L}-])/iu;
 /** Đề đã cho π một giá trị, hay đã viết sẵn "9π", "kπ". */
 const PI_KNOWN = /3[.,]14|22\s*\/\s*7|(?:\p{N}|(?<!\p{L})[a-z])\s*(?:\\pi(?!\p{L})|π)/iu;
@@ -2699,7 +2699,7 @@ function fitNumericBox(c: C, language: string): string | null {
         problem = `${box}, so the learner cannot type a fraction or a mixed number ("${fraction[0]}"): keep the topic but ask for one whole number of the result, for example the numerator of the result in lowest terms, and make answer, answer_expression and explanation agree`;
         // Lượt làm lại hỏng thì bài này được trả: bỏ câu dặn không làm được (câu không chứa đề bài), học sinh nhập số thập phân.
         const left = block.markdown.replace(/\s*\([^()]*\)|(?<=(?:^|[.?!\n])\s*)\**(?:hãy )?(?:viết|ghi|nhập|give|write|express|enter)\b[^.?!\n]*(?:kết quả|đáp (?:số|án)|câu trả lời|answer|result)[^.?!\n]*(?:[.?!]\**|$)/giu, (m) => (FRACTION_FORM.test(plain(m)) && !/\d|\\frac/.test(m) ? "" : m)).trim();
-        if (/\p{L}|\p{N}/u.test(left)) block.markdown = (left.match(/\*\*/g) ?? []).length % 2 ? left.replaceAll("**", "") : left;
+        if (/\?|(?<!\p{L})(?:tính|tìm|hỏi|giải|rút gọn|find|calculate|work out|evaluate|what|how|solve|add|subtract|multiply|divide)(?!\p{L})/iu.test(left)) block.markdown = (left.match(/\*\*/g) ?? []).length % 2 ? left.replaceAll("**", "") : left;
     } else if (IN_PI.test(text) && !PI_KNOWN.test(`${text} ${String(c.answer_expression)}`) && !/hệ số|coefficient/iu.test(text) && !String(c.unit ?? "").includes("π")) {
         // Đáp số là hệ số của π: để "π cm" cạnh ô, học sinh chỉ gõ số.
         const unit = `π ${c.unit ?? ""}`.trim();
@@ -2727,38 +2727,32 @@ function fitNumericBox(c: C, language: string): string | null {
 
 const CLOCK_FACE = /[\u{1F550}-\u{1F567}]/gu;
 /**
- * Model vẽ 🕒 cho mọi giờ (đo 27/12: 11/17 bài hình đồng hồ khác giờ trong đề): đổi sang mặt đồng hồ đúng giờ; giờ lẻ hay nhiều giờ thì dùng ⏰.
- * Hình có thể chính là câu hỏi (nhiều mặt khác nhau, hỏi "mấy giờ" mà không tả kim) → giữ.
+ * Model vẽ 🕒 cho mọi giờ (đo 27/12: 11/17 bài hình đồng hồ khác giờ trong đề): đổi sang mặt đồng hồ đúng giờ, giờ lẻ thì dùng ⏰.
+ * Hình có thể chính là câu hỏi ("🕓 Bây giờ là {{1}} giờ. Lan đi học lúc 7 giờ.") → chỉ đổi khi đề tả đủ hai kim, hay câu kể ngay trước hình nêu một giờ.
  */
 export function clockFaces(text: string): string {
-    const faces = text.match(CLOCK_FACE) ?? [];
-    if (new Set(faces).size !== 1) return text;
-    const face = (part: string): string | null => {
-        const plain = part.replace(/[*$]/g, "").replace(/(?:ví dụ|\bvd|theo mẫu|mẫu\s*:|\be\.g\.|for example|like this)[\s\S]*$/iu, "");
-        const hours = [...plain.matchAll(/(?:kim (?:ngắn|giờ)|\b(?:hour|short) hand)[^\d\n.;]{0,40}(\d{1,2})(?!\d)(?:\s*(?:và|and)\s*(?:số )?(\d{1,2}))?/giu)];
-        const minutes = [...plain.matchAll(/(?:kim (?:dài|phút)|\b(?:minute|long) hand)[^\d\n.;]{0,40}(\d{1,2})(?!\d)/giu)];
-        let times: number[][];
-        if (hours.length || minutes.length) {
-            if (hours.length !== 1 || minutes.length !== 1) return "⏰";
-            const [a, b] = [Number(hours[0]![1]), Number(hours[0]![2] ?? hours[0]![1])];
-            times = [[Math.abs(a - b) > 1 ? Math.max(a, b) : Math.min(a, b), (Number(minutes[0]![1]) * 5) % 60]];
-        } else {
-            if (/mấy giờ|what time|which time/iu.test(plain)) return null;
-            if (/giờ kém|\b(?:quarter|minutes?) (?:to|past)\b/iu.test(plain)) return "⏰";
-            times = [...plain.matchAll(/(?<![\d:])(\d{1,2})(?::(\d{2})(?!\d)| giờ(?! (?:nữa|sau|trước|liền|đồng hồ))(?: (\d{1,2})(?= phút)| (rưỡi))?(?!\p{L})| o['’]clock)|half past (\d{1,2})/giu)]
-                .map((m) => [Number(m[1] ?? m[5]), m[4] || m[5] ? 30 : Number(m[2] ?? m[3] ?? 0)]);
-        }
-        if (!times.length) return null;
-        const [hour, minute] = times[0]!;
-        if (times.some((t) => t[0] !== hour || t[1] !== minute) || (minute !== 0 && minute !== 30) || hour! > 24) return "⏰";
-        return String.fromCodePoint((minute ? 0x1f55c : 0x1f550) + ((hour! + 11) % 12));
+    if (new Set(text.match(CLOCK_FACE) ?? []).size !== 1 || /đúng hay sai|true or false/iu.test(text)) return text;
+    const draw = (hour: number, minute: number) => ((minute !== 0 && minute !== 30) || hour > 24 ? "⏰" : String.fromCodePoint((minute ? 0x1f55c : 0x1f550) + ((hour + 11) % 12)));
+    const byHands = (part: string): string | null => {
+        const hours = [...part.matchAll(/(?:kim (?:ngắn|giờ)|\b(?:hour|short) hand)[^\d\n.;{]{0,40}(\d{1,2})(?!\d)(?:\s*(?:và|and)\s*(?:số )?(\d{1,2}))?/giu)];
+        const minutes = [...part.matchAll(/(?:kim (?:dài|phút)|\b(?:minute|long) hand)[^\d\n.;{]{0,40}(\d{1,2})(?!\d)/giu)];
+        if (hours.length !== 1 || minutes.length !== 1) return null;
+        const [a, b] = [Number(hours[0]![1]), Number(hours[0]![2] ?? hours[0]![1])];
+        return draw(Math.abs(a - b) > 1 ? Math.max(a, b) : Math.min(a, b), (Number(minutes[0]![1]) * 5) % 60);
     };
-    const whole = face(text);
+    const byTime = (before: string): string | null => {
+        const said = /([^.?!\n]+)[.!:\s]*$/u.exec(before)?.[1] ?? "";
+        const times = [...said.matchAll(/(?<![\d:])(\d{1,2})(?::(\d{2})(?!\d)| giờ(?! (?:nữa|sau|trước|liền|đồng hồ))(?: (\d{1,2})(?= phút)| (rưỡi)| (kém))?(?!\p{L})| o['’]clock)|half past (\d{1,2})/giu)];
+        if (times.length !== 1) return null;
+        const m = times[0]!;
+        return draw(Number(m[1] ?? m[6]), m[4] || m[6] ? 30 : m[5] ? 1 : Number(m[2] ?? m[3] ?? 0));
+    };
+    const plain = (x: string) => x.replace(/[*$]/g, "");
     let last = 0;
     return text.replace(CLOCK_FACE, (m, at: number) => {
-        const before = text.slice(last, at);
+        const before = plain(text.slice(last, at));
         last = at + m.length;
-        return (whole === "⏰" ? face(before) ?? whole : whole) ?? m;
+        return byHands(plain(text)) ?? byHands(before) ?? byTime(before) ?? m;
     });
 }
 
@@ -2823,10 +2817,7 @@ function readingQuestions(raw: unknown, rng: () => number, input: ActivityGenera
         return out;
     });
     const text = words(heard);
-    // Chữ Hán, Nhật, Thái viết liền; tiếng Hàn gắn trợ từ vào từ ("의사" trong "의사입니다"): so không theo ranh giới từ (đo 27/12: 7/12 bài đọc thành 422).
-    const joined = (x: string) => x.replace(/ /g, "");
-    const inText = (a: string) => text.includes(words(a)) || (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u.test(a) && joined(text).includes(joined(words(a))));
-    const missing = questions.filter((q) => q.answers && !inText(q.answers[0] ?? "")).map((q) => q.id);
+    const missing = questions.filter((q) => q.answers && !text.includes(words(q.answers[0] ?? ""))).map((q) => q.id);
     if (missing.length) throw new Error(`the first answer of FILL question ${missing.join(", ")} is not in the ${place}; copy it exactly from the ${place}`);
     return questions;
 }

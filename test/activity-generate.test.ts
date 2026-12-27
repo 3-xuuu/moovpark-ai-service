@@ -1599,7 +1599,6 @@ describe("activity output validation", () => {
         ["SPEAKING có emoji", ofType("SPEAKING"), { title: "Tiêu đề", sentences: ["I love cats 🐱."] }, /cannot be read aloud/],
         ["SPEAKING câu trùng", ofType("SPEAKING"), { title: "Tiêu đề", sentences: ["The sky is blue.", "the sky is blue."] }, /sentences must not repeat/],
         ["PASSAGE TFNG đáp án lạ", ofType("PASSAGE"), passage([{ kind: "TFNG", prompt: "Tom likes blue.", answer: "YES" }]), /TRUE, FALSE or NOT_GIVEN/],
-        ["PASSAGE tiếng Hàn: đáp án không có trong bài", ofType("PASSAGE", { content_language: "ko" }), { ...passage([{ kind: "FILL", prompt: "아버지는 ___입니다.", answers: ["교사"] }]), passage: "저의 아버지는 의사입니다. 어머니는 요리사입니다. 우리 가족은 네 명입니다." }, /FILL question q1 is not in the passage/],
         ["PASSAGE câu điền đáp án không có trong bài đọc", ofType("PASSAGE"), passage([{ kind: "FILL", prompt: "Tom likes ___.", answers: ["green"] }]), /FILL question q1 is not in the passage/],
         ["PASSAGE câu MCQ 7 lựa chọn", ofType("PASSAGE"), passage([{ kind: "MCQ", prompt: "Q?", options: "abcdefg".split("").map((t, i) => ({ text: t, correct: i === 0 })) }]), /options must have 2-6/],
         ["PASSAGE dạng câu lạ", ofType("PASSAGE"), passage([{ kind: "ESSAY", prompt: "Q?" }]), /MCQ, TFNG or FILL/],
@@ -3805,6 +3804,8 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         // Câu đòi phân số cũng là câu hỏi thì không xoá (review 27/12).
         for (const q of ["Viết tổng 1/2 + 1/4 dưới dạng phân số.", "Viết kết quả của phép tính 1/2 + 1/4 dưới dạng phân số tối giản.", "Give the result of 1/2 + 1/4 as a fraction.", "Lan đang ôn phép cộng. Viết kết quả của phép tính 1/2 + 1/4 dưới dạng phân số."]) expect(kept(q, 0.75, "1/2 + 1/4")).toBe(q);
         expect(kept("**Tính 1/2 + 1/4. Viết kết quả dưới dạng phân số.**", 0.75, "1/2 + 1/4")).toBe("Tính 1/2 + 1/4.");
+        expect(kept("Có 12 bi, 9 bi đỏ. Viết kết quả tỉ số bi đỏ và tất cả bi dưới dạng phân số tối giản.", 0.75, "9 / 12")).toContain("tỉ số bi đỏ");
+        expect(kept("Tính A = 1/2 + 1/3. Viết kết quả dưới dạng phân số tối giản.", 0.83, "1/2 + 1/3")).toBe("Tính A = 1/2 + 1/3.\n\n(Làm tròn đến 2 chữ số thập phân.)");
         // Đề đúng, không được đụng tới (review 27/12).
         for (const [lang, q, a, e, over] of [
             ["vi", "Tính 3/4 + 1/6. Viết kết quả dưới dạng phân số tối giản, sau đó chuyển thành số thập phân (làm tròn đến 2 chữ số thập phân).", 0.92, "3/4 + 1/6", { tolerance: 0.005 }],
@@ -3823,11 +3824,6 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(make("en", "A circle has a radius of 5 cm. Give its circumference as a multiple of π (e.g., if the answer is 10π, enter 10).", 10, "2 * 5", { unit: "cm" }).content).toMatchObject({ unit: "π cm", prompt: [{ markdown: "A circle has a radius of 5 cm. Give its circumference as a multiple of π." }] });
     });
 
-    it("PASSAGE tiếng Hàn, Trung: đáp án dính trợ từ hay viết liền vẫn là có trong bài (đo 27/12)", () => {
-        for (const [lang, passage, prompt, answer] of [["ko", "저의 아버지는 의사입니다. 어머니는 요리사입니다.", "아버지는 ___입니다.", "의사"], ["zh", "我家有四口人。爸爸是医生，妈妈是老师。", "爸爸是___。", "医生"]] as const)
-            expect(() => toActivity(ofType("PASSAGE", { content_language: lang, instructions: null, source: null, topic: null }), { title: passage.slice(0, 6), passage, explanation: passage, questions: [{ kind: "FILL", prompt, answers: [answer] }] }), lang).not.toThrow(/not in the passage/);
-    });
-
     it("mặt đồng hồ đúng giờ trong đề (đo 27/12: model vẽ 🕒 cho mọi giờ)", () => {
         for (const [text, shown] of [
             ["Kim ngắn chỉ vào số **6**, kim dài chỉ vào số **12**. 🕒 Đồng hồ chỉ mấy giờ?", "🕕"],
@@ -3836,7 +3832,10 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             ["Bây giờ là 2 giờ sáng. 🕒 Hùng đi ngủ lúc 3 giờ 15 phút.", "🕑"],
             ["It is 7:30. 🕒", "🕢"], ["It is half past 4. 🕒", "🕟"], ["Now it is 5 o'clock. 🕒", "🕔"], ["Lan dậy lúc 6 giờ rưỡi. 🕒", "🕡"], ["Lúc 14 giờ 🕒", "🕑"],
             ["The hour hand is between 10 and 11. The minute hand points to 4. 🕒", "⏰"],
-            ["An dậy lúc 6 giờ 20 phút. 🕒", "⏰"], ["Từ 7 giờ đến 9 giờ 🕒", "⏰"],
+            ["An dậy lúc 6 giờ 20 phút. 🕒", "⏰"], ["Từ 7 giờ đến 9 giờ 🕒", "🕒"],
+            ["Look at the clock 🕓. It is {{1}} o'clock. School starts at 8 o'clock.", "🕓"], ["🕓 Bây giờ là {{1}} giờ. Lan đi học lúc 7 giờ.", "🕓"],
+            ["Đồng hồ này 🕓 chỉ 3 giờ. Đúng hay sai?", "🕓"], ["It is 3 o'clock. 🕓 True or false?", "🕓"], ["Look at the clock 🕓. Is it 3 o'clock?", "🕓"], ["Đồng hồ 🕓 chỉ 3 giờ hay 4 giờ?", "🕓"],
+            ["What is the time? 🕓 Lan's class starts at 7:00.", "🕓"], ["Kim ngắn chỉ số {{1}}, kim dài chỉ số 12. 🕓", "🕓"], ["Which clock shows 3 o'clock? 🕓", "🕓"],
             ["Đồng hồ chỉ mấy giờ? 🕒", "🕒"],
             // Review 27/12: hình là câu hỏi; hai kim viết ngược thứ tự; "giữa số 11 và số 12"; giờ kém.
             ["🕘 chỉ 9 giờ. 🕒 chỉ {{1}} giờ. 🕕 chỉ {{2}} giờ.", "🕘🕒🕕"], ["Đồng hồ nào chỉ 3 giờ? 🕐 🕒 🕔", "🕐🕒🕔"],
