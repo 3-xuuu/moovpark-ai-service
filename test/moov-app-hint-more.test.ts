@@ -446,3 +446,38 @@ describe("L3, L5", () => {
         expect(leak("Em sẽ được 10 điểm.", p)).toMatch(/final result/);
     });
 });
+
+describe("câu trọng âm, phát âm (prod 27/12)", () => {
+    const sound = (question: string, texts: string[], extra: Partial<HintRequestT> = {}) => prep(req({
+        type: "MCQ", title: "Sounds", content: { prompt: [{ type: "TEXT", markdown: question }], options: texts.map((t, i) => ({ id: `o${i}`, text: t.replace("*", ""), correct: t.startsWith("*") })) },
+    }, { selected: ["o0"] }, { hint_level: 3, language: "en", ...extra }));
+    const stress = sound("Which word has a different stress pattern from the others?", ["decide", "forget", "*happy", "begin"]);
+    const named = (p: PreparedHint, hint: string) => leak(hint, p);
+
+    it("kể tên mọi lựa chọn sai = lộ", () => {
+        expect(named(stress, "Notice that decide, forget, and begin all stress the second part. Which one is different?")).toMatch(/every option except/);
+        expect(named(stress, "You picked 'decide', which has the same beat as 'forget'. Clap each word and listen.")).toBeNull();
+        expect(named(stress, "Say be-gin, de-cide, for-get and the last word slowly, clapping each beat.")).toBeNull();
+        // Lựa chọn là số hay chữ quá ngắn trùng chữ thường trong gợi ý.
+        const sum = sound("What is 2 + 3?", ["2", "3", "*5"]);
+        expect(named(sum, "Start at 2 and count on 3 more.")).toBeNull();
+    });
+
+    it("model hỏng 2 lần → câu mẫu dạy cách nghe, không phải câu chung", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue({ content: JSON.stringify({ hint: "Decide, forget and begin all stress the second part." }), usage: { promptTokens: 1, completionTokens: 1 }, model: "m" } as never);
+        expect(await generateHint(stress)).toMatchObject({ model: "template", hint: expect.stringMatching(/clap once for each beat/) });
+        spy.mockRestore();
+        const vi1 = { language: "vi" };
+        expect(templateHint(sound("Which word has a different pronunciation for the letters **ea**?", ["head", "*great", "bread"]))).toMatch(/listen only to the part/);
+        expect(templateHint(sound("Which word has a **silent** letter?", ["ten", "*knee", "tea"]))).toMatch(/listen only to the part/);
+        expect(templateHint(sound("Nam: That sounds like fun. What does Nam think?", ["It is boring.", "*It is fun.", "It is hard."]))).toMatch(/Read the question again/);
+        expect(templateHint(sound("Khối nào dùng để phát âm thanh?", ["di chuyển", "*phát âm thanh meo", "xoay"], vi1))).not.toMatch(/đọc to/);
+        // Đáp án là chữ trong câu mẫu ("đọc to"): dùng câu chung, không 422.
+        const words = sound("Từ nào có phần in đậm phát âm khác?", ["quyển go", "*to", "quyển so", "quyển no"], vi1);
+        expect(findLeak(templateHint(words)!, words.view, words.grade, "vi", words, true)).toBeNull();
+        expect(templateHint(sound("Từ nào có trọng âm khác các từ còn lại?", ["quyển sách", "cái bàn", "*bông hoa"], vi1))).toMatch(/vỗ tay/);
+        expect(templateHint(sound("Từ nào có phần in đậm phát âm khác?", ["quyển sách", "cái bàn", "*bông hoa"], vi1))).toMatch(/đọc to từng từ/);
+        expect(templateHint(sound("Minh is under stress before the exam. How does he feel?", ["happy", "bored", "*worried"]))).toMatch(/Read the question again/);
+    });
+});

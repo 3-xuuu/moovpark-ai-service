@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { HINT_PROMPT } from "../prompt/builder.js";
-import { CJK, COMPARE_WORDS_ALL, compareGroup, displayPlain, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, viShare, type ApiError } from "./activity-generate.js";
+import { CJK, COMPARE_WORDS_ALL, compareGroup, displayPlain, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, viShare, withoutWordBox, type ApiError } from "./activity-generate.js";
 import { LEGACY_BLOCK_LABELS } from "../blocks/index.js";
 import { APP_NAMES, BLOCK_NAMES, blockGroup, JR_IDS } from "./block-projects.js";
 
@@ -357,7 +357,47 @@ function editDistance(a: string, b: string): number {
     return at(a.length, b.length);
 }
 
+// Từ bất quy tắc, trợ động từ, đại từ hay điền nhầm dạng. Chỉ cần các nhóm có hai dạng gần giống nhau: "go/went" lệch hẳn nên vốn không bị coi là sai chính tả.
+const IRREGULAR = "have has had|do does did done|don't doesn't didn't|isn't aren't wasn't weren't|haven't hasn't hadn't|am is are was were|a an|this these|that those|it its|you your yours|they them their theirs|she her hers|he him his|run ran|come came|become became|give gave given|get got|sit sat|sing sang sung|ring rang rung|swim swam swum|drink drank drunk|begin began begun|write wrote written|ride rode ridden|drive drove driven|rise rose risen|speak spoke spoken|break broke broken|choose chose chosen|wake woke woken|wear wore worn|know knew known|grow grew grown|throw threw thrown|fly flew flown|draw drew drawn|blow blew blown|eat ate eaten|fall fell fallen|keep kept|sleep slept|meet met|feed fed|lead led|leave left|lose lost|build built|send sent|spend spent|lend lent|make made|take took taken|shake shook shaken|find found|hold held|stand stood|win won|shoot shot|hide hid hidden|bite bit bitten|tell told|sell sold|hear heard|say said|pay paid|see saw seen|show showed shown|forget forgot forgotten|man men|woman women|foot feet|tooth teeth|goose geese|knife knives|wife wives|life lives|leaf leaves|wolf wolves|half halves|learn learnt|burn burnt|mean meant|dream dreamt|understand understood|steal stole stolen|freeze froze frozen|tear tore torn|beat beaten|forgive forgave forgiven|sink sank sunk|dig dug|can could|will would|himself herself itself|its it's|rain rainy|wind windy|cloud cloudy|health healthy|luck lucky|noise noisy|sun sunny"
+    .split("|").map((g) => g.split(" "));
+// Chữ s cuối không phải đuôi thêm vào: "alway" là gõ thiếu chữ.
+const NOT_INFLECTED = /^(?:always|perhaps|besides|trousers|scissors|tennis|sometimes|jeans|clothes|glasses|physics|mathematics|christmas)$/;
+const ENDINGS = ["ed", "er", "est", "ing", "ly", "s"] as const;
+/** Từ gốc tiếng Anh thêm đuôi, viết đúng luật ("write" + ing = "writing", "stop" + ed = "stopped", "study" + s = "studies"). */
+function inflect(base: string, ending: (typeof ENDINGS)[number]): string[] {
+    const y = /[^aeiou]y$/.test(base);
+    if (ending === "s") return [y ? `${base.slice(0, -1)}ies` : /(?:[sxz]|[cs]h)$/.test(base) ? `${base}es` : `${base}s`, ...(base.endsWith("o") ? [`${base}es`] : [])];
+    if (ending === "ly") return [y ? `${base.slice(0, -1)}ily` : /[^aeiou]le$/.test(base) ? `${base.slice(0, -1)}y` : `${base}ly`];
+    if (ending === "ing") return /[^eoy]e$/.test(base) ? [`${base.slice(0, -1)}ing`] : [`${base}ing`, `${base}${base.at(-1)}ing`];
+    if (base.endsWith("e")) return [base + ending.slice(1)];
+    return y ? [`${base.slice(0, -1)}i${ending}`] : [base + ending, `${base}${base.at(-1)}${ending}`];
+}
+/** Hai chữ là hai dạng viết ĐÚNG của cùng một từ ("play"/"plays", "run"/"ran"). "writeing"/"writing", "gos"/"goes" thì không: đó là sai chính tả thật. */
+function otherForm(a: string, b: string): boolean {
+    if (!/^[a-z']+$/.test(a) || !/^[a-z']+$/.test(b) || NOT_INFLECTED.test(a) || NOT_INFLECTED.test(b)) return false;
+    if (IRREGULAR.some((g) => g.includes(a) && g.includes(b))) return true;
+    const bases = [a, b].flatMap((w) => [w, ...ENDINGS.flatMap((e) => {
+        const cut = w.endsWith(e) ? w.slice(0, -e.length) : "";
+        return cut ? [cut, `${cut}e`, cut.replace(/(.)\1$/, "$1"), cut.replace(/i$/, "y"), cut.replace(/ie$/, "y"), cut.replace(/(?<=[sxzoh])e$/, "")] : [];
+    })]).filter((w) => w.length >= 3);
+    const endingOf = (w: string, base: string) => (w === base ? "" : ENDINGS.find((e) => inflect(base, e).includes(w)));
+    return bases.some((base) => {
+        const [x, y] = [endingOf(a, base), endingOf(b, base)];
+        return x !== undefined && y !== undefined && x !== y;
+    });
+}
+
 export type NearMiss = "capitalization" | "diacritics" | "spelling" | "place_value" | "digit_order" | "sign";
+
+/** Em viết đúng các từ của đáp án nhưng có từ sai dạng ("have live" ở ô nhận "have lived"). Hai tham số đã qua `norm`. */
+function wrongForm(given: string, keys: string[]): boolean {
+    const words = (t: string) => t.replace(/’/g, "'").split(" ");
+    const mine = words(given);
+    return keys.some((key) => {
+        const right = words(key);
+        return right.join(" ") !== mine.join(" ") && right.length === mine.length && right.every((w, i) => w === mine[i] || otherForm(mine[i]!, w));
+    });
+}
 
 /** Kiểu sai gần đúng của 1 ô FILL_BLANK, hoặc null nếu sai hẳn. */
 export function blankNearMiss(given: string, answers: string[], caseSensitive: boolean): NearMiss | null {
@@ -368,6 +408,8 @@ export function blankNearMiss(given: string, answers: string[], caseSensitive: b
     if (keys.some((a) => noMarks(a) === noMarks(g))) return "diacritics";
     // "bé hơn" ở ô nhận "to hơn" là chọn nhầm chiều so sánh, không phải sai chính tả (ô so sánh nhận thêm từ cùng nghĩa từ 22/12).
     if (compareGroup([g])) return null;
+    // "play" ở ô nhận "plays", "have live" ở ô nhận "have lived": viết đúng chính tả nhưng sai ngữ pháp. "Kiểm tra lại chính tả" chỉ sai đường (prod 27/12: 11/11 câu) → để model gợi ý.
+    if (wrongForm(g, keys)) return null;
     // Sai 1 chữ cái với từ ngắn, 2 chữ cái với từ ≥ 6 ký tự; từ < 3 ký tự thì sai 1 chữ đã là từ khác.
     if (keys.some((a) => a.length >= 3 && editDistance(noMarks(a), noMarks(g)) <= (a.length >= 6 ? 2 : 1))) return "spelling";
     return null;
@@ -619,6 +661,10 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
             const named = v.options.find((o) => g.missedOptions.includes(o.id) && mentions(hint, o.text, visible, false, 0, language));
             if (named) return "the hint names the correct option; remove it and guide the student without naming it";
             const rest = v.options.filter((o) => !g.missedOptions.includes(o.id));
+            // Kể tên mọi lựa chọn sai thì còn đúng một lựa chọn ("forget, decide, begin đều nhấn âm hai, từ nào nhấn âm đầu?", prod 27/12: 9/26 câu trọng âm, phát âm).
+            if (g.missedOptions.length === 1 && rest.length >= 2 && rest.every((o) => /\p{L}{3}/u.test(o.text) && hasWord(hint, o.text.trim(), false))) {
+                return "the hint names every option except the correct one, which gives the answer away; name only the student's choice and give a way to test each option";
+            }
             if (!fixedText && v.options.some((o) => g.missedOptions.includes(o.id) && namesCopiedOption(hint, visible, o, rest, language))) {
                 return "the hint writes a word that only the correct option has; quote only the question and the student's choice, and say why that choice does not fit";
             }
@@ -627,7 +673,8 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
                 : null;
         }
         case "FILL_BLANK": {
-            const visible = `${v.title}\n${v.sentence.replace(/\{\{\d+\}\}/g, " ")}`;
+            // Khung từ cho sẵn (`withWordBox`) có mọi đáp án: chữ trong đó không phải "đề đã nói ra", nêu tên một từ vẫn là lộ.
+            const visible = `${v.title}\n${withoutWordBox(v.sentence).replace(/\{\{\d+\}\}/g, " ")}`;
             for (const n of g.wrongBlanks) {
                 const b = v.blanks[n - 1];
                 const asked = b && compareGroup(b.answers) ? hint.normalize("NFC").replace(COMPARE_QUESTION, " ") : hint;
@@ -701,6 +748,13 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
     }
 }
 
+/** Kiểu sai gần đúng của ô n. Điền từ của ô khác ("mother" vào ô "father", hay gặp ở bài có khung từ) là đổi chỗ, không phải sai chính tả. */
+function blankMissAt(blanks: { answers: string[]; caseSensitive: boolean }[], given: string, n: number): NearMiss | null {
+    const b = blanks[n - 1];
+    const miss = b ? blankNearMiss(given, b.answers, b.caseSensitive) : null;
+    return miss === "spelling" && blanks.some((x) => x !== b && x.answers.some((t) => norm(t, false) === norm(given, false))) ? null : miss;
+}
+
 /** Kiểu sai gần đúng khi học sinh chỉ sai đúng 1 chỗ (1 ô hoặc đáp số); MCQ không có. */
 /** `allBlanks`: nhiều ô cùng sai một kiểu vẫn tính (câu mẫu dự phòng; bài chính tả 2 ô gõ không dấu trước đây ra 422, eval 09/12). */
 function nearMissOf(p: PreparedHint, allBlanks = false): NearMiss | null {
@@ -712,21 +766,30 @@ function nearMissOf(p: PreparedHint, allBlanks = false): NearMiss | null {
         return q?.kind === "FILL" && given && "text" in given ? blankNearMiss(given.text, q.answers, q.caseSensitive) : null;
     }
     if (v.type !== "FILL_BLANK" || !("blanks" in a) || (g.wrongBlanks.length !== 1 && !allBlanks)) return null;
-    const kinds = new Set(g.wrongBlanks.map((n) => {
-        const b = v.blanks[n - 1];
-        return b ? blankNearMiss(a.blanks[n - 1] ?? "", b.answers, b.caseSensitive) : null;
-    }));
+    const kinds = new Set(g.wrongBlanks.map((n) => blankMissAt(v.blanks, a.blanks[n - 1] ?? "", n)));
     return kinds.size === 1 ? ([...kinds][0] ?? null) : null;
 }
 
 // Tên dấu thanh/dấu chữ, hoặc 1 chữ cái đặt trong ngoặc ('u', "a").
 const NAMED_MARK = /dấu\s+(sắc|huyền|hỏi|ngã|nặng|mũ|móc|trăng)|['"‘’“”]\p{L}['"‘’“”]/iu;
+// Đuôi từ tiếng Anh nêu thẳng: "add 's'", "thêm đuôi -es". Bậc 3 thì được, gần tới đáp án.
+const NAMED_ENDING = /(?<![\p{L}\p{N}])(?:['"‘’“”]-?(?:e?s|e?d|ing|e?r|e?st|ly)['"‘’“”]|-(?:e?s|e?d|ing|er|est|ly)(?!\p{L}))/giu;
 
 /**
  * Sai gần đúng về dấu/chính tả: gợi ý không được nói cụ thể dấu nào, chữ nào. Test thật 2026-11-29: đáp án "lục lạp",
  * học sinh gõ "luc lap" → 2/6 lượt model viết "thêm dấu sắc ở chữ đầu", "có chữ 'u' và 'a'": vừa hé đáp án vừa sai.
  */
 export function slipProblem(hint: string, p: PreparedHint): string | null {
+    const { view: v, answer: a, grade: g } = p;
+    if (p.input.hint_level < 3 && v.type === "FILL_BLANK" && "blanks" in a) {
+        const formed = g.wrongBlanks.filter((n) => wrongForm(norm(a.blanks[n - 1] ?? "", false), v.blanks[n - 1]!.answers.map((x) => norm(x, false))));
+        const words = formed.flatMap((n) => [a.blanks[n - 1] ?? "", ...v.blanks[n - 1]!.answers]).flatMap((x) => norm(x, false).split(" "));
+        // "ran không thêm -ed" hay đuôi đề đã in sẵn ("-ed endings") thì không phải lộ đáp án.
+        const named = [...hint.toLowerCase().matchAll(NAMED_ENDING)].map((m) => m[0].replace(/[^a-z]/g, "")).filter((e) => !`${v.title} ${v.sentence}`.toLowerCase().includes(`-${e}`));
+        if (named.some((e) => words.some((w) => w.endsWith(e)))) {
+            return "the hint says which ending to add, which gives the answer away; ask who or when the sentence is about and what that changes in the word, without naming the ending";
+        }
+    }
     const miss = nearMissOf(p);
     return (miss === "diacritics" || miss === "spelling") && NAMED_MARK.test(hint)
         ? "the hint names exact tone marks or letters; only ask the student to check the marks or spelling, without saying which"
@@ -815,11 +878,25 @@ const EARLY_TEMPLATES: Record<string, Partial<Record<View["type"], string>>> = {
     },
 };
 
+// Câu trọng âm, phát âm: "đọc lại câu hỏi, xét từng lựa chọn" không giúp được gì (prod 27/12: 4/7 gợi ý bậc 3 câu trọng âm ra câu đó).
+const STRESS_QUESTION = /trọng âm|syllable|(?<!\p{L})stress (?:pattern|position)|(?:main|primary|word) stress/iu;
+// "phát âm thanh" là khối của Scratch.
+const SOUND_QUESTION = /phát âm(?!\s+thanh)|pron(?:ou|u)nc|(?<!\p{L})(?:vowel|consonant|ending) sounds?(?!\p{L})|(?<!\p{L})words? sounds? (?:different|like|the same)(?!\p{L})|(?<!\p{L})word has a different sound|(?<!\p{L})sounds? is different|\/\S{1,4}\/ sounds?|silent letters?/iu;
+const LISTEN_TEMPLATES: Record<string, [string, string]> = {
+    vi: ["Em đọc chậm từng từ, mỗi âm tiết vỗ tay một cái, ghi lại cái vỗ nào em đọc mạnh nhất rồi mới chọn nhé.", "Em đọc to từng từ thật chậm, chỉ nghe phần đề hỏi, rồi so các từ với nhau nhé."],
+    en: ["Say each word slowly and clap once for each beat. Write down which clap is the loudest in each word, then choose.", "Say each word aloud slowly, listen only to the part the question asks about, then compare the words."],
+};
+
 /** Câu mẫu an toàn theo loại bài, dùng khi model 2 lần đều hỏng. */
 export function templateHint(p: PreparedHint): string | null {
     const lang = primaryLang(p.input.language);
     // Ngôn ngữ chưa có câu mẫu: câu mẫu tiếng Anh cho loại mới, hơn là lỗi 422 (review 12/12).
     const early = "unanswered" in p.answer ? (EARLY_TEMPLATES[lang] ?? EARLY_TEMPLATES.en)?.[p.view.type] : undefined;
+    const asks = p.view.type === "MCQ" ? p.view.question.normalize("NFC").replace(/\*/g, "") : "";
+    const listen = STRESS_QUESTION.test(asks) ? 0 : SOUND_QUESTION.test(asks) ? 1 : null;
+    // Lựa chọn đúng có thể chính là chữ trong câu mẫu ("go, to, so, no": "đọc to") → dùng câu chung.
+    const line = listen === null ? null : (LISTEN_TEMPLATES[lang] ?? LISTEN_TEMPLATES.en)![listen]!;
+    if (line && !findLeak(line, p.view, p.grade, p.input.language, p, true)) return line;
     return early ?? (TYPE_TEMPLATES[lang] ?? TYPE_TEMPLATES.en)?.[p.view.type] ?? null;
 }
 
@@ -1050,11 +1127,7 @@ export function buildHintMessages(p: PreparedHint): LlmMessage[] {
                     sentence: scrub(v.sentence),
                     answer_key: v.blanks.map((b, i) => ({ blank: i + 1, answers: b.answers })),
                     student_answer: "blanks" in a ? a.blanks.map((s, i) => ({ blank: i + 1, answer: scrub(s) })) : [],
-                    wrong: g.wrongBlanks.map((n) => {
-                        const b = v.blanks[n - 1];
-                        const given = "blanks" in a ? (a.blanks[n - 1] ?? "") : "";
-                        return { blank: n, near_miss: b ? blankNearMiss(given, b.answers, b.caseSensitive) : null };
-                    }),
+                    wrong: g.wrongBlanks.map((n) => ({ blank: n, near_miss: blankMissAt(v.blanks, "blanks" in a ? (a.blanks[n - 1] ?? "") : "", n) })),
                 }
               : v.type === "NUMERIC" && {
                     question: scrub(v.question || v.title),

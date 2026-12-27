@@ -476,6 +476,14 @@ function fillBlocks(modules: SkeletonModule[], docs: SourceDoc[]) {
 // Nhắc model (luật prompt, lỗi mềm, dòng đánh dấu chỗ cắt) đo được 8/25/14 bài dồn trên 80 (gốc 26), lúc được lúc không → code sửa.
 // 200 thì nguồn đủ (165k, không cắt) cũng đổi 1–3 bài/80 có thật trong đoạn (2–3 bài chung 1.500–2.000 ký tự); đoạn bị dồn thật chỉ 645–697 ký tự.
 const MIN_CHARS_PER_ACTIVITY = 100;
+// Đoạn là trang mục lục: nằm trong đó ≥ 3 tên bài học KHÁC (từ 2 chữ trở lên), trung bình không quá 600 ký tự một tên. Giáo trình Fun Movers 26/12: file thiếu Unit 9–12
+// và 21–24 nhưng mục lục còn tên → 5 bài học lấy trang mục lục làm nội dung, 25/25 bài tập báo SOURCE_NO_CONTENT. Đo 4 dàn bài: mục lục 92–474 ký tự/tên, bài ôn cuối sách 1.289.
+const TOC_TITLES = 3;
+const TOC_CHARS_PER_TITLE = 600;
+// Dòng mục lục ngắn và có số (số bài, số trang; số thứ tự "1." đầu dòng không tính): bài mở đầu kể tên các bài sau trong câu văn hay danh sách "1. Rễ cây nằm dưới đất" thì không phải. Có khúc dài không
+// tên bài nào là mục lục dính luôn bài thật phía sau (bài 1 lấy khối 1–11): giữ nguyên bài đó.
+const TOC_LINE = 160;
+const TOC_GAP = 1500;
 const REVIEW_PREFIX: Record<string, string> = {
     vi: "Ôn tập: ", en: "Review: ", zh: "复习：", ja: "復習：", ko: "복습: ", th: "ทบทวน: ", id: "Latihan ulang: ", ms: "Ulang kaji: ", fr: "Révision : ", es: "Repaso: ",
 };
@@ -513,8 +521,28 @@ export function reviewThinLessons(input: CourseOutlineRequestT, skeleton: Pick<S
         if (group) group.push(x);
         else groups.set(spanKey(x.l.blocks), [x]);
     }
+    const plainWords = (s: string) => s.toLowerCase().normalize("NFKC").split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
+    const isContents = (span: [number, number]) => {
+        const r = sourceRange(blocks, span);
+        const others = [...new Set(lessons.filter((x) => x.l.blocks && (x.l.blocks[1] < span[0] || x.l.blocks[0] > span[1])).map((x) => plainWords(x.l.title)).filter((t) => t.includes(" ")))];
+        const named = new Set<string>();
+        let gap = 0, longest = 0;
+        for (const line of text.slice(r.start, r.end).split("\n")) {
+            const inside = ` ${plainWords(line)} `;
+            const found = line.length <= TOC_LINE && /\p{Nd}/u.test(line.replace(/^\s*\p{Nd}+[.)]\s*/u, "")) ? others.filter((t) => inside.includes(` ${t} `)) : [];
+            for (const t of found) named.add(t);
+            gap = found.length ? 0 : gap + line.length + 1;
+            longest = Math.max(longest, gap);
+        }
+        return named.size >= TOC_TITLES && r.end - r.start <= TOC_CHARS_PER_TITLE * named.size && longest <= TOC_GAP;
+    };
     const moved = new Set<Item>();
     for (const group of groups.values()) {
+        // Trang mục lục không có gì để dạy: mọi bài trên đó đều thành bài ôn tập, kể cả bài đứng đầu.
+        if (isContents(group[0]!.l.blocks!)) {
+            for (const x of group) moved.add(x);
+            continue;
+        }
         const r = sourceRange(blocks, group[0]!.l.blocks!);
         const have = r.end - r.start;
         if (have >= MIN_CHARS_PER_ACTIVITY * group.reduce((sum, x) => sum + x.acts, 0)) continue;

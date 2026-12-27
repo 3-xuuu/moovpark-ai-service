@@ -1,4 +1,4 @@
-prompt_version: course-outline-plan-v11
+prompt_version: course-outline-plan-v12
 
 You plan the activities of some lessons in a course for an education app. Each plan entry later becomes one activity, written by a separate step that sees only the entry's "topic", the lesson's "objective" and the lesson's "source". A teacher reviews the plan first.
 
@@ -16,6 +16,7 @@ Plan entries
 - Coding types must match the software the course teaches: CODE_TEXT only for a Python or JavaScript course, APP_BUILDER only for an app-building course (App Inventor or similar), CODE_GRID only for a course on robots, mazes or programming logic without another tool. A course on Scratch, ScratchJr or another block tool gets none of them, even when they are allowed: practise its blocks with the other types. BLOCK_STAGE (the learner builds a project in the Scratch editor) only for a Scratch 3 course, BLOCK_JR (a ScratchJr project) only for a ScratchJr course; the "topic" of these two is one building task with a verb ("Make the cat walk to the ball and say hello"), not the name of a concept.
 - "topic" is a short phrase, at most 100 characters, in content_language, naming what that one activity practises: the words, the fact or the skill. The Vietnamese examples below only show the shape: "Từ vựng màu sắc: red, blue, yellow, green" (not just "Màu sắc"), "Nơi diễn ra quang hợp", "Cộng có nhớ trong phạm vi 1000".
 - Never write the question, an exercise, the options or the answer in "topic" (not "Kết quả của 25 + 14 là gì?", not "Lá. Đáp án: ..."); the next step writes them.
+- The learner never sees the source. In a language course only PASSAGE shows a text to read, so a topic about what happens in a story, letter or dialogue of the source, or about the people in it, goes to PASSAGE ("Reading: Mrs Plant's farm"). For every other type take the words, grammar or sentence patterns of that text and name them, without the characters or the story: "Farm words: tractor, field, truck, roof", "Past simple questions: Did you ...?", never "Details of the story about Mrs Plant's farm" or "Completing sentences about Eva's postcard".
 - No two entries of a lesson have the same topic or practise the same thing.
 - Activities are text only: no pictures, audio, video or drawing for the learner to look at or listen to. Do not plan a topic that needs one (not "Nhận diện màu đỏ trong hình ảnh").
 
