@@ -2911,7 +2911,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
         // "2^{\\{1\\}}": model thoát ngoặc của mọi ô (đo 27/12: 422).
         const typed = str(o.text, "text", 1000);
         const fractions = (/\{\{\d+\}\}/.test(typed) ? typed : typed.replace(/(?<=(?:\^|frac|\})\{?)\\\{(?:\\\{)?(\d+)\\\}(?:\\\})?/g, "{{$1}}")).replace(/\{{4}(\d+)\}{4}/g, (_, n: string, at: number, whole: string) => (/(?:\\[dt]?frac(?:\{[^{}]*\}|\{{2,4}\d+\}{2,4})?|\^)$/.test(whole.slice(0, at)) ? `{{{${n}}}}` : `{{${n}}}`))
-            .replace(/(\\[dt]?frac)\{\{(\d+)\}\}\{\{(\d+)\}\}/g, (span, op: string, a: string, b: string) => (Number(a) > count && Number(b) > count ? `${op}{${a}}{${b}}` : span));
+            .replace(/(\\[dt]?frac)\{{2,3}(\d+)\}{2,3}\{{2,3}(\d+)\}{2,3}/g, (span, op: string, a: string, b: string) => (Number(a) > count && Number(b) > count ? `${op}{${a}}{${b}}` : span));
         let text = unmathBlanks(fractions, input.content_language, mathsText(input.subject));
         // Đáp án hiện cho học sinh viết dấu nhân như sách ("2 × 3"); model hay gõ "2 x 3" (web prod 08/12: 6/10 ô).
         // Có tài liệu thì giữ cách viết của tài liệu (đáp án đầu phải chép từ tài liệu). Ô điền chính dấu "×" thì nhận "x", "*".
@@ -4431,9 +4431,15 @@ async function undeterminedBlanks(activity: Activity, input: ActivityGenerateReq
     });
     usage.promptTokens += result.usage.promptTokens;
     usage.completionTokens += result.usage.completionTokens;
+    // Phán "wrong" mà đáp án nó tính ra chính là đáp án của ô ("26" ↔ "26", đo 27/12: 1/102 bài thành 422): coi như đúng.
+    const accepted = (n: number, answer: unknown) => {
+        const same = (x: string) => x.normalize("NFC").toLowerCase().replace(/\s+/g, "");
+        const own = c.blanks[n - 1]!.answers.map(same);
+        return typeof answer === "string" && answer.trim() !== "" && withTypedForms([answer], input.content_language).some((x) => own.includes(same(x)));
+    };
     try {
         const verdicts = (parseJson(result.content) as { blanks?: { n?: unknown; verdict?: unknown; why?: unknown; answer?: unknown }[] }).blanks ?? [];
-        return verdicts.flatMap((v) => (Number.isInteger(v?.n) && (v.n as number) >= 1 && (v.n as number) <= c.blanks.length && (v.verdict === "given" || v.verdict === "open" || v.verdict === "wrong")
+        return verdicts.flatMap((v) => (Number.isInteger(v?.n) && (v.n as number) >= 1 && (v.n as number) <= c.blanks.length && (v.verdict === "given" || v.verdict === "open" || (v.verdict === "wrong" && !accepted(v.n as number, v.answer)))
             ? [{ n: v.n as number, verdict: v.verdict as Verdict["verdict"], why: String(v.why ?? "").slice(0, 120), answer: String(v.answer ?? "").slice(0, 60) }] : []));
     } catch {
         return [];

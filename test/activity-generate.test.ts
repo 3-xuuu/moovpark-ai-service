@@ -1549,6 +1549,7 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(fillIn("Tính $2^{{{1}}} = 8$")).toBe("Tính 2^{{1}} = 8");
         // Đo 27/12: ô trong $$…$$; ngoặc của \\frac viết đôi không phải ô 12, 18 (422); ô viết bốn ngoặc.
         expect(fillIn("Tính: $$ 3/4 + 0 = \\frac{{1}}{4} $$")).toBe("Tính: 3/4 + 0 = {{1}}/4");
+        expect(fillIn("Phân số \\(\\frac{{{12}}}{{{18}}}\\) có tử số là {{1}}.")).toBe("Phân số $\\frac{12}{18}$ có tử số là {{1}}.");
         expect(fillIn("Cho $$x + 1 = 4$$ Vậy x = {{1}} và $$y = 2$$ là nghiệm.")).toBe("Cho $$x + 1 = 4$$ Vậy x = {{1}} và $$y = 2$$ là nghiệm.");
         expect(fillIn("Có {{{{1}}}} quả.")).toBe("Có {{1}} quả.");
         expect(fillIn("Tính: $$ \\int_0^1 (2x + 3) \\, dx = {{1}} $$")).toBe("Tính: ∫₀¹ (2x + 3) dx = {{1}}");
@@ -3535,6 +3536,13 @@ describe("activity output validation", () => {
         const wrong = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "wrong", answer: "rễ", why: "x" }, { n: 2, verdict: "ok" }, { n: 3, verdict: "ok" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
         spy.mockReset().mockResolvedValueOnce(listed).mockResolvedValueOnce(wrong).mockResolvedValueOnce(listed).mockResolvedValueOnce(wrong);
         await expect(generateActivity({ ...input, subject: "Khoa học", topic: "Các bộ phận của cây xanh" })).rejects.toThrow(/miscalculated/);
+        // Phán "wrong" nhưng đáp án nó tính ra trùng đáp án của ô (đo 27/12: "26" và "26"): coi như đúng, không làm lại.
+        const same = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "wrong", answer: "0,5", why: "Wait, it is correct." }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
+        const half = fill("Một nửa viết dưới dạng số thập phân là {{1}}.", ["0.5"]);
+        spy.mockReset().mockResolvedValueOnce(half).mockResolvedValueOnce(same).mockResolvedValue(half);
+        await generateActivity({ ...input, subject: "Toán", learner_age: 9, topic: "số thập phân" });
+        expect(spy.mock.calls.map((x) => JSON.stringify(x[0].messages.at(-1))).filter((x) => x.includes("miscalculated") || x.includes("REJECTED"))).toEqual([]);
+        expect(spy).toHaveBeenCalledTimes(2);
         spy.mockRestore();
     });
 
