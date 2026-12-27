@@ -607,7 +607,9 @@ describe("friendly emoji and display math", () => {
         for (const x of ["Đề bài có lỗi, đáp án đúng phải là 2.", "Ta được 2/3. Hãy sửa lại đề bài để khớp đáp án.", "The original question is wrong, so I'll use 15 instead.", "There is a mistake in the question; use 15."])
             expect(make(x), x).toThrow(expect.objectContaining({ soft: false, message: expect.stringContaining("exercise itself is wrong") }));
         for (const x of ["Em đọc lại đề bài rồi chia cả tử và mẫu cho 6.", "Khi quy đồng, ta sẽ đổi mẫu số.", "Lấy 12 chia cho 6 được 2.", "Trước hết mình sẽ đổi 1 m = 100 cm rồi cộng.", "Đầu tiên mình sẽ tạo các nhóm 3 quả.",
-            "Đọc kĩ rồi viết lại đề bài vào vở.", "Khi viết lại câu hỏi ở dạng gián tiếp, ta lùi thì của động từ.", "Trong câu “Tôi sẽ sửa bài tập”, từ “sẽ” chỉ tương lai.", "Nếu ra 5 thì em kiểm tra lại đề bài.", "Nếu đề bài bị sai đơn vị thì phải đổi trước.", "Nếu đề bài có lỗi, em hỏi cô."]) expect(make(x), x).not.toThrow();
+            "Đọc kĩ rồi viết lại đề bài vào vở.", "Khi viết lại câu hỏi ở dạng gián tiếp, ta lùi thì của động từ.", "Trong câu “Tôi sẽ sửa bài tập”, từ “sẽ” chỉ tương lai.", "Nếu ra 5 thì em kiểm tra lại đề bài.", "Nếu đề bài bị sai đơn vị thì phải đổi trước.", "Nếu đề bài có lỗi, em hỏi cô.",
+            "I'll rewrite the problem as 3 + 4.", "Mình sẽ đổi bài toán thành phép nhân.", "Mình sẽ đổi đề bài về cùng đơn vị cm."]) expect(make(x), x).not.toThrow(/exercise itself is wrong/);
+        for (const x of ["Mình sẽ đổi bài toán thành: Lan có 12 quả.", "I will change the problem as follows: use 15."]) expect(make(x), x).toThrow(/exercise itself is wrong/);
         const fix = "Sửa lại câu hỏi: Where does he live?";
         const english = () => toActivity(ofType("FILL_BLANK", { subject: "Tiếng Anh", content_language: "vi", instructions: null, source: null }), { title: "Sửa câu hỏi", explanation: `${fix} Động từ phải có "does" ở trước.`, text: "Where {{1}} he live?", blanks: [{ answers: ["does"] }] });
         expect(english).not.toThrow(/exercise itself is wrong/);
@@ -1351,6 +1353,16 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(forms("2² × 3")).toContain("2^2x3");
         expect(forms("12 000 / 3")).toContain("12000/3");
         for (const [a, first] of [["\\frac{-1}{2}", "-1/2"], ["\\frac{-b}{2a}", "-b/(2a)"], ["$10^12$", "10¹²"], ["$2^10$", "2¹⁰"]]) expect(forms(a!)[0], a).toBe(first);
+        // Phân số nằm trong đáp án dài hơn: vẫn nhận cách gõ không ngoặc.
+        for (const [a, first, typed] of [["$x = \\frac{-1}{2}$", "x = -1/2", "x=-1/2"], ["$x = \\frac{-b}{2a}$", "x = -b/(2a)", "x = -b/2a"], ["\\frac{3}{-4}", "3/(-4)", "3/-4"], ["$\\frac{1}{2}x$", "(1/2)x", "1/2x"], ["$\\frac{2}{3}a$", "(2/3)a", "2/3a"]]) {
+            expect(forms(a!)[0], a).toBe(first);
+            expect(forms(a!), a).toContain(typed);
+        }
+        expect(forms("x = 5")).toEqual(["x = 5", "x=5"]);
+        expect(forms("y = 2x + 1")).toContain("y=2x+1");
+        expect(forms("(1/2)x").join(" | ")).not.toContain("×");
+        expect(forms("x = -1/2").join(" | ")).not.toContain("×");
+        for (const [a, wrong] of [["1/(x+1)", "1/x+1"], ["sin (1/2)x", "sin 1/2x"], ["(1/2)²", "1/2²"]]) expect(forms(a!).join(" | "), a).not.toContain(wrong);
         expect(forms("$H_2O$")).toEqual(expect.arrayContaining(["H₂O", "H2O", "H_2O"]));
         expect(forms("$x_1$")).toEqual(expect.arrayContaining(["x₁", "x1", "x_1"]));
         expect(forms("$u_{n+1}$")).toEqual(["uₙ₊₁", "u_(n+1)"]);
@@ -3543,6 +3555,11 @@ describe("activity output validation", () => {
         await generateActivity({ ...input, subject: "Toán", learner_age: 9, topic: "số thập phân" });
         expect(spy.mock.calls.map((x) => JSON.stringify(x[0].messages.at(-1))).filter((x) => x.includes("miscalculated") || x.includes("REJECTED"))).toEqual([]);
         expect(spy).toHaveBeenCalledTimes(2);
+        // "2 1/3" không phải "21/3": đáp án mất khoảng trắng của hỗn số vẫn là sai.
+        const glued = fill("Viết phân số 7/3 thành hỗn số: {{1}}.", ["21/3"]);
+        const mixed = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "wrong", answer: "2 1/3", why: "7 : 3 = 2 dư 1" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
+        spy.mockReset().mockResolvedValueOnce(glued).mockResolvedValueOnce(mixed).mockResolvedValueOnce(glued).mockResolvedValueOnce(mixed);
+        await expect(generateActivity({ ...input, subject: "Toán", learner_age: 11, topic: "hỗn số" })).rejects.toThrow(/miscalculated/);
         spy.mockRestore();
     });
 
