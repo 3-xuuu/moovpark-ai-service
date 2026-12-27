@@ -16,7 +16,7 @@ import { bareLatexToPlain, latexToPlain } from "./latex-plain.js";
 export { latexToPlain };
 import { fixVerseQuestion, poemRules } from "./vi-poem-rules.js";
 import { RHYME_WORDS } from "./vi-rhyme-words.js";
-import { INITIAL_PHRASES, initialOf, initialPhrases, markTerms, misspell, soundFacts, THANH_NGU, TONE_FACTS, TU_GHEP, TU_LAY, TUC_NGU, unmark, withoutTerms } from "./vi-word-banks.js";
+import { INITIAL_PHRASES, initialOf, initialPhrases, markTerms, misspell, soundFacts, THANH_NGU, TONE_FACTS, topicFacts, TU_GHEP, TU_LAY, TUC_NGU, unmark, withoutTerms } from "./vi-word-banks.js";
 import { fixStressQuestion } from "./en-stress.js";
 
 /**
@@ -1069,7 +1069,9 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     const forms = wordFormLesson(input)
         ? 'This lesson drills the form of a word, and several words would fit a bare gap. Right after every gap that takes a changed form of a word, write the base word in brackets, for example "She {{1}} (go) to school by bus." (answer "goes"), "My house is {{2}} (big) than yours.", "Her {{3}} (decide) surprised us." Never join the base word to the gap ("decide{{3}}"). No brackets after a gap for a word that never changes form ("since", "already", "than", "who", "often"), or when the learner rewrites a sentence that is printed in full just above the gap.'
         : null;
-    const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling, tones, times, forms].filter(Boolean).join("\n");
+    // Có tài liệu thì theo tài liệu; bài đã có kho âm đầu thì lời dặn của kho nêu luật rồi.
+    const facts = spelling || data.source_text?.trim() || !vietnameseLesson(input) || input.content_language !== "vi" ? null : topicFacts(input.topic?.trim() || (input.objective ?? ""));
+    const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling, tones, times, forms, facts].filter(Boolean).join("\n");
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
@@ -2363,6 +2365,8 @@ export function dropEchoes(text: string, blanks: { answers: string[] }[], letter
         if (letters && words.length === 1 && consonantsOnly(first)) {
             t = t.replace(new RegExp(`(\\{\\{${i + 1}\\}\\})[ \\t]+${esc(first)}(?=\\p{L})`, "iu"), "$1");
         }
+        // "{{4}}hỉ ngơi" đáp án "ngh" (đo 27/12): ghép lại thành "nghhỉ".
+        if (words.length === 1 && consonantsOnly(first) && /h$/i.test(first)) t = t.replace(new RegExp(`(\\{\\{${i + 1}\\}\\})h(?=\\p{L})`, "iu"), "$1");
         return t;
     }, text);
 }
