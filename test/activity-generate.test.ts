@@ -2692,6 +2692,8 @@ describe("activity output validation", () => {
             it("tiểu học, môn khác không gọi; không rõ tuổi thì gọi; kết quả đọc không được thì coi như khớp", async () => {
                 expect((await play("tiểu học", [numeric(0.2)], { learner_age: 10 })).calls).toHaveLength(1);
                 expect((await play("môn sử", [numeric(1954)], { subject: "Lịch sử" })).calls).toHaveLength(1);
+                // Tin học cũng giải lại (27/12: vòng lặp Python tính nhầm 2/55 câu).
+                for (const subject of ["Tin học", "Lập trình Python"]) expect((await play(`tin ${subject}`, [numeric(0.25), solved(0.25)], { subject })).calls, subject).toHaveLength(2);
                 expect((await play("không tuổi", [numeric(0.25), solved(0.25)], { learner_age: null })).calls).toHaveLength(2);
                 expect(await play("hỏng", [numeric(0.2), solved("một phần tư")])).toMatchObject({ answer: 0.2 });
                 expect(await play("hỏng 2", [numeric(0.2), say("not json")])).toMatchObject({ answer: 0.2 });

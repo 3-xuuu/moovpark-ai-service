@@ -4045,10 +4045,10 @@ const SOLVE_MAX_TOKENS = 1500;
 // "Lý", "Hoá", "Sinh" đứng một mình chỉ tính ở đầu tên: "Tâm lý", "Văn hoá", "Địa lý" không phải; "Hoa ngữ", "Lý thuyết âm nhạc", "Sinh hoạt" cũng không.
 const SOLVED_SUBJECT = /\b(?:physics|chemistry|biology|sciences?|vat l[iy]|hoa hoc|sinh hoc|khoa hoc|khtn|stem|algebra|geometry|calculus|dai so|hinh hoc|giai tich|so hoc)\b|^(?:mon )?(?:l[iy]|hoa|sinh)\b(?! (?:ngu|thuyet|hoat|ton))/;
 const NOT_SOLVED_SUBJECT = /\b(?:xa hoi|socials?|political|computer|data|may tinh)\b/;
-/** Toán và khoa học tự nhiên: phải giải ra mới biết đáp án, nên lượt kiểm tự giải trước. */
+/** Toán, khoa học tự nhiên, Tin học: phải giải ra mới biết đáp án, nên lượt kiểm tự giải trước (Tin học 27/12: vòng lặp Python tính nhầm 2/55 câu → 0/56). */
 const solvable = (subject: string | null | undefined) => {
     const kind = subjectKind(subject), name = plain(subject ?? "").trim();
-    return kind === "math" || (kind !== "coding" && SOLVED_SUBJECT.test(name) && !NOT_SOLVED_SUBJECT.test(name));
+    return kind === "math" || kind === "coding" || (SOLVED_SUBJECT.test(name) && !NOT_SOLVED_SUBJECT.test(name));
 };
 /** Toán, khoa học từ lớp 6 (hay không rõ tuổi): code chỉ kiểm được phép tính model viết ra, không biết phép tính đó có lập đúng theo đề không. */
 const solvedAgain = (input: Pick<ActivityGenerateRequestT, "subject" | "learner_age">) => solvable(input.subject) && (input.learner_age ?? 99) >= 11;
