@@ -5,6 +5,7 @@ import { TRANSLATE_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { acceptsUnmarked, isTypedFormOf, LISTENING_MAX_CHARS, parseJson, scrub, SUPPORTED_TYPES, withoutWordBox, withTypedForms, withWordBox } from "./activity-generate.js";
 import { blockList, blockNamePairs, blocksOf, namesSprite, withoutBlockList } from "./block-projects.js";
+import { dropStaleGaps } from "./letter-gaps.js";
 import { glossaryData } from "../translation/engine.js";
 import { Glossary, glossaryFor, glossaryMisses, glossaryProblem } from "../translation/glossary.js";
 
@@ -195,6 +196,7 @@ export function applyTranslations(activity: ActivityIn, translations: unknown, t
     const words = [c.text, ...(Array.isArray(c.blocks) ? c.blocks : []).map((b) => (b as { markdown?: unknown } | null)?.markdown), ...script].filter((t) => typeof t === "string").join("\n");
     const unmarked = acceptsUnmarked({ content_language: target, topic: copy.title }, words, fills.map((x) => x.answers));
     for (const x of fills) if (x.answers.length) x.answers = withTypedForms(x.answers, target, undefined, unmarked);
+    if (activity.type === "FILL_BLANK" && typeof c.text === "string") c.text = dropStaleGaps(c.text, fills);
     if (activity.type === "FILL_BLANK" && typeof activity.content.text === "string" && withoutWordBox(activity.content.text) !== activity.content.text) copy.content = withWordBox(c, target) ?? c;
     return copy;
 }

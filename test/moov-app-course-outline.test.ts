@@ -465,6 +465,21 @@ describe("source_range: khối nguồn → vị trí trong source.text gốc", (
         expect(sections.map((s) => s.split("\n")[0])).toEqual(["1.1. Đăng nhập", "1.2. Tạo dự án"]);
     });
 
+    it("đầu bảng PDF \"# …\" in lại ở mọi trang không mở khối mới; \"Buổi N\", \"Week N\" thì có (giáo trình Explorer A1, 27/12)", () => {
+        const table = "# Dạng bài Đề bài luyện tập Đáp án chuẩn";
+        const units = [19, 20, 21].map((n) => `BÀI ${n} (UNIT 2C - U${n})\n${body(320)}\n${table}\n${body(700)}`).join("\n");
+        expect(slices(units).map((s) => s.split("\n")[0])).toEqual(["BÀI 19 (UNIT 2C - U19)", "BÀI 20 (UNIT 2C - U20)", "BÀI 21 (UNIT 2C - U21)"]);
+        // In hai lần thì có thể là tiêu đề thật.
+        expect(slices([1, 2].map((n) => `${body(320)}\n# Luyện tập\n${body(700)}`).join("\n")).filter((s) => s.startsWith("# Luyện tập"))).toHaveLength(2);
+        expect(slices(["BUỔI 1 · GÓI SRS 1", body(), "Buổi 2 · Gói 2", body(), "Week 3: Travel", body()].join("\n")).map((s) => s.split("\n")[0])).toEqual(["BUỔI 1 · GÓI SRS 1", "Buổi 2 · Gói 2", "Week 3: Travel"]);
+        // Dòng ngắn có ở mọi Unit là tiêu đề mục.
+        expect(slices([1, 2, 3].map(() => `${body(320)}\n# Grammar\n${body(700)}`).join("\n")).filter((s) => s.startsWith("# Grammar"))).toHaveLength(3);
+        // Hàng nghìn dòng "#" giống nhau không làm chậm việc cắt.
+        const started = Date.now();
+        tiled("# a\n".repeat(25_000));
+        expect(Date.now() - started).toBeLessThan(2000);
+    });
+
     it("không có dòng trống → cắt ở cuối dòng; một đoạn dài → cắt sau dấu câu; không khoảng trắng → cắt cứng", () => {
         const lines = Array.from({ length: 80 }, (_, i) => `Dòng ${i} của giáo trình viết liền không có dòng trống nào ở giữa`).join("\n");
         const blocks = tiled(lines);
