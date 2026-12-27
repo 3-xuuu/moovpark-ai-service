@@ -9,13 +9,14 @@ const input = (over: Partial<ActivityGenerateRequestT>) => ({
 const asks = (over: Partial<ActivityGenerateRequestT>) => /must agree with these facts/.test(String(buildActivityMessages(input(over)).at(-1)!.content));
 
 describe("kiến thức Tiếng Việt AI hay dạy sai: c/k/q, g/gh, ng/ngh, họ hàng (đo 27/12)", () => {
+    const kind = (topic: string) => (topicFacts(topic) === null ? null : topicFacts(topic)!.includes("relatives") ? "họ hàng" : "chữ");
     it("nhận chủ đề có dấu, không dấu; không nhận đơn vị, vitamin", () => {
-        for (const topic of ["Quy tắc viết c, k, q", "quy tac viet g gh ng ngh", "Âm q, qu", "Từ ngữ về gia đình", "ho hang nha em",
-            "c/k/q", "C K Q", "Bài 5: c, k, q", "Ôn tập c, k, q", "Điền c, k hoặc q", "dien c k q", "Khi nào dùng c, k, q", "Cách dùng c và k", "Âm qu", "Âm ngh", "Khi nào dùng ngh", "Gh gh, Nh nh",
-            "Họ nội họ ngoại", "Cách xưng hô với cô, dì, chú, bác", "co di chu bac", "Từ chỉ người thân"]) expect(topicFacts(topic), topic).not.toBeNull();
-        for (const topic of ["Vitamin C và K", "Đổi độ C sang K", "Âm k", "Tập đọc: Cây bàng", "",
-            "Tập viết chữ hoa: Q, C", "Chữ hoa C, K", "Bảng chữ cái a, b, c, d, đ, e, g, h, i, k", "Viết đoạn văn về vitamin C và K", "Viết thư cho bạn C và bạn K", "Đọc nốt C, G", "Viết công thức Q = mc(t2 - t1)",
-            "Tả kho hàng của bác Ba", "ta kho hang", "Tả người cho hàng xóm nghe", "cho hang xom", "Em co di choi"]) expect(topicFacts(topic), topic).toBeNull();
+        for (const topic of ["Quy tắc viết c, k, q", "quy tac viet g gh ng ngh", "Âm q, qu", "c/k/q", "C K Q", "Bài 5: c, k, q", "Ôn tập c, k, q", "Điền c, k hoặc q", "dien c k q", "Khi nào dùng c, k, q", "Cách dùng c và k", "Âm qu",
+            "Âm ngh", "Khi nào dùng ngh", "Gh gh, Nh nh", "Chữ c, k, q", "Viết c, k hay q?", "Tuần 5: c k q", "c, k, q lớp 2", "viết đúng c/k/q"]) expect(kind(topic), topic).toBe("chữ");
+        for (const topic of ["Từ ngữ về gia đình", "Gia   đình em", "ho hang nha em", "Họ nội họ ngoại", "Cách xưng hô với cô, dì, chú, bác", "co di chu bac", "Từ chỉ người thân", "Bà nội, bà ngoại", "Chú thím, cậu mợ"]) expect(kind(topic), topic).toBe("họ hàng");
+        for (const topic of ["Vitamin C và K", "Đổi độ C sang K", "Âm k", "Tập đọc: Cây bàng", "", "Tập viết chữ hoa: Q, C", "Chữ hoa C, K", "Bảng chữ cái a, b, c, d, đ, e, g, h, i, k", "Viết đoạn văn về vitamin C và K",
+            "Viết thư cho bạn C và bạn K", "Đọc nốt C, G", "Viết công thức Q = mc(t2 - t1)", "Tả kho hàng của bác Ba", "ta kho hang", "cho hang xom", "Em co di choi", "Đại từ xưng hô", "Tả chú bác sĩ", "chu bac ho",
+            "ho noi gi ve em", "ho ngoai troi"]) expect(kind(topic), topic).toBeNull();
     });
 
     it("chỉ môn Tiếng Việt, khoá tiếng Việt, không có tài liệu", () => {
@@ -40,13 +41,13 @@ describe("kiến thức Tiếng Việt AI hay dạy sai: c/k/q, g/gh, ng/ngh, h�
         }
         const q = topicFacts("Âm q, qu")!;
         expect(/"quờ" \(([^)]+)\)/.exec(q)![1]!.split(", ").every((w) => w.startsWith("qu"))).toBe(true);
-        expect(q).not.toMatch(/is written before|"cua"/);
-        expect(topicFacts("Quy tắc viết c, k, q")).toContain('("cua", "quả")');
+        expect(q).not.toMatch(/is written before|"cuốc"/);
+        expect(topicFacts("Quy tắc viết c, k, q")).toContain('("cuốc", "quốc")');
     });
 
     it("họ hàng: chỉ cách gọi mọi miền đều đúng", () => {
         const facts = topicFacts("Từ ngữ về gia đình")!;
-        for (const line of ["ông bà nội là bố mẹ của bố", "ông bà ngoại là bố mẹ của mẹ", "chú là em trai của bố", "cô là em gái của bố", "cậu là em trai của mẹ", "dì là em gái của mẹ", "thím là vợ của chú", "mợ là vợ của cậu"]) expect(facts).toContain(line);
+        for (const line of ["ông bà nội là bố mẹ của bố", "ông bà ngoại là bố mẹ của mẹ", "bác là anh của bố", "chú là em trai của bố", "cô là em gái của bố", "cậu là em trai của mẹ", "dì là em gái của mẹ", "thím là vợ của chú", "mợ là vợ của cậu"]) expect(facts).toContain(line);
         // Chị của bố, chồng của dì: mỗi miền gọi một kiểu.
         expect(facts).not.toMatch(/dượng|chị của/);
     });

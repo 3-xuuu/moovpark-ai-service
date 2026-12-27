@@ -239,7 +239,10 @@ const LETTER = /(?<!\p{L})(?:ngh?|gh?|qu?|c|k)(?!\p{L})/gu;
 // Vitamin C và K, chữ hoa C, bảng chữ cái, công thức Q = mc: không phải bài chính tả c/k/q.
 const NOT_SPELLING = /vitamin|chữ hoa|chu hoa|tập viết|tap viet|bảng chữ cái|bang chu cai|công thức|cong thuc|(?:kí|ký) hiệu|k[iy] hieu/u;
 const SPELLING_CUE = /(?<!\p{L})(?:chính tả|chinh ta|quy tắc|quy tac|luật|luat|phân biệt|phan biet|cách viết|cach viet|điền|dien|dùng|dung|khi nào|khi nao|âm|am)(?!\p{L})/u;
-const FAMILY = /(?<!\p{L})(?:gia đình|gia dinh|họ (?:hàng|nội|ngoại)|ho (?:hang|noi|ngoai)|người thân|nguoi than|xưng hô|xung ho|cô,? dì|co,? di,? chu|chú,? bác|chu,? bac)(?!\p{L})/u;
+// "c, k, q" đi liền nhau thì chỉ có thể là bài chính tả, không cần chữ báo hiệu ("Tuần 5: c k q", "Viết c, k hay q?").
+const CKQ = /(?<!\p{L})[ckq](?:[\s,/–-]+(?:(?:và|va|hay|hoặc|hoac|với|voi)\s+)?(?:c|k|qu?)(?!\p{L})){2}/u;
+// "Đại từ xưng hô", "chú bác sĩ", "hồ nói gì" không phải bài họ hàng.
+const FAMILY = /(?<!\p{L})(?:gia đình|gia dinh|họ hàng|ho hang|họ (?:nội|ngoại)|ho noi(?:,| va)? ho ngoai|(?:ông|bà) (?:nội|ngoại)|ông bà|chú,? thím|cậu,? mợ|người thân|nguoi than|(?<!từ )(?<!tu )(?:xưng hô|xung ho)|cô,? dì|co,? di,? chu|chú,? bác(?! sĩ)|chu,? bac(?! (?:si|ho)(?!\p{L})))(?!\p{L})/u;
 const BACK_VOWELS = "a, ă, â, o, ô, ơ, u, ư";
 const LETTER_FACTS: [string[], string][] = [
     [["c", "k"], `k is written before i, y, e, ê (kẻ, kính, kéo, kể, kiến); c is written before ${BACK_VOWELS} (cá, cô, cửa, cơm)`],
@@ -248,19 +251,19 @@ const LETTER_FACTS: [string[], string][] = [
     [["ng", "ngh"], `ngh is written before i, e, ê (nghỉ, nghe, nghề, nghĩ); ng is written before ${BACK_VOWELS} (ngủ, ngồi, người, ngày)`],
 ];
 export function topicFacts(topic: string): string | null {
-    const t = topic.normalize("NFC").toLowerCase();
+    const t = topic.normalize("NFC").toLowerCase().replace(/\s+/g, " ");
     const letters = new Set(t.match(LETTER));
     // "gh", "ngh", "qu" đứng riêng chỉ có thể là bài chính tả; "c, k" thì cần chữ báo hiệu, hoặc chủ đề không còn gì ngoài các chữ đó ("Bài 5: c, k, q").
     const bare = !/\p{L}/u.test(t.replace(LETTER, " ").replace(/(?<!\p{L})(?:bài|bai|ôn tập|on tap|luyện tập|luyen tap|và|va|hay|hoặc|hoac)(?!\p{L})/gu, " "));
-    if (!NOT_SPELLING.test(t) && (["gh", "ngh", "qu"].some((x) => letters.has(x)) || (letters.size >= 2 && (bare || SPELLING_CUE.test(t))))) {
+    if (!NOT_SPELLING.test(t) && (["gh", "ngh", "qu"].some((x) => letters.has(x)) || CKQ.test(t) || (letters.size >= 2 && (bare || SPELLING_CUE.test(t))))) {
         // Chỉ nêu điều đúng và ví dụ có sẵn: dặn "nghe không phải ví dụ của ng" thì model lôi ra bàn trong bài ("Tôi sẽ tránh dùng từ nghe…", đo 27/12: 4/10 bài).
         const facts = LETTER_FACTS.filter(([group]) => group.some((x) => letters.has(x))).map(([, fact]) => fact);
-        if (letters.has("c") && (letters.has("q") || letters.has("qu"))) facts.push('before u both c and q are found ("cua", "quả"), so the spelling of such a word has to be remembered');
+        if (letters.has("c") && (letters.has("q") || letters.has("qu"))) facts.push('before u both c and q are found ("cuốc", "quốc"), so the spelling of such a word has to be remembered');
         return `Everything this activity says about these letters must agree with these facts: ${facts.join("; ")}. Unless the teacher asks for other words, take the examples of each letter from the brackets after it. State no other rule or exception, and compare these letters only with each other.`;
     }
     if (FAMILY.test(t)) {
         // Chỉ nêu cách gọi giống nhau ở mọi miền: chị của bố là "bác" (Bắc) hay "cô" (Nam), chồng của dì là "chú" hay "dượng".
-        return "Whatever this activity says about relatives must agree with these facts: ông bà nội là bố mẹ của bố; ông bà ngoại là bố mẹ của mẹ; bác là anh của bố; chú là em trai của bố; cô là em gái của bố; cậu là em trai của mẹ; dì là em gái của mẹ; thím là vợ của chú; mợ là vợ của cậu. Outside the learner's own home, explain and ask only about the relatives listed here, worded as here. Never mix up the father's side and the mother's side, in example sentences too.";
+        return "Whatever this activity says about relatives must agree with these facts: ông bà nội là bố mẹ của bố; ông bà ngoại là bố mẹ của mẹ; bác là anh của bố; chú là em trai của bố; cô là em gái của bố; cậu là em trai của mẹ; dì là em gái của mẹ; thím là vợ của chú; mợ là vợ của cậu. When this activity explains or asks about relatives beyond parents, grandparents, brothers and sisters, use only those listed here, worded as here, unless the teacher names others. Never mix up the father's side and the mother's side, in example sentences too.";
     }
     return null;
 }

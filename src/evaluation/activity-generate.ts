@@ -2365,8 +2365,8 @@ export function dropEchoes(text: string, blanks: { answers: string[] }[], letter
         if (letters && words.length === 1 && consonantsOnly(first)) {
             t = t.replace(new RegExp(`(\\{\\{${i + 1}\\}\\})[ \\t]+${esc(first)}(?=\\p{L})`, "iu"), "$1");
         }
-        // "{{4}}hỉ ngơi" đáp án "ngh" (đo 27/12): ghép lại thành "nghhỉ".
-        if (words.length === 1 && consonantsOnly(first) && /h$/i.test(first)) t = t.replace(new RegExp(`(\\{\\{${i + 1}\\}\\})h(?=\\p{L})`, "iu"), "$1");
+        // "{{4}}hỉ ngơi" đáp án "ngh" (đo 27/12): ghép lại thành "nghhỉ". Giữa từ thì hai chữ h là đúng ("wi{{1}}hold" đáp án "th").
+        if (words.length === 1 && consonantsOnly(first) && /h$/i.test(first)) t = t.replace(new RegExp(`(?<!\\p{L})(\\{\\{${i + 1}\\}\\})h(?=\\p{L})`, "iu"), "$1");
         return t;
     }, text);
 }
