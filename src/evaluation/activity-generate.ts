@@ -887,12 +887,13 @@ function spellingRules(letters: readonly string[]): string | null {
 export const fixSpellingRule = (explanation: string) => (wrongSpellingRule(explanation) && spellingRules(ruleClaims(explanation).map((m) => m[1]!))) || explanation;
 const ruleLetters = (input: ActivityGenerateRequestT) => topicLetters(input.topic?.trim() || (input.objective ?? ""));
 const ruleLesson = (input: ActivityGenerateRequestT) => input.content_language === "vi" && vietnameseLesson(input) && !input.source?.text?.trim() && ruleLetters(input).size > 0;
+const plainQuestion = (question: string) => question.replaceAll("**", "").normalize("NFC").toLowerCase();
 /** Âm đầu đang luyện trong đáp án ("viên kẹo" → k). */
 const practised = (input: ActivityGenerateRequestT, key: string) => initialOf(key.split(/\s+/).find((w) => ruleLetters(input).has(initialOf(w))) ?? "");
 /** Cặp chữ có luật (ng/ngh…) của đáp án đúng, khi bài nói về nhiều cặp hay một chữ ("Âm ngh", "g, gh, ng, ngh") nên `bankInitials` không nhận. Chỉ khi code biết đáp án viết đúng. */
-function rulePair(input: ActivityGenerateRequestT, options: { text: string; correct: boolean }[]): string[] {
+function rulePair(input: ActivityGenerateRequestT, question: string, options: { text: string; correct: boolean }[]): string[] {
     const key = options.find((o) => o.correct)?.text.normalize("NFC").trim() ?? "";
-    if (!ruleLesson(input) || !knownSpelling(key)) return [];
+    if (!ruleLesson(input) || !knownSpelling(key) || !ASKS_RIGHT.test(plainQuestion(question))) return [];
     const x = practised(input, key);
     const pair = RULE_PAIRS.find((p) => p[0] === x || p[1] === x);
     return pair ? [pair[0], pair[1]] : [];
@@ -923,7 +924,7 @@ function gapRest(input: ActivityGenerateRequestT, question: string, options: { t
  */
 function ruleSpelled(input: ActivityGenerateRequestT, question: string, options: { id?: string; text: string; correct: boolean }[]): boolean {
     const right = options.filter((o) => o.correct);
-    const q = question.replaceAll("**", "").normalize("NFC").toLowerCase();
+    const q = plainQuestion(question);
     if (right.length !== 1 || !ruleLesson(input) || ASKS_WRONG.test(q)) return false;
     const key = right[0]!.text.normalize("NFC").trim();
     const rest = gapRest(input, question, options);
@@ -2769,7 +2770,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
             computedMcq.add(content);
             return content;
         }
-        const spelled = multiple ? null : fixSpellingOptions(question, options, bankInitials(input).length ? bankInitials(input) : rulePair(input, options));
+        const spelled = multiple ? null : fixSpellingOptions(question, options, bankInitials(input).length ? bankInitials(input) : rulePair(input, question, options));
         const certain = !multiple && ruleSpelled(input, question, options);
         // "...ính (dụng cụ cắt giấy)" (đo 27/12: 4/24 gợi nghĩa sai): luật chính tả đủ để chọn, bỏ lời gợi nghĩa trong ngoặc.
         const shown = certain ? question.replace(/((?:\.{2,}|_+|…)\**\s?\p{L}+\**)\s*\([^()\n]*\)/u, "$1") : question;
