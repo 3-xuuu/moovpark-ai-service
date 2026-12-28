@@ -1513,6 +1513,67 @@ function reopenGaps(asked: string, options: { text: string; correct: boolean }[]
     return k === parts.length ? question.slice(0, from + end + 1) + text : asked;
 }
 
+const HELPER = /^(?:would|could|can|should|shall|will|may|must|is|are|am|was|were|do|does|did|has|have)(?:n['’]t)?$/i;
+/**
+ * "Would ___ you like to watch a film tonight?" mà đáp án là "Would" (prod 28/12): đáp án in sẵn sát chỗ trống, điền vào thành "Would Would you" → bỏ chữ in sẵn.
+ * Chỉ trợ động từ: chữ khác lặp lại vẫn có thể đúng ("asked her ___ name", "put put ___", "had had"). Câu nói về dạng từ ("the correct verb for 'she' is ___") thì để nguyên.
+ */
+function dropPrintedAnswer(question: string, options: { text: string; correct: boolean }[]): string {
+    const right = options.filter((o) => o.correct);
+    const word = right[0]?.text.trim() ?? "";
+    if (right.length !== 1 || !HELPER.test(word)) return question;
+    const lines = question.split("\n");
+    const at = lines.flatMap((l, i) => [...l.matchAll(/_{2,}/g)].map(() => i));
+    if (at.length !== 1 || (lines[at[0]!]!.match(/[a-z]+/gi) ?? []).length < 4 || /\b(?:forms?|verbs?|words?|answers?|tense)\b/i.test(lines[at[0]!]!)) return question;
+    const printed = `(?:\\*\\*)?${word.replace(/['’]/g, "['’]")}(?:\\*\\*)?`;
+    lines[at[0]!] = lines[at[0]!]!.replace(new RegExp(`(?<![\\p{L}'’-])${printed} +(?=(?:\\*\\*)?_{2,})|(?<=_{2,}(?:\\*\\*)?) +${printed}(?![\\p{L}'’-])`, "iu"), "");
+    return lines.join("\n");
+}
+
+/** Một câu cắt sẵn: mở đầu bằng chữ hoa hay số, có dấu kết câu ở cuối mà không có ở giữa, và phần lớn mục là chữ rời hoặc không mục nào mở đầu như một bước mới. */
+const oneSentence = (items: string[]) => /^["“‘']?[\p{Lu}\d]/u.test(items[0]!) && /[.?!]["”'’]?$/.test(items.at(-1)!)
+    && !/[.?!:;]["”'’]?\s/.test(items.join(" ").replace(/\b(?:Mr|Mrs|Ms|Dr|St|a\.m|p\.m)\.|[.?!](?=["”'’]\s\p{Ll})/gu, ""))
+    && (items.filter((t) => !/\s/.test(t)).length > items.length / 2 || items.slice(1).every((t) => /^\p{Ll}|^I(?!\p{L})/u.test(t)));
+/** Câu ghép: đổi hai vế ("I couldn't read" / "When I was three") vẫn ra câu đúng. */
+const CLAUSE = /^(?:when|if|because|after|before|while|although|since|until)\b/i;
+/**
+ * App chấm theo mã từng mục nên hai mục cùng chữ thì học sinh xếp đúng vẫn có thể bị chấm sai. Bắt model tự tránh thì nó bỏ chữ hay đánh số: "when | was | five.",
+ * "W | e | d | n | s | a | y", "e2" (đo 28/12: 7/16 bài hỏng). Code ghép chữ lặp vào chữ bên cạnh ("I couldn't"), và cắt câu ghép tiếng Anh chỉ có 2–3 mảnh
+ * ("When I was three, | I couldn't read.") thành từng chữ. Không chắc là một câu hay một từ thì để nguyên (review 28/12: các bước, bậc "A1 | A2", "from" ↔ "form").
+ */
+export function orderPieces(items: string[], about: string, english: boolean, counted: boolean): string[] {
+    let out = [...items];
+    let max = 10;
+    const letters = english && items.length > 3 && items.every((t) => /^[a-z]\d?$/i.test(t));
+    if (letters) {
+        const got = items.map((t) => t[0]!.toLowerCase());
+        const words = (about.match(/[a-z]+/gi) ?? []);
+        // Model bỏ chữ lặp thì chữ nó viết là một phần của từ, đủ mọi chữ cái và đúng thứ tự; phần đầu của từ thì là từ khác ("horse" trong chủ đề "horses").
+        const whole = (w: string) => { let k = 0; for (const c of w.toLowerCase()) if (c === got[k]) k++; return k === got.length && [...w.toLowerCase()].every((c) => got.includes(c)); };
+        const word = words.find((w) => w.toLowerCase() === got.join("")) ?? words.find((w) => whole(w) && !w.toLowerCase().startsWith(got.join("")));
+        // Không phải một từ (bảng chữ cái) thì không ghép cho vừa trần.
+        if (!word) max = items.length;
+        else out = word.length === items.length ? items.map((t) => t[0]!) : [...word];
+    } else if (!oneSentence(items) || items.some((t, i) => /\s/.test(t) && items.indexOf(t) !== i)) return items;
+    else if (english && !counted && items.length < 4 && items.filter((t) => CLAUSE.test(t)).length === 1 && (items.length === 2 || CLAUSE.test(items[0]!))) [out, max] = [items.join(" ").split(/\s+/), 8];
+    const join = (from: number, to: number) => out.splice(from, to - from + 1, out.slice(from, to + 1).join(letters ? "" : " "));
+    for (let i = 1; i < out.length && out.length > 3; ) {
+        // Cụm lặp dài nhất ("in the tall trees in the jungle") ghép kèm chữ khác biệt sau nó: chỉ ghép "in the" thì "in" + "the" xếp vào chỗ kia đọc y hệt mà bị chấm sai.
+        const run = Math.max(...out.slice(0, i).map((_, j) => { let n = 0; while (i + n < out.length && out[i + n] === out[j + n]) n++; return n; }));
+        if (!run) i++;
+        else { join(i + run < out.length ? i : i - 1, Math.min(i + run, out.length - 1)); i = 1; }
+    }
+    // Quá dài thì ghép hai mảnh ngắn nhất cạnh nhau, tránh ghép qua dấu phẩy ("up, he").
+    while (out.length > max) {
+        const size = out.slice(1).map((t, i) => t.length + out[i]!.length + (out[i]!.endsWith(",") ? 1000 : 0));
+        const at = size.indexOf(Math.min(...size));
+        join(at, at + 1);
+    }
+    return out;
+}
+/** Số mục model viết trước khi ghép chữ lặp, để so với số giáo viên dặn. */
+const writtenItems = new WeakMap<object, number>();
+
 const OWN_QUESTION = /\b(do|did|are|were|have|can|could|will|would)\s+you\b[^?]*\?\W*$/iu;
 const SCENE_QUESTION = /\b([Ii]s|[Aa]re|[Ww]as|[Ww]ere)\s+(?:he|she|it|they|the\s+[a-z]+|[A-Z][a-z]+)\s+([a-z]+ing)\b[^?]*\?\W*$/u;
 const OFFER = /\bshall (?:i|we)\b|\bwould you like\b|\bdo you want\b|\b(?:how|what) about\b[^?]*ing\b|\bcan i (?:get|bring|help|make|buy)\b/iu;
@@ -3295,7 +3356,8 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const options = choices(o.options, "options", 2, 8, multiple, rng, String(o.question));
         const language = subjectKind(input.subject) === "language";
         const written = dropListedOptions(str(o.question, "question", 4000), options);
-        const question = language ? reopenGaps(written, options) : written;
+        const reopened = language ? reopenGaps(written, options) : written;
+        const question = language && input.content_language === "en" ? dropPrintedAnswer(reopened, options) : reopened;
         const stress = !multiple && language ? fixStressQuestion(question, options, input.content_language === "vi", rng, requestedCount("MCQ", input.instructions) ? 0 : 4) : null;
         if (stress) {
             const content = { prompt: [{ type: "TEXT", markdown: stress.question }], options: stress.options.map((x, i) => ({ id: "abcdefgh"[i]!, ...x })), multiple, explanation: stress.explanation, answer_expression: null };
@@ -3532,13 +3594,22 @@ const BUILDERS: Record<SupportedType, Builder> = {
         if (repair || clash) repairedPairs.set(content, { note, before: keep.length, clash: !repair });
         return content;
     },
-    ORDER(o) {
+    ORDER(o, _rng, input) {
         // Chấp nhận cả ["The", …] lẫn [{text: "The"}, …]: model hay trả dạng thứ hai, lệch nhỏ không đáng một lượt thử lại.
-        const items = list(o.items, "items", 2, 10).map((x, i) =>
+        // Trần 16 trước khi ghép ("grandmother" 11 chữ cái), trần 10 của app xét lại sau khi ghép.
+        const many = Array.isArray(o.items) && o.items.length > 10 && o.items.length <= 16;
+        const written = list(o.items, "items", 2, many ? 16 : 10).map((x, i) =>
             str(x && typeof x === "object" ? (x as { text?: unknown }).text : x, `items[${i}]`, 300),
         );
-        unique(items, "items", true);
-        return { items: items.map((text, i) => ({ id: `w${i + 1}`, text })), explanation: str(o.explanation, "explanation", 1000) };
+        const counted = requestedCount("ORDER", input.instructions) !== null || /mảnh|cụm|phần|đoạn|(?<!\p{L})vế(?!\p{L})|\b(?:chunk|phrase|part|piece|hal(?:f|ve))s?\b/iu.test(teacherInstructions(input.instructions));
+        const items = subjectKind(input.subject) === "language"
+            ? orderPieces(written, [input.topic, o.title, o.explanation].join(" "), input.content_language === "en", counted) : written;
+        list(items, "items", 2, 10);
+        const repeated = repeats(items, "items", true);
+        if (repeated) throw new Error(`${repeated}; in a sentence or a word join a repeated piece to the one beside it; leave out only a repeated step`);
+        const content = { items: items.map((text, i) => ({ id: `w${i + 1}`, text })), explanation: str(o.explanation, "explanation", 1000) };
+        writtenItems.set(content, Math.min(written.length, 10));
+        return content;
     },
     FLASHCARD(o, _rng, input) {
         const cards = list(o.cards, "cards", 1, 60).map((x, i) => {
@@ -4294,13 +4365,13 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     // Test thật: "3 cho trong" có lúc ra 1–2 ô, "15 chỗ trống" ra 8–10 ô.
     const asked = requestedCount(type, input.instructions);
     const spec = COUNT[type];
-    const got = spec ? (repairedPairs.get(c)?.before ?? (c[spec.list] as unknown[]).length) : 0;
+    const got = spec ? (repairedPairs.get(c)?.before ?? writtenItems.get(c) ?? (c[spec.list] as unknown[]).length) : 0;
     if (spec && asked && got !== asked) return soft(`the teacher asked for ${asked} ${spec.name}, you wrote ${got}${type === "MCQ" ? " different ones" : ""}; write exactly ${asked}`);
     const correct = type === "MCQ" ? correctCount(input.instructions) : null;
     const marked = correct ? (c.options as { correct: boolean }[]).filter((o) => o.correct).length : 0;
     // "4 lựa chọn, 4 đáp án đúng": không còn chỗ cho lựa chọn sai, không ép.
     if (correct && correct < (asked ?? 8) && marked !== correct) return soft(`the teacher asked for ${correct} correct options, you marked ${marked}; write a question with exactly ${correct} correct options and at least one wrong option${correct > 1 ? ', and set "multiple" to true' : ""}`);
-    if (type === "ORDER" && got < 3 && asked === null) return soft("an ORDER activity needs at least 3 items forming a real sequence (steps, events in time, stages of a process, words of a sentence); write 3 or more");
+    if (type === "ORDER" && (c.items as unknown[]).length < 3 && asked === null) return soft("an ORDER activity needs at least 3 items forming a real sequence (steps, events in time, stages of a process, words of a sentence); write 3 or more");
     // Bộ TFNG kiểu IELTS luôn có đủ 3 đáp án; model gần như không bao giờ tự viết câu NOT_GIVEN dù giáo viên gõ "khong co thong tin" (test file thật 2026-12-01).
     // Máy chấm phát âm đọc "1969" không chắc ra "nineteen sixty-nine": số phải viết bằng chữ (eval 2026-12-01 lọt 1/3 lần chỉ nhờ prompt).
     if (type === "SPEAKING" && (c.sentences as { text: string }[]).some((x) => /\d/.test(x.text))) {
@@ -5608,6 +5679,8 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             const items = doubt && sure && repairOrder(before, doubt, sure);
             // Lời giải viết cho thứ tự cũ → bỏ.
             const fixed = items && { ...activity, content: { ...activity.content, items: items.map((it, i) => ({ id: `w${i + 1}`, text: it.text })), explanation: null } };
+            // Chỉ đổi thứ tự thì số mục giáo viên dặn vẫn đếm theo bản trước khi ghép chữ lặp.
+            if (fixed && items.length === before.length) writtenItems.set(fixed.content, writtenItems.get(activity.content) ?? before.length);
             // Giáo viên dặn số bước, hay tên bài ghi số bước ("5 bước rửa tay") thì không bớt mục.
             const counted = fixed && items.length !== before.length && (activity.title.toLowerCase().match(/\p{L}+|\d+/gu) ?? []).some((w) => (NUMBER_WORDS[w] ?? Number(w)) === before.length);
             const usable = fixed && !counted && !contentProblem(input, fixed.type, fixed.title, fixed.content);

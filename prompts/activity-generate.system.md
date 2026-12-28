@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v41
+prompt_version: activity-generate-v42
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -87,7 +87,7 @@ Items to put in order:
 - Use only a real sequence that has exactly one right order: steps of a procedure, events in time, stages of a process, or the words of a sentence. Never order things that are merely listed together, such as menu names, tools, block or command categories, parts of a screen, or alternative ways to do something ("Cách 1", "Cách 2"). The order in which a source lists such things, or their places on the screen, is never a sequence.
 - If the topic is such a list or has no real sequence, choose a procedure from the source that uses those things (for example the steps to connect a phone through the Connect menu) and title the activity after that procedure.
 - When the items are numbers or amounts, the title says the direction ("Xếp các số từ bé đến lớn", "Order the numbers from smallest to largest").
-- "The" and "the" count as different items. If exactly the same text would appear twice, join it with a neighbouring word (for example "on the") so no two items are identical.
+- "The" and "the" count as different items. In a sentence or a word cut into pieces, write every word or letter, also one that appears twice ("When", "I", "was", "five,", "I", "couldn't", "swim."; "W", "e", "d", "n", "e", "s", "d", "a", "y"): never drop, change or number it, the server joins a repeated piece to its neighbour. A sentence keeps its capital letter and its end mark. Steps and events never repeat.
 
 ## FLASHCARD
 Flashcards (not graded):
