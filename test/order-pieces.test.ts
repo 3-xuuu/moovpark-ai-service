@@ -80,6 +80,22 @@ it("ORDER: giáo viên dặn số từ thì đếm trước khi ghép; dặn c�
     for (const instructions of ["cut into chunks", "Cắt thành cụm từ", "chia làm 3 đoạn", "giữ nguyên các vế"]) expect(make("ORDER", { title: "Order", items: ["When I was five,", "I couldn't", "swim."], explanation: "Past." }, { instructions }).items).toHaveLength(3);
 });
 
+it("ORDER về một ngày: chỉ vài mục có giờ thì làm lại; đủ giờ, không giờ, câu cắt chữ, khoảng thời gian, Lịch sử thì không", () => {
+    const run = (items: string[], more = {}) => () => make("ORDER", { title: "Order the day", items, explanation: "Look at the times." }, more);
+    const vi = { subject: "Tiếng Việt", content_language: "vi" };
+    const runVi = (items: string[], subject = "Tiếng Việt") => () => make("ORDER", { title: "Một ngày của em", items, explanation: "Em xếp theo giờ." }, { ...vi, subject });
+    expect(run(["I wake up at 8:00.", "I take a shower.", "I have breakfast."])).toThrow("clock time in every item");
+    expect(run(["I get up at 7 o'clock.", "I have a shower.", "I go to school at quarter past eight."])).toThrow("clock time in every item");
+    expect(runVi(["Em thức dậy lúc 6 giờ.", "Em đánh răng.", "Em ăn sáng lúc 7 giờ."])).toThrow("clock time in every item");
+    for (const ok of [
+        run(["I wake up at 8:00.", "I eat at half past eight.", "I go out at 9 am."]), run(["Draw a grid.", "Throw a stone.", "Hop to the end."]), run("I have breakfast at seven o'clock.".split(" ")),
+        runVi(["18 giờ: Em ăn cơm tối.", "Em làm bài tập lúc 19 giờ.", "21 giờ: Em đi ngủ."]),
+        runVi(["Khi bấm cờ xanh, đi 10 bước.", "Sau đó đợi (0.15) giây.", "Xoay phải 90 độ rồi dừng."], "Lập trình Scratch"), runVi(["2 giờ sau, đậu nở mềm.", "Em đãi sạch vỏ đậu.", "Em nấu chín đậu."], "Khoa học"),
+        run(["Weigh 7.50 g of salt.", "Pour it into the water.", "Stir the water slowly."], { subject: "Science" }), run(["First, we arrive at the zoo at 9:00.", "Then, we see the lions.", "Finally, we go home."]),
+        runVi(["Em ngâm đậu trong 2 giờ.", "Em rửa sạch đậu.", "Em nấu chín đậu."]), runVi(["Xe tăng tiến vào lúc 11 giờ.", "Cờ được kéo lên.", "Chiến dịch kết thúc thắng lợi."], "Lịch sử"),
+    ]) expect(ok).not.toThrow();
+});
+
 describe("đáp án in sẵn cạnh chỗ trống", () => {
     const ask = (question: string, right: string, wrong: string[], more = {}, title = "Choose", explanation = "Grammar.") =>
         ((make("MCQ", { title, question, options: [{ text: right, correct: true }, ...wrong.map((text) => ({ text, correct: false }))], explanation }, more).prompt as { markdown: string }[])[0]!).markdown;
