@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 /**
  * POST /api/moov-app/sources/extract — file → chữ cho source.text. Chạy app thật (buildApp) để test đúng
- * giới hạn upload 30MB đăng ký trong app.ts. Fixture PDF do Chrome xuất (pdf-parse cũ ném "bad XRef entry").
+ * giới hạn upload (400MB; trên 30MB chỉ PDF, đọc từ đĩa bằng pdftotext). Fixture PDF do Chrome xuất (pdf-parse cũ ném "bad XRef entry").
  */
 
 let app: Awaited<ReturnType<typeof import("../src/app.js").buildApp>>;
@@ -114,9 +114,45 @@ describe("POST /api/moov-app/sources/extract", () => {
         expect(r.body.text).toHaveLength(200_000);
     });
 
-    it("file > 30MB → 413", async () => {
+    // Đệm sau %%EOF: pdftotext vẫn đọc như file gốc, file vượt 30MB để đi đường đọc từ đĩa.
+    const padded = (name: string) => Buffer.concat([fixture(name), Buffer.from("\n%"), Buffer.alloc(31 * 1024 * 1024, 0x20), Buffer.from("\n")]);
+
+    it("file > 30MB không phải PDF → 413, nói cách lưu lại", async () => {
         const r = await upload(new Uint8Array(30 * 1024 * 1024 + 1), "to.pdf");
         expect(r.status).toBe(413);
         expect(r.body.error.code).toBe("FILE_TOO_LARGE");
+        expect(r.body.error.message).toContain("chỉ nhận PDF");
+    });
+
+    it("PDF chữ > 30MB (tới 400MB) → đọc từ đĩa, giữ đủ dấu", async () => {
+        const r = await upload(padded("vi-text.pdf"), "sach.pdf", "application/pdf");
+        expect(r.status).toBe(200);
+        expect(r.body).toMatchObject({ file_kind: "pdf", truncated: false });
+        for (const word of ["Lục lạp", "Phượng", "Đặng", "ỹ"]) expect(r.body.text).toContain(word);
+        expect(r.body.total_chars).toBe(r.body.text.length);
+        // Xin ảnh (job nền): file lớn không tách ảnh, vẫn trả chữ.
+        const fd = new FormData();
+        fd.set("file", new Blob([padded("vi-text.pdf")]), "sach.pdf");
+        const withImages = await (await fetch(`${url}?images=1`, { method: "POST", headers: KEY(), body: fd })).json();
+        expect(withImages).toMatchObject({ file_kind: "pdf", images: [], image_info: { found: 0 } });
+    });
+
+    it("không để lại file tạm, kể cả khi trả lỗi", async () => {
+        const { readdirSync } = await import("node:fs");
+        const { tmpdir } = await import("node:os");
+        const temp = () => readdirSync(tmpdir()).filter((x) => x.startsWith("source-")).length;
+        const before = temp();
+        await upload(new Uint8Array(30 * 1024 * 1024 + 1), "to.pdf");
+        await upload(padded("scan-2p.pdf"), "scan.pdf");
+        await upload("xin chào", "a.txt", "text/plain");
+        // fail() gửi trả lời ngay, thư mục tạm xoá trong finally ngay sau đó.
+        for (let i = 0; i < 40 && temp() !== before; i++) await new Promise((r) => setTimeout(r, 50));
+        expect(temp()).toBe(before);
+    });
+
+    it("PDF scan > 30MB → 413 nhờ nén lại (không nạp cả file vào RAM để OCR)", async () => {
+        const r = await upload(padded("scan-2p.pdf"), "scan.pdf", "application/pdf");
+        expect(r.status).toBe(413);
+        expect(r.body.error.message).toContain("PDF scan trên 30MB");
     });
 });
