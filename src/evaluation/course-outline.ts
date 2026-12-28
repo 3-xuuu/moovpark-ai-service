@@ -33,15 +33,21 @@ const MAX_PER_LEVEL = 30;
  * Trần cho MỘT lần soạn (30×30×30 của nền tảng = 27.000 mục). Số bài tập phải ≥ trần của `ai.studio_course_max_activities` bên moov-app
  * (`SettingValidator`), không thì BE nhận yêu cầu rồi bị từ chối ở đây.
  */
-export const OUTLINE_MAX_LESSONS = 100;
-export const OUTLINE_MAX_ACTIVITIES = 600;
+export const OUTLINE_MAX_LESSONS = 500;
+export const OUTLINE_MAX_ACTIVITIES = 2500;
 /** Số mục plan tối đa mỗi lượt bước 2, và số lượt chạy cùng lúc. */
 const PLAN_ENTRIES_PER_CALL = 40;
 const PLAN_CONCURRENCY = 5;
 // Có nguồn: mỗi bài học một lượt (lượt nhỏ, nhanh) nên chạy song song nhiều hơn. Live 23/12, 60 bài học, nguồn 53k ký tự: bước 2 mất 17 giây.
 const LESSON_PLAN_CONCURRENCY = 8;
+// Dàn bài lớn (BE 28/12: tới 500 bài học): trên mốc này bước 2 chỉ gửi khung các chương có bài đang lên kế hoạch và chạy song song nhiều hơn,
+// kẻo mỗi lượt mang cả 500 bài học (live 28/12, 500 bài học: 746k token vào, 174 giây) và lượt mỗi bài học của dàn bài có nguồn quá hạn 480 giây của app.
+const BIG_OUTLINE_LESSONS = 100;
+const BIG_PLAN_CONCURRENCY = 10;
+const BIG_LESSON_PLAN_CONCURRENCY = 12;
 // Lượt khung đầu xong sau mốc này (tính từ lúc nhận yêu cầu) thì lỗi mềm khỏi làm lại: lượt hai chậm ngang lượt đầu (live 60 bài học: ~20 giây mỗi lượt),
-// cộng bước 2 dễ quá hạn 90 giây và mất cả dàn bài. Bản trả về vẫn là bản code đã sửa khối.
+// cộng bước 2 dễ quá hạn 90 giây và mất cả dàn bài. Bản trả về vẫn là bản code đã sửa khối. Dàn bài lớn: các nhóm chương thường xong sau mốc này
+// (lượt tên chương ~10 giây + nhóm ~25 giây) nên lỗi mềm của nhóm trả luôn, chỉ lỗi cứng (thiếu bài, JSON hỏng) mới làm lại.
 const SKELETON_SOFT_RETRY_MS = 30_000;
 
 export const CourseOutlineRequest = Type.Object(
@@ -620,7 +626,7 @@ export function reviewThinLessons(input: CourseOutlineRequestT, skeleton: Pick<S
 }
 
 /** Bước 1: output model → khung khóa đúng số chương/bài học. Sai luật → throw kèm lý do (gửi lại model ở lượt thử lại). */
-export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton {
+export function toSkeleton(input: CourseOutlineRequestT, raw: unknown, part = false): Skeleton {
     const o = obj(raw, "output");
     const sizes = moduleSizes(input);
     const text = input.source?.text ?? "";
@@ -644,7 +650,8 @@ export function toSkeleton(input: CourseOutlineRequestT, raw: unknown): Skeleton
     const title = str(plain(o.title), "title", 200);
     const description = str(plain(o.description), "description", 1000);
     // Làm sạch khối TRƯỚC các kiểm mềm khác: callJson chỉ có 2 lượt, lượt cuối trả `value` của lỗi mềm, nên `value` nào cũng phải là dàn bài đã sạch khối.
-    const problems = cleanBlocks(modules, sourceDocs(text), blockCount);
+    // `part` (một nhóm chương của dàn bài lớn): khối, thứ tự và luật tài liệu xét một lần trên cả khoá sau khi ghép (`generateOutline`).
+    const problems = part ? [] : cleanBlocks(modules, sourceDocs(text), blockCount);
     const seenLessons = new Map<string, number>();
     duplicate: for (const [moduleIndex, mod] of modules.entries()) {
         for (const lesson of mod.lessons) {
@@ -691,19 +698,25 @@ export function buildPlanMessages(input: CourseOutlineRequestT, skeleton: Skelet
     const text = input.source?.text ?? "";
     // Mỗi lượt gửi tối đa chừng một nguồn đầy đủ dù các bài chồng khối nhau.
     const max = Math.max(4000, Math.floor(SOURCE_MAX_CHARS / ns.length));
+    const big = counts.length > BIG_OUTLINE_LESSONS;
     let n = 0;
     // Quy mô từng chương: mỗi bài học mang số bài tập của nó (`activities`); quy mô đều giữ `activities_per_lesson` chung như cũ.
     const course = {
         title: skeleton.title,
-        modules: skeleton.modules.map((m) => ({
-            title: m.title,
-            lessons: m.lessons.map((l) => {
+        modules: skeleton.modules.map((m) => {
+            // Dàn bài lớn: chương không có bài nào đang lên kế hoạch chỉ còn tên và dải số bài học.
+            if (big && !ns.some((x) => x > n && x <= n + m.lessons.length)) {
+                const from = n + 1;
+                n += m.lessons.length;
+                return { title: m.title, lessons_n: `${from}-${n}` };
+            }
+            return { title: m.title, lessons: m.lessons.map((l) => {
                 n++;
                 // `source`: chỉ bài đang lên kế hoạch, đúng đoạn BE sẽ gửi khi sinh bài tập của bài đó.
                 const source = l.blocks && ns.includes(n) ? { source: lessonSource(text, l.blocks, max) } : {};
                 return { n, title: l.title, objective: l.objective, ...source, ...(even ? {} : { activities: counts[n - 1] }) };
-            }),
-        })),
+            }) };
+        }),
     };
     const data = { ...common(input), ...(even ? { activities_per_lesson: even.activities } : {}), course, write_for: ns };
     const entries = even ? `exactly ${even.activities} entries each` : `exactly this many entries each: ${ns.map((x) => `lesson ${x}: ${counts[x - 1]}`).join(", ")}`;
@@ -728,6 +741,7 @@ export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]
     const teacher = teacherTypes(input);
     const allowed = effectiveTypes(input);
     let replacements = 0;
+    let offList = "";
     const counts = lessonActivities(input);
     const o = obj(raw, "output");
     if (!Array.isArray(o.lessons)) throw new Error("lessons must be an array");
@@ -737,14 +751,16 @@ export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]
         if (!lesson) throw new Error(`lessons has no entry with n=${n}; write one entry for each of ${ns.join(", ")}`);
         const plan = exactly(lesson.plan, counts[n - 1]!, `lesson ${n} plan`).map((a, k) => {
             const entry = obj(a, `lesson ${n} plan[${k}]`);
+            // Dạng ngoài danh sách: lỗi mềm (làm lại một lượt, lượt cuối giữ bản đã đổi dạng dự phòng). Live 28/12, 500 bài học: một mục "CONTENT" sau
+            // lượt làm lại làm hỏng cả dàn bài (422) dù 62 lượt kia đều tốt.
             if (typeof entry.type !== "string" || !teacher.includes(entry.type)) {
-                throw new Error(`lesson ${n} plan[${k}].type ${JSON.stringify(entry.type)} is not allowed; use only ${teacher.join(", ")}`);
+                offList ||= `lesson ${n} plan[${k}].type ${JSON.stringify(entry.type)} is not allowed; use only ${teacher.join(", ")}`;
             }
             // Dạng giáo viên cho nhưng không hợp phần mềm của khóa → đổi, không bắt làm lại. Giáo viên chỉ chọn dạng lập trình thì `allowed` giữ nguyên, không đổi.
             // topic đi thẳng vào `topic` của /activities/generate (trần 300) → cùng trần.
             const topic = str(plain(entry.topic), `lesson ${n} plan[${k}].topic`, 300);
             const fallback = allowed.includes("MCQ") ? "MCQ" : allowed.find((t) => !["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR", "ORDER"].includes(t));
-            const type = !allowed.includes(entry.type) ? (fallback ?? allowed[0]!) : entry.type === "ORDER" && isListOrder(topic) && fallback ? fallback : entry.type;
+            const type = typeof entry.type !== "string" || !allowed.includes(entry.type) ? (fallback ?? allowed[0]!) : entry.type === "ORDER" && isListOrder(topic) && fallback ? fallback : entry.type;
             if (type !== entry.type) replacements++;
             return { type: type as ActivityTypeT, topic };
         });
@@ -753,15 +769,11 @@ export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]
         return plan;
     });
     if (replacements) logger.warn({ replacements }, "course outline replaced types unsuitable for the course (coding software or ORDER on a plain list)");
-    if (input.content_language !== "vi") {
-        const topics = result.flat().map((p) => p.topic);
-        if (viShare(topics) > 0.3) {
-            throw Object.assign(
-                new Error(`write every topic in ${languageName(input.content_language)} (content_language "${input.content_language}"), translating the Vietnamese source; never write topics in Vietnamese`),
-                { soft: true, value: result },
-            );
-        }
+    const problems = offList ? [offList] : [];
+    if (input.content_language !== "vi" && viShare(result.flat().map((p) => p.topic)) > 0.3) {
+        problems.push(`write every topic in ${languageName(input.content_language)} (content_language "${input.content_language}"), translating the Vietnamese source; never write topics in Vietnamese`);
     }
+    if (problems.length) throw Object.assign(new Error(problems.join("; ")), { soft: true, value: result });
     return result;
 }
 
@@ -830,6 +842,26 @@ async function mapLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promis
     return out;
 }
 
+/** Cùng yêu cầu, quy mô theo `sizes` (từng chương). */
+function withSizes(input: CourseOutlineRequestT, sizes: ModuleSize[]): CourseOutlineRequestT {
+    return { ...input, modules: undefined, lessons_per_module: undefined, activities_per_lesson: undefined, module_sizes: sizes.map((m) => ({ lessons: m.lessons, activities_per_lesson: m.activities })) };
+}
+
+/** Chia các chương (chỉ số 0..) thành nhóm liền nhau, mỗi nhóm tối đa BIG_OUTLINE_LESSONS bài học (một chương luôn ≤ 30 bài nên không bị tách). */
+export function moduleGroups(lessons: number[]): number[][] {
+    const groups: number[][] = [];
+    let sum = 0;
+    lessons.forEach((count, i) => {
+        if (!groups.length || sum + count > BIG_OUTLINE_LESSONS) {
+            groups.push([]);
+            sum = 0;
+        }
+        groups.at(-1)!.push(i);
+        sum += count;
+    });
+    return groups;
+}
+
 /** Chia các bài học (đánh số 1..) thành lượt bước 2, mỗi lượt tối đa PLAN_ENTRIES_PER_CALL mục (bài học nhiều hơn trần thì một mình một lượt), giữ thứ tự. */
 export function planChunks(counts: number[]): number[][] {
     const chunks: number[][] = [];
@@ -856,14 +888,55 @@ export async function generateOutline(request: CourseOutlineRequestT, signal?: A
     const meter: Meter = { promptTokens: 0, completionTokens: 0, model: "" };
     await screenSource(input, meter, signal);
     const counts = lessonActivities(input);
+    // Một lượt hỏng hẳn (khung của một nhóm chương, kế hoạch) thì cả dàn bài hỏng → huỷ các lượt còn lại cho khỏi tốn token.
+    const stop = new AbortController();
+    const both = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
     // maxTokens chỉ là trần (model dừng khi xong), đặt rộng theo cỡ output (+15 mỗi bài học cho "blocks").
-    const skeleton = await callJson(buildOutlineMessages(input), 600 + counts.length * 135, (raw, attempt) => {
+    const head = (req: CourseOutlineRequestT, lessons: number, part = false) => callJson(buildOutlineMessages(req), 600 + lessons * 135, (raw, attempt) => {
         if (attempt === 1) checkTopicRead(input.topic, raw);
         const read = (raw as { topic_read?: unknown } | null)?.topic_read;
         // Bước kế hoạch cũng đọc chủ đề: đưa bản đã có dấu.
         if (typeof read === "string" && read.trim() && !misreadTopic(input.topic ?? "", raw)) planInput.topic = read.slice(0, 300);
-        return toSkeleton(input, raw);
-    }, meter, signal, started + SKELETON_SOFT_RETRY_MS);
+        return toSkeleton(req, raw, part);
+    }, meter, both, started + SKELETON_SOFT_RETRY_MS);
+    let skeleton: Skeleton;
+    if (counts.length > BIG_OUTLINE_LESSONS) {
+        // Dàn bài lớn (live 28/12, 500 bài học một lượt: lượt khung 63–116 giây, 2/3 lượt viết thiếu bài nên làm lại thêm ~90 giây; có nguồn 200 bài học:
+        // hai lượt đều thiếu một chương → 422): lượt đầu chỉ lấy tên khoá và tên chương (mỗi chương 1 bài), rồi từng nhóm chương ≤ BIG_OUTLINE_LESSONS
+        // bài học viết song song. Có nguồn: mỗi nhóm vẫn thấy cả nguồn (số khối như nhau ở mọi lượt), được gợi ý dải khối theo tỉ lệ số bài học;
+        // sửa/điền khối và luật thứ tự, tài liệu chạy một lần trên cả khoá đã ghép.
+        const text = input.source?.text ?? "";
+        const blockCount = sourceBlocks(text).length;
+        const sizes = moduleSizes(input);
+        const titles = await head(withSizes(input, sizes.map((m) => ({ lessons: 1, activities: m.activities }))), sizes.length, true);
+        const groups = moduleGroups(sizes.map((m) => m.lessons));
+        const names = titles.modules.map((m, i) => `${i + 1}. ${m.title}`).join("; ");
+        const before = (i: number) => sizes.slice(0, i).reduce((sum, m) => sum + m.lessons, 0);
+        let renamed = 0;
+        let parts: SkeletonModule[][];
+        try {
+            parts = await mapLimit(groups, BIG_PLAN_CONCURRENCY, async (g) => {
+                const [from, to] = [before(g[0]!), before(g.at(-1)! + 1)];
+                const span = blockCount ? ` They are taught from about blocks [#${Math.floor((from * blockCount) / counts.length) + 1}] to [#${Math.max(1, Math.ceil((to * blockCount) / counts.length))}] of source_text; the other modules use the other blocks.` : "";
+                const note = `This request is one part of a course titled "${titles.title}" with ${sizes.length} modules: ${names}. Write ONLY modules ${g[0]! + 1}-${g.at(-1)! + 1}, keeping exactly these module titles in this order: ${g.map((i) => JSON.stringify(titles.modules[i]!.title)).join(", ")}. Their lessons must not repeat what the other modules teach.${span}`;
+                // Chủ đề lượt tên chương đã đọc (có dấu): nhóm không phải đọc lại, khỏi lời nhắc topic_read.
+                const part = withSizes({ ...input, topic: planInput.topic, instructions: [input.instructions?.trim(), note].filter(Boolean).join("\n") }, g.map((i) => sizes[i]!));
+                const sk = await callJson(buildOutlineMessages(part), 600 + (to - from) * 135, (raw) => toSkeleton(part, raw, true), meter, both, started + SKELETON_SOFT_RETRY_MS);
+                return sk.modules.map((m, k) => {
+                    const forced = titles.modules[g[k]!]!.title;
+                    if (titleKey(m.title) !== titleKey(forced)) renamed++;
+                    return { ...m, title: forced };
+                });
+            });
+        } catch (error) {
+            stop.abort();
+            throw error;
+        }
+        if (renamed) logger.info({ renamed }, "course outline group renamed modules, kept the first call's titles");
+        skeleton = { title: titles.title, description: titles.description, modules: parts.flat() };
+        const problems = cleanBlocks(skeleton.modules, sourceDocs(text), blockCount);
+        if (problems.length) logger.warn({ reason: problems.join("; ") }, "course outline block problems across groups, kept after repair");
+    } else skeleton = await head(input, counts.length);
     // Sau khung, trước kế hoạch: bước kế hoạch lấy chủ đề theo tên + đoạn mới của bài ôn tập.
     reviewThinLessons(input, skeleton);
 
@@ -871,12 +944,10 @@ export async function generateOutline(request: CourseOutlineRequestT, signal?: A
     // đoạn của bài khác (mỗi BÀI 5 bài tập ↔ mỗi bài học 5 mục). Tốn hơn lượt gộp cũ không nhiều (lượt cũ gửi lại cả nguồn mỗi lượt): 60 bài học ≈ 1.400đ.
     const perLesson = sourceBlocks(input.source?.text ?? "").length > 0;
     const chunks = perLesson ? counts.map((_, i) => [i + 1]) : planChunks(counts);
-    // Một lượt hỏng hẳn thì cả dàn bài hỏng → huỷ các lượt còn lại cho khỏi tốn token.
-    const stop = new AbortController();
-    const both = signal ? AbortSignal.any([signal, stop.signal]) : stop.signal;
     let plans: PlanEntry[][][];
     try {
-        plans = await mapLimit(chunks, perLesson ? LESSON_PLAN_CONCURRENCY : PLAN_CONCURRENCY, (ns) =>
+        const big = counts.length > BIG_OUTLINE_LESSONS;
+        plans = await mapLimit(chunks, perLesson ? (big ? BIG_LESSON_PLAN_CONCURRENCY : LESSON_PLAN_CONCURRENCY) : big ? BIG_PLAN_CONCURRENCY : PLAN_CONCURRENCY, (ns) =>
             callJson(buildPlanMessages(planInput, skeleton, ns), 300 + ns.reduce((sum, x) => sum + counts[x - 1]!, 0) * 60, (raw) => toPlans(planInput, raw, ns), meter, both),
         );
     } catch (error) {
