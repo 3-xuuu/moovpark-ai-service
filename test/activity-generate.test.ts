@@ -1450,6 +1450,15 @@ describe("activity contract shape (trang 3–6)", () => {
         expect((mcq.content.options as { text: string }[]).map((o) => o.text).sort()).toEqual(["3 + 5", "5 × 2", "5 × 3"]);
     });
 
+    it("bài đọc: đáp án điền chép công thức LaTeX đúng như trong bài thì nhận, công thức không có trong bài thì không (28/12)", () => {
+        const formula = (subject: string, inText: string, answer: string) => (toActivity(ofType("PASSAGE", { content_language: "vi", instructions: null, subject }), {
+            title: "Công thức", passage: `Đại lượng này được viết là ${inText} trong sách.`, questions: [{ kind: "FILL", prompt: "Đại lượng này viết là ___.", answers: [answer] }], explanation: "Chép từ bài.",
+        }).content as { questions: Array<{ answers: string[] }> }).questions[0]!.answers[0];
+        expect(formula("Vật lí", "$\\alpha$", "$\\alpha$")).toBe("α");
+        expect(formula("Toán", "$x^{2}$", "$x^{2}$")).toBe("x²");
+        expect(formula("Hóa học", "$H_2O$", "$H_2O$")).toBe("H₂O");
+        expect(() => formula("Vật lí", "$\\alpha$", "$\\beta$")).toThrow(/is not in the passage/);
+    });
     it("kiểm đáp số MCQ đọc được số thập phân dấu phẩy (bài tiếng Việt) và phân số LaTeX", () => {
         expect(mathValue("$2,5 + 1,5$", true)).toBe(4);
         expect(mathValue("$2,5 + 1,5$")).toBeNull();
@@ -4326,6 +4335,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const kept = (q: string, a: number, e: string) => {
             try { make(/[à-ỹ]/i.test(q) ? "vi" : "en", q, a, e); } catch (error) { return ((error as { activity: { content: { prompt: { markdown: string }[] } } }).activity.content.prompt[0]!.markdown); }
         };
+        expect(make("vi", "Trong Python, tính (17 // 3) / 3.", 1.67, "(17 // 3) / 3").content.prompt).toMatchObject([{ markdown: "Trong Python, tính (17 // 3) / 3.\n\n(Làm tròn đến 2 chữ số thập phân.)" }]);
         expect(kept("Tính 1/2 + 1/3. Viết kết quả dưới dạng phân số tối giản.", 0.83, "1/2 + 1/3")).toBe("Tính 1/2 + 1/3.\n\n(Làm tròn đến 2 chữ số thập phân.)");
         expect(kept("Tỉ số của 12 và 16 là bao nhiêu? (Viết kết quả dưới dạng phân số tối giản)", 0.75, "12 / 16")).toBe("Tỉ số của 12 và 16 là bao nhiêu?");
         expect(kept("Find 4 3/5 − 1 2/5. Give your answer as a mixed number.", 3.2, "23/5 - 7/5")).toBe("Find 4 3/5 − 1 2/5.");

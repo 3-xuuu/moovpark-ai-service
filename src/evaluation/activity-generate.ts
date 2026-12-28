@@ -1324,7 +1324,7 @@ export function unique(values: string[], field: string, caseSensitive = false, k
 function repeats(values: string[], field: string, caseSensitive = false, key?: (v: string) => string): string | null {
     const keys = values.map(key ?? ((v) => choiceKey(v, caseSensitive)));
     const repeated = [...new Set(keys.filter((k, i) => keys.indexOf(k) !== i))].map((k) => JSON.stringify(values[keys.indexOf(k)]!.slice(0, 80)));
-    // App so không phân biệt hoa thường: kiểu gen "AABB", "AaBb", chất "CO", "Co" bị coi là một (đo 27/12). Không nói rõ thì model viết lại y cũ.
+    // Không có `key` (DIALOGUE, MATCH, ORDER) thì app so không phân biệt hoa thường: kiểu gen "AABB", "AaBb", chất "CO", "Co" bị coi là một (đo 27/12). Không nói rõ thì model viết lại y cũ.
     const byCase = !caseSensitive && repeated.some((r) => !r.includes(" ")) && new Set(values.map((v) => choiceKey(v, true))).size === values.length;
     return repeated.length ? `${field} must not repeat (repeated: ${repeated.join(", ")})${byCase && key ? "; two options that differ only in the capital first letter are the same answer to a learner" : byCase ? '; the app ignores capital letters, so "AABB" and "AaBb" count as the same text: ask for something whose answers differ in more than capitals, such as a number, a ratio or a description in words' : ""}` : null;
 }
@@ -3109,8 +3109,8 @@ function fitNumericBox(c: C, language: string): string | null {
     let exact = answer;
     try {
         // Tính như lúc dựng bài: đề ghi "lấy π = 3,14" thì π là 3,14.
-        exact = evalArithmetic(/3[.,]14/.test(text) ? String(c.answer_expression).replace(/pi|π/gi, "(3.14)") : String(c.answer_expression));
-    } catch { /* phép tính kiểu lập trình (//, %): đáp số là số nguyên, không cần câu dặn */ }
+        exact = evalArithmetic(/3[.,]14/.test(text) ? String(c.answer_expression).replace(/pi|π/gi, "(3.14)") : String(c.answer_expression), true);
+    } catch { /* phép tính không đọc được: không biết có làm tròn không, không thêm câu dặn */ }
     if (note && decimals > 0 && !SAYS_ROUND.test(plain(block.markdown)) && Math.abs(exact - answer) > 1e-9 * Math.max(1, Math.abs(answer))) block.markdown += `\n\n${note(decimals)}`;
     return problem;
 }
@@ -3250,7 +3250,8 @@ function readingQuestions(raw: unknown, rng: () => number, input: ActivityGenera
     });
     // Bài đọc Toán, khoa học hỏi số phải tính ("Giá sau khi giảm là ___ đồng"): nhận, `writeActivity` cho giải lại (27/12: bài phần trăm 3/10 lượt thành 422).
     const computed = place === "passage" && solvable(input.subject) ? computedFills({ questions }, heard, input.content_language) : [];
-    const text = words(heard);
+    // Đáp án "$\alpha$" chép đúng từ bài đã thành "α": so cả bản chữ thuần của bài (thiếu thì 422 oan).
+    const text = `${words(heard)} ${words(displayPlain(heard))}`;
     const missing = questions.filter((q) => q.answers && !text.includes(words(q.answers[0] ?? "")) && !computed.some((c) => c.id === q.id)).map((q) => q.id);
     if (missing.length) throw new Error(`the first answer of FILL question ${missing.join(", ")} is not in the ${place}; copy it exactly from the ${place}`);
     return questions;
