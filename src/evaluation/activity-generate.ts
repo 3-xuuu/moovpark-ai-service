@@ -2731,7 +2731,7 @@ function fitNumericBox(c: C, language: string): string | null {
 }
 
 /** Đề tính nhiều lượt, hay viết giờ kiểu code không đọc chắc ("7 giờ 30", "7h30", "quarter past", "ba mươi phút"): không xét số phút. */
-const MINUTES_UNSURE = /(?<!\p{L})(?:mỗi|cứ|gấp|kém|trước đó|\d+ (?:hiệp|tiết|bài|lần|lượt|ca|chuyến|vòng|tập)|(?:mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín|mười|mươi) phút)(?!\p{L})|một (?:hiệp|tiết|bài|lần|lượt|ca|chuyến|vòng|tập)|giờ \d\d(?!\d| phút)|\dh|\d[.,]\d|\b(?:each|every|per|quarter|twice|double|both|(?:half|minutes?) to|\d+ (?:lessons|times|halves|rounds|episodes|laps)|(?:five|ten|\p{L}+teen|\p{L}+ty) minutes)\b/iu;
+const MINUTES_UNSURE = /(?<!\p{L})(?:mỗi|cứ|gấp|kém|trước đó|làm tròn|gần nhất|nearest|\d+ (?:hiệp|tiết|bài|lần|lượt|ca|chuyến|vòng|tập|môn)|(?:mốt|hai|ba|bốn|tư|năm|lăm|sáu|bảy|tám|chín|mười|mươi) phút)(?!\p{L})|một (?:hiệp|tiết|bài|lần|lượt|ca|chuyến|vòng|tập|môn)|giờ \d\d(?!\d| phút)|\dh|\d[.,]\d|\b(?:each|every|per|quarter|twice|double|both|(?:half|minutes?) to|\d+ (?:lessons|times|halves|rounds|episodes|laps)|(?:five|ten|\p{L}+teen|\p{L}+ty) minutes)\b/iu;
 /**
  * Hỏi "mấy giờ" mà kết quả có phút lẻ: một ô số không ghi được, model làm tròn thành đáp án sai ("8 giờ, nấu cơm 30 phút, bây giờ là mấy giờ?" → 9) hay
  * bịa cách ghi ("8 giờ 30 phút ghi là 830"); đo 27/12: 3/20 bài về giờ rưỡi. Lỗi cứng vì dưới lớp 6 không có lượt giải lại → chỉ bắt khi chắc:
@@ -3672,8 +3672,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const question = (c.prompt as { markdown: string }[])[0]!.markdown.replace(/[*$]/g, "");
         if ((c.answer as number) > 59 && /\d giờ (?:bao nhiêu|mấy) phút|o['’]clock and how many minutes/iu.test(question)) return { soft: false, message: "the minutes of a clock time must be 0 to 59: put the right hour in the question and work out the answer again" };
         // "Phim dài 45 phút và kết thúc lúc 10 giờ bao nhiêu phút?": không cho giờ nào để tính (đo 27/12: 2/16).
-        if (/lúc \d+ giờ (?:bao nhiêu|mấy) phút/iu.test(question) && (question.match(/\d+ ?(?:giờ|h(?!\p{L}))|\d:\d\d/giu) ?? []).length === 1 && !/kim|đồng hồ|trưa|nửa đêm/iu.test(question)) return { soft: false, message: "the question gives no clock time to start from, so it cannot be solved: state the start time (or the end time) fully, and ask for the minutes of the other one" };
-        if ((c.answer as number) > 12 && /kim (?:phút|dài|giờ|ngắn) (?:đang )?(?:chỉ|ở)(?: đúng| vào)* số (?:mấy|nào)|which number (?:does|is) the (?:minute|hour|long|short) hand/iu.test(question)) return { soft: false, message: "a clock hand points to a number from 1 to 12, and the answer is not one: ask for that number, or ask for the minutes without mentioning where the hand points" };
+        if (/lúc \d+ giờ (?:bao nhiêu|mấy) phút/iu.test(question) && (question.match(/(?:\d+|(?<!\p{L})(?:một|hai|ba|bốn|năm|sáu|bảy|tám|chín|mười)) ?(?:giờ|h(?!\p{L}))|\d:\d\d/giu) ?? []).length === 1 && !/kim|đồng hồ|trưa|nửa đêm/iu.test(question)) return { soft: false, message: "the question gives no clock time to start from, so it cannot be solved: state the start time (or the end time) fully, and ask for the minutes of the other one" };
+        if ((c.answer as number) > 12 && !/tổng|cộng|\bsum\b/iu.test(question) && /kim (?:phút|dài|giờ|ngắn) (?:đang )?(?:chỉ|ở)(?: đúng| vào)* số (?:mấy|nào)|which number (?:does|is) the (?:minute|hour|long|short) hand/iu.test(question)) return { soft: false, message: "a clock hand points to a number from 1 to 12, and the answer is not one: ask for that number, or ask for the minutes without mentioning where the hand points" };
     }
     // moov-app nhận lời giải tới 1.000 ký tự. Bài tính lớp 12 hay viết dài hơn: làm lại, vẫn dài thì trả bài không có lời giải thay vì 422.
     // Lời giải tự sửa lời mình cũng vậy (prod 27/12: "Wait, let me re-calculate… My previous calculation was wrong" hiện cho học sinh).

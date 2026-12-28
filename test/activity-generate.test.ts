@@ -3851,8 +3851,9 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             ["Bây giờ là 7 giờ 30. Sau 30 phút nữa là mấy giờ?", 8], ["Bây giờ là 7h30. Sau 30 phút nữa là mấy giờ?", 8], ["Tiết 1 bắt đầu lúc 7 giờ. Mỗi tiết 45 phút, học 4 tiết liền. Tan học lúc mấy giờ?", 10],
             ["Đồng hồ chỉ 8 giờ. Sau đó kim dài quay đúng 1 vòng. Bây giờ là mấy giờ?", 9], ["It is quarter past 3. What time will it be in 45 minutes?", 4], ["It is 3:30. What time will it be in thirty minutes?", 4],
             ["Đồng hồ chỉ 8 giờ 30 phút (kim dài chỉ số 6). Sau 30 phút nữa là mấy giờ?", 9], ["Trận đấu bắt đầu lúc 7 giờ, có 2 hiệp, một hiệp 45 phút, nghỉ 30 phút. Trận đấu kết thúc lúc mấy giờ?", 9],
-            ["Một ô tô đi 90 km với vận tốc 60 km/giờ. Hỏi ô tô đi hết mấy giờ?", 1.5, "giờ"], ["90 phút bằng mấy giờ? Viết kết quả dưới dạng số thập phân.", 1.5], ["A ball is thrown upward at 15 m/s with g = 10 m/s². At what time does it reach its highest point?", 1.5, "s"],
-        ] as const) expect(clock(q, a, unit ?? null), q).not.toThrow(/not a whole hour/);
+            ["Một ô tô đi 90 km với vận tốc 60 km/giờ. Hỏi ô tô đi hết mấy giờ?", 1.5, "giờ"], ["Bây giờ là 9 giờ 20 phút. Làm tròn đến giờ gần nhất là mấy giờ?", 9], ["Lan học 4 môn, 45 phút một môn, bắt đầu lúc 7 giờ. Lan học xong lúc mấy giờ?", 10],
+            ["Lúc 4 giờ, kim giờ chỉ số mấy và kim phút chỉ số mấy? Tính tổng hai số đó.", 16], ["Lan bắt đầu học lúc bảy giờ và học trong 40 phút. Lan học xong lúc 7 giờ bao nhiêu phút?", 40, "phút"], ["90 phút bằng mấy giờ? Viết kết quả dưới dạng số thập phân.", 1.5], ["A ball is thrown upward at 15 m/s with g = 10 m/s². At what time does it reach its highest point?", 1.5, "s"],
+        ] as const) expect(clock(q, a, unit ?? null), q).not.toThrow(/not a whole hour|no clock time|from 1 to 12/);
     });
 
     it("mặt đồng hồ đúng giờ trong đề (đo 27/12: model vẽ 🕒 cho mọi giờ)", () => {
