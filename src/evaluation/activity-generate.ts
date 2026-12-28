@@ -1134,7 +1134,7 @@ const STORY_FIX: Record<string, string> = {
     MCQ: "put the two to five lines of the story or dialogue that give the answer at the start of the question, then ask about them; or ask about a word or a grammar point with a sentence that needs no story",
     FILL_BLANK: "blank only words that the sentence itself, grammar or everyday knowledge decides, and write the facts of the story (who, where, what they did) as plain text",
     MATCH: "match four to six useful words with their meanings, or halves of sentences that fit only one way, never people with facts about them and never yes/no questions with replies that fit several of them",
-    ORDER: "put the words of one sentence in order, or steps whose order everybody knows, never the events of a story",
+    ORDER: "put the words of one sentence in order, or steps whose order everybody knows, never the events of a story; for a daily routine write a clock time in every item, each later than the one before",
 };
 /** Môn ngôn ngữ có tài liệu: học sinh không thấy truyện/hội thoại trong đó. Môn khác không áp dụng: hỏi kiến thức vừa dạy trong bài là đúng (bài lập trình: báo nhầm 20/132). */
 export const needsStoryCheck = (input: Pick<ActivityGenerateRequestT, "subject" | "requested_type" | "source">) =>
@@ -1534,6 +1534,9 @@ function dropPrintedAnswer(question: string, options: { text: string; correct: b
 const oneSentence = (items: string[]) => /^["“‘']?[\p{Lu}\d]/u.test(items[0]!) && /[.?!]["”'’]?$/.test(items.at(-1)!)
     && !/[.?!:;]["”'’]?\s/.test(items.join(" ").replace(/\b(?:Mr|Mrs|Ms|Dr|St|a\.m|p\.m)\.|[.?!](?=["”'’]\s\p{Ll})/gu, ""))
     && (items.filter((t) => !/\s/.test(t)).length > items.length / 2 || items.slice(1).every((t) => /^\p{Ll}|^I(?!\p{L})/u.test(t)));
+/** Giờ trên đồng hồ ("7:00", "seven o'clock", "lúc 6 giờ", "18 giờ: …"); số thập phân ("đợi (0.15) giây") và khoảng thời gian ("trong 2 giờ", "24 giờ đầu") thì không. */
+const CLOCK = /(?<![\d.,:])(?:[01]?\d|2[0-3]):[0-5]\d(?![\d:])|\b\d{1,2}(?:\.[0-5]\d)? ?[ap]\.?m\b|\bo['’]clock\b|\b(?:half past|quarter (?:past|to)) (?:\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)|(?:^|(?<!\p{L})(?:lúc|vào|từ|đúng|đến) )(?:[01]?\d|2[0-4]) ?(?:giờ(?! (?:đầu|sau|tiếp))|h(?!\p{L}))/iu;
+const SEQUENCED = /^(?:first|then|next|after that|finally|đầu tiên|sau đó|tiếp theo|cuối cùng)(?!\p{L})/iu;
 /** Câu ghép: đổi hai vế ("I couldn't read" / "When I was three") vẫn ra câu đúng. */
 const CLAUSE = /^(?:when|if|because|after|before|while|although|since|until)\b/i;
 /**
@@ -4371,6 +4374,12 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const marked = correct ? (c.options as { correct: boolean }[]).filter((o) => o.correct).length : 0;
     // "4 lựa chọn, 4 đáp án đúng": không còn chỗ cho lựa chọn sai, không ép.
     if (correct && correct < (asked ?? 8) && marked !== correct) return soft(`the teacher asked for ${correct} correct options, you marked ${marked}; write a question with exactly ${correct} correct options and at least one wrong option${correct > 1 ? ', and set "multiple" to true' : ""}`);
+    // "I wake up at 8:00. | I take a shower. | I brush my teeth.": chỉ mục đầu có giờ thì các việc sau vẫn đổi chỗ được (đo 28/12: 6/20 bài về một ngày). Lịch sử thì giờ phải thật nên bỏ qua.
+    if (type === "ORDER" && !/lich su|history/.test(plain(input.subject ?? ""))) {
+        const items = (c.items as { text: string }[]).map((x) => x.text);
+        const timed = items.filter((t) => CLOCK.test(t)).length;
+        if (timed && timed < items.length && items.every((t) => t.trim().split(/\s+/).length > 2) && items.filter((t) => SEQUENCED.test(t)).length < items.length / 2) return soft("only some items have a clock time. If the items are what somebody does in a day, write a clock time in every item, each later than the one before; otherwise keep the items as they are and add no times");
+    }
     if (type === "ORDER" && (c.items as unknown[]).length < 3 && asked === null) return soft("an ORDER activity needs at least 3 items forming a real sequence (steps, events in time, stages of a process, words of a sentence); write 3 or more");
     // Bộ TFNG kiểu IELTS luôn có đủ 3 đáp án; model gần như không bao giờ tự viết câu NOT_GIVEN dù giáo viên gõ "khong co thong tin" (test file thật 2026-12-01).
     // Máy chấm phát âm đọc "1969" không chắc ra "nineteen sixty-nine": số phải viết bằng chữ (eval 2026-12-01 lọt 1/3 lần chỉ nhờ prompt).

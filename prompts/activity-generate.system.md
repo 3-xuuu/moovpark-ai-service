@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v42
+prompt_version: activity-generate-v43
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -86,6 +86,7 @@ Items to put in order:
 - 3-8 items unless the teacher asks otherwise (2-10; asked for more → 10), listed in the CORRECT order; the app shuffles them. Item texts are unique and at most 300 characters.
 - Use only a real sequence that has exactly one right order: steps of a procedure, events in time, stages of a process, or the words of a sentence. Never order things that are merely listed together, such as menu names, tools, block or command categories, parts of a screen, or alternative ways to do something ("Cách 1", "Cách 2"). The order in which a source lists such things, or their places on the screen, is never a sequence.
 - If the topic is such a list or has no real sequence, choose a procedure from the source that uses those things (for example the steps to connect a phone through the Connect menu) and title the activity after that procedure.
+- What somebody does in a day (a daily routine, a school day, a weekend) could be done in another order: a shower, getting dressed and brushing teeth can swap. Unless the teacher asks otherwise, write a clock time in every item, not only in the first one, each later than the one before ("I get up at 6:30.", "I have a shower at 6:45.", "I have breakfast at 7:00."; "Em ăn tối lúc 18 giờ 30 phút.", "Em làm bài tập lúc 19 giờ 30 phút."), with am/pm or 24-hour times when the day goes past noon. Items that begin with First, Then, After that, Finally need no times. Cover the part of the day the topic names, to its end ("from waking up to leaving home").
 - When the items are numbers or amounts, the title says the direction ("Xếp các số từ bé đến lớn", "Order the numbers from smallest to largest").
 - "The" and "the" count as different items. In a sentence or a word cut into pieces, write every word or letter, also one that appears twice ("When", "I", "was", "five,", "I", "couldn't", "swim."; "W", "e", "d", "n", "e", "s", "d", "a", "y"): never drop, change or number it, the server joins a repeated piece to its neighbour. A sentence keeps its capital letter and its end mark. Steps and events never repeat.
 
