@@ -2791,6 +2791,9 @@ describe("activity output validation", () => {
         expect(dropEchoes("Bao gạo nặng {{1}} kg.", b("12 kg"))).toBe("Bao gạo nặng {{1}}.");
         // Ô phụ âm đầu: dính vào phần còn lại của chữ (tester 21/12); ô có nguyên âm ("đi" trước "điều") không đụng.
         expect(dropEchoes("Mẹ đi {{1}} chợ.", b("ch"), true)).toBe("Mẹ đi {{1}}ợ.");
+        expect(dropEchoes("Bạn ấy {{1}}hỉ ngơi.", b("ngh"))).toBe("Bạn ấy {{1}}ỉ ngơi.");
+        expect(dropEchoes("Quả {{1}}hấu.", b("dưa"))).toBe("Quả {{1}}hấu.");
+        expect(dropEchoes("They wi{{1}}hold the money.", b("th"))).toBe("They wi{{1}}hold the money.");
         expect(dropEchoes("Con {{1}} Trâu.", b("tr"), true)).toBe("Con {{1}}âu.");
         expect(dropEchoes("Em {{1}} điều hay.", b("đi"), true)).toBe("Em {{1}} điều hay.");
         expect(dropEchoes("Mẹ đi {{1}}ợ.", b("ch"), true)).toBe("Mẹ đi {{1}}ợ.");

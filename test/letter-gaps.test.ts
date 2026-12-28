@@ -180,6 +180,24 @@ describe("lỗi soạn bài khác thấy ở giáo trình Explorer A1 (prod 27/1
         // Câu sai vốn đã lệch, câu hỏi về người khác (đoạn trước đã nói), và lời từ chối khi đáp án đúng cũng là từ chối: giữ.
         expect(dialogue("Did you watch TV?", "No, I didn't.", "Yes, I do.")).toBe("Yes, I do.");
         expect(dialogue("I am very sad. Did he win?", "No, he didn't.", "Yes, he did.")).toBe("Yes, he did.");
+        // Hỏi cảnh không có tranh ("Is he climbing...?"): Yes/No đều đáp được → đổi câu sai thành câu lệch trợ động từ.
+        expect(dialogue("Look at Ben. Is he climbing the tree?", "Yes, he is.", "No, he isn't.")).toBe("No, he doesn't.");
+        expect(dialogue("Is Anna skating?", "No, she isn't.", "Yes, she is.")).toBe("Yes, she does.");
+        expect(dialogue("Are they waving at us?", "Yes, they are.", "No, they're not.")).toBe("No, they don't.");
+        expect(dialogue("Was the dog sleeping?", "Yes, it was.", "No, it wasn't.")).toBe("No, it doesn't.");
+        expect(dialogue("Is she reading a book?", "Yes, she is.", "No, she's not.")).toBe("No, she doesn't.");
+        expect(dialogue("Were they playing football?", "No, they weren't.", "Yes, they were.")).toBe("Yes, they do.");
+        expect(dialogue("Is it raining now?", "Yes, it is.", "No, it isn't.")).toBe("No, it doesn't.");
+        expect(dialogue("Are you and Tom playing?", "Yes, we are.", "No, we aren't.")).toBe("No, I don't.");
+        const three = toActivity(input("DIALOGUE", "Actions"), { title: "Actions", partnerName: "Ben", turns: [{ speaker: "PARTNER", text: "Is he climbing the tree?" }, { speaker: "STUDENT", options: [{ text: "Yes, he is.", correct: true }, { text: "No, he doesn't.", correct: false }, { text: "No, he isn't.", correct: false }] }], explanation: "We use is." });
+        expect((three.content as { turns: { options: { text: string }[] }[] }).turns[1]!.options.map((o) => o.text).sort()).toEqual(["No, he doesn't.", "No, he hasn't.", "Yes, he is."]);
+        // Không phải hỏi cảnh (hỏi sự thật, hỏi khả năng), câu sai đã lệch, khác ngôi: giữ.
+        expect(dialogue("Can pandas fly?", "No, they can't.", "Yes, they can.")).toBe("Yes, they can.");
+        expect(dialogue("Do lions live in the ocean?", "No, they don't.", "Yes, they do.")).toBe("Yes, they do.");
+        expect(dialogue("Is he tall?", "Yes, he is.", "No, he isn't.")).toBe("No, he isn't.");
+        expect(dialogue("Is he climbing the tree?", "Yes, he is.", "Yes, he does.")).toBe("Yes, he does.");
+        expect(dialogue("Is he climbing the tree?", "Yes, he is.", "No, she isn't.")).toBe("No, she isn't.");
+        expect(dialogue("Is he climbing the tree?", "Yes, he can.", "No, he can't.")).toBe("No, he can't.");
         expect(dialogue("You are full. Would you like some cake?", "No, thank you.", "Yes, please.")).toBe("Yes, please.");
         const offer = mcq('Your friend asks: "Shall I buy some balloons?" Which is the best response?', "Yes, please!", "No, thank you.", "It is sunny today.");
         const rude = mcq("Your friend asks: \"Would you like some cake?\" Which reply is NOT polite?", "Go away!", "Yes, please.", "No, thank you.");
