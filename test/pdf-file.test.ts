@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { extractPdfFile } from "../src/kb/extract.js";
@@ -25,7 +29,15 @@ describe("extractPdfFile (PDF trên 30MB đọc từ đĩa bằng pdftotext)", (
     });
 
     it("hết giờ → lỗi có tên tín hiệu (route trả 502 cho thử lại, không báo file hỏng)", async () => {
-        await expect(extractPdfFile(fixture("vi-text.pdf"), 1000, 1)).rejects.toThrow(/SIGTERM/);
+        // FIFO không có bên ghi giữ pdftotext chờ đọc cho đến khi hết giờ.
+        const dir = mkdtempSync(join(tmpdir(), "pdf-timeout-"));
+        try {
+            const input = join(dir, "waiting.pdf");
+            execFileSync("mkfifo", [input]);
+            await expect(extractPdfFile(input, 1000, 100)).rejects.toThrow(/SIGTERM/);
+        } finally {
+            rmSync(dir, { recursive: true, force: true });
+        }
     });
 });
 
