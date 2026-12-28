@@ -63,16 +63,21 @@ export const SOURCE_IN_MEMORY_BYTES = 30 * 1024 * 1024;
 /** Tối đa 2 file lớn cùng lúc: mỗi file chiếm tới 400 MB đĩa tạm. */
 let bigFiles = 0;
 const bigFileWaiters: (() => void)[] = [];
-async function withBigFileSlot<T>(fn: () => Promise<T>): Promise<T> {
-    while (bigFiles >= 2) await new Promise<void>((resolve) => bigFileWaiters.push(resolve));
-    bigFiles++;
+export async function withBigFileSlot<T>(fn: () => Promise<T>): Promise<T> {
+    // Hết chỗ thì xếp hàng; người ra trao thẳng chỗ cho người đứng đầu hàng (khỏi bị người mới chen).
+    if (bigFiles >= 2) await new Promise<void>((resolve) => bigFileWaiters.push(resolve));
+    else bigFiles++;
     try {
         return await fn();
     } finally {
-        bigFiles--;
-        bigFileWaiters.shift()?.();
+        const next = bigFileWaiters.shift();
+        if (next) next();
+        else bigFiles--;
     }
 }
+/** Upload dừng giữa chừng mà không đóng kết nối (Fastify không tự hết giờ) → bỏ, khỏi giữ chỗ và file tạm mãi. App chờ 180 giây mỗi file. */
+const UPLOAD_MAX_MS = 170_000;
+const PDFTOTEXT_MAX_MS = 150_000;
 
 export function registerMoovAppRoutes(app: FastifyInstance) {
     /** POST /api/moov-app/activities/generate — sinh 1 Activity. BE chỉ gửi `activity` sang API lưu bài, bỏ `meta`. */
@@ -490,9 +495,8 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             for await (const chunk of file.file) void chunk;
             return busy();
         }
-        const declared = Number(req.headers["content-length"] ?? 0);
-        // Upload lớn chờ lượt trước khi ghi ra đĩa (đĩa tạm, không phải RAM).
-        if (declared > SOURCE_IN_MEMORY_BYTES) return withBigFileSlot(() => receive());
+        // Upload lớn chờ lượt trước khi ghi ra đĩa (đĩa tạm, không phải RAM). Không có Content-Length (gửi chunked) thì coi là lớn.
+        if (!(Number(req.headers["content-length"]) <= SOURCE_IN_MEMORY_BYTES)) return withBigFileSlot(() => receive());
         return receive();
 
         async function receive() {
@@ -507,9 +511,10 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
         async function fromDisk(onDisk: string) {
             // Đọc hết file trước khi trả lỗi: bỏ dở luồng upload thì request có thể treo. Ghi ra đĩa, không giữ cả file trong RAM.
             try {
-                await pipeline(upload.file, createWriteStream(onDisk));
+                await pipeline(upload.file, createWriteStream(onDisk), { signal: AbortSignal.timeout(UPLOAD_MAX_MS) });
             } catch (e) {
                 if ((e as { code?: string }).code === "FST_REQ_FILE_TOO_LARGE") return fail(413, "FILE_TOO_LARGE", "File lớn hơn 400MB.");
+                if ((e as Error).name === "AbortError" || (e as Error).name === "TimeoutError") return fail(408, "UPLOAD_TIMEOUT", "Tải file lên quá lâu, hãy thử lại.");
                 throw e;
             }
             // busboy có thể đặt cờ cắt sau mảnh cuối mà không ném lỗi (trước đây với toBuffer: test 11/15 lần ra 422).
@@ -663,9 +668,11 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             }
             let pdf: Awaited<ReturnType<typeof extractPdfFile>>;
             try {
-                pdf = await extractPdfFile(onDisk, SOURCE_MAX_CHARS * 4, Math.max(10_000, left() - 5_000));
+                pdf = await extractPdfFile(onDisk, SOURCE_MAX_CHARS * 4, PDFTOTEXT_MAX_MS);
             } catch (e) {
                 logger.warn({ err: e, kind: "pdf", big: true }, "source extract failed");
+                // Hết giờ không phải file hỏng: cho app thử lại.
+                if (/SIGTERM|SIGKILL|ABORT/i.test(String((e as Error).message))) return fail(502, "EXTRACT_TIMEOUT", "Đọc file quá lâu, hãy thử lại sau ít phút.");
                 return fail(422, "FILE_UNREADABLE", "Không đọc được file: file hỏng, có mật khẩu hoặc không phải tài liệu chữ (ví dụ ảnh đổi đuôi).");
             }
             if (isScannedPdf(pdf.text, pdf.pages)) {

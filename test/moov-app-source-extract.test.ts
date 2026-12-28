@@ -137,6 +137,19 @@ describe("POST /api/moov-app/sources/extract", () => {
         expect(withImages).toMatchObject({ file_kind: "pdf", images: [], image_info: { found: 0 } });
     });
 
+    it("không để lại file tạm, kể cả khi trả lỗi", async () => {
+        const { readdirSync } = await import("node:fs");
+        const { tmpdir } = await import("node:os");
+        const temp = () => readdirSync(tmpdir()).filter((x) => x.startsWith("source-")).length;
+        const before = temp();
+        await upload(new Uint8Array(30 * 1024 * 1024 + 1), "to.pdf");
+        await upload(padded("scan-2p.pdf"), "scan.pdf");
+        await upload("xin chào", "a.txt", "text/plain");
+        // fail() gửi trả lời ngay, thư mục tạm xoá trong finally ngay sau đó.
+        await new Promise((r) => setTimeout(r, 300));
+        expect(temp()).toBe(before);
+    });
+
     it("PDF scan > 30MB → 413 nhờ nén lại (không nạp cả file vào RAM để OCR)", async () => {
         const r = await upload(padded("scan-2p.pdf"), "scan.pdf", "application/pdf");
         expect(r.status).toBe(413);
