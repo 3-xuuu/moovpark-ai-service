@@ -15,6 +15,7 @@ import { crossedPairs,
     evalArithmetic,
     parseJson,
     askedWordBox,
+    passageWords,
     correctCount,
     unmathBlanks,
     requestedCount,
@@ -5086,7 +5087,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(() => toActivity(b1, { ...raw, task: "x".repeat(3960) })).toThrow(/task exceeds 3900 characters/);
         // Giáo viên dặn dài hơn chuẩn ("viet 200 tu" cho thư IELTS 150 từ): giữ câu chuẩn, thêm mục tiêu của giáo viên; ngắn hơn chuẩn hay không phải độ dài thì thôi.
         const letter = ofType("WRITING", { content_language: "en", writing_guide: { rubric: "IELTS_GENERAL", task_type: "IELTS_TASK_1" }, instructions: "viet 200 tu" });
-        expect(markdown(toActivity(letter, { ...raw, task: "Write a letter to your landlord.\n\nWrite at least 150 words." }))).toBe("Write a letter to your landlord.\n\nWrite at least 150 words.\n\nAim for about 200 words.");
+        expect(markdown(toActivity(letter, { ...raw, task: "Write a letter to your landlord. Begin with \"Dear ...,\".\n\nWrite at least 150 words." }))).toBe("Write a letter to your landlord. Begin with \"Dear ...,\".\n\nWrite at least 150 words.\n\nAim for about 200 words.");
         expect(markdown(toActivity({ ...ielts, instructions: "viết 80 từ" }, { ...raw, task: "Discuss both views.\n\nWrite at least 250 words." }))).toBe("Discuss both views.\n\nWrite at least 250 words.");
         const points = (content_points: string[]) => toActivity(b1, { ...raw, content_points }).content.aiGuide;
         expect(points(["Discuss key advantages such as flexibility, reduced commute time, and better work-life balance", "State the action wanted (e.g., refund, repair).", "Give reasons, for example cost and time", "Explain your view (like most people)"])).toMatchObject({
@@ -5234,12 +5235,78 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(make("word bank", long)).toBe(long);
     });
 
+    it("PASSAGE: số từ giáo viên dặn cho bài đọc (28/12: dặn 250 ra 196–214, dặn 300 ra 191–234)", () => {
+        const size = (instructions: string | null, over: object = {}) => {
+            const w = passageWords(ofType("PASSAGE", { instructions, source: null, ...over }));
+            return w && [w.min, w.max, w.aim];
+        };
+        for (const t of ["bai doc 250 tu, 5 cau hoi", "bài đọc khoảng 250 từ", "viết đoạn văn dài 250 chữ", "passage of about 250 words", "a 250-word passage", "5 câu hỏi, bài đọc 250 từ nhé", "bài đọc 250 từ 5 câu hỏi", "dài tầm 250 từ", "bài đọc 250 từ về động vật", "viết bài đọc khoảng 250 từ về chủ đề gia đình", "a 250-word passage about animals", "bài đọc tiếng Anh 250 từ", "bài đọc 250 từ trình độ A2", "bài đọc dài 250 từ cho lớp 5", "bài đọc ~250 từ", "bai doc 250tu", "bài đọc 250 từ kèm 5 câu hỏi", "bài đọc 250 từ, 5 câu hỏi, giải thích ngắn", "5 cau hoi trac nghiem, 250 tu"]) expect(size(t), t).toEqual([213, 288, 250]);
+        for (const t of ["80-100 từ", "đoạn văn 80 - 100 từ, 4 câu hỏi", "từ 80 đến 100 từ", "bai doc tu 80 toi 100 tu", "between 80 and 100 words"]) expect(size(t), t).toEqual([80, 100, 90]);
+        for (const t of ["ít nhất 200 từ", "bai doc toi thieu 200 tu", "at least 200 words", "bài đọc 200 từ trở lên", "bài đọc trên 200 từ", "không dưới 200 từ"]) expect(size(t), t).toEqual([200, 280, 230]);
+        for (const t of ["bài đọc không quá 120 từ", "toi da 120 tu", "no more than 120 words", "dưới 120 từ", "bai doc k qua 120 tu", "120 từ trở xuống"]) expect(size(t), t).toEqual([72, 120, 102]);
+        // Số từ của phần khác, từ vựng, số quá nhỏ hay quá lớn: chạy như cũ.
+        for (const t of [null, "mỗi đoạn 50 từ", "3 đoạn, mỗi đoạn 50 từ", "học 50 từ mới", "có 30 từ vựng về động vật", "bài đọc 3 câu", "không cần 250 từ", "giải thích 100 từ", "20 từ", "bài đọc 5000 từ", "bài đọc 200 đến 100 từ", "giải thích đáp án (tối đa 50 từ)", "giải thích ngắn gọn, không quá 50 từ", "explanation: up to 40 words", "trả lời ngắn, dưới 30 từ", "từ vựng: 50 từ", "vocabulary: 50 words", "học từ mới, 50 từ", "bài đọc có từ mới (30 từ), 5 câu hỏi", "mỗi đoạn: 50 từ", "3 paragraphs: 50 words each", "đoạn 1: 100 từ, đoạn 2: 150 từ", "đoạn 1 100 từ, đoạn 2 150 từ", "câu hỏi cuối: viết đoạn văn 50 từ", "bài đọc ngắn, học sinh viết đoạn văn 50 từ", "bài đọc có 30 từ về động vật", "bài đọc 1.200 từ", "a 1,200-word passage", "bài đọc 1,500 từ"]) expect(size(t), String(t)).toBeNull();
+        // Vế trống chủ thuộc về vế ngay trước; đã có bài đọc thì "viết đoạn văn" là phần học sinh (review 28/12).
+        for (const t of ["lời giải: tối đa 50 từ", "lời giải ngắn, dưới 40 từ", "tóm tắt: 50 từ", "summary: 50 words", "gợi ý: 30 từ", "từ khó: 30 từ", "word list: 50 words", "ghi chú (dưới 40 từ)", "mở bài: 50 từ", "phần 1: 100 từ", "hội thoại: 100 từ", "tóm tắt bài đọc, 50 từ", "bài đọc ngắn, 5 câu hỏi, viết đoạn văn 50 từ"]) expect(size(t), t).toBeNull();
+        for (const t of ["5 câu hỏi, 200 từ", "độ dài: 200 từ", "bài đọc về mèo. Khoảng 200 từ", "3 đoạn, 200 từ", "Reading passage (200 words), 5 questions", "viết đoạn văn 200 từ, 5 câu hỏi", "viết bài đọc 200 từ"]) expect(size(t), t).toEqual([170, 230, 200]);
+        expect(size("bài đọc 250 từ", { source: { kind: "TEXT", text: "Tom likes blue." } })).toBeNull();
+        expect(size("bài đọc 250 từ", { requested_type: "LISTENING" })).toBeNull();
+        expect(size("bài đọc 250 từ", { content_language: "zh" })).toBeNull();
+        const user = (instructions: string | null) => String(buildActivityMessages(ofType("PASSAGE", { instructions, source: null, content_language: "vi" }))[1]?.content);
+        expect(user("bài đọc 250 từ")).toMatch(/the whole passage has 213 to 288 words \(every syllable [^)]*\)\. Write all 4 paragraphs of about 65 words each/);
+        expect(user("bài đọc 60 từ")).toMatch(/Write one paragraph of about 62 words/);
+        expect(user(null)).not.toMatch(/whole passage has/);
+    });
+
+    it("PASSAGE lệch số từ → soạn lại một lần; bài chỉ lệch độ dài hơn bài có lỗi khác, không bao giờ thành 422", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        type Draft = { words: number; questions?: number; title?: string; disputed?: boolean };
+        const spy = vi.spyOn(gateway, "streamChat");
+        const run = async (instructions: string, ...drafts: Draft[]) => {
+            let writes = 0;
+            spy.mockReset().mockImplementation(async (p) => {
+                const checked = p.messages.map((m) => String(m.content)).find((m) => m.includes('<data type="tfng_check_input">{'));
+                const d = drafts[Math.min(writes, drafts.length - 1)]!;
+                const content = checked
+                    ? { answers: ["q1", "q2", "q3"].map((id) => ({ id, answer: id === "q1" && checked.includes("Disputed") ? "FALSE" : "TRUE", why: "" })) }
+                    : { title: d.title ?? "Colors", passage: `Tom likes blue${" very much".repeat((d.words - 3) / 2)}.`, explanation: "Tom likes blue.", questions: Array.from({ length: d.questions ?? 2 }, (_, i) => ({ kind: "TFNG", prompt: `${d.disputed ? "Disputed" : "Tom likes"} ${i}.`, answer: "TRUE" })) };
+                if (!checked) writes++;
+                return { content: JSON.stringify(content), usage: { promptTokens: 1, completionTokens: 1 }, model: "test" } as never;
+            });
+            const r = await generateActivity(ofType("PASSAGE", { instructions, source: null, topic: `Colors ${JSON.stringify(drafts)}`, subject: "English", content_language: "en", lesson_kind: "STANDARD", section: null }));
+            return [writes, (r.activity.content.blocks as { markdown: string }[])[0]!.markdown.split(" ").length, (r.activity.content.questions as unknown[]).length];
+        };
+        const [plain, two] = ["bài đọc 101 từ", "bài đọc 101 từ, 2 câu hỏi"];
+        try {
+            expect(await run(plain, { words: 101 })).toEqual([1, 101, 2]);
+            expect(await run(plain, { words: 61 }, { words: 95 })).toEqual([2, 95, 2]);
+            expect(await run(plain, { words: 61 }, { words: 75 })).toEqual([2, 75, 2]);
+            expect(await run(plain, { words: 75 }, { words: 61 })).toEqual([2, 75, 2]);
+            expect(await run(two, { words: 101, questions: 1 }, { words: 75 })).toEqual([2, 75, 2]);
+            expect(await run(two, { words: 75 }, { words: 101, questions: 1 })).toEqual([2, 75, 2]);
+            expect(await run(two, { words: 75 }, { words: 101, disputed: true })).toEqual([2, 75, 2]);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it("đề thư IELTS thiếu lời chào thì server thêm; email A2 dặn chỉ hỏi điều em biết (prod 28/12)", () => {
+        const letter = (task: string) => String((toActivity(ofType("WRITING", { content_language: "en", topic: "moving house", instructions: null, writing_guide: { rubric: "IELTS_GENERAL", task_type: "IELTS_TASK_1" } }), { title: "A letter", task: `${task}\n\nWrite at least 150 words.`, content_points: ["describe the house"] }).content.prompt as { markdown: string }[])[0]!.markdown);
+        expect(letter("Write a letter to your friend about your new house.")).toMatch(/Write at least 150 words\.\n\nBegin your letter as follows:\n\nDear \.+,$/);
+        expect(letter('Write a letter to your friend. Start with "Hi Sam,".')).not.toMatch(/Dear/);
+        expect(letter('Write a letter to your friend. Begin your letter with "Dear Alex,".').match(/Dear/g)).toHaveLength(1);
+        const user = (rubric: string, task_type: string) => String(buildActivityMessages(ofType("WRITING", { content_language: "en", topic: "lost bag", writing_guide: { rubric, task_type } }))[1]?.content);
+        expect(user("CAMBRIDGE_A2_KEY", "EMAIL")).toMatch(/it happened to the learner/);
+        expect(user("CAMBRIDGE_B1_PRELIMINARY", "EMAIL")).not.toMatch(/it happened to the learner/);
+    });
+
     it("lời dặn lặp từ đệm nhiều lần không làm treo máy chủ (review 28/12)", () => {
         const start = performance.now();
-        for (const w of ["cau hoi", "cau", "bai doc", "co", "cho co", "co dung", "tu", "cho tu", "5 o trong", "2 dap an", "trong do", "doc to", "cac cau", "nguyen van", "choose the", "the word", "khung tu", "use", "dung sai"]) {
+        for (const w of ["cau hoi", "cau", "bai doc", "co", "cho co", "co dung", "tu", "cho tu", "5 o trong", "2 dap an", "trong do", "doc to", "cac cau", "nguyen van", "choose the", "the word", "khung tu", "use", "dung sai", "bai", "doan van", "250 tu", "short passage", "80 den", "1"]) {
             const t = `${w} `.repeat(Math.floor(1900 / (w.length + 1))) + "x";
             trueFalseOnly(t);
             correctCount(t);
+            passageWords(ofType("PASSAGE", { instructions: `${t} 5 tu`, source: null }));
             for (const type of ["MCQ", "PASSAGE", "LISTENING", "FILL_BLANK"] as const) requestedCount(type, t);
             askedWordBox({ text: "A {{1}}.", blanks: [{ answers: ["cow"] }] }, ofType("FILL_BLANK", { instructions: t }));
             buildActivityMessages(ofType("SPEAKING", { instructions: t, source: { kind: "TEXT", text: "Tom runs." } }));

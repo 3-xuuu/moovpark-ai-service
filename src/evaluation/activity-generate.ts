@@ -1261,6 +1261,13 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     const questions = input.requested_type === "LISTENING" ? requestedCount("LISTENING", input.instructions) : null;
     const counts = questions && `Write exactly ${questions} ${questions === 1 ? "question" : "questions"}. The number of script lines, minutes or speakers is a different number.`;
     const trueFalse = (input.requested_type === "PASSAGE" || input.requested_type === "LISTENING") && trueFalseOnly(input.instructions) && "When you write true/false statements, use only TRUE and FALSE as TFNG answers, never NOT_GIVEN.";
+    // Dặn 250 từ thì model viết 196–214, dặn 300 thì 191–234 (đo 28/12): chia sẵn thành đoạn cho dễ đủ.
+    const size = passageWords(input);
+    const parts = size && Math.max(1, Math.round(size.aim / 60));
+    const each = size && parts && Math.round((size.aim * 1.04) / parts);
+    const length = size && parts && each && `The teacher set the length: the whole passage has ${size.min} to ${size.max} words${input.content_language.startsWith("vi") ? " (every syllable between two spaces is one word)" : ""}. Write ${parts === 1 ? "one paragraph" : `all ${parts} paragraphs`} of about ${each} words${parts === 1 ? "" : " each"}, about ${Math.max(3, Math.round(each / 10.5))} sentences per paragraph.`;
+    // Chủ đề "lost bag": đề kể bạn mất cặp rồi bắt em tả cái cặp, nói nó ở đâu (prod 28/12: 2/2).
+    const email = input.writing_guide && writingTaskKey(input.writing_guide) === "CAMBRIDGE_A2_KEY/EMAIL" && "The learner can only write about what the learner knows: the learner's own things, plans, feelings and opinions, or questions to the friend. When the topic is something that goes wrong (something lost, broken or late, being ill), it happened to the learner, and the friend asks about it or can help, unless the topic or the teacher says it happened to the friend. Never ask the learner to tell the friend facts about the friend's own things or life.";
     const copied = sentenceSource(input) && "The teacher wants sentences that are already in source_text: copy each one word for word (part of a longer sentence is fine when it is a complete sentence by itself), choosing ones of at most 200 characters, with no symbols or links, that suit the learner. The only change allowed: write numbers as words.";
     const gaps = gapLesson(input) ? LETTER_GAP_RULE : null;
     const forms = !gaps && wordFormLesson(input)
@@ -1270,7 +1277,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     const facts = spelling || data.source_text?.trim() || !vietnameseLesson(input) || input.content_language !== "vi" ? null : topicFacts(input.topic?.trim() || (input.objective ?? ""));
     // "Match people with hobbies": model cho cả 4–5 người cùng nói, giọng đọc chỉ có hai (prod 27/12: 3/5 lượt 422).
     const cast = input.requested_type === "LISTENING" ? "Only one or two people speak in the script (with two: one female voice, one male voice). When the task is about more people, such as matching people with hobbies, these speakers talk about the others by name; the others never speak." : null;
-    const notes = [script, cast, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling, tones, times, forms, gaps, facts, counts, trueFalse, copied].filter(Boolean).join("\n");
+    const notes = [script, cast, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling, tones, times, forms, gaps, facts, counts, trueFalse, length, email, copied].filter(Boolean).join("\n");
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
@@ -3653,6 +3660,8 @@ const BUILDERS: Record<SupportedType, Builder> = {
             // Giáo viên dặn dài hơn chuẩn của đề ("viết 200 từ" cho thư IELTS 150 từ): giữ câu chuẩn, thêm mục tiêu của giáo viên. Dưới 20 từ không phải độ dài ("2 từ nối").
             const asked = Math.max(...Object.values(statedLengths(teacherInstructions(input.instructions))));
             if (asked > Math.max(words ?? 0, 20) && asked <= 2000 && !new RegExp(`(?<!\\d)${asked}(?!\\d)`).test(task)) task = `${task}\n\nAim for about ${asked} words.`;
+            // Đề thật luôn cho sẵn lời chào; model quên ở khoảng nửa số thư, soạn lại chưa chắc nhớ (prod 28/12).
+            if (guide.task_type === "IELTS_TASK_1" && !/\bdear\b|\b(?:begin|start) (?:your letter|the letter|with)\b/i.test(task)) task = `${task}\n\nBegin your letter as follows:\n\nDear ....................,`;
         }
         const content: C = { prompt: [{ type: "TEXT", markdown: task }], maxWords };
         if (guide) {
@@ -4089,6 +4098,46 @@ const PASSAGE_LENGTH = {
     before: /(?<!\p{L})(?:bài đọc|bai doc|bài nghe|bai nghe|bài văn|bai van|đoạn|doan|văn bản|van ban|truyện|truyen|passage|text)(?: (?:văn|van|đọc|doc|trích|trich))?\s*(?:ngắn |ngan )?(?:gồm|gom|có|co|dài|dai|khoảng|khoang|~|of)?\s*$/iu,
     after: /^\s*(?:ngắn|ngan|văn|van)(?!\p{L})/iu,
 };
+// Số từ của bài đọc: cả vế phải khớp như các mẫu ở `requestClauses` ("mỗi đoạn 50 từ", "học 20 từ mới", "bài viết 100 từ" thì không).
+const PASSAGE_WORDS = /^(?:(?:hay|nho|viet|soan|tao|cho|em|mot|1 (?:bai|doan|van)|bai|doc|hieu|doan|van|ban|truyen|tieng (?:anh|viet)|ngan|dai|co|gom|do|la|phai|khoang|tam|chung|tu|write|make|create|a|an|the|short|long|reading|passage|text|story|paragraph|of|with|about|around|between|length|please) )*(?:(it nhat|toi thieu|(?:khong|ko|k) duoi|tren|hon|at least|minimum|more than|over)|(toi da|(?:khong|ko|k) qua|duoi|at most|up to|no more than|max|maximum|under) )? ?(?:khoang )?(\d{2,4})(?: ?(?:-|–|den|toi|to|and) ?(\d{2,4}))?(?: ?(?:tu|chu|words?)|-word)(?:( tro len| or more)|( tro xuong| or less)|(?: (?:reading|short|passage|text|story|paragraph|long|nhe|thoi|cho bai doc|in length))*)(?: (?:va |voi |co |gom |kem |and |with )?\d+ (?:cau|questions?)(?: .*)?|( (?:ve|about|on|trinh do|level|cho (?:lop|hoc sinh|hs|be)) .*))?$/u;
+const PASSAGE_NOUN = /(?<!\p{L})(?:bai doc|bai van|doan|van ban|truyen|passage|text|story|reading|paragraph)(?!\p{L})/u;
+// Vế nói con số thuộc về phần khác đã bị cắt rời ("từ vựng: 50 từ", "giải thích ngắn gọn, không quá 50 từ"): chỉ nhận vế có ghi rõ là bài đọc. Bài học sinh phải viết thì không bao giờ (review 28/12).
+const OTHER_LENGTH = /(?<!\p{L})(?:tom tat|summary|summari[sz]e|tu vung|tu moi|giai thich|tra loi|dap an|moi|tung|cau|vocabulary|explanations?|answers?|each|per)(?!\p{L})/u;
+const LEARNER_WRITES = /(?<!\p{L})(?:cau (?:hoi )?cuoi|viet lai|sau (?:do|khi)|hoc sinh viet|hs viet|last question|rewrite)(?!\p{L})/u;
+/** Khoảng số từ giáo viên dặn cho bài đọc AI tự viết. Có tài liệu thì bài đọc chép từ tài liệu; tiếng không cách giữa các từ thì không đếm được: không xét. */
+export function passageWords(input: Pick<ActivityGenerateRequestT, "requested_type" | "instructions" | "source" | "content_language">): { min: number; max: number; aim: number } | null {
+    if (input.requested_type !== "PASSAGE" || input.source?.text?.trim() || /^(?:zh|ja|th|lo|km|my)(?![a-z])/i.test(input.content_language) || /\d[.,]\d{3}(?!\d)/.test(input.instructions ?? "")) return null;
+    const clauses = requestClauses((input.instructions ?? "").replace(/(\d)\s*[-–]\s*(?=\d)/g, "$1-").replace(/~\s*(?=\d)/g, "khoảng "));
+    const found = clauses.map((x) => PASSAGE_WORDS.exec(x)).filter((x) => x !== null);
+    const m = found[0];
+    // Hai độ dài ("đoạn 1: 100 từ, đoạn 2: 150 từ") thì không biết cả bài bao nhiêu.
+    if (!m || found.length > 1 || clauses.some((x) => LEARNER_WRITES.test(x))) return null;
+    const named = PASSAGE_NOUN.test(m[0]);
+    if (!named && clauses.some((x) => x !== m[0] && OTHER_LENGTH.test(x.replace(/^\d+ cau(?: hoi)?(?!\p{L}).*$/u, "")))) return null;
+    // Vế trống chủ ("lời giải: 50 từ", "gợi ý: 30 từ") thuộc về vế ngay trước: chỉ nhận khi vế đó là bài đọc, "độ dài" hay số câu hỏi.
+    const prev = clauses[clauses.indexOf(m[0]) - 1];
+    if (!named && prev && !PASSAGE_NOUN.test(prev) && !/^(?:do dai|length|\d+ (?:cau|questions?)(?: .*)?)$/u.test(prev)) return null;
+    // "bài đọc ngắn, 5 câu hỏi, viết đoạn văn 50 từ": đã có bài đọc thì đoạn văn là phần học sinh viết.
+    if (/^(?:(?:hay|nho|em) )*(?:viet|write) /u.test(m[0]) && clauses.some((x) => x !== m[0] && /(?<!\p{L})(?:bai doc|reading|passage)(?!\p{L})/u.test(x))) return null;
+    const n = Number(m[3]), to = Number(m[4] ?? 0);
+    // "bài đọc có 30 từ về động vật" là từ vựng.
+    if (Math.max(n, to) > 1000 || n < 30 || (to && to < n) || (m[7] && (!named || n < 80))) return null;
+    if (to) return { min: n, max: to, aim: Math.round((n + to) / 2) };
+    if (m[1] || m[5]) return { min: n, max: Math.round(n * 1.4), aim: Math.round(n * 1.15) };
+    if (m[2] || m[6]) return { min: Math.round(n * 0.6), max: n, aim: Math.round(n * 0.85) };
+    return { min: Math.round(n * 0.85), max: Math.round(n * 1.15), aim: n };
+}
+const passageLength = (c: C) => (c.blocks as { markdown: string }[]).map((b) => b.markdown).join(" ").split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+/** Lỗi duy nhất của lượt đó là độ dài bài đọc (`passageLengthProblem` đứng cuối cùng). */
+const onlyLength = (message: string) => /^the passage has \d+ words/.test(message);
+/** Bài đọc lệch số từ giáo viên dặn → lỗi mềm. Đứng ngoài `contentProblem`: bước bỏ câu tranh cãi gọi lại hàm đó và sai là 422, lệch vài từ thì không đáng (đo 28/12: 1/18 lượt). */
+function passageLengthProblem(input: ActivityGenerateRequestT, c: C): { soft: boolean; message: string } | null {
+    const size = passageWords(input);
+    if (!size) return null;
+    const wrote = passageLength(c);
+    if (wrote >= size.min && wrote <= size.max) return null;
+    return { soft: true, message: `the passage has ${wrote} words but the teacher asked for ${size.min} to ${size.max}; ${wrote < size.min ? `add about ${size.aim - wrote} words of new detail to the passage` : `cut about ${wrote - size.aim} words from the passage`} and keep every question answerable from it` };
+}
 // "bài đọc 5 câu" chỉ là độ dài khi hết vế ở đó: "bài đọc 4 câu dễ, 2 câu khó" là 6 câu hỏi.
 const LENGTH_ENDS = /^\s*(?:(?:ngắn|ngan|văn|van|dài|dai|đơn giản|don gian)\s*)?(?:$|[.,;:(\n]|(?:và|va|gồm|gom)(?!\p{L}))/iu;
 const TRUE_FALSE = /^(?:(?:bai|bai doc|bai nghe|dang|kieu|chi|toan|use|su dung|gom|co|ra|cho|viet|soan|tao|tra loi|chon|xac dinh|danh dau|only|all|make|write|\d+|cau|hoi|menh de|nhan dinh|questions?|statements?) )*(?:true ?(?:or |and |[/-] ?)?false|t ?\/ ?f|dung ?(?:hay |hoac |va |[/-] ?)?sai)(?: (?:questions?|statements?|thoi|only))*$/u;
@@ -4540,7 +4589,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     }
     const labels = mediaLabels(input.available_media, input.source?.text);
     const media = mediaProblem(type, content, labels);
-    const found = contentProblem(input, type, title, content as C) ?? (media ? { message: media, soft: true } : null);
+    const found = contentProblem(input, type, title, content as C) ?? (media ? { message: media, soft: true } : null) ?? (type === "PASSAGE" ? passageLengthProblem(input, content as C) : null);
     const repaired = repairedPairs.get(content)?.note;
     // Bài dự phòng vẫn là bản đã xoá icon ("Có 12 chiếc."): câu cụt nhẹ hơn để bé đếm cả icon trong câu.
     const noun = nouns.length ? `name the thing in words after the number (found "${nouns[0]}"): emoji in a sentence are removed because the picture row already shows them, so write for example "12 chiếc bánh quy"` : undefined;
@@ -5219,6 +5268,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
     // Bài lượt đầu dùng được (chỉ lặp câu/đáp số, hoặc lỗi mềm đã sửa sẵn như thứ tự phép nhân): lượt làm lại hỏng thì trả bài này thay vì 422.
     let fallback: Activity | undefined;
     let fallbackSoft = false;
+    let fallbackOffLength = false;
     let fallbackBanked = false;
     const checkedBlanks = new WeakSet<Activity>();
     const checkedMcq = new WeakSet<Activity>();
@@ -5326,9 +5376,12 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 const repaired = repairedPairs.get(fallback.content);
                 // Câu trắc nghiệm đã bị cắt lựa chọn (mất cả lời giải) cũng vậy: lượt làm lại đủ lựa chọn mà chỉ lỗi mềm thì hơn, bước kiểm bên dưới xét tiếp.
                 const trimmed = fallbackSoft && checkedMcq.has(fallback);
+                // Lượt làm lại chỉ lệch độ dài bài đọc thì hơn bài dự phòng có lỗi khác; cả hai chỉ lệch độ dài thì lấy lượt gần số giáo viên dặn hơn (review 28/12).
+                const off = (a: Activity) => Math.abs(passageLength(a.content) - (passageWords(input)?.aim ?? 0));
+                const nearer = !!softError.activity && onlyLength((error as Error).message) && (!fallbackOffLength || off(softError.activity) < off(fallback));
                 // Đề nói hỏi về tranh không có thì em không trả lời được: lượt làm lại chỉ lỗi mềm khác thì hơn.
                 // Câu đọc to còn chữ số thì máy chấm phát âm không so được: lượt viết bằng chữ mà bị chê "không có trong tài liệu" ("9th" → "ninth") vẫn hơn (review 28/12).
-                const weak = trimmed || (fallback.type === "SPEAKING" && /^write every number/.test(lastError)) || (fallback.type === "TALK" && /no picture comes with it/.test(lastError)) || /asked for the question type/.test(lastError) || (checkedMatch.has(fallback) && !cleanMatch.has(fallback)) || (repaired && (repaired.clash || lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
+                const weak = trimmed || (fallback.type === "SPEAKING" && /^write every number/.test(lastError)) || nearer || (fallback.type === "TALK" && /no picture comes with it/.test(lastError)) || /asked for the question type/.test(lastError) || (checkedMatch.has(fallback) && !cleanMatch.has(fallback)) || (repaired && (repaired.clash || lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
                 // Bài ghép cặp đã biết là nối chéo được mà không bỏ bớt được cặp nào: cũng vậy.
                 // Lượt làm lại còn nguyên cặp nối chéo thì không hơn bài đã bỏ cặp.
                 const worse = !!repaired && !!softError.activity && !!repairedPairs.get(softError.activity.content)?.clash;
@@ -5342,7 +5395,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                     const { fresh } = error as { fresh?: boolean };
                     if (fresh) last++;
                     lastOutput = fresh ? "" : result.content;
-                    if (softError.soft && softError.activity && !fallback) [fallback, fallbackSoft] = [softError.activity, true];
+                    if (softError.soft && softError.activity && !fallback) [fallback, fallbackSoft, fallbackOffLength] = [softError.activity, true, onlyLength(lastError)];
                     continue;
                 }
                 logger.warn({ type: input.requested_type, reason: (error as Error).message }, "activity language still off after retry, returned anyway");
@@ -5672,7 +5725,13 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             lastOutput = result.content;
             continue;
         }
-        const disputes = activity.type === "PASSAGE" || activity.type === "LISTENING" ? await disputedTfng(activity, usage, signal) : [];
+        let disputes = activity.type === "PASSAGE" || activity.type === "LISTENING" ? await disputedTfng(activity, usage, signal) : [];
+        // Lượt đầu chỉ lệch độ dài mà câu nào cũng rõ: hơn lượt soạn lại phải bỏ câu, có khi thành 422 (review 28/12).
+        if (disputes.length && attempt >= last && fallback && fallback !== activity && fallbackOffLength && !(await disputedTfng(fallback, usage, signal)).length) {
+            logger.warn({ disputes }, "PASSAGE TFNG disputed after the length rewrite, first activity returned");
+            activity = fallback;
+            disputes = [];
+        }
         const disputed = disputes.map((d) => d.id);
         if (disputed.length) {
             const text = activity.type === "LISTENING" ? "script" : "passage";
