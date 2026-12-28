@@ -2015,7 +2015,7 @@ export function emojiProblem(type: SupportedType, content: C): string | null {
     ].filter(Boolean);
     return problems.length ? problems.join("; also ") : null;
 }
-const NO_GAP_TASK = /\bcomplete (?:the|this|each) (?:sentence|text|line|dialogue|conversation)|(?<!\p{L})(?:hoàn thành câu|điền[^.?!\n]{0,40}(?:chỗ|ô) trống)/iu;
+const NO_GAP_TASK = /\bcomplete (?:the|this|each) (?:sentence|question|text|line|dialogue|conversation)|\bchoose the (?:correct|best|right) (?:words?|question|form) to (?:make|start|begin|ask|finish)\b(?![^.:?!\n]* (?:of|with|pattern)\b)|\bto complete it\b|(?<!\p{L})(?:hoàn thành câu|điền[^.?!\n]{0,40}(?:chỗ|ô) trống)/iu;
 function layoutProblem(type: SupportedType, content: C): string | null {
     const fields = stringFields(content);
     // Mọi đáp án học sinh gõ (FILL_BLANK, câu điền của PASSAGE…) nằm ở "answers"/"answer".
@@ -2042,7 +2042,7 @@ function layoutProblem(type: SupportedType, content: C): string | null {
         const question = (Array.isArray(content.prompt) ? content.prompt as { markdown?: unknown }[] : []).map((b) => String(b?.markdown ?? "")).join("\n");
         // "Choose the correct word to complete the sentence: Yesterday, I went to the park" (26/12): câu cần điền không chừa chỗ trống nên in luôn đáp án.
         // Đáp án phải có chữ cái: "5 + ? = 10" (đáp án 5), "$4 \times \ldots = 16$" có sẵn số đó ở vế khác. "She (like / likes) apples" thì chỗ chọn đã nằm trong ngoặc.
-        if (NO_GAP_TASK.test(question) && !/(?:\\?_){2,}|\.{3,}|…|\[\s*\]|\(\s*\)|□|\([^()\n]*\/[^()\n]*\)/u.test(question) && answers.some((a) => /\p{L}/u.test(a) && words(question).includes(words(a)))) {
+        if (NO_GAP_TASK.test(question) && !/(?:\\?_){2,}|\.{3,}|…|\[\s*\]|\(\s*\)|□|\([^()\n]*\/[^()\n]*\)/u.test(question) && answers.some((a) => /\p{L}/u.test(a) && a.split(/\s+\/\s+/).every((part) => words(question).includes(words(part))))) {
             return "the sentence to complete has no gap, so it already shows the answer; write ______ in place of the missing word";
         }
         const tokens = [...question.matchAll(EMOJI_TOKEN)].map((m) => ({ kind: sameEmoji(m[0]), start: m.index!, end: m.index! + m[0].length }));

@@ -135,8 +135,9 @@ describe("lỗi soạn bài khác thấy ở giáo trình Explorer A1 (prod 27/1
         expect(prompt("Choose the correct past simple forms for **sleep** and **wear**.\n\nLast night, I **slept** well. She **wore** a hat.", "slept / wore", "sleeped / weared", "slept / weared")).toBe("Choose the correct past simple forms for **sleep** and **wear**.\n\nLast night, I ___ well. She ___ a hat.");
         expect(prompt("Which two words rhyme? **cat**, **hat**, **dog**", "cat / hat", "cat / dog")).toContain("**cat**");
         expect(prompt("Which is the correct past form? Look at **went** and **go**.", "went", "go")).not.toContain("___");
-        // Thiếu một phần, đã có chỗ trống, hay không bảo hoàn thành câu: giữ câu.
-        expect(prompt("Complete the sentence: I **went** to the park and I saw a dog.", "went / saw", "go / see")).not.toContain("___");
+        // Chỉ một phần in đậm: code không tự mở lại được, nhưng câu vẫn in đủ đáp án → lỗi mềm, model làm lại.
+        expect(() => prompt("Complete the sentence: I **went** to the park and I saw a dog.", "went / saw", "go / see")).toThrow(/has no gap/);
+        // Đã có chỗ trống, hay không bảo hoàn thành câu: giữ câu.
         expect(prompt("Complete: I **went** home. She ___ home too.", "went", "goes")).toContain("I went home. She ___ home too.");
         expect(prompt("Which word in \"I **went** home\" is a verb?", "went", "home")).not.toContain("___");
         // Chữ in đậm trong lời dặn, hay sau "the verb": chữ được hỏi tới (động từ, danh từ không đổi dạng thì trùng đáp án).
