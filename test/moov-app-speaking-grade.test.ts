@@ -16,7 +16,7 @@ let upstreamUrl = "";
 type Reply = { status: number; body: unknown };
 /** Kết quả máy chấm theo chữ của file ghi âm (file giả = chữ UTF-8); `{ "/score": …, "/speech": … }` khi hai đường trả khác nhau (TOEIC câu 1–2). */
 let engine: Record<string, Reply | Record<string, Reply>> = {};
-let seen: { path?: string; headers: IncomingMessage["headers"]; body: { text?: string; audio_b64?: string; phone_caps?: unknown; pron_budget_s?: number; deadline_s?: number } }[] = [];
+let seen: { path?: string; headers: IncomingMessage["headers"]; body: { text?: string; audio_b64?: string; phone_caps?: unknown; window_words?: number; pron_budget_s?: number; deadline_s?: number } }[] = [];
 const KEY = { "X-AI-Service-Key": process.env.AI_SERVICE_KEY ?? "" };
 
 /** Kết quả /speech: các từ cách nhau dấu cách; `unsure` vị trí từ máy nghe không chắc; `pron` điểm âm cả bài (null = không chấm âm). */
@@ -125,11 +125,11 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect(q1.corrections).toEqual([{ start: 2, end: 9, original: "like go", suggestion: "like going", type: "VERB_FORM", explanation: "Sau like dùng động từ thêm -ing." }]);
         expect(q1.transcript.text.slice(2, 9)).toBe("like go");
         expect(b.feedback.summary).toMatch(/Em/);
-        expect(b.meta).toMatchObject({ rubric_version: "3", prompt_version: "speaking-grade-3", engine: "whisper-large-v3-turbo+moov-gop/gop1-test" });
+        expect(b.meta).toMatchObject({ rubric_version: "4", prompt_version: "speaking-grade-3", engine: "whisper-large-v3-turbo+moov-gop/gop1-test" });
         expect(b.meta.model).toBeTruthy();
         // Gửi máy chấm: khoá dịch vụ, mức chấm chặt âm, ngân sách chấm âm (một phần: 45 giây), hạn trong 5–95 giây.
         expect(seen[0]!.headers["x-pronun-key"]).toBe("svc-key");
-        expect(seen[0]!.body).toMatchObject({ phone_caps: [[-3, 70], [-5, 55]], pron_budget_s: 45 });
+        expect(seen[0]!.body).toMatchObject({ phone_caps: [[-3, 70], [-5, 55]], window_words: 10, pron_budget_s: 45 });
         expect(seen[0]!.body.deadline_s).toBeGreaterThanOrEqual(5);
         expect(seen[0]!.body.deadline_s).toBeLessThanOrEqual(95);
     });
@@ -390,10 +390,10 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect(b.feedback.summary).toBe("Bạn đọc rõ ràng và đủ cả đoạn văn.");
         expect(b.feedback.strengths).toContain(FULL);
         expect(b.feedback.next_steps[0]).toBe("Luyện lại cách đọc các từ “hours”.");
-        expect([b.meta.model, b.meta.prompt_tokens, b.meta.rubric_version, b.meta.engine]).toEqual([null, 0, "3", "whisper-large-v3-turbo+moov-gop/gop1-test"]);
+        expect([b.meta.model, b.meta.prompt_tokens, b.meta.rubric_version, b.meta.engine]).toEqual([null, 0, "4", "whisper-large-v3-turbo+moov-gop/gop1-test"]);
         // nghe chữ trước (ngân sách chấm âm 0, hạn ngắn), rồi chấm âm trên đoạn văn của đề với phần hạn còn lại (đường bài dài của máy chấm)
         expect(seen.map((x) => x.path)).toEqual(["/speech", "/score"]);
-        expect([seen[0]!.body.pron_budget_s, seen[0]!.body.deadline_s, seen[1]!.body.text, seen[1]!.body.phone_caps !== undefined]).toEqual([0, 45, passage, true]);
+        expect([seen[0]!.body.pron_budget_s, seen[0]!.body.deadline_s, seen[1]!.body.text, seen[1]!.body.phone_caps !== undefined, seen[1]!.body.window_words]).toEqual([0, 45, passage, true, 10]);
         expect(seen[1]!.body.deadline_s).toBeGreaterThan(60);
 
         // bỏ sót câu thứ ba (8 từ), từ khác đọc tốt: 2 điểm; nhận xét chỉ nói chỗ sót, mẹo trích đúng đoạn bị sót
