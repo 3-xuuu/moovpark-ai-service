@@ -4102,7 +4102,7 @@ const PASSAGE_LENGTH = {
 const PASSAGE_WORDS = /^(?:(?:hay|nho|viet|soan|tao|cho|em|mot|1 (?:bai|doan|van)|bai|doc|hieu|doan|van|ban|truyen|tieng (?:anh|viet)|ngan|dai|co|gom|do|la|phai|khoang|tam|chung|tu|write|make|create|a|an|the|short|long|reading|passage|text|story|paragraph|of|with|about|around|between|length|please) )*(?:(it nhat|toi thieu|(?:khong|ko|k) duoi|tren|hon|at least|minimum|more than|over)|(toi da|(?:khong|ko|k) qua|duoi|at most|up to|no more than|max|maximum|under) )? ?(?:khoang )?(\d{2,4})(?: ?(?:-|–|den|toi|to|and) ?(\d{2,4}))?(?: ?(?:tu|chu|words?)|-word)(?:( tro len| or more)|( tro xuong| or less)|(?: (?:reading|short|passage|text|story|paragraph|long|nhe|thoi|cho bai doc|in length))*)(?: (?:va |voi |co |gom |kem |and |with )?\d+ (?:cau|questions?)(?: .*)?|( (?:ve|about|on|trinh do|level|cho (?:lop|hoc sinh|hs|be)) .*))?$/u;
 const PASSAGE_NOUN = /(?<!\p{L})(?:bai doc|bai van|doan|van ban|truyen|passage|text|story|reading|paragraph)(?!\p{L})/u;
 // Vế nói con số thuộc về phần khác đã bị cắt rời ("từ vựng: 50 từ", "giải thích ngắn gọn, không quá 50 từ"): chỉ nhận vế có ghi rõ là bài đọc. Bài học sinh phải viết thì không bao giờ (review 28/12).
-const OTHER_LENGTH = /(?<!\p{L})(?:tu vung|tu moi|giai thich|tra loi|dap an|moi|tung|cau|vocabulary|explanations?|answers?|each|per)(?!\p{L})/u;
+const OTHER_LENGTH = /(?<!\p{L})(?:tom tat|summary|summari[sz]e|tu vung|tu moi|giai thich|tra loi|dap an|moi|tung|cau|vocabulary|explanations?|answers?|each|per)(?!\p{L})/u;
 const LEARNER_WRITES = /(?<!\p{L})(?:cau (?:hoi )?cuoi|viet lai|sau (?:do|khi)|hoc sinh viet|hs viet|last question|rewrite)(?!\p{L})/u;
 /** Khoảng số từ giáo viên dặn cho bài đọc AI tự viết. Có tài liệu thì bài đọc chép từ tài liệu; tiếng không cách giữa các từ thì không đếm được: không xét. */
 export function passageWords(input: Pick<ActivityGenerateRequestT, "requested_type" | "instructions" | "source" | "content_language">): { min: number; max: number; aim: number } | null {
@@ -4114,6 +4114,11 @@ export function passageWords(input: Pick<ActivityGenerateRequestT, "requested_ty
     if (!m || found.length > 1 || clauses.some((x) => LEARNER_WRITES.test(x))) return null;
     const named = PASSAGE_NOUN.test(m[0]);
     if (!named && clauses.some((x) => x !== m[0] && OTHER_LENGTH.test(x.replace(/^\d+ cau(?: hoi)?(?!\p{L}).*$/u, "")))) return null;
+    // Vế trống chủ ("lời giải: 50 từ", "gợi ý: 30 từ") thuộc về vế ngay trước: chỉ nhận khi vế đó là bài đọc, "độ dài" hay số câu hỏi.
+    const prev = clauses[clauses.indexOf(m[0]) - 1];
+    if (!named && prev && !PASSAGE_NOUN.test(prev) && !/^(?:do dai|length|\d+ (?:cau|questions?)(?: .*)?)$/u.test(prev)) return null;
+    // "bài đọc ngắn, 5 câu hỏi, viết đoạn văn 50 từ": đã có bài đọc thì đoạn văn là phần học sinh viết.
+    if (/^(?:(?:hay|nho|em) )*(?:viet|write) /u.test(m[0]) && clauses.some((x) => x !== m[0] && /(?<!\p{L})(?:bai doc|reading|passage)(?!\p{L})/u.test(x))) return null;
     const n = Number(m[3]), to = Number(m[4] ?? 0);
     // "bài đọc có 30 từ về động vật" là từ vựng.
     if (Math.max(n, to) > 1000 || n < 30 || (to && to < n) || (m[7] && (!named || n < 80))) return null;
