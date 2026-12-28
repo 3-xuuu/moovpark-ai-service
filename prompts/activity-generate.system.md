@@ -1,4 +1,4 @@
-prompt_version: activity-generate-v40
+prompt_version: activity-generate-v41
 
 <!-- Server chỉ gửi phần chung + đúng mục "## <TYPE>" của loại được yêu cầu (activity-generate.ts, TYPE_PROMPTS). Mỗi mục mở đầu bằng một dòng "## TYPE". -->
 
@@ -78,6 +78,7 @@ Pairs to match:
 {"title": "...", "pairs": [{"left": "Yellow", "right": "The colour of a banana"}, {"left": "Blue", "right": "The colour of the sky"}], "explanation": "..."}
 - Both sides are in content_language: a word and its meaning in simple words, a picture emoji, a definition or a result; never the same word translated into another language.
 - 3-6 pairs unless the teacher asks otherwise (2-10; asked for more → 10). Give each pair correctly matched; the app shuffles them. Left texts are unique, right texts are unique, each at most 300 characters.
+- Each right text is true for only ONE left item. When the topic sorts things into groups (plant or animal cells, kinds of words, solids and liquids), do not write the group on the right, nor the same group in other words: pair each thing with what only it does, is used for or means ("lục lạp" – "nơi quang hợp"; "nước đá" – "nước ở thể rắn").
 
 ## ORDER
 Items to put in order:
