@@ -1390,6 +1390,7 @@ function reopenGaps(asked: string, options: { text: string; correct: boolean }[]
 }
 
 const OWN_QUESTION = /\b(do|did|are|were|have|can|could|will|would)\s+you\b[^?]*\?\W*$/iu;
+const SCENE_QUESTION = /\b([Ii]s|[Aa]re|[Ww]as|[Ww]ere)\s+(?:he|she|it|they|the\s+[a-z]+|[A-Z][a-z]+)\s+[a-z]+ing\b[^?]*\?\W*$/u;
 const OFFER = /\bshall (?:i|we)\b|\bwould you like\b|\bdo you want\b|\b(?:how|what) about\b[^?]*ing\b|\bcan i (?:get|bring|help|make|buy)\b/iu;
 /**
  * Câu hỏi về chính em thì "Yes, I did." và "No, I didn't." đều đáp được, "Shall I buy some balloons?" thì "Yes, please!" và "No, thank you." cũng vậy (prod 27/12: 3 bài
@@ -1398,7 +1399,10 @@ const OFFER = /\bshall (?:i|we)\b|\bwould you like\b|\bdo you want\b|\b(?:how|wh
 function fixReplies(asked: string, options: { text: string; correct: boolean }[], explanation: string): string {
     const right = options.find((o) => o.correct)?.text ?? "";
     const aux = OWN_QUESTION.exec(asked)?.[1]?.toLowerCase();
-    const said = (t: string) => /^(yes|no)\b[,.!]?\s*(?:i|we)\s+([a-z]+?)(?:n['’]t|\s+not)?\W*$/iu.exec(t.trim().replace(/['’]m\b/iu, " am").replace(/['’]re\b/iu, " are").replace(/\bwon['’]t\b/iu, "will not"));
+    const short = (t: string) => /^(yes|no)\b[,.!]?\s*(i|we|he|she|it|they)\s+([a-z]+?)(?:n['’]t|\s+not)?\W*$/iu.exec(t.trim().replace(/['’]m\b/iu, " am").replace(/['’]re\b/iu, " are").replace(/\bwon['’]t\b/iu, "will not"));
+    const said = (t: string) => { const m = short(t); return m && /^(i|we)$/i.test(m[2]!) ? [m[0], m[1], m[3]] : null; };
+    // "Look at Ben. Is he climbing the tree?": bài không có tranh nên "Yes, he is." và "No, he isn't." đều đáp được (khoá Explorer 28/12).
+    const scene = SCENE_QUESTION.exec(asked)?.[1]?.toLowerCase().slice(0, 2);
     let kept = explanation;
     const swap = (o: { text: string; correct: boolean }, ...replies: string[]) => {
         const text = replies.find((r) => !options.some((x) => choiceKey(x.text) === choiceKey(r)));
@@ -1421,6 +1425,13 @@ function fixReplies(asked: string, options: { text: string; correct: boolean }[]
             const yes = /^yes/i.test(o.text);
             const [present, past] = yes ? ["Yes, I do.", "Yes, I was."] : ["No, I don't.", "No, I wasn't."];
             swap(o, ...(aux === "do" || aux === "have" ? [past!] : [present!, past!]));
+        } else if (scene && short(right) && short(o.text)) {
+            const [a, b] = [short(right)!, short(o.text)!];
+            if (a[1]!.toLowerCase() === b[1]!.toLowerCase() || a[2]!.toLowerCase() !== b[2]!.toLowerCase() || [a[3], b[3]].some((x) => x!.toLowerCase().slice(0, 2) !== scene)) continue;
+            const one = /^(he|she|it)$/i.test(b[2]!);
+            const no = /^no/i.test(o.text);
+            const who = b[2]!.toLowerCase();
+            swap(o, ...[one ? "does" : "do", one ? "has" : "have"].map((verb) => `${no ? "No" : "Yes"}, ${who} ${verb}${no ? "n't" : ""}.`));
         } else if (OFFER.test(asked) && !/^no\b/i.test(right) && /^no\b,?\s*thank/iu.test(o.text)) swap(o, ...(/thank/i.test(asked) ? [] : ["You're welcome."]), "Yes, I did.");
     }
     return kept.trim() || `"${right}" is the reply that fits.`;
