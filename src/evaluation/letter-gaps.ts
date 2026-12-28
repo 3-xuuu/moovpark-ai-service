@@ -19,10 +19,21 @@ const TYPED = /(?<![\p{L}\p{N}_])(?![\p{L}_]*_(?:questions?|words?|sounds?|blend
 // "like + V_ing", "would like + to_V", "S_V_O" là công thức ngữ pháp.
 const typedPuzzle = (x: string) => [...x.matchAll(new RegExp(TYPED.source, "gu"))].some((m) => !/^v_(?:ing|ed|s|es|inf)$|_v$|^s_v_o$/.test(m[0]));
 
+// "h _ s p _ t _ l", "c _ u s _ n (cousin)" gõ cách từng chữ (khoá Explorer A1 28/12: 5 bài, để model tự khoét thì 9/9 lượt ra "h{{i}}sp{{i}}t{{a}}l"). "a _ c _ e" là dãy bảng chữ cái.
+const SPACED = /(?<![\p{L}\p{N}_])[a-z_](?: [a-z_]){3,}(?![\p{L}\p{N}_])/gu;
+const spacedPuzzle = (x: string) => [...x.matchAll(SPACED)].some(([m]) => {
+    const slots = m.split(" ");
+    const known = slots.flatMap((c, i) => (c === "_" ? [] : [{ code: c.charCodeAt(0), i }]));
+    const run = (step: (k: { code: number; i: number }, at: number) => number) => new Set(known.map(step)).size === 1;
+    // Hai phụ âm trở lên: "I _ a student" là câu khuyết một từ. "Chọn A _ B _ C" là tên lựa chọn, "c _ v _ c" là công thức.
+    return known.length < slots.length && known.filter((k) => !/[aeiou]/.test(String.fromCharCode(k.code))).length >= 2
+        && !run((k) => k.code - k.i) && !run((k, at) => k.code - at) && !/^(?:s _ v(?: _(?: [oc])?)?|v _ s(?: _(?: o)?)?|c _ v(?: _(?: c)?)?)$/.test(m);
+});
+
 export function letterGapLesson(input: { topic?: string | null; objective?: string | null }, teacher = ""): boolean {
     // Mục tiêu là của cả bài học (job gửi kèm mọi bài tập): chỉ xét khi chủ đề trống.
     const asked = [input.topic?.trim() || input.objective, teacher].map((x) => plain(x ?? "").replace(NEGATED, " "));
-    return asked.some((x) => new RegExp(TASK, "u").test(x) || typedPuzzle(x)) && !asked.some((x) => LETTER_ANSWER.test(x));
+    return asked.some((x) => new RegExp(TASK, "u").test(x) || typedPuzzle(x) || spacedPuzzle(x)) && !asked.some((x) => LETTER_ANSWER.test(x));
 }
 
 export const LETTER_GAP_RULE = `This lesson practises spelling: the learner sees each word with some letters missing and writes the whole word. The app prints that gapped word next to every blank by itself, so you never write single letters, dashes or underscores, and never blank only part of a word. For each word the teacher lists (no list: 5 useful words of the topic) write one short, natural sentence that only that word completes, on its own line, with the whole word replaced by one blank: "Look at the {{1}} on the wall to know the time." with the answer "clock", "The farmer built a wooden {{2}} so the cows stay in the field." with the answer "fence". Never write a practised word itself in the title, in any sentence or as a picture caption: the learner would only copy it. No numbering and no instruction line.`;
