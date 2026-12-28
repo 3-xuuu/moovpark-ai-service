@@ -4489,12 +4489,12 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             expect(make(t), t).toBe("A {{1}} says moo. A {{2}} can fly.");
         for (const t of ["5 câu, có khung từ", "dùng khung từ", "sử dụng các từ cho sẵn", "điền từ trong khung", "add a word box", "choose the correct word from the box", "cho sẵn các từ để điền vào chỗ trống", "Có khung từ ở đầu bài."]) expect(make(t), t).toBe(boxed);
         // Dặn điền từ khác từ cho sẵn ở vế sau: khung in luôn đáp án (review 28/12). Mỗi cách nhận ra thử riêng: lời dặn, từ gốc trong ngoặc, chủ đề ngữ pháp.
-        for (const t of ["cho sẵn từ, học sinh điền từ trái nghĩa", "có khung từ, điền từ đồng nghĩa", "cho sẵn khung từ, chia đúng dạng quá khứ", "word bank, use the correct form", "khung từ, viết đúng thì"]) expect(make(t), t).toBe("A {{1}} says moo. A {{2}} can fly.");
+        for (const t of ["cho sẵn từ, học sinh điền từ trái nghĩa", "có khung từ, điền từ đồng nghĩa", "cho sẵn khung từ, chia đúng dạng quá khứ", "word bank, use the correct form", "khung từ, viết đúng thì", "cho sẵn từ, đổi sang danh từ", "cho sẵn từ, chuyển thành tính từ", "cho sẵn từ, viết dạng danh từ", "cho sẵn từ, thêm s/es", "cho san tu, them ed hoac ing", "cho sẵn từ, điền thì hoàn thành", "word box, add -ed"]) expect(make(t), t).toBe("A {{1}} says moo. A {{2}} can fly.");
         const go = "He {{1}} (go) home. She {{2}} (play) chess.";
         expect(box(ofType("FILL_BLANK", { instructions: "có khung từ", content_language: "en", topic: "daily life", source: null }), go, ["goes", "plays"])).toBe(go);
         expect(make("cho sẵn các từ sau: go, play")).toBe("A {{1}} says moo. A {{2}} can fly.");
         expect(make("cho sẵn từ", undefined, { subject: "Tiếng Anh", topic: "Past simple" })).toBe("A {{1}} says moo. A {{2}} can fly.");
-        for (const t of ["phải có khung từ", "cần có khung từ nhé", "có khung từ gợi ý", "có khung từ cho sẵn", "điền từ có khung từ", "5 ô trống có khung từ", "chọn từ thích hợp trong khung điền vào chỗ trống", "dùng các từ trong khung", "cho sẵn các từ sau", "có khung từ cho học sinh chọn", "please include a word bank", "cho sẵn khung từ, dạng dễ", "đề thi thử, có khung từ"]) expect(make(t), t).toBe(boxed);
+        for (const t of ["phải có khung từ", "cần có khung từ nhé", "có khung từ gợi ý", "có khung từ cho sẵn", "điền từ có khung từ", "5 ô trống có khung từ", "chọn từ thích hợp trong khung điền vào chỗ trống", "dùng các từ trong khung", "cho sẵn các từ sau", "có khung từ cho học sinh chọn", "please include a word bank", "thêm khung từ", "cho sẵn khung từ, dạng dễ", "đề thi thử, có khung từ"]) expect(make(t), t).toBe(boxed);
         const other = "Word bank: go | play\n\nA {{1}} says moo. A {{2}} can fly.";
         expect(make("word bank", other)).toBe(other);
         const shown = "The cow and the bird are friends.\nA {{1}} says moo. A {{2}} can fly.";
@@ -4848,6 +4848,21 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(String(buildActivityMessages(ofType("FILL_BLANK", { instructions: "lấy nguyên câu trong bài", source: { kind: "TEXT", text } }))[1]?.content)).not.toMatch(/copy each one word for word/);
         expect(note("lấy nguyên câu trong bài", { source: null })).toBe(false);
         expect(make("lấy nguyên câu trong bài", own, { source: null })).not.toThrow();
+    });
+
+    it("SPEAKING chép câu có số: lượt đầu còn chữ số, lượt sau viết bằng chữ thì lấy lượt sau dù không khớp nguyên văn", async () => {
+        const reply = (sentence: string) => ({ content: JSON.stringify({ title: "Birthday", instruction: null, sentences: [sentence] }), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+        const gateway = await import("../src/llm/gateway.js");
+        const spy = vi.spyOn(gateway, "streamChat");
+        const written = ["It was his 9th birthday.", "It was his ninth birthday."];
+        // Lượt kiểm chủ đề chạy song song, không tính vào hai lượt soạn.
+        spy.mockImplementation(async (p) => (p.messages.some((m) => String(m.content).includes("topic_check_input")) ? reply("") : reply(written.shift()!)));
+        try {
+            const r = await generateActivity(ofType("SPEAKING", { instructions: "lấy nguyên câu trong bài", content_language: "en", topic: "A birthday", source: { kind: "TEXT", text: "It was his 9th birthday." } }));
+            expect((r.activity.content.sentences as { text: string }[]).map((x) => x.text)).toEqual(["It was his ninth birthday."]);
+        } finally {
+            spy.mockRestore();
+        }
     });
 
     it("SPEAKING không có lời dặn → prompt null; câu đánh ID s1..", () => {

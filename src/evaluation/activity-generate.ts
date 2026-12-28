@@ -805,12 +805,14 @@ const requestClauses = (instructions: string | null | undefined): string[] =>
 const ASKED_BOX = /^(?:(?:hay|nho|phai|can|please|tu|\d+ (?:o|cho) trong|bai|co|cho|them|kem|voi|use|su dung|with|add|include|give|provide|a|the|dien|chon|choose|complete the sentences with|fill in the (?:blanks|gaps) with|(?:choose|pick|select) the (?:correct |right )?words?) )*(?:khung tu|hop tu|word ?(?:bank|box)|(?:cac )?tu (?:cho|co|goi y) (?:san|truoc)|(?:cho |co )?(?:san|truoc) (?:(?:\d+|cac|mot so) )?(?:khung |hop )?tu|(?:cac )?tu (?:thich hop )?trong (?:khung|hop)|words? (?:in|from) (?:the|a) box|from (?:the|a) box)(?: (?:trong (?:khung|hop)(?: tu)?|de (?:hoc sinh |hs )?(?:chon|dien)(?: (?:tu|vao (?:cho|o) trong))?|o (?:dau|cuoi|tren|duoi)(?: bai)?|nhe|goi y|cho san|sau|cho (?:hoc sinh|hs)(?: chon)?|dien vao cho trong))*$/u;
 // Bài chia động từ, tìm từ trái nghĩa, dịch (dặn trong lời giáo viên, hoặc từ gốc trong ngoặc cạnh ô): ô không phải từ cho sẵn, in ra khung là in luôn đáp án (review 27/12).
 const CHANGES_FORM = /(?<!\p{L})(?:chia|dang (?:dung|cua|tu|dong tu|khac|v|ing)|(?:dung|doi|bien) dang|(?:dung|cac) thi|hien tai|tuong lai|tu goc|ngoac|nguyen mau|qua khu|so nhieu|trai nghia|dong nghia|tieng viet|dich|sap xep|xao|opposites?|synonyms?|antonyms?|translate|unscramble|rearrange|forms?|tense|past|plural|brackets?|base verbs?)(?!\p{L})/u;
+// Chỉ xét ở vế khác vế dặn khung ("cho sẵn từ, đổi sang danh từ", "cho sẵn từ, thêm s/es"): "thêm khung từ" vẫn là dặn khung. Nhận nhầm thì chỉ không thêm khung.
+const OTHER_CHANGE = /(?<!\p{L})(?:doi|chuyen|bien|them|danh tu|tinh tu|trang tu|dong tu|hoan thanh|tiep dien|so sanh|bi dong|rut gon|nghia|nguoc|change|turn|add)(?!\p{L})/u;
 const OWN_BOX = /^[^{}\n]*(?:word ?(?:bank|box)|(?<!\p{L})box|từ cho sẵn|khung từ)[^{}\n]*[/|,][^{}\n]*$/imu;
 /** Giáo viên dặn cho sẵn khung từ mà model quên (prod 27/12: 6/8 bài): thêm khung sau mọi bước kiểm (các bước đó còn bỏ câu, điền sẵn ô). Bài luyện dấu, âm đầu, vần thì thôi: khung in sẵn đúng cái em phải chọn. */
 export function askedWordBox(c: C, input: ActivityGenerateRequestT): C {
     const asked = requestClauses(input.instructions);
     const text = String(c.text);
-    if (!asked.some((x) => ASKED_BOX.test(x)) || asked.some((x) => CHANGES_FORM.test(x)) || wordFormLesson(input) || letterLesson(input) || /\}\}\s*\(/.test(text) || OWN_BOX.test(text) || practisedTones(input).length || lessonRhymes(input).length) return c;
+    if (!asked.some((x) => ASKED_BOX.test(x)) || asked.some((x) => CHANGES_FORM.test(x) || (!ASKED_BOX.test(x) && OTHER_CHANGE.test(x))) || wordFormLesson(input) || letterLesson(input) || /\}\}\s*\(/.test(text) || OWN_BOX.test(text) || practisedTones(input).length || lessonRhymes(input).length) return c;
     const flat = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
     const shown = (where: string) => (c.blanks as { answers: string[] }[]).every((b) => flat(where).includes(flat(b.answers[0]!)));
     const typed = teacherInstructions(input.instructions);
@@ -4487,7 +4489,8 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 // Câu trắc nghiệm đã bị cắt lựa chọn (mất cả lời giải) cũng vậy: lượt làm lại đủ lựa chọn mà chỉ lỗi mềm thì hơn, bước kiểm bên dưới xét tiếp.
                 const trimmed = fallbackSoft && checkedMcq.has(fallback);
                 // Đề nói hỏi về tranh không có thì em không trả lời được: lượt làm lại chỉ lỗi mềm khác thì hơn.
-                const weak = trimmed || (fallback.type === "TALK" && /no picture comes with it/.test(lastError)) || (repaired && (repaired.clash || lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
+                // Câu đọc to còn chữ số thì máy chấm phát âm không so được: lượt viết bằng chữ mà bị chê "không có trong tài liệu" ("9th" → "ninth") vẫn hơn (review 28/12).
+                const weak = trimmed || (fallback.type === "SPEAKING" && /^write every number/.test(lastError)) || (fallback.type === "TALK" && /no picture comes with it/.test(lastError)) || (repaired && (repaired.clash || lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
                 // Lượt làm lại còn nguyên cặp nối chéo thì không hơn bài đã bỏ cặp.
                 const worse = !!repaired && !!softError.activity && !!repairedPairs.get(softError.activity.content)?.clash;
                 activity = (fallbackBanked || weak) && !worse && softError.soft && softError.activity ? softError.activity : fallback;
