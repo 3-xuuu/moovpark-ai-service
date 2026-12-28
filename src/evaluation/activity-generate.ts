@@ -652,11 +652,14 @@ const LENGTH_BEFORE =
     /(?<!\p{L})(?:tối đa|toi da|không quá|khong qua|dưới|duoi|giới hạn|gioi han|viết|viet|up to|max(?:imum)?|no more than|at most|under|write)(?:\s+(?:khoảng|khoang|about))?[\s:*]*$/iu;
 /** Độ dài nêu sau thay được độ dài nêu trước: hết khoảng ("80 từ đến 100 từ") hoặc nói về cả bài. */
 const WHOLE_BEFORE = /^\s*(?:-|–|đến|den|tới|toi|to)\s*$|(?<!\p{L})(?:cả bài|ca bai|tổng|tong)(?!\p{L})/iu;
-type Lengths = { min: number; max: number };
-/** Độ dài nêu trong câu: `min` = mức tối thiểu lớn nhất, `max` = độ dài đầu tiên không phải tối thiểu (tối đa, khoảng, đúng; số sau thường là của phần nhỏ hay bài đọc); 0 = không nêu. Dưới 20 chỉ tính khi ghi rõ là độ dài ("viết 15 từ", "khoảng 15 từ"): "dùng 5 từ trong bài" thì không (prod 27/12 ra trần 5 từ). */
+type Lengths = { min: number; max: number; whole: number };
+// "mỗi đoạn ít nhất 50 từ", "mở bài ít nhất 30 từ", "đọc đoạn văn ít nhất 200 từ": mức của một phần hay của bài đọc, không phải của cả bài viết.
+const PART_BEFORE = /(?<!\p{L})(?:(?:mỗi|moi|từng|tung|each|every|per)\s+(?:đoạn|doan|phần|phan|ý|câu|cau|paragraph|part|section|sentence)|(?:mở|mo|thân|than|kết|ket)\s+(?:bài|bai)|(?:dùng|dung|use|using|đọc|doc|read)(?!\p{L})(?!.*(?<!\p{L})(?:viết|viet|write)))(?!\p{L})/iu;
+const PART_AFTER = /^\**\s*(?:(?:cho|trong|ở|for|in)\s+)?(?:mỗi|moi|từng|tung|each|every|per)\s+(?:đoạn|doan|phần|phan|ý|câu|cau|paragraph|part|section|sentence)(?!\p{L})/iu;
+/** Độ dài nêu trong câu: `min` = mức tối thiểu lớn nhất, `max` = độ dài đầu tiên không phải tối thiểu (tối đa, khoảng, đúng; số sau thường là của phần nhỏ hay bài đọc), `whole` = mức tối thiểu của cả bài; 0 = không nêu. Dưới 20 chỉ tính khi ghi rõ là độ dài ("viết 15 từ", "khoảng 15 từ"): "dùng 5 từ trong bài" thì không (prod 27/12 ra trần 5 từ). */
 function statedLengths(raw: string): Lengths {
     const text = raw.normalize("NFC");
-    const out = { min: 0, max: 0 };
+    const out = { min: 0, max: 0, whole: 0 };
     let from = 0;
     for (const m of text.matchAll(TEACHER_WORDS)) {
         const before = text.slice(from, m.index).split(/[.,;\n]/).at(-1)!;
@@ -664,7 +667,10 @@ function statedLengths(raw: string): Lengths {
         const n = Number(m[1]);
         if (n < 20 && !LENGTH_BEFORE.test(before) && !(n >= 10 && /^[\s~]*(?:(?:khoảng|khoang|tầm|tam)\s+)?$/iu.test(before))) continue;
         const after = text.slice(from);
-        if (MIN_BEFORE.test(before) || (OVER_BEFORE.test(before) && !PENALTY_AFTER.test(after)) || MIN_AFTER.test(after)) out.min = Math.max(out.min, n);
+        if (MIN_BEFORE.test(before) || (OVER_BEFORE.test(before) && !PENALTY_AFTER.test(after)) || MIN_AFTER.test(after)) {
+            out.min = Math.max(out.min, n);
+            if (!PART_BEFORE.test(before) && !PART_AFTER.test(after)) out.whole = Math.max(out.whole, n);
+        }
         else if (!out.max || WHOLE_BEFORE.test(before)) out.max = n;
     }
     return out;
@@ -3829,14 +3835,14 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
         // "ít nhất 150 từ, mỗi đoạn 50 từ": số nhỏ hơn mức tối thiểu là một phần của bài, không phải trần.
         if (asked.max > min) content.maxWords = Math.min(asked.max, 2000);
         else if (min || (written.min && !written.max)) content.maxWords = null;
-        // App nhắc "còn thiếu bao nhiêu từ" theo số này; app từ chối cả bài khi nó lớn hơn maxWords (BE 27/12).
-        // "100 từ, mỗi đoạn ít nhất 30 từ": mức quá nhỏ so với trần là của một đoạn.
-        const least = Math.min(min || (asked.max ? 0 : written.min), 2000), most = content.maxWords as number | null;
-        if (least && (most === null || (least <= most && least * 2 >= most))) content.minWords = least;
+        const whole = asked.whole || (asked.max || asked.min ? 0 : topic.whole);
+        // App nhắc "còn thiếu bao nhiêu từ" theo số này, và từ chối cả bài khi nó lớn hơn maxWords (BE 27/12). Đề model viết ghi mức khác thì không gửi.
+        const least = whole || (asked.max || asked.min || topic.min ? 0 : written.whole);
+        if (least && least <= ((content.maxWords as number | null) ?? 2000) && (!written.whole || written.whole === least)) content.minWords = least;
         // Bỏ trần thì đề là chỗ duy nhất học sinh thấy độ dài; model có lượt quên ghi. Trần 4000 ký tự của khối chữ moov-app.
         const last = (content.prompt as { markdown?: string }[]).at(-1)!;
-        if (min && content.maxWords === null && last.markdown && last.markdown.length < 3900 && !new RegExp(`(?<!\\d)${min}(?!\\d)`).test(task) && ["vi", "en"].includes(input.content_language)) {
-            last.markdown += input.content_language === "vi" ? `\n\nViết ít nhất ${min} từ.` : `\n\nWrite at least ${min} words.`;
+        if (whole && content.maxWords === null && last.markdown && last.markdown.length < 3900 && !new RegExp(`(?<!\\d)${whole}(?!\\d)`).test(task) && ["vi", "en"].includes(input.content_language)) {
+            last.markdown += input.content_language === "vi" ? `\n\nViết ít nhất ${whole} từ.` : `\n\nWrite at least ${whole} words.`;
         }
     }
     const labels = mediaLabels(input.available_media, input.source?.text);

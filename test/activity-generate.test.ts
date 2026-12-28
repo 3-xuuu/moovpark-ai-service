@@ -4071,15 +4071,19 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
 
         // minWords cho app nhắc thiếu từ (BE nhận 27/12): chỉ khi có mức tối thiểu của cả bài, không lớn hơn maxWords.
         const least = (instructions: string | null, text = "Viết về gia đình em.") => { const c = make({ instructions }, text); return [c.minWords, c.maxWords]; };
-        expect([least("it nhat 100 tu"), least("it nhat 50 tu, toi da 100 tu"), least(null, "Viết ít nhất **60** từ về mùa hè."), least(null, "Viết ít nhất 50 từ, không quá 70 từ."), least("at least 5000 words")]).toEqual([[100, null], [50, 100], [60, null], [50, 70], [2000, null]]);
-        expect([least("100 tu, moi doan it nhat 30 tu"), least("viet 80 tu", "Viết ít nhất 60 từ."), least("dung it nhat 20 tu vung"), least(null)]).toEqual([[undefined, 100], [undefined, 80], [undefined, 70], [undefined, 70]]);
+        expect([least("it nhat 100 tu"), least("it nhat 50 tu, toi da 100 tu"), least("it nhat 40 tu, khong qua 100 tu"), least(null, "Viết ít nhất **60** từ về mùa hè."), least(null, "Viết ít nhất 40 từ, không quá 100 từ."), least("dua vao bai doc viet it nhat 100 tu"), least("mỗi đoạn ít nhất 50 từ, cả bài ít nhất 150 từ")])
+            .toEqual([[100, null], [50, 100], [40, 100], [60, null], [40, 70], [100, null], [150, null]]);
+        // Mức của một đoạn, của mở bài, của bài đọc, của danh sách từ; đề ghi số khác; quá trần 2000 của app.
+        for (const t of ["mỗi đoạn ít nhất 50 từ", "viet 3 doan, moi doan it nhat 40 tu", "viết 150 từ, 2 đoạn, mỗi đoạn ít nhất 75 từ", "100 tu, moi doan it nhat 30 tu", "ít nhất 40 từ mỗi đoạn", "at least 40 words per paragraph", "mở bài ít nhất 30 từ, cả bài khoảng 50 từ", "dùng ít nhất 20 từ trong danh sách", "đọc đoạn văn ít nhất 200 từ rồi viết cảm nghĩ", "dung it nhat 20 tu vung", "at least 5000 words", null]) expect(least(t)[0], String(t)).toBeUndefined();
+        for (const text of ["Viết 3 đoạn về gia đình, mỗi đoạn ít nhất 40 từ.", "Write two paragraphs. Each paragraph should have at least 40 words."]) expect(least(null, text)[0], text).toBeUndefined();
+        expect([least("viet 80 tu", "Viết ít nhất 60 từ."), least("ít nhất 50 từ, tối đa 100 từ", "Viết ít nhất 80 từ.")]).toEqual([[undefined, 80], [undefined, 100]]);
 
         // Đề quên ghi mức tối thiểu: code thêm một câu; đã ghi thì để nguyên.
         const task = (input: object, text: string) => (make({ instructions: "it nhat 60 tu", ...input }, text, "content_language" in input ? "My family" : undefined).prompt as { markdown: string }[])[0]!.markdown;
         expect(task({ content_language: "en" }, "Write about your family.")).toBe("Write about your family.\n\nWrite at least 60 words.");
         expect(task({ instructions: "mỗi đoạn ít nhất 50 từ, cả bài ít nhất 150 từ" }, "Viết về gia đình.")).toBe("Viết về gia đình.\n\nViết ít nhất 150 từ.");
         for (const text of ["Viết về gia đình (ít nhất **60** từ).", `Viết về gia đình.${" a".repeat(1950)}`]) expect(task({}, text)).toBe(text);
-        for (const instructions of ["viet 60 tu", "viet 100 tu, moi doan it nhat 30 tu"]) expect(task({ instructions }, "Viết về gia đình.")).toBe("Viết về gia đình.");
+        for (const instructions of ["viet 60 tu", "viet 100 tu, moi doan it nhat 30 tu", "mỗi đoạn ít nhất 50 từ"]) expect(task({ instructions }, "Viết về gia đình.")).toBe("Viết về gia đình.");
     });
 
     it("WRITING: dặn mở bài, thân bài, kết bài mà đề không có là lỗi mềm (prod 27/12)", () => {
