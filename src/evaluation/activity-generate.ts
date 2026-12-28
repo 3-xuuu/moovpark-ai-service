@@ -796,25 +796,26 @@ const rotated = <T>(words: readonly T[]): T[] => {
 /**
  * Lời dặn cắt thành từng vế, bỏ dấu. Mỗi mẫu dưới đây phải khớp CẢ vế: "không cho sẵn khung từ", "kết hợp từ vựng", "từ trái nghĩa với từ cho sẵn" không khớp thì
  * chạy như khi không dặn. Tìm cụm ở giữa câu rồi loại trừ từng cách nói phủ định thì sửa 2 vòng vẫn lọt (review 27/12, 28/12).
- * Đổi "đừng", "dùng" trước khi bỏ dấu vì cả hai thành "dung"; gõ "dung" không dấu ở đầu vế thì không biết là chữ nào, không khớp.
+ * Đổi "dùng" trước khi bỏ dấu vì "đừng" cũng thành "dung"; vế mở đầu bằng "dung" thì không khớp.
  */
 const requestClauses = (instructions: string | null | undefined): string[] =>
-    plain(teacherInstructions(instructions).normalize("NFC").replace(/(?<!\p{L})đừng(?!\p{L})/giu, "khong").replace(/(?<!\p{L})dùng(?!\p{L})/giu, "use"))
-        .split(/[.,;:!\n()+]|\s-\s|\sva\s(?=\d)/u).map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean);
-const ASKED_BOX = /^(?:(?:hay|nho|bai|co|cho|them|kem|voi|use|su dung|with|add|include|give|provide|a|the|dien|chon|choose|complete the sentences with|fill in the (?:blanks|gaps) with|(?:choose|pick|select) the (?:correct |right )?words?) )*(?:khung tu|hop tu|word ?(?:bank|box)|(?:cac )?tu (?:cho|co|goi y) (?:san|truoc)|(?:cho |co )?(?:san|truoc) (?:(?:\d+|cac|mot so) )?(?:khung |hop )?tu|tu trong (?:khung|hop)|words? (?:in|from) (?:the|a) box|from (?:the|a) box)(?: (?:trong (?:khung|hop)(?: tu)?|de (?:hoc sinh |hs )?(?:chon|dien)(?: (?:tu|vao (?:cho|o) trong))?|o (?:dau|cuoi|tren|duoi)(?: bai)?))*$/u;
-// Bài chia động từ (dặn trong lời giáo viên, hoặc từ gốc trong ngoặc cạnh ô): ô là dạng đã chia, in ra khung là in luôn đáp án (review 27/12).
-const CHANGES_FORM = /(?<!\p{L})(?:chia|dang|thi|tu goc|ngoac|nguyen mau|qua khu|so nhieu|forms?|tense|past|plural|brackets?|base verbs?)(?!\p{L})/u;
+    plain(teacherInstructions(instructions).normalize("NFC").replace(/(?<!\p{L})dùng(?!\p{L})/giu, "use"))
+        .split(/[.,;:!\n()+]|\s-\s(?!sai|false)|\sva\s(?=\d)/u).map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean);
+// Từ đệm phải không ghép được từ hai từ đệm khác ("cau hoi" bên cạnh "cau", "hoi"): lặp lại vài chục lần là regex treo cả server (review 28/12).
+const ASKED_BOX = /^(?:(?:hay|nho|phai|can|please|tu|\d+ (?:o|cho) trong|bai|co|cho|them|kem|voi|use|su dung|with|add|include|give|provide|a|the|dien|chon|choose|complete the sentences with|fill in the (?:blanks|gaps) with|(?:choose|pick|select) the (?:correct |right )?words?) )*(?:khung tu|hop tu|word ?(?:bank|box)|(?:cac )?tu (?:cho|co|goi y) (?:san|truoc)|(?:cho |co )?(?:san|truoc) (?:(?:\d+|cac|mot so) )?(?:khung |hop )?tu|(?:cac )?tu (?:thich hop )?trong (?:khung|hop)|words? (?:in|from) (?:the|a) box|from (?:the|a) box)(?: (?:trong (?:khung|hop)(?: tu)?|de (?:hoc sinh |hs )?(?:chon|dien)(?: (?:tu|vao (?:cho|o) trong))?|o (?:dau|cuoi|tren|duoi)(?: bai)?|nhe|goi y|cho san|sau|cho (?:hoc sinh|hs)(?: chon)?|dien vao cho trong))*$/u;
+// Bài chia động từ, tìm từ trái nghĩa, dịch (dặn trong lời giáo viên, hoặc từ gốc trong ngoặc cạnh ô): ô không phải từ cho sẵn, in ra khung là in luôn đáp án (review 27/12).
+const CHANGES_FORM = /(?<!\p{L})(?:chia|dang (?:dung|cua|tu|dong tu|khac|v|ing)|(?:dung|doi|bien) dang|(?:dung|cac) thi|hien tai|tuong lai|tu goc|ngoac|nguyen mau|qua khu|so nhieu|trai nghia|dong nghia|tieng viet|dich|sap xep|xao|opposites?|synonyms?|antonyms?|translate|unscramble|rearrange|forms?|tense|past|plural|brackets?|base verbs?)(?!\p{L})/u;
 const OWN_BOX = /^[^{}\n]*(?:word ?(?:bank|box)|(?<!\p{L})box|từ cho sẵn|khung từ)[^{}\n]*[/|,][^{}\n]*$/imu;
 /** Giáo viên dặn cho sẵn khung từ mà model quên (prod 27/12: 6/8 bài): thêm khung sau mọi bước kiểm (các bước đó còn bỏ câu, điền sẵn ô). Bài luyện dấu, âm đầu, vần thì thôi: khung in sẵn đúng cái em phải chọn. */
 export function askedWordBox(c: C, input: ActivityGenerateRequestT): C {
     const asked = requestClauses(input.instructions);
     const text = String(c.text);
-    if (!asked.some((x) => ASKED_BOX.test(x)) || asked.some((x) => CHANGES_FORM.test(x)) || letterLesson(input) || /\}\}\s*\(/.test(text) || OWN_BOX.test(text) || practisedTones(input).length || lessonRhymes(input).length) return c;
+    if (!asked.some((x) => ASKED_BOX.test(x)) || asked.some((x) => CHANGES_FORM.test(x)) || wordFormLesson(input) || letterLesson(input) || /\}\}\s*\(/.test(text) || OWN_BOX.test(text) || practisedTones(input).length || lessonRhymes(input).length) return c;
     const flat = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
     const shown = (where: string) => (c.blanks as { answers: string[] }[]).every((b) => flat(where).includes(flat(b.answers[0]!)));
     const typed = teacherInstructions(input.instructions);
     // "từ cho sẵn: go, play" mà đáp án là "goes", "plays": khung in đáp án là in luôn dạng đã chia (chạy thật 28/12).
-    if (shown(text) || (/(?:sẵn|san|trước|truoc|từ|tu|box|bank)\s*:/iu.test(typed) && !shown(typed))) return c;
+    if (shown(text) || (/(?:sẵn|san|trước|truoc|từ|tu|sau|box|bank)\s*:/iu.test(typed) && !shown(typed))) return c;
     return withWordBox(c, input.content_language) ?? c;
 }
 /** Kho chữ cho bài điền luyện vần ("Vần ao, au" → { ao: […], au: […] }); điều kiện như `toneWords`. */
@@ -2628,6 +2629,8 @@ type Builder = (o: Record<string, unknown>, rng: () => number, input: ActivityGe
 
 const EN_UNITS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
 const EN_TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+/** Từ dùng để viết số bằng chữ, Anh và Việt. Không có "không": còn là phủ định. */
+const SPOKEN_NUMBER = new Set([...EN_UNITS, ...EN_TENS, ..."and hundred thousand million một mốt hai ba bốn tư năm lăm sáu bảy bẩy tám chín mười mươi linh lẻ trăm nghìn ngàn triệu".split(" ")]);
 /** Số 0–99: chữ tiếng Anh ("twenty-five") ↔ chữ số ("25"); không phải số thì null. */
 export function enNumberForm(answer: string): string | null {
     const s = answer.trim().toLowerCase();
@@ -3455,14 +3458,14 @@ const PASSAGE_LENGTH = {
 };
 // "bài đọc 5 câu" chỉ là độ dài khi hết vế ở đó: "bài đọc 4 câu dễ, 2 câu khó" là 6 câu hỏi.
 const LENGTH_ENDS = /^\s*(?:(?:ngắn|ngan|văn|van|dài|dai|đơn giản|don gian)\s*)?(?:$|[.,;:(\n]|(?:và|va|gồm|gom)(?!\p{L}))/iu;
-const TRUE_FALSE = /^(?:(?:bai|bai doc|bai nghe|dang|kieu|chi|toan|use|su dung|gom|co|ra|cho|viet|soan|only|all|make|write|\d+|cau|cau hoi|hoi|menh de|nhan dinh|questions?|statements?) )*(?:true ?(?:or |and |[/-] ?)?false|t ?\/ ?f|dung ?(?:hay |hoac |va |[/-] ?)?sai)(?: (?:questions?|statements?|thoi|only))*$/u;
+const TRUE_FALSE = /^(?:(?:bai|bai doc|bai nghe|dang|kieu|chi|toan|use|su dung|gom|co|ra|cho|viet|soan|tao|tra loi|chon|xac dinh|danh dau|only|all|make|write|\d+|cau|hoi|menh de|nhan dinh|questions?|statements?) )*(?:true ?(?:or |and |[/-] ?)?false|t ?\/ ?f|dung ?(?:hay |hoac |va |[/-] ?)?sai)(?: (?:questions?|statements?|thoi|only))*$/u;
 /** Giáo viên dặn dạng đúng/sai mà không nhắc "không có thông tin": không ép có câu NOT_GIVEN (27/12: bài nghe "3 câu hỏi true false" phải soạn lại, 1/3 lượt thành 422). */
 export const trueFalseOnly = (instructions: string | null | undefined): boolean => {
     const asked = requestClauses(instructions);
     return asked.some((x) => TRUE_FALSE.test(x)) && !asked.some((x) => /(?<!\p{L})(?:khong|ko|k|chua|thieu|not?|n[gi]?|doesn'?t|unknown|cannot|can'?t|ielts)(?!\p{L})/u.test(x));
 };
 // Dặn lấy câu có sẵn trong tài liệu: "chọn 4 câu trong bài", "lấy nguyên câu".
-const SOURCE_SENTENCES = /^(?:(?:hay|cho|hoc sinh|hs|cac em|em|be) )*(?:(?:(?:chon|lay|trich|chep|use|doc)(?: (?:lai|ra|dung|nguyen|van|cac|nhung|\d+|vai|may|mot so)){0,4} cau(?: (?:van|co|san|ngan|hay)){0,3}|(?:giu |chep |lay |doc |use )?nguyen (?:cau|van)) (?:o )?(?:trong|tu|cua) (?:bai(?: doc| hoc| hoi thoai)?|truyen|cau chuyen|doan(?: van)?|sach|tai lieu|van ban|hoi thoai)|(?:giu |chep |lay |doc |use )?nguyen (?:cau|van)|(?:choose|pick|select|use|take|copy|read)(?: (?:the|\d+|some|a few|exact|short)){0,3} sentences? (?:from|in|of) (?:the |this )?(?:text|passage|story|book|dialogue|conversation|source|document))(?: (?:cho|de) (?:(?:hoc sinh|hs|cac em|em|be|tre) )?(?:(?:luyen|tap) )?doc(?: to| theo)?| to read(?: aloud)?)?$/u;
+const SOURCE_SENTENCES = /^(?:(?:hay|please|luyen|cho|hoc sinh|hs|cac em|em|be) )*(?:(?:(?:chon|lay|trich|chep|use|doc)(?: (?:to|lai|ra|dung|nguyen|van|cac|nhung|\d+|vai|may|mot so)){0,4} cau(?: (?:van|mau|co|san|ngan|hay)){0,3}|(?:giu |chep |lay |doc |use )?nguyen (?:cau|van)) (?:o )?(?:trong|tu|cua) (?:bai(?: doc| hoc| hoi thoai)?|truyen|cau chuyen|doan(?: van)?|sach|tai lieu|van ban|hoi thoai)|(?:giu |chep |lay |doc |use )?nguyen (?:cau|van)|(?:choose|pick|select|use|take|copy|read)(?: (?:the|\d+|some|a few|exact|short)){0,3} sentences? (?:from|in|of) (?:the |this )?(?:text|passage|story|book|dialogue|conversation|source|document))(?: (?:cho|de) (?:(?:hoc sinh|hs|cac em|em|be|tre) )?(?:(?:luyen|tap) )?doc(?: to| theo)?| to read(?: aloud)?)?$/u;
 const REWORDED = /(?<!\p{L})(?:viet lai|rut gon|sua|don gian hoa|rewrite|simplif\p{L}+|shorten|paraphrase)(?!\p{L})/u;
 /** Bài đọc to phải chép đúng câu trong tài liệu: trả tài liệu, không thì null (27/12: model viết lại câu 7/18 lượt). */
 function sentenceSource(input: Pick<ActivityGenerateRequestT, "requested_type" | "instructions" | "source">): string | null {
@@ -3470,7 +3473,7 @@ function sentenceSource(input: Pick<ActivityGenerateRequestT, "requested_type" |
     const asked = requestClauses(input.instructions);
     return asked.some((x) => SOURCE_SENTENCES.test(x)) && !asked.some((x) => REWORDED.test(x)) ? scrubSource(input.source?.text)?.trim() || null : null;
 }
-const CORRECT = /^(?:(?:cau hoi|moi cau|cau|trac nghiem|co|chi|can|gom|voi|exactly|only|with|has|have) )*(?:(\d) (?:dap an|lua chon|phuong an|cau tra loi) dung|chon ([12]) (?:dap an|phuong an)(?: dung)?|(?:choose|pick|select) ([12]) (?:correct )?answers?|(\d) (?:correct|right) (?:answers?|options?))(?: (?:thoi|trong (?:so )?\d+ (?:dap an|lua chon|phuong an)|out of \d+(?: options?)?))?$/u;
+const CORRECT = /^(?:(?:tao|phai|trong do|\d (?:lua chon|dap an|options?)|cau hoi|moi cau|cau|trac nghiem|co|chi|can|gom|voi|exactly|only|with|has|have) )*(?:(?:co dung )?(\d) (?:dap an|lua chon|phuong an|cau tra loi) dung|chon ([12]) (?:dap an|phuong an)(?: dung)?|(?:choose|pick|select) ([12]) (?:correct )?answers?|(\d) (?:correct|right) (?:answers?|options?))(?: (?:thoi|trong (?:so )?\d+ (?:dap an|lua chon|phuong an)|out of \d+(?: options?)?|nhe|duy nhat))?$/u;
 const CORRECT_SPAN = /(?<!\d)\d (?:đáp án|dap an|lựa chọn|lua chon|phương án|phuong an|câu trả lời|cau tra loi) (?:đúng|dung)(?!\p{L})|(?<!\p{L})(?:chọn|chon|choose|pick|select) \d (?:correct )?(?:đáp án|dap an|phương án|phuong an|answers?)(?!\p{L})|(?<!\d)\d (?:correct|right) (?:answers?|options?)(?!\p{L})/iu;
 /** Số đáp án đúng giáo viên dặn cho câu trắc nghiệm: "2 đáp án đúng", "chọn 2 đáp án", "2 correct answers". "Chọn 4 đáp án" thường là 4 lựa chọn nên không tính. */
 export function correctCount(instructions: string | null | undefined): number | null {
@@ -3572,9 +3575,11 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const copyFrom = sentenceSource(input);
     if (copyFrom) {
         const bare = (t: string) => ` ${t.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
-        // Câu gốc có số ("Tom has 2 cats.") thì bản viết số bằng chữ vẫn là chép đúng.
-        const numbered = copyFrom.split(/[.!?\n]+/).map(bare).filter((x) => /\d/.test(x)).map((x) => new RegExp(`^${x.replace(/\d+/g, "\\p{L}+(?: \\p{L}+){0,8}")}$`, "u"));
-        const own = (c.sentences as { text: string }[]).filter((x) => !bare(copyFrom).includes(bare(x.text)) && !numbered.some((re) => re.test(bare(x.text))));
+        // Câu gốc có số ("Tom has 2 cats.") thì bản viết số bằng chữ vẫn là chép đúng: so phần còn lại khi bỏ hết số ở cả hai bên.
+        const wordsOnly = (t: string) => ` ${bare(t).split(" ").filter((w) => w && !/\d/.test(w) && !SPOKEN_NUMBER.has(w)).join(" ")} `;
+        const source = bare(copyFrom), numbered = /\d/.test(copyFrom), rest = wordsOnly(copyFrom);
+        const spelled = (t: string) => numbered && (!/^(?:en|vi)(?![a-z])/i.test(input.content_language) || !wordsOnly(t).trim() || rest.includes(wordsOnly(t)));
+        const own = (c.sentences as { text: string }[]).filter((x) => !source.includes(bare(x.text)) && !spelled(x.text));
         if (own.length) return soft(`the teacher wants sentences that are already in source_text; these are not in it: ${own.map((x) => `"${x.text}"`).join(", ")}. Copy sentences of source_text word for word instead`);
     }
     const tfng = type === "PASSAGE" || type === "LISTENING" ? (c.questions as { kind: string; answer: string | null }[]).filter((q) => q.kind === "TFNG").map((q) => q.answer) : [];
