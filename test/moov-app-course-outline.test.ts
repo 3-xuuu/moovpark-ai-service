@@ -4,6 +4,7 @@ import {
     blockedTypes,
     buildOutlineMessages,
     buildPlanMessages,
+    generateOutline,
     OUTLINE_INVALID,
     OUTLINE_TYPES,
     planChunks,
@@ -248,6 +249,64 @@ describe("bước 2: kế hoạch bài tập", () => {
         const data = JSON.parse(/<data type="course_plan_input">(.*)<\/data>/s.exec(String(user?.content))![1]!);
         expect(data.write_for).toEqual([3, 4]);
         expect(data.course.modules[1].lessons.map((l: { n: number }) => l.n)).toEqual([3, 4]);
+    });
+});
+
+describe("chủ đề gõ không dấu (đo 27/12: 7/24 dàn bài đi lạc: \"le loi\" → \"Lời nói lịch sự\", \"tam cam\" → \"Tam giác\")", () => {
+    it("code thêm dấu cho tên và thuật ngữ; phần còn lại model đọc trước, đọc sai thì soạn lại từ đầu; bước kế hoạch nhận chủ đề đã có dấu", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        // Lượt ghi "hỏng": model trả JSON thiếu.
+        const run = async (topic: string, ...reads: (string | null)[]) => {
+            const turns: { count: number; text: string }[] = [];
+            const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (o) => {
+                const text = String(o.messages.at(-1)!.content), first = String(o.messages[1]!.content);
+                turns.push({ count: o.messages.length, text: first + text });
+                const plan = /course_plan_input|"n":/.test(first);
+                const read = plan ? null : reads.shift();
+                const reply = plan ? plans([1, 2, 3, 4]) : { ...(read ? { topic_read: read } : {}), ...skeleton() };
+                return { content: read === "hỏng" ? "{" : JSON.stringify(reply), usage: { promptTokens: 1, completionTokens: 1 }, model: "m" } as Awaited<ReturnType<typeof gateway.streamChat>>;
+            });
+            try {
+                await generateOutline({ ...base, subject: "Lịch sử và Địa lí", topic, objective: null, source: null });
+                return turns;
+            } finally {
+                spy.mockRestore();
+            }
+        };
+        const known = await run("le loi", null);
+        expect(known).toHaveLength(2);
+        expect(known[0]!.text).toContain('"topic":"Lê Lợi"');
+        expect(known[0]!.text).not.toContain("topic_read");
+        const read = await run("cuoc song thoi nguyen thuy", "Cuộc sống thời nguyên thuỷ");
+        expect(read[0]!.text).toContain('Start the JSON object with "topic_read"');
+        expect(read[0]!.text).toContain("Then plan the course about exactly that.");
+        expect(read.at(-1)!.text).toContain('"topic":"Cuộc sống thời nguyên thuỷ"');
+        const redone = await run("thanh nha ho", "Thành phố của em", "Thành nhà Hồ");
+        expect(redone.map((t) => t.count)).toEqual([2, 3, 2]);
+        expect(redone[1]!.text).toContain('"Thành phố của em" is a wrong reading of "thanh nha ho"');
+        expect(redone[2]!.text).toContain('"topic":"Thành nhà Hồ"');
+        // Đọc sai cả hai lần: vẫn trả dàn bài, bước kế hoạch giữ chủ đề giáo viên gõ.
+        const twice = await run("thanh nha ho", "Thành phố của em", "Thanh niên của em");
+        expect(twice.at(-1)!.text).toContain('"topic":"thanh nha ho"');
+        // Chỉ kiểm cách đọc ở lượt đầu (không lặp mãi); lượt soạn lại không ăn mất lượt sửa lỗi.
+        expect(twice).toHaveLength(3);
+        const broken = await run("thanh nha ho", "Thành phố của em", "hỏng", "Thành nhà Hồ");
+        expect(broken.map((t) => t.count)).toEqual([2, 3, 4, 2]);
+    });
+
+    it("bước kế hoạch đọc và soát cùng một chủ đề: \"me cung scratch\" cho bài CODE_GRID ở cả hai chỗ", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (o) => {
+            const plan = /course_plan_input/.test(String(o.messages[1]!.content));
+            const reply = plan ? { lessons: [1, 2, 3, 4].map((n) => ({ n, plan: [entry("CODE_GRID", "Robot tới đích"), entry("CODE_GRID", "Rẽ trái"), entry("MCQ", "Lệnh lặp")] })) } : { topic_read: "Mê cung Scratch", ...skeleton() };
+            return { content: JSON.stringify(reply), usage: { promptTokens: 1, completionTokens: 1 }, model: "m" } as Awaited<ReturnType<typeof gateway.streamChat>>;
+        });
+        try {
+            const { outline } = await generateOutline({ ...base, subject: "Tin học", topic: "me cung scratch", objective: null, source: null, activity_types: ["MCQ", "CODE_GRID"] });
+            expect(outline.modules[0]!.lessons[0]!.plan.map((p) => p.type)).toEqual(["CODE_GRID", "CODE_GRID", "MCQ"]);
+        } finally {
+            spy.mockRestore();
+        }
     });
 });
 
@@ -748,6 +807,42 @@ describe("bài học dồn vào một đoạn quá ngắn → bài ôn tập (BE
         const s = skel([["Lá cây", [1, 1]], ["Rễ", [2, 2]], ["Mục lục", [3, 3]], ["Tháng", [3, 3]], ["Hoa", [4, 4]]]);
         expect(reviewThinLessons(input(text), s)).toBe(1);
         expect(view(s)[3]).toEqual(["Ôn tập: Lá cây", [1, 1], "Mục tiêu Lá cây."]);
+    });
+
+    it("đoạn là trang mục lục (có ≥ 3 tên bài học khác) → mọi bài trên đó thành bài ôn tập, dù đoạn đủ chữ (Fun Movers 26/12: 25/25 bài tập SOURCE_NO_CONTENT)", () => {
+        const titles = ["Farm Life", "Wild Animals", "Weather Words"];
+        const toc = (names: string[], filler: number) => `Contents\n${names.map((t, i) => `${i + 1} U${i + 1} ${t.toUpperCase()} 20 exercises`).join("\n")}\n${"Term 2 overview. ".repeat(filler)}`;
+        const course = (contents: string) => ({
+            text: joined([contents, ...titles.map((t) => `${t}\n${body()}`)]),
+            s: skel([[titles[0]!, [2, 2]], [titles[1]!, [3, 3]], [titles[2]!, [4, 4]], ["All About Me", [1, 1]], ["Family", [1, 1]]]),
+        });
+        const a = course(toc(titles, 60)); // ~1.100 ký tự cho 4 bài tập: luật "đoạn quá ngắn" không bắt
+        expect(sourceBlocks(a.text)).toHaveLength(4);
+        expect(reviewThinLessons(input(a.text, { content_language: "en" }), a.s)).toBe(2);
+        expect(view(a.s).slice(3).map((l) => l[0])).toEqual(["Review: Weather Words", "Review: Wild Animals"]);
+        // Hai tên thì chưa phải mục lục.
+        const two = course(toc(titles.slice(0, 2), 60));
+        expect(reviewThinLessons(input(two.text, { content_language: "en" }), two.s)).toBe(0);
+        // Nhiều chữ quanh các tên (bài ôn cuối sách, trải 2 khối) cũng không.
+        const long = joined([toc(titles, 130), ...titles.map((t) => `${t}\n${body()}`)]);
+        expect(sourceBlocks(long)).toHaveLength(5);
+        const wide = skel([[titles[0]!, [3, 3]], [titles[1]!, [4, 4]], [titles[2]!, [5, 5]], ["All About Me", [1, 2]], ["Family", [1, 2]]]);
+        expect(reviewThinLessons(input(long, { content_language: "en" }), wide)).toBe(0);
+        // Bài 1 lấy cả trang mục lục lẫn nội dung thật của mình: giữ nguyên, không mất bài 1 (review 26/12).
+        const many = [...titles, "Village Life", "Sea Animals", "Food Words"];
+        const real = joined([toc(many, 5), `Unit 1. Hello\n${body(1400)}`, `Unit 2. Again\n${body(1400)}`, ...many.map((t) => `${t}\n${body()}`)]);
+        const first = skel([["Hello", [1, 3]], ...many.map((t, i) => [t, [i + 4, i + 4]] as [string, [number, number]])]);
+        expect(sourceBlocks(real)).toHaveLength(9);
+        expect(reviewThinLessons(input(real, { content_language: "en" }), first)).toBe(0);
+        // Bài mở đầu kể tên các bài sau trong câu văn không phải mục lục.
+        const parts = ["Rễ cây", "Thân cây", "Lá cây"];
+        const intro = joined([`Các bộ phận của cây\nCây có rễ cây, thân cây và lá cây. Rễ cây hút nước.\n${body()}`, ...parts.map((t) => `${t}\n${body()}`)]);
+        const listed = joined([`Các bộ phận của cây\n1. Rễ cây nằm dưới đất.\n2. Thân cây đứng thẳng.\n3. Lá cây màu xanh.\n${body()}`, ...parts.map((t) => `${t}\n${body()}`)]);
+        expect(reviewThinLessons(input(listed), skel([["Các bộ phận của cây", [1, 1]], ...parts.map((t, i) => [t, [i + 2, i + 2]] as [string, [number, number]])]))).toBe(0);
+        // Bài ôn cả chương trùm lên chính các bài của chương cũng không.
+        const chapter = joined([...parts.map((t, i) => `Bài ${i + 1} ${t}\n${body(450)}`), `Hoa\n${body()}`]);
+        expect(reviewThinLessons(input(chapter), skel([...parts.map((t, i) => [t, [i + 1, i + 1]] as [string, [number, number]]), ["Ôn cả chương", [1, 3]], ["Hoa", [4, 4]]]))).toBe(0);
+        expect(reviewThinLessons(input(intro), skel([["Các bộ phận của cây", [1, 1]], ...parts.map((t, i) => [t, [i + 2, i + 2]] as [string, [number, number]])]))).toBe(0);
     });
 
     it("đủ chữ tính cả các bài khác đang dùng chung đoạn của bài được ôn", () => {

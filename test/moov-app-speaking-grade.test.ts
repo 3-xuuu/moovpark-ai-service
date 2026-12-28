@@ -558,6 +558,23 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect(b.flags).toContain("INSTRUCTION_IN_ANSWER");
     });
 
+    it("không tiêu chí nào có điểm → 502 AI_FAILED (app hoàn lượt), có cờ nội dung nhạy cảm → NOT_RATEABLE CONTENT_BLOCKED giữ cờ; còn điểm phát âm thì vẫn GRADED", async () => {
+        on();
+        const toeic = async (text: string) => {
+            engine.k = speech(text, { pron: 72 });
+            return send(payload([{ id: "q11", task_type: "TOEIC_S_OPINION", prompt_text: "Is it better to work from home?" }], { rubric: "TOEIC_SW" }), { audio_q11: "k" });
+        };
+        let r = await toeic("I think working from home [sg-bad-quote] is better because I can save time.");
+        expect([r.status, r.body]).toEqual([502, { error: { code: "AI_FAILED", message: "AI chưa chấm được bài, thử lại sau." } }]);
+        r = await toeic("I think working from home [sg-bad-quote] [sg-sensitive] is better because I can save time.");
+        expect(r.status).toBe(200);
+        expect(r.body).toMatchObject({ status: "NOT_RATEABLE", not_rateable_reason: "CONTENT_BLOCKED", criteria: [], total: null, flags: ["SENSITIVE_CONTENT"] });
+        // Cambridge: tiêu chí ngôn ngữ mất điểm (trích dẫn bịa) nhưng phát âm còn → GRADED
+        engine.k = speech("I like swimming [sg-bad-quote] in the sea every summer with my family.");
+        const b = (await send(payload([{ id: "q1" }]), { audio_q1: "k" })).body;
+        expect([b.status, b.criteria[0].score, b.criteria[1].code, b.criteria[1].status]).toEqual(["GRADED", null, "PRONUNCIATION", "ASSESSED"]);
+    });
+
     it("model hỏng mọi lượt → 502 AI_FAILED đúng dạng hợp đồng, log không có bản chữ", async () => {
         on();
         const logs: string[] = [];

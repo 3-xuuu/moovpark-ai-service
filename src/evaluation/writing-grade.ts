@@ -3,7 +3,7 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { WRITING_GRADE_PROMPT, WRITING_SHORT_PROMPT } from "../prompt/builder.js";
-import { parseJson, scrub, VI_MARKS, type ApiError } from "./activity-generate.js";
+import { CJK, parseJson, scrub, VI_MARKS, type ApiError } from "./activity-generate.js";
 
 /**
  * Chấm Luyện viết tiếng Anh theo thang Cambridge (việc W1), IELTS (việc W2) và TOEIC Writing (việc W3, BE 23/12 `GIAO-VIEC-DEV-AI-CHAM-VIET-NOI-2026-12-23.md` mục 3.1, 3.3, 4.1).
@@ -11,8 +11,8 @@ import { parseJson, scrub, VI_MARKS, type ApiError } from "./activity-generate.j
  * Không lưu, không log bài của học sinh (log chỉ mã, cỡ, số token).
  */
 
-/** Đổi bảng tiêu chí (tiêu chí, điểm tối đa, số từ, cách quy CEFR) thì tăng số này. 2: thêm IELTS (W2). 3: thêm TOEIC Writing (W3). */
-export const WRITING_RUBRIC_VERSION = "3";
+/** Đổi bảng tiêu chí (tiêu chí, điểm tối đa, số từ, cách quy CEFR) thì tăng số này. 2: thêm IELTS (W2). 3: thêm TOEIC Writing (W3). 4: CEFR IELTS theo band làm tròn 0,5. */
+export const WRITING_RUBRIC_VERSION = "4";
 
 type Level = "A1" | "A2" | "B1" | "B2" | "C1" | "C2";
 interface TaskRule {
@@ -38,9 +38,12 @@ interface Rubric {
 const cambridge = (pass: Level, below: Level) => (mean: number): Level => (mean >= 3 ? pass : below);
 /**
  * IELTS → CEFR theo hình "CEFR to IELTS band score comparison chart" của ielts.org (đọc 24/12): 8,5 trở lên C2, C1 từ 7 (ielts.org: ngưỡng C1 nằm giữa 6,5 và 7, chọn 7 cho chắc),
- * B2 5,5–6,5, B1 4–5 (band 5 sát ranh B2). Dưới 4 hình không xếp cấp nào → null. So trên trung bình chưa làm tròn.
+ * B2 5,5–6,5, B1 4–5 (band 5 sát ranh B2). Dưới 4 hình không xếp cấp nào → null. So trên band làm tròn tới 0,5 (.25/.75 lên) như IELTS và như app hiện: trước đó 6,75 hiện "7.0" mà kèm B2.
  */
-export const ieltsLevel = (band: number): Level | null => (band >= 8.5 ? "C2" : band >= 7 ? "C1" : band >= 5.5 ? "B2" : band >= 4 ? "B1" : null);
+export const ieltsLevel = (mean: number): Level | null => {
+    const band = Math.round(mean * 2) / 2;
+    return band >= 8.5 ? "C2" : band >= 7 ? "C1" : band >= 5.5 ? "B2" : band >= 4 ? "B1" : null;
+};
 
 const KEY: TaskRule["criteria"] = [["CONTENT", 5], ["ORGANISATION", 5], ["LANGUAGE", 5]];
 const PET: TaskRule["criteria"] = [["CONTENT", 5], ["COMMUNICATIVE_ACHIEVEMENT", 5], ["ORGANISATION", 5], ["LANGUAGE", 5]];
@@ -225,18 +228,26 @@ export function clip(s: string, max: number): string {
     const space = cut.lastIndexOf(" ");
     return (space > 0 ? cut.slice(0, space) : cut.replace(/[\uD800-\uDBFF]$/, "")).trimEnd();
 }
+/** Lý do cắt giữa câu thì có "…": trước đó giáo viên thấy câu cụt ("…(ví dụ: xác nhận ngày giờ cụ thể, số lượng", chấm thử 27/12). */
+const clipReason = (s: string, max = 300) => {
+    const cut = clip(s, max - 1);
+    return s.length <= max ? s : /[.!?]$/.test(cut) ? cut : `${cut}…`;
+};
 const text = (v: unknown) => (typeof v === "string" ? v.normalize("NFC").trim() : "");
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** Trích dẫn có thật trong bài (≤ 3, ≤ 200 ký tự, cắt từ bài gốc); trích dẫn không tìm thấy bị bỏ. */
 function quotesIn(answer: string, raw: unknown): string[] {
     const out: string[] = [];
-    for (const q of Array.isArray(raw) ? raw : []) {
-        if (typeof q !== "string" || out.length >= 3) continue;
-        const at = locate(answer, q) ?? locate(answer, bare(q));
+    // Model ghép nhiều chỗ bằng "...", "First... Then... Finally" (mạch lạc, ~1/5 lượt IELTS phải chấm lại): không thấy cả cụm thì tìm từng khúc, trọn từ.
+    const parts = (Array.isArray(raw) ? raw : []).filter((q) => typeof q === "string").flatMap((q): [string, boolean][] =>
+        locate(answer, q) || locate(answer, bare(q)) ? [[q, false]] : q.split(/\.{3}|…/).map((part): [string, boolean] => [part.replace(/^[\s.,"“”'‘’]+|[\s.,"“”'‘’]+$/g, ""), true]));
+    for (const [q, piece] of parts) {
+        if (out.length >= 3) break;
+        const at = piece ? locate(answer, q, 0, true) : locate(answer, q) ?? locate(answer, bare(q));
         if (!at || at[1] === at[0]) continue;
         const quote = clip(answer.slice(at[0], at[1]), 200);
-        if (quote && !out.includes(quote)) out.push(quote);
+        if (/[\p{L}\p{N}]/u.test(quote) && !out.includes(quote)) out.push(quote);
     }
     return out;
 }
@@ -304,18 +315,24 @@ export function readFeedback(v: unknown): Feedback {
     const f = isObj(v) ? v : {};
     const summary = clip(text(f.summary), 400);
     if (!summary) throw new Error('"feedback.summary" is missing');
-    return { strengths: list(f.strengths), next_steps: list(f.next_steps), summary };
+    // Bỏ ý nêu điểm/band khi còn ý khác, khỏi chấm lại cả bài; chỉ có mỗi ý đó thì để feedbackProblem bắt làm lại.
+    const quiet = (items: string[]) => ((kept) => (kept.length ? kept : items))(items.filter((s) => !SCORE_TALK.test(s)));
+    return { strengths: quiet(list(f.strengths)), next_steps: quiet(list(f.next_steps)), summary };
 }
 // Nhận xét cho học sinh nêu điểm/band (prompt cấm; thử IELTS 24/12: "đạt mức Band 6", "đạt điểm tối đa" ở 4/19 bài).
 // "band" phải kèm số/"score": "age bands" trong biểu đồ, "my favourite band" là chữ thường.
 const SCORE_TALK = /\bbands?\s*(?:\d|scores?\b)|điểm\s+(?:tối\s+đa|tuyệt\s+đối)|\bfull\s+marks\b|\bmaximum\s+(?:score|marks)\b/iu;
 /** Nhận xét sai ngôn ngữ (model hay viết tiếng Anh khi bài tiếng Anh) hoặc nêu điểm. */
 const WRITE_VI = "write reason, explanation and all feedback in Vietnamese";
+/** Model Qwen thỉnh thoảng chen chữ Hán ("đáp ứng yêu cầu字数": 1/99 bài đo 26/12). */
+const NO_CJK = "the output contains Chinese characters; write every reason, explanation and all feedback without them";
 export function feedbackProblem(f: Feedback, lang: "vi" | "en"): string | null {
     const vi = VI_MARKS.test(f.summary);
     if (lang === "vi" && !vi) return WRITE_VI;
     if (lang === "en" && vi) return "write reason, explanation and all feedback in English";
-    if ([...f.strengths, ...f.next_steps, f.summary].some((s) => SCORE_TALK.test(s))) return "the feedback must not mention scores, bands or levels";
+    const texts = [...f.strengths, ...f.next_steps, f.summary];
+    if (texts.some((s) => CJK.test(s))) return NO_CJK;
+    if (texts.some((s) => SCORE_TALK.test(s))) return "the feedback must not mention scores, bands or levels";
     return null;
 }
 /**
@@ -332,6 +349,12 @@ const writtenInVietnamese = (s: string) => {
  * (writing-grade-6) đưa về 0/73 lượt, kiểm này là lưới an toàn. Chỉ chiều vi: reason tiếng Anh có thể trích tên riêng tiếng Việt.
  */
 export const englishReason = (criteria: CriterionOut[], lang: "vi" | "en") => lang === "vi" && criteria.some((c) => c.reason && !VI_MARKS.test(c.reason));
+/** IELTS Academic Task 1 không có câu tổng quan: TASK_ACHIEVEMENT tối đa (cùng số với mục Caps của prompt). Trừ điểm bài thiếu ít từ cũng dừng ở mức này. */
+const OVERVIEW_CAP = 5;
+const needsOverview = (input: WritingGradeRequestT) => input.rubric === "IELTS_ACADEMIC" && input.task_type === "IELTS_TASK_1";
+/** Model ghi "không có" bằng "", "none"… hoặc chép lại câu mở đầu mà chính nó xếp là nêu đề tài: đều là không có câu tổng quan. */
+const noOverview = (o: Record<string, unknown>) =>
+    text(o.opening_says).toUpperCase() !== "RESULT" && (/^(?:null|none)?$/i.test(text(o.overview)) || sameSentence(text(o.overview), text(o.opening)));
 const integer = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v) : v);
 
 /** Output model → kết quả đã kiểm. Sai khuôn → throw (lý do gửi lại model, không chứa chữ của bài). */
@@ -354,11 +377,22 @@ export function readGrade(raw: unknown, ctx: Ctx): Read {
         if (score !== null && !(Number.isInteger(score) && (score as number) >= 0 && (score as number) <= max)) throw new Error(`criterion ${code}: "score" must be a whole number from 0 to ${max}, or null`);
         const quotes = quotesIn(ctx.answer, c.evidence);
         if (typeof score === "number" && score > 0 && !quotes.length) soft.push(`the evidence for ${code} is not copied exactly from the answer; quote 1 to 3 pieces of the answer character for character`);
-        return { code, status: score === null ? "NOT_ASSESSED" : "ASSESSED", score: score as number | null, max, evidence: quotes.map((quote) => ({ quote, response_id: null })), reason: clip(text(c.reason), 300) };
+        return { code, status: score === null ? "NOT_ASSESSED" : "ASSESSED", score: score as number | null, max, evidence: quotes.map((quote) => ({ quote, response_id: null })), reason: clipReason(text(c.reason)) };
     });
     // Lời nhắc ngôn ngữ của nhận xét đã gồm "reason": không nhắc hai lần (fewerSoft đếm số lỗi mềm).
     if (englishReason(criteria, ctx.input.feedback_language) && !soft.includes(WRITE_VI)) soft.push('write every "reason" in Vietnamese');
-    return { status: "GRADED", reason: null, criteria, corrections: placeCorrections(ctx.answer, o.corrections), flags, confidence, feedback, soft };
+    const corrections = placeCorrections(ctx.answer, o.corrections);
+    if ([...criteria.map((c) => c.reason), ...corrections.flatMap((c) => [c.suggestion, c.explanation])].some((t) => CJK.test(t)) && !soft.includes(NO_CJK)) soft.push(NO_CJK);
+    // Trần 5 khi bài tả biểu đồ thiếu câu tổng quan: có sẵn trong prompt mà model vẫn cho 8–9 (2 bài, 5/5 lượt, 26/12) → model phải chỉ ra câu đó trước khi chấm, code giữ trần.
+    const task = needsOverview(ctx.input) ? criteria.find((c) => c.code === "TASK_ACHIEVEMENT") : undefined;
+    if (task && task.score !== null && task.score > OVERVIEW_CAP) {
+        if (o.overview === undefined) soft.push('"opening", "opening_says" and "overview" are missing before "criteria"');
+        else if (noOverview(o)) {
+            task.score = OVERVIEW_CAP;
+            soft.push(`the answer has no overview, so TASK_ACHIEVEMENT is at most ${OVERVIEW_CAP}; lower it, and rewrite its reason and the feedback to say that a sentence summing up the main trends is missing`);
+        }
+    }
+    return { status: "GRADED", reason: null, criteria, corrections, flags, confidence, feedback, soft };
 }
 
 // Không có TASK_ACHIEVEMENT/TASK_RESPONSE: IELTS bài không liên quan đề là band 1 (band 0 = không làm bài), nên mọi tiêu chí IELTS trần 1.
@@ -401,27 +435,68 @@ const address = (input: WritingGradeRequestT, rubric: Rubric) => (audience(input
 const [PROMPT_COMMON = "", ...PROMPT_SECTIONS] = WRITING_GRADE_PROMPT.split(/^(?=## (?:CAMBRIDGE|IELTS|TOEIC)(?:_[A-Z0-9_]+)?$)/m);
 const RUBRIC_PROMPTS = new Map(PROMPT_SECTIONS.map((s) => [s.slice(3, s.indexOf("\n")).trim(), s.trim()]));
 
+/**
+ * Bài IELTS thiếu ít từ (từ 4/5 số từ tối thiểu trở lên): model thấy số từ thì tự hạ tới 3 band (bài 144/150 từ: 5–6, báo đủ từ thì 8–9, đo 26/12, dặn trong prompt không ăn)
+ * → không gửi số từ, code trừ đúng 1 band (hụt trong 5% thì chỉ dặn viết thêm). Trả số từ tối thiểu, hoặc null khi bài không thuộc trường hợp này.
+ */
+export function slightlyShort(input: WritingGradeRequestT): number | null {
+    const rubric = WRITING_RUBRICS[input.rubric]!;
+    const min = input.min_words ?? rubric.tasks[input.task_type]!.minWords;
+    const words = countWords(input.answer_text);
+    return rubric.scale === "IELTS_TASK_MEAN" && min && words < min && words >= min * 0.8 ? min : null;
+}
+
+/** Dạng đổi theo quy tắc của một từ tiếng Anh (point → points, pointed, pointing; carry → carries; stop → stopping). */
+const regularForms = (w: string) => {
+    if (w.length < 3) return [w];
+    const cut = w.slice(0, -1);
+    // Từ ngắn kiểu "car", "star" chỉ nhận dạng gấp đôi phụ âm: "caring", "staring" là từ khác.
+    const doubles = /^[^aeiou]*[aeiou][^aeiouwxy]$/.test(w);
+    const stems = [w + w.at(-1), ...(doubles ? [] : [w]), ...(w.endsWith("e") ? [cut] : [])];
+    return [w, `${w}s`, ...(/(?:[sxzo]|[cs]h)$/.test(w) ? [`${w}es`] : []), ...stems.flatMap((s) => [`${s}ed`, `${s}ing`]), ...(w.endsWith("y") ? [`${cut}ies`, `${cut}ied`] : [])];
+};
+// Trông như một từ đổi dạng mà là hai từ khác nghĩa (xếp theo a–z).
+const OTHER_WORD = new Set(["custom customs", "ear earring", "even evening", "fee feed", "good goods", "her herring", "new news", "see seed", "short shorts"]);
+/**
+ * TOEIC câu 1–5: từ cho sẵn mà code thấy trong bài, kèm dạng em dùng. Model từng bảo thiếu "point" khi bài viết "pointing" (6/6 lượt, 26/12).
+ * Chỉ báo từ thấy được; dạng bất quy tắc (write → wrote) không có trong danh sách thì model tự tìm.
+ */
+export function givenWordsFound(points: string[], answer: string): Record<string, string> {
+    const words = wordsOf(answer);
+    const same = (given: string, word: string) => !OTHER_WORD.has([given, word].sort().join(" ")) && (regularForms(given).includes(word) || regularForms(word).includes(given));
+    return Object.fromEntries(points.flatMap((raw) => {
+        // Đề mẫu của moov-app ghi ý bắt buộc là: Uses the word or phrase "reach".
+        const point = /["“]([^"“”]+)["”]/.exec(raw)?.[1]!.trim() ?? raw;
+        const given = wordsOf(point);
+        const at = given.length ? words.findIndex((_, i) => given.every((g, k) => words[i + k] !== undefined && same(g, words[i + k]!))) : -1;
+        return at < 0 ? [] : [[point, words.slice(at, at + given.length).join(" ")]];
+    }));
+}
+
 export function buildWritingMessages(input: WritingGradeRequestT): LlmMessage[] {
     const rubric = WRITING_RUBRICS[input.rubric]!;
     const rule = rubric.tasks[input.task_type]!;
+    const found = input.task_type === "TOEIC_W_PICTURE_SENTENCE" ? givenWordsFound((input.content_points ?? []).map((p) => scrub(p) ?? ""), scrub(input.answer_text) ?? "") : {};
     // SĐT/email trong bài, đề, mô tả tranh che trước khi tới model (bất biến PII).
     const data = {
         rubric: input.rubric,
         task_type: input.task_type,
         task: scrub(input.prompt_text),
         content_points: (input.content_points ?? []).map((p) => scrub(p)),
+        // Rỗng (hai từ chỉ nằm trong đề, dạng bất quy tắc) thì không gửi: "{}" đọc như server tìm mà không thấy từ nào.
+        ...(Object.keys(found).length ? { words_found: found } : {}),
         picture: input.visual_facts?.trim() ? scrub(input.visual_facts.trim()) : null,
         other_answer: input.task_type === "MOVERS_WRITE_SENTENCE" && input.sibling_answer?.trim() ? scrub(input.sibling_answer.trim()) : null,
         answer: scrub(input.answer_text) ?? "",
-        word_count: countWords(input.answer_text),
-        min_words: (input.min_words ?? rule.minWords) || null,
+        word_count: slightlyShort(input) ? null : countWords(input.answer_text),
+        min_words: slightlyShort(input) ? null : (input.min_words ?? rule.minWords) || null,
         feedback_language: input.feedback_language === "vi" ? "Vietnamese" : "English",
         audience: audience(input, rubric),
         address: input.feedback_language === "vi" ? address(input, rubric) : null,
     };
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${RUBRIC_PROMPTS.get(rubric.prompt ?? input.rubric) ?? ""}` },
-        { role: "user", content: `<data type="writing_task">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nGrade the answer on the ${input.rubric} scale. Write every "reason", every "explanation" and all of "feedback" in ${data.feedback_language}. Return only the JSON object.` },
+        { role: "user", content: `<data type="writing_task">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nGrade the answer on the ${input.rubric} scale. Write every "reason", every "explanation" and all of "feedback" in ${data.feedback_language}. ${needsOverview(input) ? 'Write "opening", "opening_says" and "overview" just before "criteria". ' : ""}Return only the JSON object.` },
     ];
 }
 
@@ -673,12 +748,32 @@ export async function gradeWriting(input: WritingGradeRequestT, signal?: AbortSi
     }
     // Hợp đồng 3.3: điểm trên mức thấp nhất phải có trích dẫn thật trong bài; lượt làm lại vẫn không có thì NOT_ASSESSED, không đoán.
     let unquoted = false;
-    for (const c of read.criteria) if (c.score !== null && c.score > 0 && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
+    const lowest = rubric.scale === "IELTS_TASK_MEAN" ? 1 : 0;
+    for (const c of read.criteria) if (c.score !== null && c.score > lowest && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
+    // Không tiêu chí nào có điểm là AI chấm hỏng: GRADED thì app trừ Kim cương mà chỉ hiện "Chưa chấm"; 502 thì app hoàn và cho chấm lại (moov-app 41cf4f7).
+    if (read.status === "GRADED" && read.criteria.every((c) => c.score === null)) {
+        // Có lượt thấy nội dung nhạy cảm: phải tới giáo viên, không báo lỗi rồi mất cờ.
+        if (flags.includes("SENSITIVE_CONTENT")) return notRateable("CONTENT_BLOCKED", flags);
+        logger.warn({ rubric: input.rubric, task_type: input.task_type, words: wordCount, unquoted, usage }, "writing grade: no criterion could be scored");
+        throw Object.assign(new AiActionError(502, { error: WRITING_AI_FAILED }, "no criterion could be scored"), { usage });
+    }
     // Các lượt chấm lệch nhau từ 3 điểm (tổng hay một tiêu chí; TOEIC thang 0–3/4/5: từ 2 điểm): AI không chắc, giáo viên nên xem.
     // Thiếu lượt, các lượt không cùng trạng thái, hay bản được chọn còn lỗi mềm: không được HIGH.
     // Lý do ghép từ nhiều lượt: lượt cho điểm trung vị có thể còn lý do tiếng Anh dù lượt gần trung vị (read.soft) sạch.
     const shaky = reads.length < SAMPLES || reads.some((r) => r.status !== read.status) || read.soft.length > 0 || englishReason(read.criteria, input.feedback_language);
     const confidence: Confidence = capped || unquoted || read.spread >= (rubric.scale === "TOEIC_ITEM" ? 2 : 3) ? "LOW" : shaky && read.confidence === "HIGH" ? "MEDIUM" : read.confidence;
+    // Sau luật trích dẫn và độ tin: tiêu chí thành NOT_ASSESSED thì không trừ, câu server thêm không che lý do tiếng Anh.
+    const short = slightlyShort(input);
+    const task = read.criteria[0];
+    if (short && read.status === "GRADED" && task) {
+        const vi = input.feedback_language === "vi";
+        if (wordCount < short * 0.95 && task.score !== null && task.score > OVERVIEW_CAP) {
+            task.score--;
+            task.reason = `${clipReason(task.reason, 200)} ${vi ? `Trừ 1 band vì bài có ${wordCount} từ, đề cần ít nhất ${short} từ.` : `One band off: the answer has ${wordCount} words and the task asks for at least ${short}.`}`.trim();
+        }
+        const you = address(input, rubric) === "em" ? "Em" : "Bạn";
+        read.feedback.next_steps = [...read.feedback.next_steps.slice(0, 2), vi ? `${you} viết thêm để bài đủ ít nhất ${short} từ nhé.` : `Write a little more so that your answer has at least ${short} words.`];
+    }
     const graded = read.status === "GRADED";
     return {
         result: {

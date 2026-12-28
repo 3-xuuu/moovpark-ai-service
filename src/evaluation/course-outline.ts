@@ -3,7 +3,8 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { COURSE_OUTLINE_PROMPT, COURSE_PLAN_PROMPT } from "../prompt/builder.js";
-import { languageName, obj, parseJson, scrub, screenSource, scrubSource, SOURCE_MAX_CHARS, str, SUPPORTED_TYPES, throwIfUnusable, unique, viShare, VI_MARKS, type ApiError } from "./activity-generate.js";
+import { checkTopicRead, languageName, misreadTopic, obj, parseJson, scrub, screenSource, scrubSource, SOURCE_MAX_CHARS, str, SUPPORTED_TYPES, throwIfUnusable, topicReadNote, unique, viShare, VI_MARKS, type ApiError } from "./activity-generate.js";
+import { markTerms } from "./vi-word-banks.js";
 
 /**
  * course-outline — "AI tạo cả khóa" bước 1 (tài liệu BE AI_COURSE_GENERATION_STRUCTURE.md §4.4): soạn DÀN BÀI
@@ -325,7 +326,7 @@ export function buildOutlineMessages(input: CourseOutlineRequestT): LlmMessage[]
         : `exactly ${sizes.length} modules; the lessons in each module, in order: ${sizes.map((m) => m.lessons).join(", ")}`;
     return [
         { role: "system", content: COURSE_OUTLINE_PROMPT },
-        { role: "user", content: `${dataBlock("course_outline_input", data)}\nWrite the skeleton in ${languageName(input.content_language)} (translate the source if it is in another language): ${counts}. Return only the JSON object.` },
+        { role: "user", content: `${dataBlock("course_outline_input", data)}\nWrite the skeleton in ${languageName(input.content_language)} (translate the source if it is in another language): ${counts}. ${topicReadNote(input.topic, "plan the course")}Return only the JSON object.` },
     ];
 }
 
@@ -475,6 +476,14 @@ function fillBlocks(modules: SkeletonModule[], docs: SourceDoc[]) {
 // Nhắc model (luật prompt, lỗi mềm, dòng đánh dấu chỗ cắt) đo được 8/25/14 bài dồn trên 80 (gốc 26), lúc được lúc không → code sửa.
 // 200 thì nguồn đủ (165k, không cắt) cũng đổi 1–3 bài/80 có thật trong đoạn (2–3 bài chung 1.500–2.000 ký tự); đoạn bị dồn thật chỉ 645–697 ký tự.
 const MIN_CHARS_PER_ACTIVITY = 100;
+// Đoạn là trang mục lục: nằm trong đó ≥ 3 tên bài học KHÁC (từ 2 chữ trở lên), trung bình không quá 600 ký tự một tên. Giáo trình Fun Movers 26/12: file thiếu Unit 9–12
+// và 21–24 nhưng mục lục còn tên → 5 bài học lấy trang mục lục làm nội dung, 25/25 bài tập báo SOURCE_NO_CONTENT. Đo 4 dàn bài: mục lục 92–474 ký tự/tên, bài ôn cuối sách 1.289.
+const TOC_TITLES = 3;
+const TOC_CHARS_PER_TITLE = 600;
+// Dòng mục lục ngắn và có số (số bài, số trang; số thứ tự "1." đầu dòng không tính): bài mở đầu kể tên các bài sau trong câu văn hay danh sách "1. Rễ cây nằm dưới đất" thì không phải. Có khúc dài không
+// tên bài nào là mục lục dính luôn bài thật phía sau (bài 1 lấy khối 1–11): giữ nguyên bài đó.
+const TOC_LINE = 160;
+const TOC_GAP = 1500;
 const REVIEW_PREFIX: Record<string, string> = {
     vi: "Ôn tập: ", en: "Review: ", zh: "复习：", ja: "復習：", ko: "복습: ", th: "ทบทวน: ", id: "Latihan ulang: ", ms: "Ulang kaji: ", fr: "Révision : ", es: "Repaso: ",
 };
@@ -512,8 +521,28 @@ export function reviewThinLessons(input: CourseOutlineRequestT, skeleton: Pick<S
         if (group) group.push(x);
         else groups.set(spanKey(x.l.blocks), [x]);
     }
+    const plainWords = (s: string) => s.toLowerCase().normalize("NFKC").split(/[^\p{L}\p{N}]+/u).filter(Boolean).join(" ");
+    const isContents = (span: [number, number]) => {
+        const r = sourceRange(blocks, span);
+        const others = [...new Set(lessons.filter((x) => x.l.blocks && (x.l.blocks[1] < span[0] || x.l.blocks[0] > span[1])).map((x) => plainWords(x.l.title)).filter((t) => t.includes(" ")))];
+        const named = new Set<string>();
+        let gap = 0, longest = 0;
+        for (const line of text.slice(r.start, r.end).split("\n")) {
+            const inside = ` ${plainWords(line)} `;
+            const found = line.length <= TOC_LINE && /\p{Nd}/u.test(line.replace(/^\s*\p{Nd}+[.)]\s*/u, "")) ? others.filter((t) => inside.includes(` ${t} `)) : [];
+            for (const t of found) named.add(t);
+            gap = found.length ? 0 : gap + line.length + 1;
+            longest = Math.max(longest, gap);
+        }
+        return named.size >= TOC_TITLES && r.end - r.start <= TOC_CHARS_PER_TITLE * named.size && longest <= TOC_GAP;
+    };
     const moved = new Set<Item>();
     for (const group of groups.values()) {
+        // Trang mục lục không có gì để dạy: mọi bài trên đó đều thành bài ôn tập, kể cả bài đứng đầu.
+        if (isContents(group[0]!.l.blocks!)) {
+            for (const x of group) moved.add(x);
+            continue;
+        }
         const r = sourceRange(blocks, group[0]!.l.blocks!);
         const have = r.end - r.start;
         if (have >= MIN_CHARS_PER_ACTIVITY * group.reduce((sum, x) => sum + x.acts, 0)) continue;
@@ -728,14 +757,15 @@ interface Meter {
 }
 
 /** 1 lượt gọi model, thử lại 1 lần kèm lý do nếu output sai luật; vẫn sai → 422. Lỗi gọi LLM ném thẳng ra (route trả 502). */
-async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (raw: unknown) => T, meter: Meter, signal?: AbortSignal, softRetryUntil = Infinity): Promise<T> {
+async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (raw: unknown, attempt: number) => T, meter: Meter, signal?: AbortSignal, softRetryUntil = Infinity): Promise<T> {
     let lastError = "";
     let lastOutput = "";
     // Bản lượt đầu chỉ có lỗi mềm: lượt làm lại hỏng nặng (sai số bài, JSON hỏng) thì vẫn trả bản này thay vì 422.
     let first: { value: T } | null = null;
-    for (let attempt = 1; attempt <= 2; attempt++) {
+    let last = 2;
+    for (let attempt = 1; attempt <= last; attempt++) {
         const retry: LlmMessage[] = attempt === 1 ? [] : [
-            { role: "assistant", content: lastOutput },
+            ...(lastOutput ? [{ role: "assistant" as const, content: lastOutput }] : []),
             { role: "user", content: `That output is invalid: ${lastError}. Fix this problem and return the full corrected JSON object only.` },
         ];
         const result = await streamChat({ purpose: "course-outline", messages: [...messages, ...retry], thinking: false, temperature: 0.4, maxTokens, jsonMode: true, signal });
@@ -745,18 +775,21 @@ async function callJson<T>(messages: LlmMessage[], maxTokens: number, parse: (ra
         try {
             const raw = parseJson(result.content);
             throwIfUnusable(raw, meter);
-            return parse(raw);
+            return parse(raw, attempt);
         } catch (error) {
             if (error instanceof AiActionError) throw error;
             const softError = error as { soft?: boolean; value?: T };
-            const late = attempt === 1 && Date.now() > softRetryUntil;
-            if ((attempt === 2 || late) && softError.soft && softError.value) {
+            const late = Date.now() > softRetryUntil;
+            if ((attempt === last || late) && softError.soft && softError.value) {
                 logger.warn({ reason: (error as Error).message, late }, "course outline soft problems remain after retry, returned anyway");
                 return softError.value;
             }
             if (softError.soft && softError.value) first = { value: softError.value };
             lastError = (error as Error).message;
-            lastOutput = result.content;
+            // Đọc sai chủ đề (`checkTopicRead`): soạn lại từ đầu, không tính vào số lượt làm lại.
+            const { fresh } = error as { fresh?: boolean };
+            if (fresh) last++;
+            lastOutput = fresh ? "" : result.content;
             if (attempt === 1) logger.info({ reason: lastError }, "course outline retry");
         }
     }
@@ -800,13 +833,22 @@ export function planChunks(counts: number[]): number[][] {
     return chunks;
 }
 
-export async function generateOutline(input: CourseOutlineRequestT, signal?: AbortSignal) {
+export async function generateOutline(request: CourseOutlineRequestT, signal?: AbortSignal) {
+    // Chủ đề gõ không dấu đọc sai thì hỏng cả khoá ("le loi" → "Lời nói lịch sự", "tam cam" → "Tam giác"; đo 27/12: 7/24 dàn bài).
+    const input = { ...request, topic: markTerms(request.topic), objective: markTerms(request.objective) };
+    const planInput = { ...input };
     const started = Date.now();
     const meter: Meter = { promptTokens: 0, completionTokens: 0, model: "" };
     await screenSource(input, meter, signal);
     const counts = lessonActivities(input);
     // maxTokens chỉ là trần (model dừng khi xong), đặt rộng theo cỡ output (+15 mỗi bài học cho "blocks").
-    const skeleton = await callJson(buildOutlineMessages(input), 600 + counts.length * 135, (raw) => toSkeleton(input, raw), meter, signal, started + SKELETON_SOFT_RETRY_MS);
+    const skeleton = await callJson(buildOutlineMessages(input), 600 + counts.length * 135, (raw, attempt) => {
+        if (attempt === 1) checkTopicRead(input.topic, raw);
+        const read = (raw as { topic_read?: unknown } | null)?.topic_read;
+        // Bước kế hoạch cũng đọc chủ đề: đưa bản đã có dấu.
+        if (typeof read === "string" && read.trim() && !misreadTopic(input.topic ?? "", raw)) planInput.topic = read.slice(0, 300);
+        return toSkeleton(input, raw);
+    }, meter, signal, started + SKELETON_SOFT_RETRY_MS);
     // Sau khung, trước kế hoạch: bước kế hoạch lấy chủ đề theo tên + đoạn mới của bài ôn tập.
     reviewThinLessons(input, skeleton);
 
@@ -820,7 +862,7 @@ export async function generateOutline(input: CourseOutlineRequestT, signal?: Abo
     let plans: PlanEntry[][][];
     try {
         plans = await mapLimit(chunks, perLesson ? LESSON_PLAN_CONCURRENCY : PLAN_CONCURRENCY, (ns) =>
-            callJson(buildPlanMessages(input, skeleton, ns), 300 + ns.reduce((sum, x) => sum + counts[x - 1]!, 0) * 60, (raw) => toPlans(input, raw, ns), meter, both),
+            callJson(buildPlanMessages(planInput, skeleton, ns), 300 + ns.reduce((sum, x) => sum + counts[x - 1]!, 0) * 60, (raw) => toPlans(planInput, raw, ns), meter, both),
         );
     } catch (error) {
         stop.abort();
