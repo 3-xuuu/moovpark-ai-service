@@ -157,8 +157,11 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   `AI_COURSE_GENERATION_STRUCTURE.md` §4.4: dàn bài chương → bài học (chỉ STANDARD, chưa EXAM) → kế hoạch bài tập `{type, topic}`.
   BE cho giáo viên sửa dàn bài rồi gọi `/activities/generate` từng mục (topic = plan.topic, objective = lesson.objective).
   2 bước gọi model (khung rồi kế hoạch theo lượt ≤ 40 mục, 5 lượt song song) vì 1 lượt cho dàn bài lớn bị thiếu chương.
-  Trần: 30/30/30 theo PlatformSettings, mỗi lần soạn ≤ 100 bài học và ≤ 600 bài tập (60/500 tới 24/12; `COURSE_OUTLINE_TOO_LARGE`); hạn
-  `COURSE_OUTLINE_DEADLINE_MS` 180s (BE phải chờ lâu hơn). Live 4 cỡ: 8–24 giây, 3,7–26đ/dàn bài. Chưa có golden eval riêng.
+  Trần: 30/30/30 theo PlatformSettings, mỗi lần soạn ≤ 500 bài học và ≤ 2.500 bài tập (BE 28/12, issue 21; 100/600 tới 28/12; `COURSE_OUTLINE_TOO_LARGE`);
+  hạn `COURSE_OUTLINE_DEADLINE_MS` 470s (app chờ 480s). Live 4 cỡ: 8–24 giây, 3,7–26đ/dàn bài. Chưa có golden eval riêng.
+  **2026-12-28 dàn bài > 100 bài học:** khung chia lượt (lượt tên khoá + tên chương, rồi từng nhóm chương ≤ 100 bài học song song, có nguồn thì gợi ý dải
+  khối theo tỉ lệ); bước kế hoạch chỉ gửi khung các chương có bài đang lên kế hoạch, 10/12 lượt song song; dạng bài ngoài danh sách là lỗi mềm (đổi dạng
+  dự phòng). Live 500 bài học × 5: không nguồn vi 103 giây ≈ 1.900đ, en 166 giây ≈ 1.550đ; có nguồn 200 bài học 69 giây ≈ 3.100đ.
   **2026-12-03:** quy mô từng chương: request nhận `module_sizes: [{lessons, activities_per_lesson}]` thay ba số đều
   (ba số cũ vẫn nhận; moov-app chỉ gửi `module_sizes` khi các chương khác cỡ). Kiểm đúng số bài học từng chương, số bài tập từng bài học.
   **2026-11-26 — gợi ý từng bước (nhánh `feat/moov-app-hint`)**: `POST /api/moov-app/activities/hint` (`src/evaluation/hint.ts`,
