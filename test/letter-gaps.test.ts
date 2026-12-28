@@ -191,6 +191,17 @@ describe("lỗi soạn bài khác thấy ở giáo trình Explorer A1 (prod 27/1
         expect(dialogue("Are you and Tom playing?", "Yes, we are.", "No, we aren't.")).toBe("No, I don't.");
         const three = toActivity(input("DIALOGUE", "Actions"), { title: "Actions", partnerName: "Ben", turns: [{ speaker: "PARTNER", text: "Is he climbing the tree?" }, { speaker: "STUDENT", options: [{ text: "Yes, he is.", correct: true }, { text: "No, he doesn't.", correct: false }, { text: "No, he isn't.", correct: false }] }], explanation: "We use is." });
         expect((three.content as { turns: { options: { text: string }[] }[] }).turns[1]!.options.map((o) => o.text).sort()).toEqual(["No, he doesn't.", "No, he hasn't.", "Yes, he is."]);
+        // Câu đáp dài (prod 28/12), câu kể trống không cũng đáp được.
+        expect(dialogue("Oh, I meant just Anna. Is she skating?", "No, she isn't. She is bouncing a ball.", "Yes, she is skating.")).toBe("Yes, she does.");
+        expect(dialogue("Is he climbing the tree?", "Yes, he is climbing it.", "No, he's sleeping.")).toBe("No, he doesn't.");
+        expect(dialogue("Is she skipping?", "Yes, she is.", "She is sleeping.")).toBe("No, she doesn't.");
+        expect(dialogue("Is she skipping?", "Yes, she is.", "She is tall.")).toBe("She is tall.");
+        expect(dialogue("Is she skipping?", "Yes, she is.", "Yes, she is a skipping.")).toBe("Yes, she is a skipping.");
+        expect(dialogue("Is she skipping?", "Yes, she is.", "Yes, she is skipping.")).toBe("Yes, she does.");
+        expect(dialogue("Is the king sleeping?", "Yes, he is.", "Yes, he is sleeping.")).toBe("Yes, he does.");
+        expect(dialogue("Is she skipping?", "No, she isn't skipping.", "No, she isn't.")).toBe("No, she doesn't.");
+        expect(dialogue("Is she skipping?", "Yes, she is.", "Yes, she isn't.")).toBe("Yes, she isn't.");
+        expect(dialogue("Is she skipping?", "Yes, she is.", "Yes, she is sleeping.")).toBe("Yes, she is sleeping.");
         // Không phải hỏi cảnh (hỏi sự thật, hỏi khả năng), câu sai đã lệch, khác ngôi: giữ.
         expect(dialogue("Can pandas fly?", "No, they can't.", "Yes, they can.")).toBe("Yes, they can.");
         expect(dialogue("Do lions live in the ocean?", "No, they don't.", "Yes, they do.")).toBe("Yes, they do.");

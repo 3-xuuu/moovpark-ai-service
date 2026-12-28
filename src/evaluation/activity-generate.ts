@@ -18,6 +18,7 @@ import { fixVerseQuestion, poemRules } from "./vi-poem-rules.js";
 import { RHYME_WORDS } from "./vi-rhyme-words.js";
 import { INITIAL_PHRASES, initialOf, initialPhrases, knownSpelling, markTerms, misspell, soundFacts, THANH_NGU, TONE_FACTS, toneless, topicFacts, topicLetters, TU_GHEP, TU_LAY, TUC_NGU, unmark, withoutTerms } from "./vi-word-banks.js";
 import { fixStressQuestion } from "./en-stress.js";
+import { PROOF_RULE, printProof, proofLesson } from "./proofreading.js";
 import { GAPPED_NOTE, LETTER_GAP_RULE, letterGapLesson, printGaps, shownWord } from "./letter-gaps.js";
 
 /**
@@ -881,7 +882,7 @@ const OWN_BOX = /^[^{}\n]*(?:word ?(?:bank|box)|(?<!\p{L})box|từ cho sẵn|khu
 export function askedWordBox(c: C, input: ActivityGenerateRequestT): C {
     const asked = requestClauses(input.instructions);
     const text = String(c.text);
-    if (!asked.some((x) => ASKED_BOX.test(x)) || asked.some((x) => CHANGES_FORM.test(x) || (!ASKED_BOX.test(x) && OTHER_CHANGE.test(x))) || wordFormLesson(input) || gapLesson(input) || letterLesson(input) || /\}\}\s*\(/.test(text) || OWN_BOX.test(text) || practisedTones(input).length || lessonRhymes(input).length) return c;
+    if (!asked.some((x) => ASKED_BOX.test(x)) || asked.some((x) => CHANGES_FORM.test(x) || (!ASKED_BOX.test(x) && OTHER_CHANGE.test(x))) || wordFormLesson(input) || gapLesson(input) || proofreads(input) || letterLesson(input) || /\}\}\s*\(/.test(text) || OWN_BOX.test(text) || practisedTones(input).length || lessonRhymes(input).length) return c;
     const flat = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
     const shown = (where: string) => (c.blanks as { answers: string[] }[]).every((b) => flat(where).includes(flat(b.answers[0]!)));
     const typed = teacherInstructions(input.instructions);
@@ -1166,6 +1167,8 @@ const wordFormLesson = (input: ActivityGenerateRequestT) => input.requested_type
 
 /** Bài điền tiếng Anh "điền chữ cái còn thiếu": server in từ khuyết chữ sau mỗi ô (letter-gaps.ts). */
 const gapLesson = (input: ActivityGenerateRequestT) => input.requested_type === "FILL_BLANK" && input.content_language === "en" && subjectKind(input.subject) === "language" && letterGapLesson(input, teacherInstructions(input.instructions));
+/** Bài điền tiếng Anh "sửa chữ viết hoa, dấu câu": mỗi dòng một câu sai, ô đứng sau câu (proofreading.ts). */
+const proofreads = (input: ActivityGenerateRequestT) => input.requested_type === "FILL_BLANK" && input.content_language === "en" && subjectKind(input.subject) === "language" && proofLesson(input.topic?.trim() || (input.objective ?? ""), teacherInstructions(input.instructions));
 
 /** Bài về vận tốc, chuyển động hỏi "bao nhiêu giờ", đáp số 1,5 giờ là đúng: không dặn. */
 const MOTION = /vận tốc|quãng đường|chuyển động|tốc độ|vật l[íý]|\b(?:van toc|quang duong|chuyen dong|vat l[iy]|speed|velocity|distance|motion|physics|projectile|acceleration)\b/iu;
@@ -1269,7 +1272,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     // Chủ đề "lost bag": đề kể bạn mất cặp rồi bắt em tả cái cặp, nói nó ở đâu (prod 28/12: 2/2).
     const email = input.writing_guide && writingTaskKey(input.writing_guide) === "CAMBRIDGE_A2_KEY/EMAIL" && "The learner can only write about what the learner knows: the learner's own things, plans, feelings and opinions, or questions to the friend. When the topic is something that goes wrong (something lost, broken or late, being ill), it happened to the learner, and the friend asks about it or can help, unless the topic or the teacher says it happened to the friend. Never ask the learner to tell the friend facts about the friend's own things or life.";
     const copied = sentenceSource(input) && "The teacher wants sentences that are already in source_text: copy each one word for word (part of a longer sentence is fine when it is a complete sentence by itself), choosing ones of at most 200 characters, with no symbols or links, that suit the learner. The only change allowed: write numbers as words.";
-    const gaps = gapLesson(input) ? LETTER_GAP_RULE : null;
+    const gaps = gapLesson(input) ? LETTER_GAP_RULE : proofreads(input) ? PROOF_RULE : null;
     const forms = !gaps && wordFormLesson(input)
         ? 'This lesson drills the form of a word, and several words would fit a bare gap. Right after every gap that takes a changed form of a word, write the base word in brackets, for example "She {{1}} (go) to school by bus." (answer "goes"), "My house is {{2}} (big) than yours.", "Her {{3}} (decide) surprised us." Never join the base word to the gap ("decide{{3}}"). No brackets after a gap for a word that never changes form ("since", "already", "than", "who", "often"), or when the learner rewrites a sentence that is printed in full just above the gap.'
         : null;
@@ -1511,7 +1514,7 @@ function reopenGaps(asked: string, options: { text: string; correct: boolean }[]
 }
 
 const OWN_QUESTION = /\b(do|did|are|were|have|can|could|will|would)\s+you\b[^?]*\?\W*$/iu;
-const SCENE_QUESTION = /\b([Ii]s|[Aa]re|[Ww]as|[Ww]ere)\s+(?:he|she|it|they|the\s+[a-z]+|[A-Z][a-z]+)\s+[a-z]+ing\b[^?]*\?\W*$/u;
+const SCENE_QUESTION = /\b([Ii]s|[Aa]re|[Ww]as|[Ww]ere)\s+(?:he|she|it|they|the\s+[a-z]+|[A-Z][a-z]+)\s+([a-z]+ing)\b[^?]*\?\W*$/u;
 const OFFER = /\bshall (?:i|we)\b|\bwould you like\b|\bdo you want\b|\b(?:how|what) about\b[^?]*ing\b|\bcan i (?:get|bring|help|make|buy)\b/iu;
 /**
  * Câu hỏi về chính em thì "Yes, I did." và "No, I didn't." đều đáp được, "Shall I buy some balloons?" thì "Yes, please!" và "No, thank you." cũng vậy (prod 27/12: 3 bài
@@ -1524,6 +1527,9 @@ function fixReplies(asked: string, options: { text: string; correct: boolean }[]
     const said = (t: string) => { const m = short(t); return m && /^(i|we)$/i.test(m[2]!) ? [m[0], m[1], m[3]] : null; };
     // "Look at Ben. Is he climbing the tree?": bài không có tranh nên "Yes, he is." và "No, he isn't." đều đáp được (khoá Explorer 28/12).
     const scene = SCENE_QUESTION.exec(asked)?.[1]?.toLowerCase();
+    // "Yes, she is skating.", "No, she isn't. She is bouncing a ball.", "She is sleeping.": câu đáp dài cũng vậy (prod 28/12).
+    const lead = (t: string) => /^(?:(yes|no)\b[,.!]?\s*)?(he|she|it|they)(?:\s+(is|are|was|were)|['’](s|re))(?:n['’]t|\s+not)?\b/iu.exec(t.trim());
+    const verbOf = (m: RegExpExecArray) => (m[3] ?? (m[4] === "s" ? "is" : "are")).toLowerCase();
     let kept = explanation;
     const swap = (o: { text: string; correct: boolean }, ...replies: string[]) => {
         const text = replies.find((r) => !options.some((x) => choiceKey(x.text) === choiceKey(r)));
@@ -1546,13 +1552,15 @@ function fixReplies(asked: string, options: { text: string; correct: boolean }[]
             const yes = /^yes/i.test(o.text);
             const [present, past] = yes ? ["Yes, I do.", "Yes, I was."] : ["No, I don't.", "No, I wasn't."];
             swap(o, ...(aux === "do" || aux === "have" ? [past!] : [present!, past!]));
-        } else if (scene && short(right) && short(o.text)) {
-            const [a, b] = [short(right)!, short(o.text)!];
-            if (a[1]!.toLowerCase() === b[1]!.toLowerCase() || a[2]!.toLowerCase() !== b[2]!.toLowerCase() || /^(i|we)$/i.test(b[2]!) || [a[3], b[3]].some((x) => x!.toLowerCase() !== scene)) continue;
-            const one = /^(he|she|it)$/i.test(b[2]!);
-            const no = /^no/i.test(o.text);
+        } else if (scene && lead(right)?.[1]) {
+            const [a, b] = [lead(right)!, lead(o.text)];
+            const verb = new RegExp(String.raw`^(?:yes|no)\b\W*\w+(?:\s+(?:is|are|was|were)|['’](?:s|re))(?:n['’]t|\s+not)?\s+${SCENE_QUESTION.exec(asked)![2]}\b`, "i");
+            // "Yes, she is." và "Yes, she is skating." là một câu; "Yes, she isn't." thì sai thật.
+            const same = !!b?.[1] && b[1].toLowerCase() === a[1]!.toLowerCase() && (b[1].toLowerCase() === "yes") !== /n['’]t\b|\bnot\b/i.test(o.text) && (verb.test(o.text.trim()) || !!short(o.text));
+            const yes = (a[1]!.toLowerCase() === "yes") === same;
+            if (!b || a[2]!.toLowerCase() !== b[2]!.toLowerCase() || verbOf(a) !== scene || verbOf(b) !== scene || (b[1] ? (b[1].toLowerCase() === "yes") !== yes : !/ing\b/i.test(o.text))) continue;
             const who = b[2]!.toLowerCase();
-            swap(o, ...[one ? "does" : "do", one ? "has" : "have"].map((verb) => `${no ? "No" : "Yes"}, ${who} ${verb}${no ? "n't" : ""}.`));
+            swap(o, ...(who === "they" ? ["do", "have", "did"] : ["does", "has", "did"]).map((verb) => `${yes ? "Yes" : "No"}, ${who} ${verb}${yes ? "" : "n't"}.`));
         } else if (OFFER.test(asked) && !/^no\b/i.test(right) && /^no\b,?\s*thank/iu.test(o.text)) swap(o, ...(/thank/i.test(asked) ? [] : ["You're welcome."]), "Yes, I did.");
     }
     return kept.trim() || `"${right}" is the reply that fits.`;
@@ -3457,7 +3465,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
         // "Nước {{1}}iếng" (gi), "{{1}}on Tum" (tên riêng) không theo luật này.
         const exempt = blanks.some((b, i) => (b.answers[0] === "g" && rests[i]!.normalize("NFD").startsWith("i")) || (/^k$/i.test(b.answers[0]!) && breaksRule(`k${rests[i]}`)));
         const rule = exempt ? null : letters && asked.every((x) => initials.includes(x)) ? spellingRule(initials) : ruleLesson(input) ? spellingRules(asked) : null;
-        const printed = gapLesson(input) ? printGaps(spelled, blanks) : spelled;
+        const printed = gapLesson(input) ? printGaps(spelled, blanks) : proofreads(input) ? printProof(spelled, blanks) : spelled;
         if (printed.length > 1000) throw new Error(`text is too long: write shorter sentences, at most ${1000 - (printed.length - spelled.length)} characters in all`);
         return { text: printed, blanks, explanation: rule ?? str(explanation, "explanation", 1000) };
     },
@@ -4085,6 +4093,16 @@ const COUNT: Partial<Record<SupportedType, { unit: RegExp; scriptLength?: true; 
 // → mọi luật đọc lời giáo viên bằng code (đếm, dấu thanh, âm đầu, bài về dấu, từ láy) chỉ đọc phần giáo viên gõ; model vẫn nhận đủ.
 // shortcut: dò đúng câu tiếng Anh moov-app ghép, moov-app đổi câu thì sửa ở đây; bỏ khi BE gửi tên bài đã soạn ở trường riêng.
 const JOB_NOTE = /\s*(?:The source is one excerpt \(part \d+ of \d+\)|These activities already exist in this set)[\s\S]*$/u;
+/** Tên trùng bài đã có trong bài học (khoá Explorer 28/12: 10/36 Unit, dù lời job dặn đặt tên khác) → "Past Ability (2)". */
+export function distinctTitle(title: string, instructions: string | null | undefined): string {
+    const list = /These activities already exist in this set[^:]*:([\s\S]*)$/u.exec(instructions ?? "")?.[1]?.replace(/\.\s*$/, "");
+    const used = new Set((list ?? "").split(/;\s/).map((t) => choiceKey(t.trim())));
+    if (!used.has(choiceKey(title))) return title;
+    const base = title.replace(/ \(\d+\)$/, "").slice(0, 190);
+    let n = 2;
+    while (used.has(choiceKey(`${base} (${n})`))) n++;
+    return `${base} (${n})`;
+}
 export const teacherInstructions = (s: string | null | undefined) => (s ?? "").normalize("NFC").replace(JOB_NOTE, "");
 
 // Bài nghe: "hội thoại 6 câu", "lời băng khoảng 8 câu", "6 câu thoại" nói độ dài lời băng.
@@ -4386,7 +4404,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         }
     }
     // Đáp án điền từ phải chép từ tài liệu. Chỉ bắt khi phần lớn ô chữ đã khớp tài liệu: không ô nào khớp thường là tài liệu khác ngôn ngữ bài tập.
-    if (type === "FILL_BLANK" && input.source?.text) {
+    if (type === "FILL_BLANK" && input.source?.text && !proofreads(input)) {
         // Công thức của tài liệu còn ở dạng LaTeX, đáp án đã đổi ra chữ thường ("\\alpha" → "α"): so với cả hai bản.
         const src = `${words(input.source.text)} ${words(displayPlain(input.source.text))}`;
         // Đáp án đầu tiên là đáp án app hiện cho học sinh: phải đúng chính tả như tài liệu ("khi cacbonic" khi tài liệu ghi "khí cacbonic").
@@ -4605,7 +4623,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     }
     const activity: Activity = {
         type,
-        title,
+        title: distinctTitle(title, input.instructions),
         // Loại không chấm tự động: hợp đồng V2 luôn lưu 0. null = BE dùng điểm mặc định của setting.
         points: type === "CONTENT" || type === "FLASHCARD" || type === "WRITING" || type === "TALK" ? 0 : (input.points ?? null),
         section: input.section ?? null,
@@ -5294,7 +5312,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
     const rhymes = input.requested_type === "FILL_BLANK" && !tones.length ? lessonRhymes(input) : [];
     const bankLetters = letters ? bankInitials(input) : [];
     // Bài luyện dấu, âm đầu, vần: khung từ in sẵn đúng cái em phải chọn, và các bài này đã có lượt kiểm nghĩa riêng.
-    const story = needsStoryCheck(input) && !tones.length && !letters && !rhymes.length && !gapLesson(input);
+    const story = needsStoryCheck(input) && !tones.length && !letters && !rhymes.length && !gapLesson(input) && !proofreads(input);
     const checkedStory = new WeakSet<Activity>();
     /** Bài đã qua lượt kiểm truyện (bài điền có thể được thêm khung từ), hoặc phần không ai trả lời được. */
     const settle = async (a: Activity): Promise<Activity | { missing: string }> => {
@@ -5422,7 +5440,8 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
         }
         const blankCount = (a: Activity) => (a.type === "FILL_BLANK" ? (a.content.blanks as unknown[]).length : 0);
         const drafted = blankCount(activity);
-        if (activity.type === "FILL_BLANK" && !checkedBlanks.has(activity)) {
+        // Bài sửa viết hoa, dấu câu: printProof đã kiểm từng dòng; bỏ hay điền sẵn một ô như bài thường thì vỡ danh sách (review 28/12).
+        if (activity.type === "FILL_BLANK" && !checkedBlanks.has(activity) && !proofreads(input)) {
             let fill = activity.content as { text: string; blanks: { answers: string[]; caseSensitive: boolean }[] };
             // Phán của lượt kiểm đứng trước: ô vừa "đổi chỗ được" vừa "đáp án sai" phải giữ "sai" (repairBlanks không điền sẵn đáp án sai).
             const checkBlanks = async () => {
