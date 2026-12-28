@@ -13,6 +13,7 @@ import {
     lostPicturesRule,
     evalArithmetic,
     parseJson,
+    askedWordBox,
     correctCount,
     unmathBlanks,
     requestedCount,
@@ -1440,12 +1441,18 @@ describe("activity contract shape (trang 3–6)", () => {
         // Số đáp án ĐÚNG không phải số lựa chọn (prod 27/12).
         for (const t of ["co 2 dap an dung", "có 2 đáp án đúng", "chọn 2 đáp án", "chi 1 dap an dung"]) expect(requestedCount("MCQ", t), t).toBeNull();
         expect(["5 đáp án, 2 đáp án đúng", "có 2 đáp án đúng trong 5 lựa chọn", "chọn 2 đáp án trong 6 đáp án"].map((t) => [requestedCount("MCQ", t), correctCount(t)])).toEqual([[5, 2], [5, 2], [6, 2]]);
-        expect(["co 2 dap an dung", "chọn 3 đáp án", "2 correct answers", "chi 1 dap an dung", "4 đáp án", "12 đáp án đúng", null].map(correctCount)).toEqual([2, 3, 2, 1, null, null, null]);
+        expect(["co 2 dap an dung", "chọn 3 đáp án", "2 correct answers", "chi 1 dap an dung", "4 đáp án", "12 đáp án đúng", null].map(correctCount)).toEqual([2, null, 2, 1, null, null, null]);
         // "chọn 4 đáp án" là 4 lựa chọn; "dung" không dấu còn là "đừng", "dùng"; "đáp án sai" không phải tổng số lựa chọn (review 27/12).
         for (const t of ["trắc nghiệm chọn 4 đáp án", "trac nghiem chon 4 dap an A B C D", "4 dap an dung lap lai", "4 dap an dung so co 2 chu so", "4 lựa chọn đúng ngữ pháp"]) expect([requestedCount("MCQ", t), correctCount(t)], t).toEqual([4, null]);
+        for (const t of ["4 dap an dung cho qua kho", "4 dap an dung trong bai", "4 dap an dung con so", "4 đáp án, không được có 2 đáp án đúng"]) expect([requestedCount("MCQ", t), correctCount(t)], t).toEqual([4, null]);
+        for (const t of ["không để 2 đáp án đúng", "tránh trường hợp 2 đáp án đúng", "don't allow 2 correct answers", "chon 3 dap an A B C", "chọn 3 đáp án, 1 đúng", "chọn 2 đáp án sai", "2-3 đáp án đúng"]) expect(correctCount(t), t).toBeNull();
         for (const t of ["1 đáp án đúng, 3 đáp án sai", "1 dap an dung va 3 dap an nhieu"]) expect([requestedCount("MCQ", t), correctCount(t)], t).toEqual([null, 1]);
         // "5 ô" gõ không dấu; "2 o to", "5 o'clock" thì không.
         expect(["chi dien in on at, 5 o", "5 o.", "2 o to", "at 5 o'clock"].map((t) => requestedCount("FILL_BLANK", t))).toEqual([5, 5, null, null]);
+        // Độ dài chỉ tính khi hết vế ở "câu"; "gồm từ vựng" không phải tổng (review 28/12).
+        const both = (t: string) => [requestedCount("PASSAGE", t), requestedCount("LISTENING", t.replace("đọc", "nghe").replace("doc 5", "nghe 5"))];
+        expect(["bài đọc 4 câu dễ, 2 câu khó", "bài đọc 5 câu tự luận, 3 câu trắc nghiệm", "bài đọc 3 câu trả lời ngắn, 2 câu đúng sai", "bai doc 5 cau doc hieu, 3 cau tu vung", "bài đọc 5 câu trắc nghiệm, 3 câu điền"].map(both)).toEqual([[6, 6], [8, 8], [5, 5], [8, 8], [8, 8]]);
+        expect(["5 câu trắc nghiệm gồm từ vựng và 3 câu điền", "6 câu trắc nghiệm trong đó có hình, 2 câu điền từ"].map((t) => requestedCount("PASSAGE", t))).toEqual([8, 8]);
         // Số câu của bài đọc không cộng vào số câu hỏi; "10 câu: 5 + 5" không thành 20 (27/12).
         const passage = (texts: string[]) => texts.map((t) => requestedCount("PASSAGE", t));
         expect(passage(["bai doc 3 cau ngan, 2 cau hoi", "đoạn văn 5 câu, 3 câu hỏi", "bài đọc khoảng 6 câu và 4 câu trắc nghiệm", "2 câu hỏi, 4 câu ngắn"])).toEqual([2, 3, 4, 2]);
@@ -1959,6 +1966,8 @@ describe("activity output validation", () => {
             expect(r).toMatchObject({ turns: 3, content: { text: "1. Tom {{1}} football.\n2. He {{2}} a present.", explanation: null } });
             expect(r.content!.blanks).toHaveLength(2);
             expect(r.sent[1]).toContain("recompute it");
+            // Dặn cho sẵn khung từ: khung thêm sau khi bỏ câu nên không còn từ của ô đã bỏ (review 28/12).
+            expect(await run({ topic: "wrong one box", requested_type: "FILL_BLANK", instructions: "cho sẵn khung từ" }, [three, three, ok], wrong(3))).toMatchObject({ content: { text: "Use each word once: bought · played\n\n1. Tom {{1}} football.\n2. He {{2}} a present." } });
             // Có bài dự phòng đã qua kiểm thì dùng bài đó, không cắt bài lượt cuối.
             const backup = fill("Tom {{1}} football. He {{2}} a present. He {{3}} his bike. He is {{4}} years old.", ["played", "bought", "cleaned", "9"]);
             const given = { blanks: [{ n: 4, verdict: "given", why: "x" }] };
@@ -4429,7 +4438,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
     it("dặn đúng/sai thì không ép có NOT_GIVEN; bài nghe được nhắc rõ số câu hỏi (27/12)", () => {
         expect(["3 câu hỏi true false", "dang dung sai", "đúng/sai", "đúng hay sai", "T/F"].filter((t) => !trueFalseOnly(t))).toEqual([]);
         expect(["true false not given", "T/F/NG", "đúng, sai, không có thông tin", "4 câu trắc nghiệm", "sửa lỗi sai", null].filter(trueFalseOnly)).toEqual([]);
-        expect(["đúng/sai/không có trong bài", "đúng sai không được đề cập", "dung sai khong duoc de cap", "true/false/not mentioned", "true false doesn't say", "không ra câu đúng sai", "no true/false questions"].filter(trueFalseOnly)).toEqual([]);
+        expect(["đúng/sai/không có trong bài", "đúng sai không được đề cập", "dung sai khong duoc de cap", "true/false/not mentioned", "true false doesn't say", "không ra câu đúng sai", "no true/false questions", "đúng/sai/thiếu thông tin", "đúng, sai hoặc thiếu thông tin", "true/false/cannot say", "true/false/unknown", "true/false, unknown", "IELTS true false", "đúng sai kiểu IELTS", "5 câu trắc nghiệm, giải thích vì sao đúng sai"].filter(trueFalseOnly)).toEqual([]);
         const tf = (answer: string) => ({ kind: "TFNG", prompt: `Tom likes ${answer}.`, answer });
         const make = (instructions: string, answers: string[]) => () => toActivity(ofType("PASSAGE", { instructions }), { title: "Đọc hiểu", passage: "Tom likes blue.", explanation: "Giải thích.", questions: answers.map(tf) });
         expect(make("dạng đúng sai", ["TRUE", "FALSE", "TRUE"])).not.toThrow();
@@ -4450,24 +4459,30 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
     });
 
     it("FILL_BLANK: dặn cho sẵn khung từ mà model quên thì server thêm khung (prod 27/12: 6/8 bài thiếu)", () => {
+        const box = (input: ActivityGenerateRequestT, text: string, answers: string[]) => String(askedWordBox({ text, blanks: answers.map((a) => ({ answers: [a] })) }, input).text);
         const make = (instructions: string | null, text = "A {{1}} says moo. A {{2}} can fly.", over: object = {}) =>
-            (toActivity(ofType("FILL_BLANK", { instructions, content_language: "en", topic: "animals", source: null, ...over }), { title: over && "content_language" in over ? "Các con vật" : "Animals", text, blanks: [{ answers: ["cow"] }, { answers: ["bird"] }], explanation: "content_language" in over ? "Bò kêu, chim bay." : "Cows say moo." }).content as { text: string }).text;
-        const box = "Use each word once: bird · cow\n\nA {{1}} says moo. A {{2}} can fly.";
-        for (const t of ["cho san khung tu de chon", "có word bank", "use the words in the box", "điền từ cho sẵn", "cho sẵn 2 từ", "cho trước các từ"]) expect(make(t), t).toBe(box);
+            box(ofType("FILL_BLANK", { instructions, content_language: "en", topic: "animals", source: null, ...over }), text, ["cow", "bird"]);
+        const boxed = "Use each word once: bird · cow\n\nA {{1}} says moo. A {{2}} can fly.";
+        for (const t of ["cho san khung tu de chon", "có word bank", "use the words in the box", "điền từ cho sẵn", "cho sẵn 2 từ", "cho trước các từ"]) expect(make(t), t).toBe(boxed);
         for (const t of [null, "không cho sẵn từ", "without a word bank", "2 ô trống", "từ vựng về con vật"]) expect(make(t), String(t)).toBe("A {{1}} says moo. A {{2}} can fly.");
-        expect(make("từ cho sẵn: cow, bird, fish")).toBe(box);
+        expect(make("từ cho sẵn: cow, bird, fish")).toBe(boxed);
         expect(make("khung từ", undefined, { content_language: "vi" })).toMatch(/^Dùng mỗi từ một lần: bird · cow\n\n/);
         for (const t of ["ket hop tu vung va ngu phap", "bai phu hop tu lop 3 den lop 5", "chỉ dùng từ có sẵn trong bài đọc", "dung tu co san trong tai lieu", "giới từ: in the box, on the table", "write the missing word in the box", "đừng cho sẵn từ", "bỏ khung từ"]) expect(make(t), t).toBe("A {{1}} says moo. A {{2}} can fly.");
         // Bài chia động từ: khung in dạng đã chia là in luôn đáp án (review 27/12).
         const verbs = "A {{1}} (cow) says moo. A {{2}} (bird) can fly.";
         expect(make("điền từ cho sẵn: go, play", verbs)).toBe(verbs);
         for (const t of ["chia động từ cho sẵn trong ngoặc", "điền dạng đúng của từ cho sẵn", "dien dang dung cua tu cho san", "cho sẵn khung từ, chia đúng dạng quá khứ", "word bank, use the correct form"]) expect(make(t, verbs), t).toBe(verbs);
-        expect(make("điền từ cho sẵn trong khung")).toBe(box);
-        for (const t of ["từ cho sẵn: dog, cat, fish", "có khung từ: 5 từ, trong đó 3 từ thừa"]) expect(make(t), t).toBe(box);
-        // Bài luyện dấu, luyện vần: code sau còn đổi ô, khung làm sớm là lệch đáp án.
-        const drill = (topic: string, text: string, answers: string[]) => (toActivity(ofType("FILL_BLANK", { instructions: "cho sẵn khung từ", topic, content_language: "vi", source: null }), { title: topic, text, blanks: answers.map((a) => ({ answers: [a] })), explanation: "Đọc kỹ câu rồi chọn chữ." }).content as { text: string }).text;
+        expect(make("điền từ cho sẵn trong khung")).toBe(boxed);
+        for (const t of ["từ cho sẵn: dog, cat, fish", "có khung từ: 5 từ, trong đó 3 từ thừa"]) expect(make(t), t).toBe(boxed);
+        // Bài luyện dấu, âm đầu, vần: khung in sẵn đúng cái em phải chọn.
+        const drill = (topic: string, text: string, answers: string[]) => box(ofType("FILL_BLANK", { instructions: "cho sẵn khung từ", topic, content_language: "vi", source: null }), text, answers);
         expect(drill("Chính tả: dấu hỏi, dấu ngã", "Bé {{1}} tranh rất đẹp. Mẹ {{2}} nhà.", ["vẽ", "quét"])).not.toMatch(/Dùng mỗi từ/);
         expect(drill("Vần ao, au", "Con {{1}} bắt chuột. Mẹ nấu canh {{2}}.", ["mèo", "rau"])).not.toMatch(/Dùng mỗi từ/);
+        expect(drill("Chính tả: phân biệt ch/tr", "Mẹ đi {{1}}ợ. Con {{2}}âu gặm cỏ.", ["ch", "tr"])).not.toMatch(/Dùng mỗi từ/);
+        // Chỉ nhận khi cả vế là lời dặn cho khung: từ chối, từ gốc, từ trái nghĩa, "tổng hợp từ" thì để nguyên (review 28/12).
+        for (const t of ["cho sẵn từ tiếng Việt, học sinh điền từ tiếng Anh", "cho san tu tieng viet, hoc sinh dien tu tieng anh", "cho sẵn từ gốc, viết dạng quá khứ", "đổi từ cho sẵn sang quá khứ", "dùng từ cho sẵn viết thì quá khứ đơn", "use the past tense of the words in the box", "điền từ trái nghĩa với từ cho sẵn", "tìm từ đồng nghĩa với từ cho trước", "write the opposite of the words in the box", "viết số nhiều của từ cho sẵn", "chuyển từ cho sẵn sang danh từ", "sắp xếp chữ cái của từ cho sẵn", "unscramble the words in the box", "don't give a word bank", "never use a word box", "tránh khung từ", "khỏi cho sẵn từ", "k cho san tu", "hong cho san tu", "k can khung tu", "chưa cho sẵn từ", "ẩn khung từ", "thay khung từ bằng tranh", "dung khung tu", "tong hop tu vung unit 5", "dien vao cho trong thich hop tu unit 3", "tap hop tu"])
+            expect(make(t), t).toBe("A {{1}} says moo. A {{2}} can fly.");
+        for (const t of ["5 câu, có khung từ", "dùng khung từ", "sử dụng các từ cho sẵn", "điền từ trong khung", "add a word box", "choose the correct word from the box", "cho sẵn các từ để điền vào chỗ trống", "Có khung từ ở đầu bài."]) expect(make(t), t).toBe(boxed);
         const own = "Box: [ cow | bird ]\n\nA {{1}} says moo. A {{2}} can fly.";
         expect(make("word bank", own)).toBe(own);
         const long = `A {{1}} says moo. A {{2}} can fly.${" x".repeat(480)}`;
@@ -4780,10 +4795,14 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
             expect(make(t.replace(/\d/, "2"), own), t).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining(`"${own}"`) }));
             expect(make(t.replace(/\d/, "2"), copied), t).not.toThrow();
         }
-        for (const t of [null, "2 câu ngắn", "không lấy câu trong bài", "khong duoc lay nguyen cau trong bai", "các câu trong bài dùng thì quá khứ", "đặt câu với từ trong bài", "luyện nguyên âm", "don't use sentences from the text"]) {
+        for (const t of [null, "2 câu ngắn", "không lấy câu trong bài", "khong duoc lay nguyen cau trong bai", "các câu trong bài dùng thì quá khứ", "đặt câu với từ trong bài", "luyện nguyên âm", "tránh lấy câu trong bài", "hạn chế lấy câu trong bài", "k lay cau trong bai", "tránh dùng nguyên văn", "thay vì đọc câu trong bài, viết câu mới", "chọn câu trong bài nhưng viết lại cho dễ", "chọn 2 câu trong bài, sửa cho ngắn hơn", "chọn 2 câu trong bài và rút gọn", "luyện nguyên văn bản", "use short sentences in the reading style", "don't use sentences from the text"]) {
             expect(note(t), String(t)).toBe(false);
             expect(make(t, own), String(t)).not.toThrow();
         }
+        // Câu gốc có chữ số: viết số bằng chữ vẫn là chép đúng; viết lại câu thì không.
+        const cats = { source: { kind: "TEXT", text: "Nam went to the hill. Tom has 2 cats." } };
+        expect(make("lấy nguyên câu trong bài", "Tom has two cats.", cats)).not.toThrow();
+        expect(make("lấy nguyên câu trong bài", "Tom likes two cats.", cats)).toThrow(/already in source_text/);
         expect(note("lấy nguyên câu trong bài", { source: null })).toBe(false);
         expect(make("lấy nguyên câu trong bài", own, { source: null })).not.toThrow();
     });

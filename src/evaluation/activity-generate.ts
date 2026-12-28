@@ -793,15 +793,23 @@ const rotated = <T>(words: readonly T[]): T[] => {
     const k = Math.floor(Math.random() * words.length);
     return [...words.slice(k), ...words.slice(0, k)];
 };
-const ASKED_BOX = /(?<!(?<!\p{L})(?:không|khong|ko|đừng|bỏ|bo|no|not|without)(?!\p{L})[^.,;\n]{0,20})(?<!\p{L})(?:khung từ|khung tu|hộp từ|(?<!(?:phu|ket|to) )hop tu|(?:từ|tu) (?:cho|có|co|gợi ý|goi y) (?:sẵn|san|trước|truoc)(?! (?:trong|ở|o) (?!(?:khung|hộp|hop|bảng|bang|box)))|(?:cho|có|co) (?:sẵn|san|trước|truoc) (?:(?:\d+|các|cac|một số|mot so) )?(?:từ|tu)|word ?(?:bank|box)|(?:words|choose|pick|select) (?:in|from) (?:the|a) box)(?!\p{L})/iu;
+/**
+ * Lời dặn cắt thành từng vế, bỏ dấu. Mỗi mẫu dưới đây phải khớp CẢ vế: "không cho sẵn khung từ", "kết hợp từ vựng", "từ trái nghĩa với từ cho sẵn" không khớp thì
+ * chạy như khi không dặn. Tìm cụm ở giữa câu rồi loại trừ từng cách nói phủ định thì sửa 2 vòng vẫn lọt (review 27/12, 28/12).
+ * Đổi "đừng", "dùng" trước khi bỏ dấu vì cả hai thành "dung"; gõ "dung" không dấu ở đầu vế thì không biết là chữ nào, không khớp.
+ */
+const requestClauses = (instructions: string | null | undefined): string[] =>
+    plain(teacherInstructions(instructions).normalize("NFC").replace(/(?<!\p{L})đừng(?!\p{L})/giu, "khong").replace(/(?<!\p{L})dùng(?!\p{L})/giu, "use"))
+        .split(/[.,;:!\n()+]|\s-\s|\sva\s(?=\d)/u).map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean);
+const ASKED_BOX = /^(?:(?:hay|nho|bai|co|cho|them|kem|voi|use|su dung|with|add|include|give|provide|a|the|dien|chon|choose|complete the sentences with|fill in the (?:blanks|gaps) with|(?:choose|pick|select) the (?:correct |right )?words?) )*(?:khung tu|hop tu|word ?(?:bank|box)|(?:cac )?tu (?:cho|co|goi y) (?:san|truoc)|(?:cho |co )?(?:san|truoc) (?:(?:\d+|cac|mot so) )?(?:khung |hop )?tu|tu trong (?:khung|hop)|words? (?:in|from) (?:the|a) box|from (?:the|a) box)(?: (?:trong (?:khung|hop)(?: tu)?|de (?:hoc sinh |hs )?(?:chon|dien)(?: (?:tu|vao (?:cho|o) trong))?|o (?:dau|cuoi|tren|duoi)(?: bai)?))*$/u;
 // Bài chia động từ (dặn trong lời giáo viên, hoặc từ gốc trong ngoặc cạnh ô): ô là dạng đã chia, in ra khung là in luôn đáp án (review 27/12).
-const CHANGES_FORM = /(?<!\p{L})(?:chia|dạng đúng|dang dung|đúng dạng|dung dang|ngoặc|ngoac|nguyên mẫu|nguyen mau|(?:correct|right|base) (?:form|verb)s?|brackets?)(?!\p{L})/iu;
+const CHANGES_FORM = /(?<!\p{L})(?:chia|dang|thi|tu goc|ngoac|nguyen mau|qua khu|so nhieu|forms?|tense|past|plural|brackets?|base verbs?)(?!\p{L})/u;
 const OWN_BOX = /^[^{}\n]*(?:word ?(?:bank|box)|(?<!\p{L})box|từ cho sẵn|khung từ)[^{}\n]*[/|,][^{}\n]*$/imu;
-/** Giáo viên dặn cho sẵn khung từ mà model quên (prod 27/12: 6/8 bài): thêm khung ở đầu bài. Bài luyện dấu, luyện vần thì thôi: bước sau còn đổi ô. */
-function askedWordBox(c: C, input: ActivityGenerateRequestT): C {
-    const asked = teacherInstructions(input.instructions);
+/** Giáo viên dặn cho sẵn khung từ mà model quên (prod 27/12: 6/8 bài): thêm khung sau mọi bước kiểm (các bước đó còn bỏ câu, điền sẵn ô). Bài luyện dấu, âm đầu, vần thì thôi: khung in sẵn đúng cái em phải chọn. */
+export function askedWordBox(c: C, input: ActivityGenerateRequestT): C {
+    const asked = requestClauses(input.instructions);
     const text = String(c.text);
-    if (!ASKED_BOX.test(asked) || CHANGES_FORM.test(asked) || /\}\}\s*\(/.test(text) || OWN_BOX.test(text) || practisedTones(input).length || lessonRhymes(input).length) return c;
+    if (!asked.some((x) => ASKED_BOX.test(x)) || asked.some((x) => CHANGES_FORM.test(x)) || letterLesson(input) || /\}\}\s*\(/.test(text) || OWN_BOX.test(text) || practisedTones(input).length || lessonRhymes(input).length) return c;
     const flat = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
     if ((c.blanks as { answers: string[] }[]).every((b) => flat(text).includes(flat(b.answers[0]!)))) return c;
     return withWordBox(c, input.content_language) ?? c;
@@ -1083,7 +1091,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
     const questions = input.requested_type === "LISTENING" ? requestedCount("LISTENING", input.instructions) : null;
     const counts = questions && `Write exactly ${questions} ${questions === 1 ? "question" : "questions"}. The number of script lines, minutes or speakers is a different number.`;
     const trueFalse = (input.requested_type === "PASSAGE" || input.requested_type === "LISTENING") && trueFalseOnly(input.instructions) && "When you write true/false statements, use only TRUE and FALSE as TFNG answers, never NOT_GIVEN.";
-    const copied = sentenceSource(input) && "The teacher wants sentences that are already in source_text: copy each one word for word (part of a longer sentence is fine when it is a complete sentence by itself), choosing ones that suit the learner. Rewrite nothing.";
+    const copied = sentenceSource(input) && "The teacher wants sentences that are already in source_text: copy each one word for word (part of a longer sentence is fine when it is a complete sentence by itself), choosing ones of at most 200 characters, with no symbols or links, that suit the learner. The only change allowed: write numbers as words.";
     const forms = wordFormLesson(input)
         ? 'This lesson drills the form of a word, and several words would fit a bare gap. Right after every gap that takes a changed form of a word, write the base word in brackets, for example "She {{1}} (go) to school by bus." (answer "goes"), "My house is {{2}} (big) than yours.", "Her {{3}} (decide) surprised us." Never join the base word to the gap ("decide{{3}}"). No brackets after a gap for a word that never changes form ("since", "already", "than", "who", "often"), or when the learner rewrites a sentence that is printed in full just above the gap.'
         : null;
@@ -3411,8 +3419,7 @@ function fixBlankSpelling(c: C, source: string, unmarked: boolean) {
 // Số lượng giáo viên gõ trong instructions ("3 cho trong", "~6 the", "10 đáp án", "5 cap") và trần theo loại bài.
 // sum: PASSAGE "5 câu trắc nghiệm + 3 câu điền từ" = 8 câu con; loại khác lấy số đầu tiên.
 const COUNT: Partial<Record<SupportedType, { unit: RegExp; scriptLength?: true; max: number; list: string; name: string; sum?: boolean }>> = {
-    // "2 đáp án đúng" là số đáp án đúng (`correctCount`), không phải số lựa chọn (prod 27/12: bài còn 2 lựa chọn, 1 đúng).
-    MCQ: { unit: /(?:đáp án|dap an|lựa chọn|lua chon)(?! (?:sai|nhiễu|nhieu)(?!\p{L}))(?! (?:đúng|dung)(?=\s*(?:$|[^\p{L}\s]|(?:trong|và|va|trên|tren|cho|thôi|thoi|còn|con)(?!\p{L}))))|options?|choices?/u, max: 8, list: "options", name: "options" },
+    MCQ: { unit: /(?:đáp án|dap an|lựa chọn|lua chon)(?! (?:sai|nhiễu|nhieu)(?!\p{L}))|options?|choices?/u, max: 8, list: "options", name: "options" },
     FILL_BLANK: { unit: /chỗ trống|cho trong|ô trống|o trong|ô|o(?=\s*(?:$|[.,;]))|blanks?|gaps?/, max: 20, list: "blanks", name: "blanks" },
     MATCH: { unit: /cặp|cap|pairs?/, max: 10, list: "pairs", name: "pairs" },
     ORDER: { unit: /mục|muc|bước|buoc|từ|items?|steps?|words?/, max: 10, list: "items", name: "items" },
@@ -3443,36 +3450,44 @@ const PASSAGE_LENGTH = {
     before: /(?<!\p{L})(?:bài đọc|bai doc|bài nghe|bai nghe|bài văn|bai van|đoạn|doan|văn bản|van ban|truyện|truyen|passage|text)(?: (?:văn|van|đọc|doc|trích|trich))?\s*(?:ngắn |ngan )?(?:gồm|gom|có|co|dài|dai|khoảng|khoang|~|of)?\s*$/iu,
     after: /^\s*(?:ngắn|ngan|văn|van)(?!\p{L})/iu,
 };
-const QUESTION_KIND = /^\s*(?:(?:hỏi|hoi|toàn|toan|dạng|dang|kiểu|kieu)\s+)*(?:trắc nghiệm|trac nghiem|tn(?!\p{L})|điền|dien|đúng|dung|nối|noi|true|t\s?\/\s?f|tfng|mcq|multiple|fill)/iu;
+// "bài đọc 5 câu" chỉ là độ dài khi hết vế ở đó: "bài đọc 4 câu dễ, 2 câu khó" là 6 câu hỏi.
+const LENGTH_ENDS = /^\s*(?:(?:ngắn|ngan|văn|van|dài|dai|đơn giản|don gian)\s*)?(?:$|[.,;:(\n]|(?:và|va|gồm|gom)(?!\p{L}))/iu;
+const TRUE_FALSE = /^(?:(?:bai|bai doc|bai nghe|dang|kieu|chi|toan|use|su dung|gom|co|ra|cho|viet|soan|only|all|make|write|\d+|cau|cau hoi|hoi|menh de|nhan dinh|questions?|statements?) )*(?:true ?(?:or |and |[/-] ?)?false|t ?\/ ?f|dung ?(?:hay |hoac |va |[/-] ?)?sai)(?: (?:questions?|statements?|thoi|only))*$/u;
 /** Giáo viên dặn dạng đúng/sai mà không nhắc "không có thông tin": không ép có câu NOT_GIVEN (27/12: bài nghe "3 câu hỏi true false" phải soạn lại, 1/3 lượt thành 422). */
 export const trueFalseOnly = (instructions: string | null | undefined): boolean => {
-    const text = teacherInstructions(instructions);
-    return /(?<!\p{L})(?:true[\s/,-]*(?:or |and )?false|t\s?\/\s?f|(?:đúng|dung)[\s/,-]*(?:(?:hay|hoặc|hoac|và|va) )?sai)(?!\p{L})/iu.test(text) && !/(?<!\p{L})(?:không|khong|ko|chưa|chua|đừng|not?|n[gi]?|doesn'?t)(?!\p{L})/iu.test(text);
+    const asked = requestClauses(instructions);
+    return asked.some((x) => TRUE_FALSE.test(x)) && !asked.some((x) => /(?<!\p{L})(?:khong|ko|k|chua|thieu|not?|n[gi]?|doesn'?t|unknown|cannot|can'?t|ielts)(?!\p{L})/u.test(x));
 };
-// Dặn lấy câu có sẵn trong tài liệu: "chọn 4 câu trong bài", "lấy nguyên câu". Phải có "chọn/lấy/trích…": "các câu trong bài dùng thì quá khứ" nói về bài tập.
-const SOURCE_SENTENCES = /(?<!(?:không|khong|ko|đừng|dung|chớ) (?:(?:cần|can|được|duoc|phải|phai) )?)(?<!\p{L})(?:chọn|chon|lấy|lay|trích|trich|chép|chep|dùng|dung|đọc|doc)(?: (?:lại|lai|ra|đúng|dung|nguyên|nguyen|văn|van|các|cac|những|nhung|\d+|vài|vai|mấy|may|một số|mot so)){0,4} (?:câu|cau)(?: (?:văn|van|có|co|sẵn|san|ngắn|ngan|hay)){0,3} (?:trong|từ|tu|của|cua) (?:bài|bai|truyện|truyen|câu chuyện|cau chuyen|đoạn|doan|sách|sach|tài liệu|tai lieu|văn bản|van ban|hội thoại|hoi thoai)(?!\p{L})|(?<!(?:không|khong|ko|đừng|dung) (?:(?:cần|can|được|duoc|phải|phai) )?(?:(?:lấy|lay|chép|chep|dùng|dung) )?)(?<!\p{L})(?:nguyên|nguyen) (?:câu|cau|văn|van)(?!\p{L})|(?<!(?:not|n't|never) (?:\p{L}+ ){0,2})(?<!\p{L})(?:choose|pick|select|use|take|copy|read)(?: (?:the|\d+|some|a few|exact|short)){0,3} sentences? (?:from|in|of) (?:the |this )?(?:text|passage|story|book|dialogue|conversation|source|document|reading)(?!\p{L})/iu;
+// Dặn lấy câu có sẵn trong tài liệu: "chọn 4 câu trong bài", "lấy nguyên câu".
+const SOURCE_SENTENCES = /^(?:(?:hay|cho|hoc sinh|hs|cac em|em|be) )*(?:(?:(?:chon|lay|trich|chep|use|doc)(?: (?:lai|ra|dung|nguyen|van|cac|nhung|\d+|vai|may|mot so)){0,4} cau(?: (?:van|co|san|ngan|hay)){0,3}|(?:giu |chep |lay |doc |use )?nguyen (?:cau|van)) (?:o )?(?:trong|tu|cua) (?:bai(?: doc| hoc| hoi thoai)?|truyen|cau chuyen|doan(?: van)?|sach|tai lieu|van ban|hoi thoai)|(?:giu |chep |lay |doc |use )?nguyen (?:cau|van)|(?:choose|pick|select|use|take|copy|read)(?: (?:the|\d+|some|a few|exact|short)){0,3} sentences? (?:from|in|of) (?:the |this )?(?:text|passage|story|book|dialogue|conversation|source|document))(?: (?:cho|de) (?:(?:hoc sinh|hs|cac em|em|be|tre) )?(?:(?:luyen|tap) )?doc(?: to| theo)?| to read(?: aloud)?)?$/u;
+const REWORDED = /(?<!\p{L})(?:viet lai|rut gon|sua|don gian hoa|rewrite|simplif\p{L}+|shorten|paraphrase)(?!\p{L})/u;
 /** Bài đọc to phải chép đúng câu trong tài liệu: trả tài liệu, không thì null (27/12: model viết lại câu 7/18 lượt). */
 function sentenceSource(input: Pick<ActivityGenerateRequestT, "requested_type" | "instructions" | "source">): string | null {
-    return input.requested_type === "SPEAKING" && SOURCE_SENTENCES.test(teacherInstructions(input.instructions)) ? scrubSource(input.source?.text)?.trim() || null : null;
+    if (input.requested_type !== "SPEAKING") return null;
+    const asked = requestClauses(input.instructions);
+    return asked.some((x) => SOURCE_SENTENCES.test(x)) && !asked.some((x) => REWORDED.test(x)) ? scrubSource(input.source?.text)?.trim() || null : null;
 }
-/** Số đáp án đúng giáo viên dặn cho câu trắc nghiệm: "2 đáp án đúng", "chọn 2 đáp án", "2 correct answers". */
+const CORRECT = /^(?:(?:cau hoi|moi cau|cau|trac nghiem|co|chi|can|gom|voi|exactly|only|with|has|have) )*(?:(\d) (?:dap an|lua chon|phuong an|cau tra loi) dung|chon ([12]) (?:dap an|phuong an)(?: dung)?|(?:choose|pick|select) ([12]) (?:correct )?answers?|(\d) (?:correct|right) (?:answers?|options?))(?: (?:thoi|trong (?:so )?\d+ (?:dap an|lua chon|phuong an)|out of \d+(?: options?)?))?$/u;
+const CORRECT_SPAN = /(?<!\d)\d (?:đáp án|dap an|lựa chọn|lua chon|phương án|phuong an|câu trả lời|cau tra loi) (?:đúng|dung)(?!\p{L})|(?<!\p{L})(?:chọn|chon|choose|pick|select) \d (?:correct )?(?:đáp án|dap an|phương án|phuong an|answers?)(?!\p{L})|(?<!\d)\d (?:correct|right) (?:answers?|options?)(?!\p{L})/iu;
+/** Số đáp án đúng giáo viên dặn cho câu trắc nghiệm: "2 đáp án đúng", "chọn 2 đáp án", "2 correct answers". "Chọn 4 đáp án" thường là 4 lựa chọn nên không tính. */
 export function correctCount(instructions: string | null | undefined): number | null {
-    const m = /(?<!\d)(\d) (?:đáp án|dap an|lựa chọn|lua chon|phương án|phuong an|câu trả lời|cau tra loi) (?:đúng|dung)(?=\s*(?:$|[^\p{L}\s]|(?:trong|và|va|trên|tren|cho|thôi|thoi|còn|con)(?!\p{L})))|(?<!\p{L})(?:chọn|chon|choose|pick|select) ([1-3]) (?:đáp án|dap an|phương án|phuong an|answers?)(?!\p{L})|(?<!\d)(\d) (?:correct|right) (?:answers?|options?)(?!\p{L})/iu.exec(teacherInstructions(instructions));
-    return m ? Number(m[1] ?? m[2] ?? m[3]) || null : null;
+    const m = requestClauses(instructions).map((x) => CORRECT.exec(x)).find(Boolean);
+    return m ? Number(m[1] ?? m[2] ?? m[3] ?? m[4]) || null : null;
 }
 export function requestedCount(type: SupportedType, instructions: string | null | undefined): number | null {
     const spec = COUNT[type];
     if (!spec) return null;
-    const text = teacherInstructions(instructions);
+    // "2 đáp án đúng" là số đáp án đúng (`correctCount`), không phải số lựa chọn.
+    const text = type === "MCQ" && correctCount(instructions) !== null ? teacherInstructions(instructions).replace(CORRECT_SPAN, " ") : teacherInstructions(instructions);
     const before = (m: RegExpExecArray) => text.slice(0, m.index);
     const after = (m: RegExpExecArray) => text.slice(m.index + m[0].length);
     const isLength = (m: RegExpExecArray, length: { before: RegExp; after: RegExp }) => /^(?:câu|cau)$/iu.test(m[2]!) && (length.before.test(before(m)) || length.after.test(after(m)));
-    let found = [...text.matchAll(new RegExp(`${type === "MCQ" ? "(?<!(?:chọn|chon|choose|pick|select) (?=[1-3](?!\\d)))(?<!\\d)" : ""}(\\d+)\\s*(${spec.unit.source})(?![\\p{L}])`, "giu"))]
+    let found = [...text.matchAll(new RegExp(`(\\d+)\\s*(${spec.unit.source})(?![\\p{L}])`, "giu"))]
         .filter((m) => !(spec.scriptLength && isLength(m, SCRIPT_LENGTH)));
     // "10 câu trắc nghiệm, trong đó 3 câu khó": số đầu đã là tổng.
-    if (spec.sum && found.length > 1 && /^[^.;:\d]{0,30}(?<!\p{L})(?:trong đó|trong do|gồm|gom)(?!\p{L})/iu.test(after(found[0]!)) && found.slice(1).reduce((n, m) => n + Number(m[1]), 0) <= Number(found[0]![1])) found = [found[0]!];
+    if (spec.sum && found.length > 1 && /^[^.;:\d]{0,30}(?<!\p{L})(?:trong đó|trong do|gồm|gom)(?:\s+(?:có|co))?\s*\d/iu.test(after(found[0]!)) && found.slice(1).reduce((n, m) => n + Number(m[1]), 0) <= Number(found[0]![1])) found = [found[0]!];
     if (type === "PASSAGE" || type === "LISTENING") {
-        const questions = found.filter((m) => QUESTION_KIND.test(after(m)) || !isLength(m, PASSAGE_LENGTH));
+        const questions = found.filter((m) => !(LENGTH_ENDS.test(after(m)) && isLength(m, PASSAGE_LENGTH)));
         if (questions.length) found = questions;
     }
     const numbers = found.map((m) => Number(m[1]));
@@ -3543,7 +3558,8 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     if (spec && asked && got !== asked) return soft(`the teacher asked for ${asked} ${spec.name}, you wrote ${got}${type === "MCQ" ? " different ones" : ""}; write exactly ${asked}`);
     const correct = type === "MCQ" ? correctCount(input.instructions) : null;
     const marked = correct ? (c.options as { correct: boolean }[]).filter((o) => o.correct).length : 0;
-    if (correct && marked !== correct) return soft(`the teacher asked for ${correct} correct options, you marked ${marked}; write a question with exactly ${correct} correct options and at least one wrong option${correct > 1 ? ', and set "multiple" to true' : ""}`);
+    // "4 lựa chọn, 4 đáp án đúng": không còn chỗ cho lựa chọn sai, không ép.
+    if (correct && correct < (asked ?? 8) && marked !== correct) return soft(`the teacher asked for ${correct} correct options, you marked ${marked}; write a question with exactly ${correct} correct options and at least one wrong option${correct > 1 ? ', and set "multiple" to true' : ""}`);
     if (type === "ORDER" && got < 3 && asked === null) return soft("an ORDER activity needs at least 3 items forming a real sequence (steps, events in time, stages of a process, words of a sentence); write 3 or more");
     // Bộ TFNG kiểu IELTS luôn có đủ 3 đáp án; model gần như không bao giờ tự viết câu NOT_GIVEN dù giáo viên gõ "khong co thong tin" (test file thật 2026-12-01).
     // Máy chấm phát âm đọc "1969" không chắc ra "nineteen sixty-nine": số phải viết bằng chữ (eval 2026-12-01 lọt 1/3 lần chỉ nhờ prompt).
@@ -3553,7 +3569,9 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     const copyFrom = sentenceSource(input);
     if (copyFrom) {
         const bare = (t: string) => ` ${t.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
-        const own = (c.sentences as { text: string }[]).filter((x) => !bare(copyFrom).includes(bare(x.text)));
+        // Câu gốc có số ("Tom has 2 cats.") thì bản viết số bằng chữ vẫn là chép đúng.
+        const numbered = copyFrom.split(/[.!?\n]+/).map(bare).filter((x) => /\d/.test(x)).map((x) => new RegExp(`^${x.replace(/\d+/g, "\\p{L}+(?: \\p{L}+){0,8}")}$`, "u"));
+        const own = (c.sentences as { text: string }[]).filter((x) => !bare(copyFrom).includes(bare(x.text)) && !numbered.some((re) => re.test(bare(x.text))));
         if (own.length) return soft(`the teacher wants sentences that are already in source_text; these are not in it: ${own.map((x) => `"${x.text}"`).join(", ")}. Copy sentences of source_text word for word instead`);
     }
     const tfng = type === "PASSAGE" || type === "LISTENING" ? (c.questions as { kind: string; answer: string | null }[]).filter((q) => q.kind === "TFNG").map((q) => q.answer) : [];
@@ -3817,7 +3835,6 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     if (JSON.stringify(content).length > sizeLimit) throw new Error(`content exceeds ${sizeLimit} characters`);
     const title = stripMarks(str(o.title, "title", 200));
     if (type === "FILL_BLANK" && input.source?.text) fixBlankSpelling(content as C, input.source.text, acceptsUnmarked(input, String(content.text), (content.blanks as { answers: string[] }[]).map((b) => b.answers)));
-    if (type === "FILL_BLANK") Object.assign(content, askedWordBox(content as C, input));
     // Giáo viên gõ "80 từ" mà model vẫn đặt giới hạn 100 dù prompt dặn (eval 2026-12-01) → lấy đúng số giáo viên gõ.
     // writing_guide: đề thi chỉ có số từ TỐI THIỂU, trần hiển thị sẽ tô đỏ bài viết đủ dài (review G1) → giữ maxWords null.
     const wordLimit = type === "WRITING" && !input.writing_guide ? TEACHER_WORDS.exec(teacherInstructions(input.instructions)) : null;
@@ -4346,7 +4363,7 @@ export async function generateActivity(request: ActivityGenerateRequestT, signal
         const miss = await Promise.race([absent, new Promise<null>((r) => setTimeout(r, TOPIC_CHECK_GRACE_MS, null).unref())]);
         // Chỉ 422 của lượt kiểm mới chặn bài; lỗi khác của lượt kiểm (hết hạn, huỷ) không được nuốt bài đã xong.
         if (miss instanceof AiActionError) throw miss;
-        return out;
+        return out.activity.type === "FILL_BLANK" ? { ...out, activity: { ...out.activity, content: askedWordBox(out.activity.content, input) } } : out;
     } catch (e) {
         const miss = await absent;
         // Tài liệu không phù hợp học sinh nặng hơn chủ đề lệch tài liệu.
