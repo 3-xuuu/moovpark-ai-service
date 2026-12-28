@@ -484,8 +484,9 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         // [wg-not-english] NOT_RATEABLE; [wg-broken] JSON hỏng mọi lượt; [wg-bad-quote] trích dẫn bịa mọi lượt, [wg-bad-quote-once] chỉ lượt đầu;
         // [wg-missing] lượt đầu thiếu tiêu chí; [wg-english-feedback]/[wg-vietnamese-feedback] nhận xét sai ngôn ngữ mọi lượt; [wg-off-topic] cờ OFF_TOPIC mà điểm cao; [wg-flags] cờ lạ + điểm chuỗi;
         // [wg-null] tiêu chí đầu không chấm được (null); [wg-incomprehensible] Movers COMPREHENSIBLE 0 mà ACCURACY 1; [wg-broken-seed-1] chỉ lượt chấm seed 1 hỏng mọi lần;
-        // [wg-off-topic-noquote] như [wg-off-topic] mà tiêu chí đầu không có trích dẫn; [wg-band-talk] lượt đầu nhận xét nhắc band; [wg-age-bands] nhận xét có chữ "bands" không phải điểm;
-        // [wg-seed-score] mọi tiêu chí = seed − 1 (lượt 1–3 cho 0, 1, 2: các lượt lệch nhau 2 điểm); [wg-english-reason] lượt đầu "reason" tiếng Anh dù nhận xét tiếng Việt.
+        // [wg-off-topic-noquote] như [wg-off-topic] mà tiêu chí đầu không có trích dẫn, [wg-one-noquote] chỉ thiếu trích dẫn đó; [wg-band-talk] lượt đầu nhận xét nhắc band; [wg-age-bands] nhận xét có chữ "bands" không phải điểm;
+        // [wg-seed-score] mọi tiêu chí = seed − 1 (lượt 1–3 cho 0, 1, 2: các lượt lệch nhau 2 điểm); [wg-english-reason] lượt đầu "reason" tiếng Anh dù nhận xét tiếng Việt;
+        // [wg-no-overview] IELTS Academic Task 1 không có câu tổng quan mà điểm vẫn cao.
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const input = JSON.parse(/<data type="writing_task">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}") as { rubric?: string; task_type?: string; answer?: string; feedback_language?: string };
         const retry = p.messages.some((m) => m.role === "assistant");
@@ -505,7 +506,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const vi = (input.feedback_language === "Vietnamese" && !answer.includes("[wg-english-feedback]")) || answer.includes("[wg-vietnamese-feedback]");
         const quote = answer.includes("[wg-bad-quote]") || (answer.includes("[wg-bad-quote-once]") && !retry) ? "words the learner never wrote" : `"${answer.split(/\s+/).slice(0, 4).join(" ")}"`;
         const criteria = (codes[input.rubric ?? ""] ?? []).filter((_, i) => !(answer.includes("[wg-missing]") && !retry && i === 0))
-            .map(([code, max], i) => ({ code, evidence: answer.includes("[wg-off-topic-noquote]") && i === 0 ? [] : [quote], reason: vi && !(answer.includes("[wg-english-reason]") && !retry) ? "Bài đủ ý, còn vài lỗi nhỏ." : "Covers the task with a few small errors.", score: answer.includes("[wg-seed-score]") ? Math.min(max, (p.seed ?? 1) - 1) : answer.includes("[wg-null]") && i === 0 ? null : answer.includes("[wg-incomprehensible]") && code === "COMPREHENSIBLE" ? 0 : answer.includes("[wg-flags]") ? String(Math.max(1, max - 1)) : offTopic ? max : Math.max(1, max - 1) }));
+            .map(([code, max], i) => ({ code, evidence: /\[wg-(?:off-topic|one)-noquote\]/.test(answer) && i === 0 ? [] : [quote], reason: vi && !(answer.includes("[wg-english-reason]") && !retry) ? "Bài đủ ý, còn vài lỗi nhỏ." : "Covers the task with a few small errors.", score: answer.includes("[wg-seed-score]") ? Math.min(max, (p.seed ?? 1) - 1) : answer.includes("[wg-null]") && i === 0 ? null : answer.includes("[wg-incomprehensible]") && code === "COMPREHENSIBLE" ? 0 : answer.includes("[wg-flags]") ? String(Math.max(1, max - 1)) : offTopic ? max : Math.max(1, max - 1) }));
         const corrections = [
             ...(answer.includes("want play") ? [{ original: "want play", suggestion: "want to play", type: "MISSING_WORD", explanation: vi ? "Sau want cần có to." : "Use to after want." }] : []),
             ...(answer.includes("buyed") ? [{ original: "buyed", suggestion: "bought", type: "VERB_TENSE", explanation: vi ? "Quá khứ của buy là bought." : "The past of buy is bought." }] : []),
@@ -517,7 +518,9 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             : JSON.stringify(answer.includes("[wg-not-english]")
                 ? { status: "NOT_RATEABLE", not_rateable_reason: "WRONG_LANGUAGE", corrections: [], criteria: [], flags: [], confidence: "HIGH", feedback: { strengths: [], next_steps: [vi ? "Em viết lại bằng tiếng Anh nhé." : "Write it again in English."], summary: vi ? "Bài cần viết bằng tiếng Anh nên chưa chấm được." : "The answer must be in English." } }
                 : {
-                    status: "GRADED", not_rateable_reason: null, corrections, criteria,
+                    status: "GRADED", not_rateable_reason: null, corrections,
+                    ...(input.rubric === "IELTS_ACADEMIC" && input.task_type === "IELTS_TASK_1" ? { opening: quote, opening_says: "TOPIC", overview: answer.includes("[wg-no-overview]") ? null : "a sentence that sums up the picture" } : {}),
+                    criteria,
                     flags: offTopic ? ["OFF_TOPIC"] : answer.includes("[wg-flags]") ? ["SENSITIVE_CONTENT", "MADE_UP_FLAG"] : [],
                     confidence: "HIGH",
                     feedback: vi
@@ -528,7 +531,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
     } else if (p.purpose === "speaking-grade") {
         // Chấm nói: mỗi tiêu chí trong "criteria" = 3, trích dẫn = 4 từ đầu bản chữ phần đầu, lỗi "like go"/"He go" nếu có (kèm response_id), một lỗi SPELLING (code phải bỏ).
         // Dấu trong bản chữ: [sg-broken] JSON hỏng mọi lượt; [sg-bad-quote] trích dẫn bịa mọi lượt; [sg-copied] NOT_RATEABLE COPIED_PROMPT; [sg-off-topic] cờ OFF_TOPIC mà điểm 5;
-        // [sg-blocked] bộ lọc nội dung chặn (400, mọi lượt); [sg-english-feedback] nhận xét tiếng Anh dù đòi tiếng Việt (mọi lượt); [sg-seed-score] mọi tiêu chí = seed − 1 (lượt 1–3 cho 0, 1, 2).
+        // [sg-blocked] bộ lọc nội dung chặn (400, mọi lượt); [sg-english-feedback] nhận xét tiếng Anh dù đòi tiếng Việt (mọi lượt); [sg-seed-score] mọi tiêu chí = seed − 1 (lượt 1–3 cho 0, 1, 2); [sg-sensitive] model gắn cờ SENSITIVE_CONTENT.
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");
         const input = JSON.parse(/<data type="speaking_task">([\s\S]*?)<\/data>/.exec(all)?.[1] ?? "{}") as { criteria?: string[]; responses?: { id: string; transcript: string }[]; feedback_language?: string };
         const parts = input.responses ?? [];
@@ -550,7 +553,7 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
             ? "not json"
             : JSON.stringify(said.includes("[sg-copied]")
                 ? { status: "NOT_RATEABLE", not_rateable_reason: "COPIED_PROMPT", corrections: [], criteria: [], flags: [], confidence: "HIGH", feedback: { strengths: [], next_steps: [vi ? "Em trả lời bằng lời của mình nhé." : "Answer in your own words."], summary: vi ? "Em đang đọc lại câu hỏi." : "You read the question aloud." } }
-                : { status: "GRADED", not_rateable_reason: null, corrections, criteria, flags: said.includes("[sg-off-topic]") ? ["OFF_TOPIC"] : [], confidence: "HIGH", feedback });
+                : { status: "GRADED", not_rateable_reason: null, corrections, criteria, flags: said.includes("[sg-off-topic]") ? ["OFF_TOPIC"] : said.includes("[sg-sensitive]") ? ["SENSITIVE_CONTENT"] : [], confidence: "HIGH", feedback });
         meta = {};
     } else if (p.purpose === "pronunciation") {
         const all = p.messages.map((m) => (m.role === "user" && typeof m.content === "string" ? m.content : "")).join("\n");

@@ -809,6 +809,42 @@ describe("bài học dồn vào một đoạn quá ngắn → bài ôn tập (BE
         expect(view(s)[3]).toEqual(["Ôn tập: Lá cây", [1, 1], "Mục tiêu Lá cây."]);
     });
 
+    it("đoạn là trang mục lục (có ≥ 3 tên bài học khác) → mọi bài trên đó thành bài ôn tập, dù đoạn đủ chữ (Fun Movers 26/12: 25/25 bài tập SOURCE_NO_CONTENT)", () => {
+        const titles = ["Farm Life", "Wild Animals", "Weather Words"];
+        const toc = (names: string[], filler: number) => `Contents\n${names.map((t, i) => `${i + 1} U${i + 1} ${t.toUpperCase()} 20 exercises`).join("\n")}\n${"Term 2 overview. ".repeat(filler)}`;
+        const course = (contents: string) => ({
+            text: joined([contents, ...titles.map((t) => `${t}\n${body()}`)]),
+            s: skel([[titles[0]!, [2, 2]], [titles[1]!, [3, 3]], [titles[2]!, [4, 4]], ["All About Me", [1, 1]], ["Family", [1, 1]]]),
+        });
+        const a = course(toc(titles, 60)); // ~1.100 ký tự cho 4 bài tập: luật "đoạn quá ngắn" không bắt
+        expect(sourceBlocks(a.text)).toHaveLength(4);
+        expect(reviewThinLessons(input(a.text, { content_language: "en" }), a.s)).toBe(2);
+        expect(view(a.s).slice(3).map((l) => l[0])).toEqual(["Review: Weather Words", "Review: Wild Animals"]);
+        // Hai tên thì chưa phải mục lục.
+        const two = course(toc(titles.slice(0, 2), 60));
+        expect(reviewThinLessons(input(two.text, { content_language: "en" }), two.s)).toBe(0);
+        // Nhiều chữ quanh các tên (bài ôn cuối sách, trải 2 khối) cũng không.
+        const long = joined([toc(titles, 130), ...titles.map((t) => `${t}\n${body()}`)]);
+        expect(sourceBlocks(long)).toHaveLength(5);
+        const wide = skel([[titles[0]!, [3, 3]], [titles[1]!, [4, 4]], [titles[2]!, [5, 5]], ["All About Me", [1, 2]], ["Family", [1, 2]]]);
+        expect(reviewThinLessons(input(long, { content_language: "en" }), wide)).toBe(0);
+        // Bài 1 lấy cả trang mục lục lẫn nội dung thật của mình: giữ nguyên, không mất bài 1 (review 26/12).
+        const many = [...titles, "Village Life", "Sea Animals", "Food Words"];
+        const real = joined([toc(many, 5), `Unit 1. Hello\n${body(1400)}`, `Unit 2. Again\n${body(1400)}`, ...many.map((t) => `${t}\n${body()}`)]);
+        const first = skel([["Hello", [1, 3]], ...many.map((t, i) => [t, [i + 4, i + 4]] as [string, [number, number]])]);
+        expect(sourceBlocks(real)).toHaveLength(9);
+        expect(reviewThinLessons(input(real, { content_language: "en" }), first)).toBe(0);
+        // Bài mở đầu kể tên các bài sau trong câu văn không phải mục lục.
+        const parts = ["Rễ cây", "Thân cây", "Lá cây"];
+        const intro = joined([`Các bộ phận của cây\nCây có rễ cây, thân cây và lá cây. Rễ cây hút nước.\n${body()}`, ...parts.map((t) => `${t}\n${body()}`)]);
+        const listed = joined([`Các bộ phận của cây\n1. Rễ cây nằm dưới đất.\n2. Thân cây đứng thẳng.\n3. Lá cây màu xanh.\n${body()}`, ...parts.map((t) => `${t}\n${body()}`)]);
+        expect(reviewThinLessons(input(listed), skel([["Các bộ phận của cây", [1, 1]], ...parts.map((t, i) => [t, [i + 2, i + 2]] as [string, [number, number]])]))).toBe(0);
+        // Bài ôn cả chương trùm lên chính các bài của chương cũng không.
+        const chapter = joined([...parts.map((t, i) => `Bài ${i + 1} ${t}\n${body(450)}`), `Hoa\n${body()}`]);
+        expect(reviewThinLessons(input(chapter), skel([...parts.map((t, i) => [t, [i + 1, i + 1]] as [string, [number, number]]), ["Ôn cả chương", [1, 3]], ["Hoa", [4, 4]]]))).toBe(0);
+        expect(reviewThinLessons(input(intro), skel([["Các bộ phận của cây", [1, 1]], ...parts.map((t, i) => [t, [i + 2, i + 2]] as [string, [number, number]])]))).toBe(0);
+    });
+
     it("đủ chữ tính cả các bài khác đang dùng chung đoạn của bài được ôn", () => {
         const text = joined([`Bài 1. Rễ cây\n${body()}`, `Bài 2. Lá\n${body(450)}`, "Bài 9. Mục lục"]);
         const s = skel([["Rễ cây", [1, 1]], ["Lá", [2, 2]], ["Lá non", [2, 2]], ["Mục lục", [3, 3]], ["Tháng", [3, 3]]]);

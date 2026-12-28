@@ -117,6 +117,10 @@ describe("POST /api/moov-app/activities/translate", () => {
         expect(() => applyTranslations(capital, ["Fill", "The capital of Vietnam is {{1}}.", "Hanoi", "Hanoi", "HN."], "en")).toThrow(/duplicates another answer of blank 1/);
         expect(() => applyTranslations(capital, ["Fill", "The capital of Vietnam is {{1}}.", "Hanoi", "HN", "HN."], "en")).not.toThrow();
         // Bản không dấu, "2.5" của "2,5" là cách gõ server tự thêm: không gửi đi dịch (dịch ra trùng nhau), dịch xong sinh lại cho ngôn ngữ đích.
+        // Khung từ dựng lại từ đáp án đã dịch, không dịch riêng (dịch riêng thì chữ trong khung lệch đáp án); đáp án dịch ra trùng nhau thì bỏ khung.
+        const box = { type: "FILL_BLANK", title: "Tom", content: { text: "Use each word once: bought · played\n\nTom {{1}} football. He {{2}} a pen.", blanks: [{ answers: ["played"] }, { answers: ["bought"] }], explanation: null } } as Activity;
+        expect(applyTranslations(box, ["Tom", "Tom {{1}} bóng đá. Bạn ấy {{2}} bút.", "đã chơi", "đã mua"], "vi").content.text).toBe("Dùng mỗi từ một lần: đã chơi · đã mua\n\nTom {{1}} bóng đá. Bạn ấy {{2}} bút.");
+        expect(applyTranslations(box, ["Tom", "Tom {{1}} bóng đá. Bạn ấy {{2}} bút.", "có", "có"], "vi").content.text).toBe("Tom {{1}} bóng đá. Bạn ấy {{2}} bút.");
         const typed = { type: "FILL_BLANK", title: "Điền từ", content: { text: "Lá có {{1}}, dài {{2}} cm.", blanks: [{ answers: ["lục lạp", "luc lap"] }, { answers: ["2,5", "2.5"] }], explanation: "Lá có lục lạp." } } as Activity;
         const en = applyTranslations(typed, ["Fill", "Leaves have {{1}}, {{2}} cm long.", "chloroplasts", "2.5", "Leaves have chloroplasts."], "en");
         expect((en.content.blanks as { answers: string[] }[]).map((b) => b.answers)).toEqual([["chloroplasts"], ["2.5", "2,5"]]);
@@ -167,6 +171,18 @@ describe("POST /api/moov-app/activities/translate", () => {
         // Đề không có dòng đó (giáo viên đã xoá) thì không tự thêm.
         const plain = { ...jr, content: { ...jr.content, prompt: [{ type: "TEXT", markdown: "Chạm vào mèo thì mèo nhảy." }] } } as Activity;
         expect((applyTranslations(plain, ["Cat hops", "Tap the cat and it hops.", "Explanation."], "en").content.prompt as { markdown: string }[])[0]!.markdown).toBe("Tap the cat and it hops.");
+    });
+
+    it("khung từ của bài điền không gửi cho model dịch", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const llm = vi.spyOn(gateway, "streamChat");
+        const { translateActivity } = await import("../src/evaluation/translate.js");
+        const boxed = { type: "FILL_BLANK", title: "Tom's day", content: { text: "Use each word once: bought · played\n\nTom {{1}} football. He {{2}} a pen.", blanks: [{ answers: ["played"] }, { answers: ["bought"] }], explanation: null } };
+        await translateActivity({ activity: boxed, target_language: "vi" } as never).catch(() => undefined);
+        const sent = JSON.stringify(llm.mock.calls[0]![0].messages.slice(1));
+        expect(sent).toContain("Tom {{1}} football.");
+        expect(sent).not.toContain("Use each word once");
+        llm.mockRestore();
     });
 
     it("BLOCK_*: moov-app chỉ gửi prompt + explanation (không rubric) vẫn viết lại đúng dòng tên khối", async () => {
