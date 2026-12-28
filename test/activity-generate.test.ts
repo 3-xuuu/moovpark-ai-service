@@ -2365,6 +2365,18 @@ describe("activity output validation", () => {
         expect(ask('Which word in "I went home" is a verb?')).not.toThrow();
         expect(ask("Complete the sentence: Yesterday, I \\_\\_\\_ to the park, then went home.")).not.toThrow();
         expect(ask("Complete the sentence: Yesterday, I (go / went) to the park.")).not.toThrow();
+        // "to make / start / ask", "complete the question", đáp án hai phần "Does / does" (khoá Explorer A1 28/12).
+        const pick = (question: string, right: string) => () => toActivity(input, { title: "Questions", question, answer_expression: null, multiple: false, explanation: "Use the helping verb.", options: [{ text: right, correct: true }, { text: "Must", correct: false }] });
+        expect(pick('Choose the correct word to make this request polite:\n\n"Could you please pass me the salt?"', "Could")).toThrow(/has no gap/);
+        expect(pick("**Does** your sister like **badminton**? — Yes, she **does**.\n\nChoose the correct words to complete the question.", "Does / does")).toThrow(/has no gap/);
+        expect(pick("Choose the correct question to ask about a past action.\n\n**Did** you **watch** TV last night?", "Did you watch")).toThrow(/has no gap/);
+        expect(pick("Are the cats sleeping?\n\nChoose the correct word to start the question.", "Are")).toThrow(/has no gap/);
+        expect(pick("Read the sentence. Choose the correct word to complete it.\n\nThe man has got black hair and glasses.", "hair")).toThrow(/has no gap/);
+        // Hỏi dạng từ, hay dấu "/" của đơn vị: không phải câu đã điền sẵn.
+        expect(pick('Choose the correct form to make the past simple of "put".', "put")).not.toThrow();
+        expect(pick("Complete the sentence: The car goes 60 km in 1 h. The unit of its speed is ?", "km/h")).not.toThrow();
+        expect(pick("Choose the correct words to complete the question. She likes tea, does she?", "Does / likes to")).not.toThrow();
+        expect(pick("Choose the correct word to start the question:\n\n___ you like tea? Yes, I do.", "Do")).not.toThrow();
         // Toán: số đáp án có sẵn ở vế khác của phép tính.
         const maths = (question: string, right: string) => () => toActivity(ofType("MCQ", { subject: "Toán", source: null, topic: "Số còn thiếu", instructions: null, content_language: "vi" }),
             { title: "Số còn thiếu", question, answer_expression: null, multiple: false, explanation: "Tính nhẩm.", options: [{ text: right, correct: true }, { text: "9", correct: false }] });
