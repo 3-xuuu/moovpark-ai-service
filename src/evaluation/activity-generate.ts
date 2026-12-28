@@ -19,7 +19,7 @@ import { RHYME_WORDS } from "./vi-rhyme-words.js";
 import { INITIAL_PHRASES, initialOf, initialPhrases, knownSpelling, markTerms, misspell, soundFacts, THANH_NGU, TONE_FACTS, toneless, topicFacts, topicLetters, TU_GHEP, TU_LAY, TUC_NGU, unmark, withoutTerms } from "./vi-word-banks.js";
 import { fixStressQuestion } from "./en-stress.js";
 import { PROOF_RULE, printProof, proofLesson } from "./proofreading.js";
-import { GAPPED_NOTE, LETTER_GAP_RULE, letterGapLesson, printGaps, shownWord } from "./letter-gaps.js";
+import { GAPPED_NOTE, LETTER_GAP_RULE, dropLeaks, letterGapLesson, printGaps, shownWord } from "./letter-gaps.js";
 
 /**
  * activity-generate — sinh 1 Activity cho Moov App Studio theo hợp đồng dữ liệu V2
@@ -3564,9 +3564,12 @@ const BUILDERS: Record<SupportedType, Builder> = {
         // "Nước {{1}}iếng" (gi), "{{1}}on Tum" (tên riêng) không theo luật này.
         const exempt = blanks.some((b, i) => (b.answers[0] === "g" && rests[i]!.normalize("NFD").startsWith("i")) || (/^k$/i.test(b.answers[0]!) && breaksRule(`k${rests[i]}`)));
         const rule = exempt ? null : letters && asked.every((x) => initials.includes(x)) ? spellingRule(initials) : ruleLesson(input) ? spellingRules(asked) : null;
-        const printed = gapLesson(input) ? printGaps(spelled, blanks) : proofreads(input) ? printProof(spelled, blanks) : input.content_language === "en" ? fitBeVerb(spelled, blanks) : spelled;
+        const puzzle = gapLesson(input) ? dropLeaks(printGaps(spelled, blanks), blanks, [input.topic, input.objective, teacherInstructions(input.instructions)].join(" "), requestedCount("FILL_BLANK", input.instructions) ?? 2) : null;
+        // "Beach Spelling Practice" mà hỏi "beach".
+        if (puzzle && shownWord(title, "", puzzle.blanks)) o.title = "Spelling Practice";
+        const printed = puzzle ? puzzle.text : proofreads(input) ? printProof(spelled, blanks) : input.content_language === "en" ? fitBeVerb(spelled, blanks) : spelled;
         if (printed.length > 1000) throw new Error(`text is too long: write shorter sentences, at most ${1000 - (printed.length - spelled.length)} characters in all`);
-        return { text: printed, blanks, explanation: rule ?? str(explanation, "explanation", 1000) };
+        return { text: printed, blanks: puzzle?.blanks ?? blanks, explanation: rule ?? str(explanation, "explanation", 1000) };
     },
     MATCH(o, _rng, input) {
         let pairs = list(o.pairs, "pairs", 2, 10).map((x, i) => {

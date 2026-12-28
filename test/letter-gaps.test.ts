@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildActivityMessages, fillInBlanks, toActivity, type ActivityGenerateRequestT } from "../src/evaluation/activity-generate.js";
 import { findLeak } from "../src/evaluation/hint.js";
 import { latexToPlain } from "../src/evaluation/latex-plain.js";
-import { dropStaleGaps, gapped, letterGapLesson, namesMissingLetter, printGaps, shownWord } from "../src/evaluation/letter-gaps.js";
+import { dropLeaks, dropStaleGaps, gapped, letterGapLesson, namesMissingLetter, printGaps, shownWord } from "../src/evaluation/letter-gaps.js";
 
 const input = (type: string, topic: string, over: Partial<ActivityGenerateRequestT> = {}) => ({
     requested_type: type, lesson_kind: "STANDARD", subject: "English (foreign language)", level: "A1 Movers", learner_age: 9, instruction_language: "vi", content_language: "en",
@@ -182,6 +182,38 @@ describe("lỗi soạn bài khác thấy ở giáo trình Explorer A1 (prod 27/1
         const maths = toActivity(input("FILL_BLANK", "a or an: 5 - 3", { subject: "Math" }), { title: "Signs", text: "Five {{1}} three is two. Five {{2}} three is eight.", blanks: blanks("-", "+"), explanation: "Look at the result." }).content as { blanks: unknown[] };
         expect(maths.blanks).toHaveLength(2);
         expect(fill("Spelling practice: h _ s p _ t _ l", "Doctors work at the {{1}}.", "hospital").text).toContain("{{1}} (h _ s p _ t _ l)");
+    });
+
+    it("bài điền chữ cái: tên bài hay câu khác không in sẵn từ đang luyện", () => {
+        const lesson = (topic: string, title: string, text: string, ...answers: string[]) => {
+            const a = toActivity(input("FILL_BLANK", topic), { title, text, blanks: blanks(...answers), explanation: "Read the words again." });
+            const c = a.content as { text: string; blanks: { answers: string[] }[] };
+            return [a.title, c.text.split("\n").slice(1).join("\n").replace(/ \([^)]*\)/g, ""), c.blanks.map((b) => b.answers[0]).join()];
+        };
+        const family = "Your aunt and uncle's child is your {{1}}.\nYour dad's brother is your {{2}}.\nYour mum's sister is your {{3}}.\nYour son's son is your {{4}}.\nThe person next door is your {{5}}.";
+        const words = ["cousin", "uncle", "aunt", "grandson", "neighbour"];
+        // Giáo viên nêu "cousin": giữ câu đó, bỏ hai ô bị nó để lộ. Nêu "aunt": bỏ câu để lộ.
+        expect(lesson("Spelling practice: c _ u s _ n (cousin)", "Family Words", family, ...words)).toEqual(["Family Words", "Your aunt and uncle's child is your {{1}}.\nYour son's son is your {{2}}.\nThe person next door is your {{3}}.", "cousin,grandson,neighbour"]);
+        expect(lesson("Spelling practice: _ u n t", "Family Words", family, ...words)[2]).toBe("uncle,aunt,grandson,neighbour");
+        // Cả hai từ đều do giáo viên nêu, hay bỏ thì còn một ô: để lỗi mềm cho model viết lại.
+        expect(() => lesson("Fill in the missing letters: cousin, aunt", "Family Words", "The child of your aunt is your {{1}}.\nYour mum's sister is your {{2}}.\nYour son's son is your {{3}}.", "cousin", "aunt", "grandson")).toThrow(/already shows the practised word "aunt"/);
+        expect(() => lesson("Fill in the missing letters: cousin", "Family Words", "The child of your aunt is your {{1}}.\nYour mum's sister is your {{2}}.", "cousin", "aunt")).toThrow(/already shows/);
+        // Từ giáo viên nêu dưới mọi cách gõ thì không bỏ.
+        const books = "You borrow books from the {{1}}.\nYou do your {{2}} at home or in the library.\nLook up new words in a {{3}}.\nYou sit at a {{4}}.";
+        for (const topic of ["Spelling practice: l_br_r_y, h_m_w_r_k, d_ct_n_r_y", "Missing letters: l _ b r _ r y, h _ m _ w _ r k", "Fill in the missing letters: 'library', 'homework'", "Fill in the missing letters: libraries, homeworks", "Fill in the missing letters: the library's name, homework"]) {
+            expect(() => lesson(topic, "School", books, "library", "homework", "dictionary", "desk"), topic).toThrow(/already shows the practised word "library"/);
+        }
+        expect(() => lesson("Missing letters: c _ r / p _ r k, b _ s / s t _ p", "Town", "Leave your car in the {{1}}.\nThe {{2}} is next to the car park.\nBuy food at the {{3}}.\nWe swim in the {{4}}.", "car park", "bus stop", "supermarket", "pool")).toThrow(/already shows the practised word "car park"/);
+        expect(() => lesson("Missing letters: c _ r p _ r k, b _ n k", "Town", "Leave it in the {{1}}.\nThe shop is next to the car park and the {{2}}.\nBuy food at the {{3}}.\nWe swim in the {{4}}.", "car park", "bank", "supermarket", "pool")).toThrow(/already shows the practised word "car park"/);
+        expect(() => lesson("Missing letters: box, glasses", "Things", "Put it in the {{1}}.\nA {{2}} is next to the box and the glass.\nDrink from a {{3}}.\nWrite with a {{4}}.", "box", "glasses", "glass", "pen")).toThrow(/already shows/);
+        // Dòng không có ô mà để lộ thì bỏ dòng đó.
+        expect(lesson("Fill in the missing letters: family", "Family Words", "I love my aunt.\nYour mum's sister is your {{1}}.\nYour dad's brother is your {{2}}.", "aunt", "uncle")[1]).toBe("Your mum's sister is your {{1}}.\nYour dad's brother is your {{2}}.");
+        expect(dropLeaks("I love my aunt.\nYour mum's sister is your {{1}}.", blanks("aunt"), "family").text).toBe("Your mum's sister is your {{1}}.");
+        // Giáo viên đặt số ô thì không bớt; "it's" không bị "it" để lộ; bỏ dòng ít ô hơn.
+        expect(dropLeaks(family, blanks(...words), "family", 5).blanks).toHaveLength(5);
+        expect(shownWord("", "I like it because {{1}} happy.", blanks("it's"))).toBeNull();
+        expect(dropLeaks("The child of your aunt is your {{1}} and next door is your {{2}}.\nMum's sister is your {{3}}.\nYour son's son is your {{4}}.", blanks("cousin", "neighbour", "aunt", "grandson"), "family").blanks.map((b) => b.answers[0])).toEqual(["cousin", "neighbour", "grandson"]);
+        expect(lesson("Beach nouns: b _ _ c h, s h _ l l", "Beach Spelling Practice", "We swam at the {{1}}.\nI found a white {{2}}.", "beach", "shell")).toEqual(["Spelling Practice", "We swam at the {{1}}.\nI found a white {{2}}.", "beach,shell"]);
     });
 
     const dialogueOf = (asked: string, right: string, wrong: string, explanation = "Use did for the past.") => {
