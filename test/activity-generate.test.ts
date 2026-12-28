@@ -11,6 +11,7 @@ import { crossedPairs,
     buildActivityMessages,
     listeningScriptRule,
     lostPicturesRule,
+    clockFaces,
     evalArithmetic,
     parseJson,
     askedWordBox,
@@ -22,6 +23,9 @@ import { crossedPairs,
     OTHER_QUESTION,
     disputedOptions,
     needsStoryCheck,
+    orderIssue,
+    repairOrder,
+    type OrderIssue,
     unseenStory,
     wrongNumber,
     generateActivity,
@@ -56,6 +60,7 @@ import { crossedPairs,
     talkTimes,
     IELTS_QUESTIONS,
     withTypedForms,
+    stringLengths,
     noMarks,
     marksMatter,
     isTypedFormOf,
@@ -533,7 +538,42 @@ describe("friendly emoji and display math", () => {
         expect(texts(["*Cây một", "Cây hai", "cây một", "Cây ba"])).toEqual(["*Cây một", "Cây ba", "Cây hai"]);
         expect(texts(["Cây hai", "Cây  hai", "*Cây một", "Cây ba"])).toHaveLength(3);
         expect(() => texts(["*Cây một", "Cây hai", "Cây một"])).toThrow(/must not repeat \(repeated: "Cây một"\)$/);
-        expect(() => texts(["*AABB", "AaBb", "aaBb", "aabb"])).toThrow(/the app ignores capital letters/);
+        // Từ 27/12 app phân biệt chữ hoa ở lựa chọn.
+        for (const four of [["*AABB", "AaBb", "aaBb", "aabb"], ["*Aabb", "aabb", "AAbb", "aaBb"], ["*CO", "Co", "C", "O"], ["*Ab", "AB", "aB", "ab"], ["*Aa × aa", "aa × aa", "AA × aa", "AA × AA"], ["*Ab/ab", "ab/ab", "AB/ab", "Ab/aB"], ["*Hà Nội", "hà nội", "hà Nội", "HÀ NỘI"]]) expect(texts(four), four[0]).toHaveLength(4);
+        expect(() => texts(["*Đồng", "đồng", "Sắt"])).toThrow(/capital first letter/);
+        expect(() => texts(["*Có", "có", "Không"])).toThrow(/capital first letter/);
+        const spelled = toActivity(ofType("MCQ", { content_language: "en", source: null }), { title: "Days", question: "Which word is written correctly?", multiple: false, explanation: "Days start with a capital letter.", options: [{ text: "Monday", correct: true }, { text: "monday", correct: false }] });
+        expect(spelled.content.options).toHaveLength(2);
+    });
+
+    it("công thức ở lựa chọn, lời giải: gửi $$…$$ khi chữ thường khó đọc; chỗ app chưa vẽ thì vẫn chữ thường", () => {
+        const shown = (type: string, content: Record<string, unknown>) => displayActivityMath({ type, title: "Căn $\\sqrt{2}$", content }).content as Record<string, unknown>;
+        const option = (text: string, type = "MCQ") => (shown(type, { options: [{ id: "a", text, correct: true }, { id: "b", text: "0", correct: false }] }).options as { text: string }[])[0]!.text;
+        expect(option("$\\frac{\\sqrt{3}}{6}a^3$")).toBe("$$\\frac{\\sqrt{3}}{6}a^3$$");
+        expect(option("\\(\\frac{1}{2}\\) cái bánh, $x^2$")).toBe("$$\\frac{1}{2}$$ cái bánh, x²");
+        // Hỗn số viết phần nguyên ngoài công thức (đo 28/12: gợi ý ghi "Em chọn 31/5").
+        expect(option("3$\\frac{1}{5}$")).toBe("3$$\\frac{1}{5}$$");
+        for (const mixed of ["3$\\frac{1}{5}$", "3$$\\frac{1}{5}$$"]) expect(displayPlain(mixed)).toBe("3 1/5");
+        expect(option("$$\\int_0^1 x\\,dx$$")).toBe("$$\\int_0^1 x\\,dx$$");
+        // KaTeX coi "%" là chú thích, cách "0, 5"; công thức xuống dòng; hệ phương trình (review 28/12).
+        expect(option("$\\frac{20}{100} \\times 50% = 10%$")).toBe("$$\\frac{20}{100} \\times 50\\% = 10\\%$$");
+        expect(displayMath("Có $25% = \\frac{1}{4}$, $0,5 \\%$")).toBe("Có $$25\\% = \\frac{1}{4}$$, $$0{,}5 \\%$$");
+        expect(option("$$\n\\text{Diện tích} = \\frac{1}{2} \\times 4\n$$")).toBe("$$\\text{Diện tích} = \\frac{1}{2} \\times 4$$");
+        expect(option("$\\left\\{\\begin{array}{l} x + y = 5 \\\\ x - y = 1 \\end{array}\\right.$")).toMatch(/^\$\$\\left.*right\.\$\$$/);
+        // Chữ ngoài \\text mất khoảng trắng, \\left thiếu \\right: chữ thường.
+        expect(option("$v = \\frac{quãng đường}{thời gian}$")).toBe("v = (quãng đường)/(thời gian)");
+        expect(option("$\\left(\\frac{1}{2}$")).not.toContain("$$");
+        for (const geometry of ["S = \\frac{1}{2} \\cdot AB \\cdot AC", "\\frac{2}{3} × \\frac{4}{5}", "\\begin{array}{l} AB \\perp CD \\\\ x = 1 \\end{array}"]) expect(option(`$${geometry}$`), geometry).toBe(`$$${geometry}$$`);
+        const long = `$$\\frac{1}{2}${" + x".repeat(120)}$$ Giảm 20% còn 0,5 kg. $$x = 1$$`;
+        expect(displayMath(long)).toBe(long);
+        // Đọc được bằng chữ thường, tiền, công thức hỏng: như cũ.
+        for (const [raw, plain] of [["$2 \\times 3$", "2 × 3"], ["$5 and $10", "$5 and $10"], ["$H_2O$", "H₂O"], ["$\\frac{1}{2$", "$\\frac{1}{2$"]]) expect(option(raw!)).toBe(plain);
+        expect(option(`${"a".repeat(285)} $\\frac{1}{2}$`)).toBe(`${"a".repeat(285)} 1/2`);
+        expect(shown("NUMERIC", { explanation: "**Ta có** $\\frac{6}{8} = \\frac{3}{4}$, $2 + 1 = 3$." }).explanation).toBe("Ta có $$\\frac{6}{8} = \\frac{3}{4}$$, 2 + 1 = 3.");
+        const half = "$\\frac{1}{2}$";
+        expect(shown("PASSAGE", { questions: [{ prompt: half, options: [{ text: half, correct: true }, { text: "2", correct: false }] }] }).questions).toEqual([{ prompt: "1/2", options: [{ text: "$$\\frac{1}{2}$$", correct: true }, { text: "2", correct: false }] }]);
+        expect((shown("DIALOGUE", { turns: [{ options: [{ text: half, correct: true }] }] }).turns as { options: unknown[] }[])[0]!.options).toEqual([{ text: "1/2", correct: true }]);
+        expect(shown("MATCH", { pairs: [{ left: half, right: "0,5" }] }).pairs).toEqual([{ left: "1/2", right: "0,5" }]);
     });
 
     it("MCQ, NUMERIC: lời giải quá 1.000 ký tự → viết lại, lượt cuối thì bỏ lời giải chứ không bỏ bài", () => {
@@ -600,6 +640,39 @@ describe("friendly emoji and display math", () => {
         expect(emojiProblem("PASSAGE", { questions: [{ kind: "FILL", answers: ["🍎"] }] })).toContain("answers the learner must type");
         const dialogue = { type: "DIALOGUE", section: "Unit__1__", content: { turns: [{ options: [{ text: "$\\frac{2}{4}$", correct: true }, { text: "2/4", correct: false }] }] } };
         expect(displayActivityMath(dialogue)).toEqual(dialogue);
+    });
+
+    it("viết lại cả bài khi lời giải tự nhận đề sai (đo 27/12); lời khuyên cho học sinh thì không", () => {
+        const make = (explanation: string) => () => toActivity(ofType("FILL_BLANK", { subject: "Toán", content_language: "vi", instructions: null, source: null }), { title: "Rút gọn phân số", explanation, text: "Chia cả tử và mẫu của 12/18 cho 6, ta được tử số mới là {{1}}.", blanks: [{ answers: ["2"] }] });
+        for (const x of ["Ta được 2/3.\n\nSửa lại đề bài chuẩn xác: Phân số 15/20…", "Đề bài mới:\nPhân số 15/20.", "Để chính xác, tôi sẽ tạo một câu hỏi khác.", "The numbers do not match, so I will change the question."])
+            expect(make(x), x).toThrow(expect.objectContaining({ soft: false, message: expect.stringContaining("exercise itself is wrong") }));
+        for (const x of ["Đề bài có lỗi, đáp án đúng phải là 2.", "Ta được 2/3. Hãy sửa lại đề bài để khớp đáp án.", "The original question is wrong, so I'll use 15 instead.", "There is a mistake in the question; use 15."])
+            expect(make(x), x).toThrow(expect.objectContaining({ soft: false, message: expect.stringContaining("exercise itself is wrong") }));
+        for (const x of ["Em đọc lại đề bài rồi chia cả tử và mẫu cho 6.", "Khi quy đồng, ta sẽ đổi mẫu số.", "Lấy 12 chia cho 6 được 2.", "Trước hết mình sẽ đổi 1 m = 100 cm rồi cộng.", "Đầu tiên mình sẽ tạo các nhóm 3 quả.",
+            "Đọc kĩ rồi viết lại đề bài vào vở.", "Khi viết lại câu hỏi ở dạng gián tiếp, ta lùi thì của động từ.", "Trong câu “Tôi sẽ sửa bài tập”, từ “sẽ” chỉ tương lai.", "Nếu ra 5 thì em kiểm tra lại đề bài.", "Nếu đề bài bị sai đơn vị thì phải đổi trước.", "Nếu đề bài có lỗi, em hỏi cô.",
+            "I'll rewrite the problem as 3 + 4.", "Mình sẽ đổi bài toán thành phép nhân.", "Mình sẽ đổi đề bài về cùng đơn vị cm."]) expect(make(x), x).not.toThrow(/exercise itself is wrong/);
+        for (const x of ["Mình sẽ đổi bài toán thành: Lan có 12 quả.", "I will change the problem as follows: use 15."]) expect(make(x), x).toThrow(/exercise itself is wrong/);
+        const fix = "Sửa lại câu hỏi: Where does he live?";
+        const english = () => toActivity(ofType("FILL_BLANK", { subject: "Tiếng Anh", content_language: "vi", instructions: null, source: null }), { title: "Sửa câu hỏi", explanation: `${fix} Động từ phải có "does" ở trước.`, text: "Where {{1}} he live?", blanks: [{ answers: ["does"] }] });
+        expect(english).not.toThrow(/exercise itself is wrong/);
+        expect(() => toActivity(ofType("FILL_BLANK", { subject: "Programming", content_language: "en", instructions: null, source: null }), { title: "Fix the code", explanation: "The error in the exercise is the missing colon.", text: "for i in range(3){{1}}", blanks: [{ answers: [":"] }] })).not.toThrow();
+    });
+
+    it("đếm sẵn độ dài xâu cho lượt kiểm bài điền lập trình (đo 27/12: len(\"Tin hoc 10\") ra 9)", () => {
+        expect(stringLengths("Tin học", 'Cho s = "Tin hoc 10" và t = "Tin học". Giá trị len(s) là {{1}}.')).toEqual({ "Tin hoc 10": 10, "Tin học": 7 });
+        expect(stringLengths("Programming", "If s is 'code', its length is {{1}}.")).toEqual({ code: 4 });
+        expect(stringLengths("Tin học", 'Cho s = "A\\nB". Giá trị len(s) là {{1}}.')).toBeUndefined();
+        expect(stringLengths("Tin học", 'In ra "Xin chào" bằng lệnh {{1}}.')).toBeUndefined();
+        expect(stringLengths("Tiếng Việt", 'Từ "mèo" có {{1}} ký tự.')).toBeUndefined();
+    });
+
+    it("tách ô lặp trong một câu khi câu trước đã hỏi số đó (đo 27/12); phép cộng hai ô thì vẫn báo model", () => {
+        const make = (text: string) => () => (toActivity(ofType("FILL_BLANK", { content_language: "en", instructions: null, source: null }), { title: "Fractions", explanation: "Both fractions use 12.", text, blanks: [{ answers: ["12"] }] }).content as { text: string }).text;
+        expect(make("The least common multiple of 3 and 4 is {{1}}. So, 2/3 becomes 8/{{1}} and 3/4 becomes 9/{{1}}.")()).toBe("The least common multiple of 3 and 4 is {{1}}. So, 2/3 becomes 8/{{2}} and 3/4 becomes 9/{{3}}.");
+        expect(make("Lan has {{1}} pens. We know {{1}} + {{1}} is a big number.")).toThrow(/exactly once/);
+        expect(make("Ví dụ: √144 = {{1}} vì {{1}}² = 144.")()).toBe("Ví dụ: √144 = {{1}} vì {{2}}² = 144.");
+        for (const x of ["Two numbers add up to 24: x = {{1}}, y = {{1}}.", "Then 2/3 becomes 8/{{1}} and 3/4 becomes 9/{{1}}.", "Each bag weighs {{1}} kg. {{1}} kg + {{1}} kg = 16 kg.", "Tom has {{1}} apples. {{1}} red apples and {{1}} green apples make 16 apples.", "Lan has {{1}} pens. We know 24 = {{1}} + {{1}}.", "Lan has {{1}} pens. We know 24 = {{1}} + 0 = {{1}} + 1."])
+            expect(make(x), x).toThrow(/exactly once/);
     });
 
     it("asks for a clean explanation when the model thinks aloud", () => {
@@ -719,7 +792,7 @@ describe("friendly emoji and display math", () => {
         } });
         expect(shown).toEqual({ type: "MCQ", title: "Phân số", content: {
             prompt: [{ type: "TEXT", markdown: "Tính $$\\frac{3}{7} + \\frac{2}{7}$$ **nhé**" }],
-            options: [{ id: "a", text: "5/7", correct: true }, { id: "b", text: "6/7", correct: false }],
+            options: [{ id: "a", text: "$$\\frac{5}{7}$$", correct: true }, { id: "b", text: "$$\\frac{6}{7}$$", correct: false }],
             explanation: "5/7 vì 3 + 2 = 5",
         } });
         // Đổi sang chữ thuần mà trùng lựa chọn thì giữ nguyên mảng (moov-app từ chối lựa chọn trùng).
@@ -1290,6 +1363,54 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(forms("$\\frac{1}{2}$")).toEqual(["1/2"]);
         expect(forms("1,2", "en")).toEqual(["1,2"]);
         expect(forms("2.5")).toEqual(["2.5", "2,5"]);
+        // Đo 27/12 (54 bài toán): mã LaTeX làm đáp án, ký hiệu bàn phím không có, hỗn số ghép thành số khác, "0.707" thành "0707".
+        expect(forms("\\cos x")).toEqual(["cos x", "cosx"]);
+        expect(forms("\\frac{\\sqrt{2}}{2}")).toEqual(expect.arrayContaining(["√2/2", "căn 2/2", "can 2/2", "sqrt(2)/2"]));
+        expect(forms("\\frac{\\sqrt{2}}{2}")[0]).toBe("√2/2");
+        expect(forms("2√3")).toContain("2 căn 3");
+        expect(forms("√3/2", "en")).toEqual(expect.arrayContaining(["sqrt(3)/2", "sqrt 3/2"]));
+        expect(forms("nx^{n-1}")).toEqual(["nxⁿ⁻¹", "nx^(n-1)"]);
+        expect(forms("\\frac{1}{\\cos^2 x}")).toContain("1/cos^2x");
+        expect(forms("x² = a")).toEqual(expect.arrayContaining(["x^2 = a", "x^2=a"]));
+        expect(forms("O(n^2)")).toEqual(["O(n^2)", "O(n²)"]);
+        expect(forms("2 1/3")).toEqual(["2 1/3"]);
+        expect(forms("0.707")).toEqual(["0.707", "0,707"]);
+        expect(forms("tan trong nước")).toEqual(["tan trong nước"]);
+        for (const code of ["C:\\new", "C:\\to", "C:\\\\temp", "\\\\n"]) expect(forms(code), code).toEqual([code]);
+        expect(forms("{x | x^{2} > 1}")[0]).toBe("{x | x^{2} > 1}");
+        expect(forms("return x ^ y")).toEqual(["return x ^ y"]);
+        // Rà soát 27/12: hỗn số và phân số LaTeX giữ đúng giá trị; bỏ khoảng trắng, bỏ ngoặc không được thành số khác.
+        expect(forms("2\\frac{1}{3}")).toEqual(["2 1/3"]);
+        expect(forms("\\frac{x+1}{2}")[0]).toBe("(x+1)/2");
+        expect(forms("\\frac{1}{2a}")[0]).toBe("1/(2a)");
+        expect(forms("$\\sqrt{2} \\div 2$")[0]).toBe("√2 : 2");
+        for (const [a, wrong] of [["x² = 2 1/4", "21/4"], ["1 1/2π", "11/2"], ["2 1/3 √2", "21/3"], ["√(2/3)", "căn 2/3"], ["√(3+1)", "căn 3+1"], ["√(a+b)/2", "căn a+b/2"], ["1/(sin x cos x)", "1/sin"], ["2^3^2", "³²"]]) expect(forms(a!).join(" | "), a).not.toContain(wrong);
+        expect(forms("√(x+1)", "en").join(" | ")).not.toContain("sqrt x+1");
+        expect(forms("√(2/3)")).toEqual(expect.arrayContaining(["căn(2/3)", "sqrt(2/3)"]));
+        expect(forms("√2.5")).toContain("sqrt(2.5)");
+        expect(forms("10¹²")).toContain("10^12");
+        expect(forms("10⁻³")).toEqual(expect.arrayContaining(["10^-3", "10^(-3)"]));
+        expect(forms("x²ⁿ")).not.toContain("x^2n");
+        expect(forms("πr²")).toEqual(expect.arrayContaining(["πr^2", "pir^2"]));
+        expect(forms("2² × 3")).toContain("2^2x3");
+        expect(forms("12 000 / 3")).toContain("12000/3");
+        for (const [a, first] of [["\\frac{-1}{2}", "-1/2"], ["\\frac{-b}{2a}", "-b/(2a)"], ["$10^12$", "10¹²"], ["$2^10$", "2¹⁰"]]) expect(forms(a!)[0], a).toBe(first);
+        // Phân số nằm trong đáp án dài hơn: vẫn nhận cách gõ không ngoặc.
+        for (const [a, first, typed] of [["$x = \\frac{-1}{2}$", "x = -1/2", "x=-1/2"], ["$x = \\frac{-b}{2a}$", "x = -b/(2a)", "x = -b/2a"], ["\\frac{3}{-4}", "3/(-4)", "3/-4"], ["$\\frac{1}{2}x$", "(1/2)x", "1/2x"], ["$\\frac{2}{3}a$", "(2/3)a", "2/3a"]]) {
+            expect(forms(a!)[0], a).toBe(first);
+            expect(forms(a!), a).toContain(typed);
+        }
+        expect(forms("x = 5")).toEqual(["x = 5", "x=5"]);
+        expect(forms("y = 2x + 1")).toContain("y=2x+1");
+        expect(forms("(1/2)x").join(" | ")).not.toContain("×");
+        expect(forms("x = -1/2").join(" | ")).not.toContain("×");
+        for (const [a, wrong] of [["1/(x+1)", "1/x+1"], ["sin (1/2)x", "sin 1/2x"], ["(1/2)²", "1/2²"]]) expect(forms(a!).join(" | "), a).not.toContain(wrong);
+        expect(forms("$H_2O$")).toEqual(expect.arrayContaining(["H₂O", "H2O", "H_2O"]));
+        expect(forms("$x_1$")).toEqual(expect.arrayContaining(["x₁", "x1", "x_1"]));
+        expect(forms("$u_{n+1}$")).toEqual(["uₙ₊₁", "u_(n+1)"]);
+        expect(forms("5 225/1000").join(" | ")).not.toContain("5225");
+        expect(forms("x² × y").join(" | ")).not.toContain("x^2xy");
+        expect(forms("x² + 2xy + y²")).toContain("x^2+2xy+y^2");
         // Đủ 10 đáp án, đáp án đầu đổi sang dạng sách: không mất đáp án nào khác của model.
         const ten = ["2 x 3", "a", "b", "c", "d", "e", "f", "g", "h", "i"];
         expect(withTypedForms(ten, "vi", (x) => x.replace(" x ", " × "))).toEqual(["2 × 3", "a", "b", "c", "d", "e", "f", "g", "h", "i"]);
@@ -1329,6 +1450,15 @@ describe("activity contract shape (trang 3–6)", () => {
         expect((mcq.content.options as { text: string }[]).map((o) => o.text).sort()).toEqual(["3 + 5", "5 × 2", "5 × 3"]);
     });
 
+    it("bài đọc: đáp án điền chép công thức LaTeX đúng như trong bài thì nhận, công thức không có trong bài thì không (28/12)", () => {
+        const formula = (subject: string, inText: string, answer: string) => (toActivity(ofType("PASSAGE", { content_language: "vi", instructions: null, subject }), {
+            title: "Công thức", passage: `Đại lượng này được viết là ${inText} trong sách.`, questions: [{ kind: "FILL", prompt: "Đại lượng này viết là ___.", answers: [answer] }], explanation: "Chép từ bài.",
+        }).content as { questions: Array<{ answers: string[] }> }).questions[0]!.answers[0];
+        expect(formula("Vật lí", "$\\alpha$", "$\\alpha$")).toBe("α");
+        expect(formula("Toán", "$x^{2}$", "$x^{2}$")).toBe("x²");
+        expect(formula("Hóa học", "$H_2O$", "$H_2O$")).toBe("H₂O");
+        expect(() => formula("Vật lí", "$\\alpha$", "$\\beta$")).toThrow(/is not in the passage/);
+    });
     it("kiểm đáp số MCQ đọc được số thập phân dấu phẩy (bài tiếng Việt) và phân số LaTeX", () => {
         expect(mathValue("$2,5 + 1,5$", true)).toBe(4);
         expect(mathValue("$2,5 + 1,5$")).toBeNull();
@@ -1471,7 +1601,7 @@ describe("activity contract shape (trang 3–6)", () => {
     });
 
     it("FILL_BLANK: ô trống nằm trong công thức $…$ (web prod 08/12) → đổi cụm đó thành chữ thường; không đổi được thì lỗi mềm", () => {
-        const fillIn = (text: string, lang = "vi") => toActivity(ofType("FILL_BLANK", { content_language: lang, instructions: null, source: null }), { title: lang === "en" ? "Multiplication" : "Phép nhân", explanation: lang === "en" ? "2 is taken 3 times." : "Số 2 được lấy 3 lần.", text, blanks: [{ answers: ["3"] }] }).content.text;
+        const fillIn = (text: string, lang = "vi", subject = "Toán") => toActivity(ofType("FILL_BLANK", { subject, content_language: lang, instructions: null, source: null }), { title: lang === "en" ? "Multiplication" : "Phép nhân", explanation: lang === "en" ? "2 is taken 3 times." : "Số 2 được lấy 3 lần.", text, blanks: [{ answers: ["3"] }] }).content.text;
         expect(fillIn("Tổng $2 + 2 + 2$ được viết là $2 \\times {{1}}$.")).toBe("Tổng $2 + 2 + 2$ được viết là 2 × {{1}}.");
         expect(fillIn("Tính: $12 \\div {{1}} = 4$")).toBe("Tính: 12 : {{1}} = 4");
         expect(fillIn("Work out $12 \\div {{1}} = 4$", "en")).toBe("Work out 12 ÷ {{1}} = 4");
@@ -1480,6 +1610,25 @@ describe("activity contract shape (trang 3–6)", () => {
         expect(fillIn("Viết $\\frac{{{1}}}{4} = 0.75$")).toBe("Viết {{1}}/4 = 0.75");
         expect(fillIn("Viết \\(\\frac{{1}}{4} = 0.75\\)")).toBe("Viết {{1}}/4 = 0.75");
         expect(fillIn("Tính $2^{{{1}}} = 8$")).toBe("Tính 2^{{1}} = 8");
+        // Đo 27/12: ô trong $$…$$; ngoặc của \\frac viết đôi không phải ô 12, 18 (422); ô viết bốn ngoặc.
+        expect(fillIn("Tính: $$ 3/4 + 0 = \\frac{{1}}{4} $$")).toBe("Tính: 3/4 + 0 = {{1}}/4");
+        expect(fillIn("Phân số \\(\\frac{{{12}}}{{{18}}}\\) có tử số là {{1}}.")).toBe("Phân số $\\frac{12}{18}$ có tử số là {{1}}.");
+        expect(fillIn("Cho $$x + 1 = 4$$ Vậy x = {{1}} và $$y = 2$$ là nghiệm.")).toBe("Cho $$x + 1 = 4$$ Vậy x = {{1}} và $$y = 2$$ là nghiệm.");
+        expect(fillIn("Có {{{{1}}}} quả.")).toBe("Có {{1}} quả.");
+        expect(fillIn("Tính: $$ \\int_0^1 (2x + 3) \\, dx = {{1}} $$")).toBe("Tính: ∫₀¹ (2x + 3) dx = {{1}}");
+        expect(displayPlain("Vì 7² = 49 nên $\\sqrt{49} =$ {{1}}.")).toBe("Vì 7² = 49 nên √49 = {{1}}.");
+        expect(fillIn("Khi đó $\\tan B = AC/AB = {{1}}$.")).toBe("Khi đó tan B = AC/AB = {{1}}.");
+        expect(fillIn("1. \\(\\frac{2}{3} \\times \\frac{9}{4} = \\frac{{1}}\n2. Hết.")).toBe("1. 2/3 × 9/4 = {{1}}\n2. Hết.");
+        expect(fillIn("tan α = \\frac{{sin α}}{{1}}")).toBe("tan α = (sin α)/{{1}}");
+        expect(fillIn("Ví dụ: $2^3 \\times 2^4 = 2^{\\{1\\}}$")).toBe("Ví dụ: 2³ × 2⁴ = 2^{{1}}");
+        // Rà soát vòng 2: không nuốt chữ sau "\\frac{{1}}", giữ khoảng trắng sau chữ Hy Lạp, không đụng tiền và code.
+        expect(fillIn("Tử số là \\frac{{1}} và mẫu là 5.")).toBe("Tử số là {{1}} và mẫu là 5.");
+        expect(fillIn("\\frac{2}{3} = \\frac{{1}}, vậy xong")).toBe("2/3 = {{1}}, vậy xong");
+        expect(fillIn("Góc \\alpha bằng {{1}} độ.")).toBe("Góc α bằng {{1}} độ.");
+        expect(fillIn("Exchange: $5 = {{1}} VND; $2 = 50000 VND", "en")).toBe("Exchange: $5 = {{1}} VND; $2 = 50000 VND");
+        for (const subject of ["Programming", "Python", "Công nghệ thông tin"]) for (const x of ["The regex \\([a-z]+\\){{1}} matches (abc).", "cd C:\\to\\in\\{{1}}", "print(\"\\tName {{1}}\")"]) expect(fillIn(x, "en", subject), x).toBe(x);
+        expect(() => fillIn("Viết \\foo{4} = {{1}}")).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("outside $...$") }));
+        expect(fillIn("Phân số \\(\\frac{{12}}{{18}}\\) có tử số là $\\frac{{{{1}}}}{3}$.")).toBe("Phân số $\\frac{12}{18}$ có tử số là {{1}}/3.");
         // Lệnh lạ: không viết lại được bằng chữ → model viết lại 1 lần.
         expect(() => fillIn("Viết $\\foo{{{1}}}{4} = 0.75$")).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("outside $...$") }));
         // Tiền đô, hay số dấu $ lẻ: không phải công thức, giữ nguyên.
@@ -1729,7 +1878,7 @@ describe("activity output validation", () => {
         ["MCQ 2 đáp án đúng khi multiple=false", base, mcq({ options: [{ text: "A", correct: true }, { text: "B", correct: true }] }), /exactly one correct/],
         ["MCQ multiple=true mà không có đáp án đúng", base, mcq({ multiple: true, options: [{ text: "A" }, { text: "B" }] }), /at least one correct/],
         ["MCQ chỉ 1 lựa chọn", base, mcq({ options: [{ text: "A", correct: true }] }), /options must have 2-8/],
-        ["MCQ lựa chọn trùng (khác hoa/thường)", base, mcq({ options: [{ text: "Yellow", correct: true }, { text: "yellow", correct: false }] }), /must not repeat/],
+        ["MCQ lựa chọn trùng (khác chữ hoa đầu)", base, mcq({ options: [{ text: "Yellow", correct: true }, { text: "yellow", correct: false }] }), /must not repeat/],
         ["MCQ chép [phone] đã che", base, mcq({ question: "Gọi [phone] để hỏi?" }), /removed contact/],
         ["title quá 200 ký tự", base, mcq({ title: "x".repeat(201) }), /title exceeds 200/],
         ["FILL_BLANK {{1}} lặp, thiếu {{2}}", ofType("FILL_BLANK"), { title: "Tiêu đề", text: "{{1}} and {{1}}", blanks: [{ answers: ["a"] }, { answers: ["b"] }], explanation: "Giải thích." }, /placeholders \[1, 1\] but blanks has 2/],
@@ -2447,6 +2596,210 @@ describe("activity output validation", () => {
             });
         });
 
+        describe("Bài đọc Toán, khoa học hỏi số phải tính (27/12: bài phần trăm 3/10 lượt thành 422)", () => {
+            const shop = (answer: string, more: unknown[] = [{ kind: "MCQ", prompt: "Áo được giảm bao nhiêu phần trăm?", options: [{ text: "10%", correct: true }, { text: "20%", correct: false }], multiple: false }], explanation = "Giảm 10% là 20.000 đồng, em lấy giá cũ trừ đi số tiền đó.") =>
+                say({ title: "Mua sắm", passage: "Chiếc áo có giá 200.000 đồng và được giảm giá 10%.", questions: [{ kind: "FILL", prompt: "Giá sau khi giảm là ___ đồng.", answers: [answer] }, ...more], explanation });
+            const play = async (topic: string, turns: unknown[], over: Partial<ActivityGenerateRequestT> = {}, ms = 0) => {
+                const gateway = await import("../src/llm/gateway.js");
+                const queue = [...turns];
+                const sent: string[] = [];
+                const start = Date.now();
+                const clock = ms ? vi.spyOn(Date, "now").mockImplementation(() => start + ms * sent.length) : null;
+                const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
+                    const user = String(p.messages.at(-1)!.content);
+                    const next = queue.shift();
+                    if (!next) throw new Error("hết kịch bản");
+                    sent.push(user);
+                    return next as never;
+                });
+                try {
+                    const { activity } = await generateActivity(ofType("PASSAGE", { content_language: "vi", subject: "Toán", source: null, topic, instructions: null, instruction_language: "vi", ...over }));
+                    return { sent, left: queue.length, content: activity.content as { questions: { id: string; answers: string[] | null }[]; explanation: string | null } };
+                } catch (e) {
+                    return { sent, left: queue.length, status: (e as { status?: number }).status, content: undefined };
+                } finally {
+                    spy.mockRestore();
+                    clock?.mockRestore();
+                }
+            };
+            const solved = (result: number | null) => say({ work: "…", result, why: null });
+
+            it("giải lại khớp → nhận; lượt giải chỉ thấy bài đọc và câu hỏi, không thấy đáp số", async () => {
+                const r = await play("Phần trăm 1", [shop("180.000"), solved(180000)]);
+                expect(r).toMatchObject({ left: 0, content: { questions: [{ id: "q1", answers: ["180.000", "180000"] }, { id: "q2" }], explanation: expect.stringContaining("Giảm 10%") } });
+                expect(r.sent[1]).toContain("Giá sau khi giảm là ___ đồng.");
+                expect(r.sent[1]).not.toContain("180");
+            });
+
+            it("lệch → soạn lại kèm kết quả tính lại; vẫn lệch → bỏ câu đó; giáo viên đòi đủ số câu hay chỉ có câu đó thì 422", async () => {
+                const off = [solved(180000), solved(180000)];
+                const better = await play("Phần trăm 2", [shop("190.000"), ...off, shop("180.000"), solved(180000)]);
+                expect(better).toMatchObject({ left: 0, content: { questions: [{ answers: ["180.000", "180000"] }, {}] } });
+                expect(better.sent[3]).toContain('question q1 ("Giá sau khi giảm là ___ đồng."): working it out again gives 180000, not 190000');
+                const twice = [shop("190.000"), ...off, shop("190.000"), ...off];
+                expect((await play("Phần trăm 3", twice)).content).toMatchObject({ questions: [{ id: "q1", answers: null }], explanation: null });
+                expect((await play("Phần trăm 4", twice, { instructions: "2 câu hỏi" })).status).toBe(422);
+                // Lượt đầu chỉ lỗi mềm (lời giải): lượt sau sai đáp số, bỏ thì thiếu câu → trả bài lượt đầu nếu đáp số của nó đúng (review 27/12).
+                // Quá nửa hạn chờ (3 lượt × 10 giây): bỏ câu được thì bỏ luôn, không bỏ được thì vẫn soạn lại.
+                const fixed = [shop("190.000"), ...off, shop("180.000"), solved(180000)];
+                expect(await play("Phần trăm 11", fixed, {}, 10_000)).toMatchObject({ left: 2, content: { questions: [{ answers: null }] } });
+                expect(await play("Phần trăm 12", fixed, { instructions: "2 câu hỏi" }, 10_000)).toMatchObject({ left: 0, content: { questions: [{ answers: ["180.000", "180000"] }, {}] } });
+                const soft = (answer: string) => shop(answer, undefined, "200.000 − 20.000.");
+                expect((await play("Phần trăm 9", [soft("180.000"), shop("190.000"), ...off, solved(180000)], { instructions: "2 câu hỏi" })).content).toMatchObject({ questions: [{ answers: ["180.000", "180000"] }, {}] });
+                expect((await play("Phần trăm 10", [soft("190.000"), shop("190.000"), ...off, ...off], { instructions: "2 câu hỏi" })).status).toBe(422);
+                const alone = [shop("190.000", []), ...off, shop("190.000", []), ...off];
+                expect((await play("Phần trăm 5", alone)).status).toBe(422);
+            });
+
+            it("số có trong bài thì không giải lại; môn ngôn ngữ hay đáp án là chữ vẫn phải chép từ bài", async () => {
+                expect((await play("Phần trăm 6", [shop("200.000")])).sent).toHaveLength(1);
+                expect((await play("Phần trăm 7", [shop("180.000"), shop("180.000")], { subject: "Tiếng Việt" })).status).toBe(422);
+                expect((await play("Phần trăm 8", [shop("rẻ hơn"), shop("rẻ hơn")])).status).toBe(422);
+            });
+        });
+
+        describe("Sắp xếp (27/12): xếp lại các mục đã xáo", () => {
+            const GIONG = ["Gióng lên ba chưa biết nói", "Sứ giả đi tìm người tài", "Làng góp gạo nuôi Gióng", "Gióng đánh giặc", "Gióng bay về trời"];
+            const order = (items: string[]) => say({ title: "Truyện Thánh Gióng", items, explanation: "Theo cốt truyện." });
+            type Reply = { order: string[]; swappable?: string[][]; not_step?: string[]; second?: boolean };
+            const play = async (topic: string, turns: unknown[], over: Partial<ActivityGenerateRequestT> = {}, ms = 0) => {
+                const gateway = await import("../src/llm/gateway.js");
+                const queue = [...turns];
+                const calls: { thinking: boolean; user: string }[] = [];
+                const start = Date.now();
+                const clock = ms ? vi.spyOn(Date, "now").mockImplementation(() => start + ms * calls.length) : null;
+                const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
+                    // Kiểm chủ đề có trong tài liệu: ngoài kịch bản, luôn ổn.
+                    if (String(p.messages[1]!.content).includes("topic_check_input")) return say({ verdict: "covered" });
+                    const next = queue.shift();
+                    if (!next) throw new Error("hết kịch bản");
+                    calls.push({ thinking: !!p.thinking, user: String(p.messages.at(-1)!.content) });
+                    if (!("order" in (next as object))) return next as never;
+                    // Lượt kiểm: kịch bản ghi bằng chữ, đổi sang mã a, b, c theo đề đã xáo.
+                    const { items } = JSON.parse(/<data type="order_check_input">(.*)<\/data>/s.exec(String(p.messages[1]!.content))![1]!) as { items: { id: string; text: string }[] };
+                    const id = (text: string) => items.find((it) => it.text === text)?.id ?? "?";
+                    const r = next as Reply;
+                    return say({ work: "…", order: r.order.map(id), swappable: (r.swappable ?? []).map((x) => x.map(id)), not_step: (r.not_step ?? []).map(id) });
+                });
+                try {
+                    const { activity } = await generateActivity(ofType("ORDER", { content_language: "vi", source: null, topic, instructions: null, ...over }));
+                    return { items: (activity.content.items as { id: string; text: string }[]).map((it) => it.text), ids: (activity.content.items as { id: string }[]).map((it) => it.id), explanation: activity.content.explanation, calls };
+                } finally {
+                    spy.mockRestore();
+                    clock?.mockRestore();
+                }
+            };
+            const swapped = [GIONG[0]!, GIONG[1]!, GIONG[3]!, GIONG[4]!, GIONG[2]!];
+
+            it("khớp thì trả ngay; lượt kiểm thấy các mục theo bảng chữ cái, không thấy thứ tự của bài", async () => {
+                const r = await play("Gióng 1", [order(GIONG), { order: GIONG }]);
+                expect(r).toMatchObject({ items: GIONG, explanation: "Theo cốt truyện." });
+                expect(r.calls.map((c) => c.thinking)).toEqual([false, false]);
+                const at = GIONG.map((t) => r.calls[1]!.user.indexOf(t));
+                expect([...at].sort((a, b) => a - b)).not.toEqual(at);
+                expect(r.calls[1]!.user).not.toContain("Theo cốt truyện");
+            });
+
+            it("xếp sai, có hai bước đổi chỗ được, có câu không phải bước → soạn lại kèm lý do", async () => {
+                const r = await play("Gióng 2", [order(swapped), { order: GIONG, swappable: [[GIONG[0]!, GIONG[1]!]] }, order(GIONG), { order: GIONG }]);
+                expect(r).toMatchObject({ items: GIONG, explanation: "Theo cốt truyện." });
+                expect(r.calls[2]!.user).toContain(`in this order: "${GIONG.join('" → "')}"`);
+                expect(r.calls[2]!.user).toContain(`"${GIONG[0]}" and "${GIONG[1]}" could change places`);
+                const rule = "Không dùng thang máy";
+                const fire = await play("cháy 1", [order(["Che mũi", rule, "Bò ra cửa", "Gọi 114"]), { order: ["Che mũi", "Bò ra cửa", "Gọi 114"], not_step: [rule] }, order(GIONG), { order: GIONG }]);
+                expect(fire.calls[2]!.user).toContain(`"${rule}" is not a step with its own place`);
+            });
+
+            it("soạn lại vẫn lệch → nghĩ kỹ rồi server tự sửa, bỏ lời giải cũ, đánh lại mã", async () => {
+                const r = await play("Gióng 3", [order(swapped), { order: GIONG }, order(swapped), { order: GIONG }, { order: GIONG }]);
+                expect(r).toMatchObject({ items: GIONG, ids: ["w1", "w2", "w3", "w4", "w5"], explanation: null });
+                expect(r.calls.map((c) => c.thinking)).toEqual([false, false, false, false, true]);
+                // Nghĩ kỹ thấy bài đúng: giữ nguyên bài.
+                expect(await play("Gióng 4", [order(swapped), { order: GIONG }, order(GIONG), { order: swapped }, { order: GIONG }])).toMatchObject({ items: GIONG, explanation: "Theo cốt truyện." });
+            });
+
+            it("lượt soạn lại hỏng → bài lượt đầu, không hỏi nhanh lần nữa", async () => {
+                const r = await play("Gióng 5", [order(swapped), { order: GIONG }, say("not json"), { order: GIONG }]);
+                expect(r).toMatchObject({ items: GIONG, explanation: null });
+                expect(r.calls.map((c) => c.thinking)).toEqual([false, false, false, true]);
+            });
+
+            it("lượt kiểm hỏng hay kể thiếu mục → không chặn bài", async () => {
+                expect(await play("Gióng 6", [order(swapped), say("not json")])).toMatchObject({ items: swapped });
+                expect(await play("Gióng 7", [order(swapped), { order: GIONG.slice(0, 3) }])).toMatchObject({ items: swapped });
+            });
+
+            it("lượt nhanh viết quá dài (không chốt được thứ tự) = bài bị nghi", async () => {
+                const gateway = await import("../src/llm/gateway.js");
+                const spy = vi.spyOn(gateway, "streamChat").mockResolvedValue({ content: '{"work": "…', usage: { promptTokens: 1, completionTokens: 1500 }, model: "t" } as never);
+                const items = GIONG.map((text, i) => ({ id: `w${i + 1}`, text }));
+                expect(await orderIssue({ title: "t", content: { items } }, { topic: "t", objective: null, learner_age: 10, source: null, instructions: null }, false, { promptTokens: 0, completionTokens: 0 })).toMatchObject({ why: expect.stringContaining("cannot settle") });
+                spy.mockRestore();
+            });
+
+            it("repairOrder: bỏ câu không phải bước, gộp hai bước cạnh nhau đổi chỗ được; đổi thứ tự chỉ khi hai lượt kiểm giống nhau", () => {
+                type It = { id: string; text: string };
+                const list = (texts: string[]) => texts.map((text, i) => ({ id: `w${i + 1}`, text }));
+                const [a, b, c, d, e] = list(GIONG) as [It, It, It, It, It];
+                const issue = (order: It[], over: Partial<OrderIssue> = {}): OrderIssue => ({ why: "", order, swaps: [], loose: [], ...over });
+                const mine = [a, b, c, d];
+                const texts = (items: It[] | null) => items?.map((it) => it.text);
+                expect(repairOrder(mine, issue([b, a, c, d]), issue([b, a, c, d]))).toEqual([b, a, c, d]);
+                expect(repairOrder(mine, issue([d, a, b, c]), issue([b, a, c, d]))).toBeNull();
+                // Lượt nhanh không chốt được: không đổi thứ tự.
+                expect(repairOrder(mine, issue([]), issue([b, a, c, d]))).toBeNull();
+                expect(texts(repairOrder([...mine, e], issue([]), issue([a, b, c, d, e], { swaps: [[c, d], [d, c]] })))).toEqual([a.text, b.text, `${c.text}; ${d.text}`, e.text]);
+                expect(texts(repairOrder([...mine, e], issue([]), issue([a, b, c, d], { loose: [e], swaps: [[a, b]] })))).toEqual([`${a.text}; ${b.text}`, c.text, d.text]);
+                // Hai mục đổi chỗ được mà không đứng cạnh nhau: giữ nguyên bài. Còn dưới 3 mục cũng vậy.
+                expect(repairOrder(mine, issue([]), issue(mine, { swaps: [[a, c]] }))).toBeNull();
+                expect(repairOrder(mine, issue([]), issue([a, b, c], { loose: [d], swaps: [[a, b]] }))).toBeNull();
+                // Bước sau cần cả hai (review 27/12): gộp chứ không bỏ.
+                const sum = list(["Enter number a.", "Enter number b.", "Compute s = a + b.", "Print s."]);
+                expect(texts(repairOrder(sum, issue([]), issue(sum, { swaps: [[sum[0]!, sum[1]!]] })))).toEqual(["Enter number a; Enter number b.", "Compute s = a + b.", "Print s."]);
+                // Chữ rời của một câu: không gộp, không bỏ.
+                const fish = list(["Nam", "and", "Mai", "like", "fish."]);
+                expect(repairOrder(fish, issue([]), issue(fish, { swaps: [[fish[0]!, fish[2]!], [fish[0]!, fish[1]!]] }))).toBeNull();
+                const family = list(["This morning I met", "my little sister Lan", "and my best friend", "in the school yard."]);
+                expect(repairOrder(family, issue([]), issue(family, { swaps: [[family[1]!, family[2]!]] }))).toBeNull();
+                expect(repairOrder(fish, issue(fish.slice(1)), issue(fish.slice(1), { loose: [fish[0]!] }))).toBeNull();
+            });
+
+            it("cặp đổi chỗ được: gộp một mục; giáo viên dặn số bước hay tên bài ghi số bước thì giữ nguyên bài", async () => {
+                const pair = { order: GIONG, swappable: [[GIONG[0]!, GIONG[1]!, GIONG[2]!]] };
+                const turns = [order(GIONG), pair, order(GIONG), pair, pair];
+                const r = await play("Gióng gộp 1", turns);
+                expect(r).toMatchObject({ items: [GIONG.slice(0, 3).join("; "), GIONG[3], GIONG[4]], ids: ["w1", "w2", "w3"], explanation: null });
+                expect(r.calls[2]!.user).toContain(`"${GIONG[0]}" and "${GIONG[2]}"; `);
+                expect(await play("Gióng gộp 2", turns, { instructions: "5 bước" })).toMatchObject({ items: GIONG, explanation: "Theo cốt truyện." });
+                const five = say({ title: "5 việc của Thánh Gióng", items: GIONG, explanation: "Theo cốt truyện." });
+                expect(await play("Gióng gộp 3", [five, pair, five, pair, pair])).toMatchObject({ items: GIONG });
+                const nam = say({ title: "Năm việc của Thánh Gióng", items: GIONG, explanation: "Theo cốt truyện." });
+                expect(await play("Gióng gộp 4", [nam, pair, nam, pair, pair])).toMatchObject({ items: GIONG });
+            });
+
+            it("không để mất bài đã soạn xong: lượt soạn lại lỗi mạng thì trả bài bị nghi; gần hết giờ thì thôi soạn lại, thôi kiểm; lượt kiểm treo thì bỏ", async () => {
+                expect(await play("Gióng mạng", [order(swapped), { order: GIONG }])).toMatchObject({ items: swapped, explanation: "Theo cốt truyện." });
+                // Hạn 55 giây. Mỗi lượt 14 giây: hết giờ soạn lại, còn giờ nghĩ kỹ; 22 giây: chỉ kiểm nhanh; 45 giây: không kiểm.
+                const thinking = async (topic: string, ms: number) => (await play(topic, [order(swapped), { order: GIONG }, { order: GIONG }], {}, ms)).calls.map((c) => c.thinking);
+                expect(await thinking("Gióng chậm 1", 14_000)).toEqual([false, false, true]);
+                expect(await thinking("Gióng chậm 2", 22_000)).toEqual([false, false]);
+                expect(await thinking("Gióng chậm 3", 45_000)).toEqual([false]);
+                const gateway = await import("../src/llm/gateway.js");
+                const spy = vi.spyOn(gateway, "streamChat").mockImplementation((p) => new Promise((_, reject) => p.signal!.addEventListener("abort", () => reject(new Error("treo")))));
+                const items = GIONG.map((text, i) => ({ id: `w${i + 1}`, text }));
+                expect(await orderIssue({ title: "t", content: { items } }, { topic: "t", objective: null, learner_age: 10, source: null, instructions: null }, false, { promptTokens: 0, completionTokens: 0 }, new AbortController().signal, 20)).toBeUndefined();
+                spy.mockRestore();
+            });
+
+            it("bài từ tài liệu Tiếng Việt: hỏi truyện học sinh không thấy thì báo trước, rồi mới xét thứ tự", async () => {
+                const verdict = (v: string) => say({ why: "x", verdict: v, missing: v === "story" ? "cốt truyện" : "", blanks: [] });
+                const r = await play("Gióng tài liệu", [order(swapped), verdict("story"), order(GIONG), verdict("ok"), { order: GIONG }], { subject: "Tiếng Việt", source: { kind: "TEXT", text: "Gióng lên ba chưa biết nói. Sứ giả đi tìm người tài." } });
+                expect(r).toMatchObject({ items: GIONG });
+                expect(r.calls[2]!.user).toContain("never seen the story");
+                expect(r.calls).toHaveLength(5);
+            });
+        });
+
         describe("Điền đáp số từ lớp 6 (27/12): giải lại đề rồi so đáp số", () => {
             const PRIME = "Rút ngẫu nhiên một thẻ trong 20 thẻ đánh số từ 1 đến 20. Tính xác suất để số trên thẻ là số nguyên tố lớn hơn 5.";
             const numeric = (answer: number, over: Record<string, unknown> = {}) => say({ title: "Xác suất", question: PRIME, answer, answer_expression: String(answer), tolerance: 0, unit: null, explanation: "Đếm số thẻ thuận lợi rồi chia cho 20.", ...over });
@@ -2528,6 +2881,8 @@ describe("activity output validation", () => {
             it("tiểu học, môn khác không gọi; không rõ tuổi thì gọi; kết quả đọc không được thì coi như khớp", async () => {
                 expect((await play("tiểu học", [numeric(0.2)], { learner_age: 10 })).calls).toHaveLength(1);
                 expect((await play("môn sử", [numeric(1954)], { subject: "Lịch sử" })).calls).toHaveLength(1);
+                // Tin học cũng giải lại (27/12: vòng lặp Python tính nhầm 2/55 câu).
+                for (const subject of ["Tin học", "Lập trình Python"]) expect((await play(`tin ${subject}`, [numeric(0.25), solved(0.25)], { subject })).calls, subject).toHaveLength(2);
                 expect((await play("không tuổi", [numeric(0.25), solved(0.25)], { learner_age: null })).calls).toHaveLength(2);
                 expect(await play("hỏng", [numeric(0.2), solved("một phần tư")])).toMatchObject({ answer: 0.2 });
                 expect(await play("hỏng 2", [numeric(0.2), say("not json")])).toMatchObject({ answer: 0.2 });
@@ -3478,6 +3833,18 @@ describe("activity output validation", () => {
         const wrong = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "wrong", answer: "rễ", why: "x" }, { n: 2, verdict: "ok" }, { n: 3, verdict: "ok" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
         spy.mockReset().mockResolvedValueOnce(listed).mockResolvedValueOnce(wrong).mockResolvedValueOnce(listed).mockResolvedValueOnce(wrong);
         await expect(generateActivity({ ...input, subject: "Khoa học", topic: "Các bộ phận của cây xanh" })).rejects.toThrow(/miscalculated/);
+        // Phán "wrong" nhưng đáp án nó tính ra trùng đáp án của ô (đo 27/12: "26" và "26"): coi như đúng, không làm lại.
+        const same = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "wrong", answer: "0,5", why: "Wait, it is correct." }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
+        const half = fill("Một nửa viết dưới dạng số thập phân là {{1}}.", ["0.5"]);
+        spy.mockReset().mockResolvedValueOnce(half).mockResolvedValueOnce(same).mockResolvedValue(half);
+        await generateActivity({ ...input, subject: "Toán", learner_age: 9, topic: "số thập phân" });
+        expect(spy.mock.calls.map((x) => JSON.stringify(x[0].messages.at(-1))).filter((x) => x.includes("miscalculated") || x.includes("REJECTED"))).toEqual([]);
+        expect(spy).toHaveBeenCalledTimes(2);
+        // "2 1/3" không phải "21/3": đáp án mất khoảng trắng của hỗn số vẫn là sai.
+        const glued = fill("Viết phân số 7/3 thành hỗn số: {{1}}.", ["21/3"]);
+        const mixed = { content: JSON.stringify({ blanks: [{ n: 1, verdict: "wrong", answer: "2 1/3", why: "7 : 3 = 2 dư 1" }] }), usage: { promptTokens: 5, completionTokens: 5 }, model: "test" } as never;
+        spy.mockReset().mockResolvedValueOnce(glued).mockResolvedValueOnce(mixed).mockResolvedValueOnce(glued).mockResolvedValueOnce(mixed);
+        await expect(generateActivity({ ...input, subject: "Toán", learner_age: 11, topic: "hỗn số" })).rejects.toThrow(/miscalculated/);
         spy.mockRestore();
     });
 
@@ -3918,7 +4285,12 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(evalArithmetic("sqrt(16) * 3 x 2")).toBe(24);
         expect(evalArithmetic("12 : 3 × 2 − 1")).toBe(7);
         expect(evalArithmetic("pi * 3**2")).toBeCloseTo(28.2743, 4);
-        for (const bad of ["2 +", "2(3)", "1,000", "sqrt 4", "10 / 0", "(1 + 2"]) expect(() => evalArithmetic(bad)).toThrow();
+        // Tin học: chia nguyên, chia lấy dư (prod 27/12: 4/4 lượt đề về "//" và "%" ra 422).
+        for (const [e, v] of [["17 // 5 + 17 % 5", 5], ["(int(17 / 5)) + (17 - int(17 / 5) * 5)", 5], ["floor(20 / (3^2)) + mod(20, 3)", 4], ["20 // 3 ** 2 + 20 \\% 3", 4], ["17 mod 5", 2], ["-7 // 2", -4], ["-7 % 3", 2], ["int(-3.7)", -3], ["2^60 % 7", 1]] as const) expect(evalArithmetic(e, true), e).toBe(v);
+        // Chỉ bài điền đáp số: "50% (1/2)" ở lựa chọn, cặp nối không phải phép chia lấy dư (review 27/12).
+        for (const e of ["17 // 5", "17 % 5", "17 mod 5", "int(3.7)", "50% (1/2)", "100% - 25"]) expect(() => evalArithmetic(e), e).toThrow("unexpected");
+        for (const e of ["50% (1/2)", "75% (3/4)", "50% + 30", "16 // 4"]) expect(mathValue(e, true), e).toBeNull();
+        for (const bad of ["2 +", "2(3)", "1,000", "sqrt 4", "10 / 0", "(1 + 2", "25%", "5 % 0", "int 4", "floor(3, 2)", "mod(17)"]) expect(() => evalArithmetic(bad, true), bad).toThrow();
     });
 
     it("NUMERIC: đáp số làm tròn theo đề vẫn khớp biểu thức; đáp số dạng chuỗi số được nhận", () => {
@@ -3926,6 +4298,126 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(toActivity(ofType("NUMERIC"), raw).content).toMatchObject({ answer: 28.27, tolerance: 0.005, unit: "cm²" });
         expect(toActivity(ofType("NUMERIC"), { ...raw, answer: "28.27", tolerance: undefined }).content).toMatchObject({ answer: 28.27, tolerance: 0 });
         expect(toActivity(ofType("NUMERIC"), { ...raw, unit: null }).content.unit).toBeNull();
+    });
+
+    it("NUMERIC: đề khớp với ô chỉ nhận số thập phân (đo 27/12)", () => {
+        const make = (lang: "vi" | "en", question: string, answer: number, answer_expression: string, over: object = {}) => toActivity(ofType("NUMERIC", { content_language: lang, instruction_language: lang, subject: "Toán", source: null, learner_age: 15, topic: null, instructions: null }), { title: lang === "vi" ? "Tính nhanh" : "Work it out", question, answer, answer_expression, tolerance: 0, unit: null, explanation: lang === "vi" ? "Ta tính từng bước." : "Work it out step by step.", ...over });
+        const shown = (...args: Parameters<typeof make>) => (make(...args).content.prompt as { markdown: string }[])[0]!.markdown;
+        // Đáp số đã làm tròn mà đề không nói → server thêm câu dặn; đề đã nói, đáp số đúng hẳn hay số nguyên thì giữ.
+        expect(shown("en", "Divide 2/3 by 4/5.", 0.83, "(2/3) / (4/5)", { tolerance: 0.005 })).toBe("Divide 2/3 by 4/5.\n\n(Round your answer to 2 decimal places.)");
+        expect(shown("vi", "Biết sin α = 0,5 và α nhọn. Tính cos α.", 0.866, "sqrt(1 - 0.5^2)", { tolerance: 0.0005 })).toContain("(Làm tròn đến 3 chữ số thập phân.)");
+        for (const [q, a, e] of [["Tính 2 : 3, làm tròn đến hàng phần mười.", 0.7, "2 / 3"], ["Tính 7 : 2.", 3.5, "7 / 2"], ["Có 10 quả, mỗi hộp 3 quả. Đóng đầy được mấy hộp?", 3, "10 / 3"]] as const) expect(shown("vi", q, a, e)).toBe(q);
+        expect(make("vi", "Tính 0,(1) + 0,(2).", 0.3333333333333333, "1/9 + 2/9", { tolerance: 1e-16 }).content).toMatchObject({ answer: 0.33, tolerance: 0.005, prompt: [{ markdown: "Tính 0,(1) + 0,(2).\n\n(Làm tròn đến 2 chữ số thập phân.)" }] });
+        // Ví dụ cách nhập trùng đáp số thì bỏ, ví dụ khác thì giữ.
+        expect(shown("vi", "Kim ngắn chỉ số 3, kim dài chỉ số 12. Đồng hồ chỉ mấy giờ? (Nhập số giờ, ví dụ: 3)", 3, "3")).toBe("Kim ngắn chỉ số 3, kim dài chỉ số 12. Đồng hồ chỉ mấy giờ?");
+        expect(shown("vi", "Đồng hồ chỉ 8 giờ 15 phút, thêm 20 phút nữa. Nhập số phút (ví dụ: nếu là 8 giờ 35 phút thì nhập 35).", 35, "15 + 20")).not.toContain("ví dụ");
+        expect(shown("en", "Give the answer as a multiple of π (e.g., if the answer is 10π, enter 10).", 14, "2 * 7")).toContain("enter 10");
+        expect(shown("vi", "Kim ngắn chỉ số 3, kim dài chỉ số 12. Đồng hồ chỉ mấy giờ? (Nhập số giờ, ví dụ: 7)", 3, "3")).toContain("ví dụ: 7");
+        for (const [lang, q, a, e, over] of [
+            ["en", "Find $4\\frac{3}{5} - 1\\frac{2}{5}$. Give your answer as a mixed number.", 3.2, "23/5 - 7/5", {}],
+            ["en", "What is 1/2 + 1/4? Write your answer as a simplified fraction.", 0.75, "1/2 + 1/4", {}],
+            ["vi", "Tỉ số của 12 và 16 là bao nhiêu? (Viết kết quả dưới dạng phân số tối giản)", 0.75, "12 / 16", {}],
+            ["vi", "Hình tròn có bán kính 5 cm. Tính chu vi theo π.", 31.4, "2 * pi * 5", {}],
+        ] as const) expect(() => make(lang, q, a, e, over), q).toThrow(expect.objectContaining({ soft: true, message: expect.stringMatching(/answer box only takes/) }));
+        for (const [lang, q, a, e, over] of [
+            ["vi", "Tính 1/4 + 2/5. Viết kết quả dưới dạng phân số tối giản. Nhập tử số của phân số đó.", 13, "1*5 + 2*4", {}],
+            ["en", "Write 6/8 as a fraction in lowest terms. What is the numerator?", 3, "6 / 2", {}],
+            ["en", "Write the fraction 3/4 as a decimal.", 0.75, "3 / 4", {}],
+            ["vi", "Viết phân số 3/4 dưới dạng số thập phân.", 0.75, "3 / 4", {}],
+            ["en", "The circumference of a circle with radius 5 cm is $k\\pi$ cm. What is k?", 10, "2 * 5", {}],
+            ["vi", "Kim ngắn chỉ giữa số 4 và số 5, kim dài chỉ số 6. Đồng hồ chỉ 4 giờ bao nhiêu phút?", 30, "6 * 5", { unit: "phút" }],
+            ["vi", "Bộ phim dài 2 giờ. Hỏi bộ phim dài bao nhiêu phút?", 120, "2 * 60", { unit: "phút" }],
+        ] as const) expect(() => make(lang, q, a, e, over), q).not.toThrow(/answer box only takes/);
+        // Hệ số của π: "π cm" đứng cạnh ô.
+        expect(make("en", "A circle has a radius of 5 cm. What is its circumference in terms of $\\pi$?", 10, "2 * 5", { unit: "cm" }).content.unit).toBe("π cm");
+        expect(make("vi", "Hình tròn có bán kính 5 cm. Tính chu vi theo π.", 10, "2 * 5").content.unit).toBe("π");
+        // Lượt làm lại hỏng thì trả bài này: câu đòi phân số đã bỏ, còn câu làm tròn.
+        const kept = (q: string, a: number, e: string) => {
+            try { make(/[à-ỹ]/i.test(q) ? "vi" : "en", q, a, e); } catch (error) { return ((error as { activity: { content: { prompt: { markdown: string }[] } } }).activity.content.prompt[0]!.markdown); }
+        };
+        expect(make("vi", "Trong Python, tính (17 // 3) / 3.", 1.67, "(17 // 3) / 3").content.prompt).toMatchObject([{ markdown: "Trong Python, tính (17 // 3) / 3.\n\n(Làm tròn đến 2 chữ số thập phân.)" }]);
+        expect(kept("Tính 1/2 + 1/3. Viết kết quả dưới dạng phân số tối giản.", 0.83, "1/2 + 1/3")).toBe("Tính 1/2 + 1/3.\n\n(Làm tròn đến 2 chữ số thập phân.)");
+        expect(kept("Tỉ số của 12 và 16 là bao nhiêu? (Viết kết quả dưới dạng phân số tối giản)", 0.75, "12 / 16")).toBe("Tỉ số của 12 và 16 là bao nhiêu?");
+        expect(kept("Find 4 3/5 − 1 2/5. Give your answer as a mixed number.", 3.2, "23/5 - 7/5")).toBe("Find 4 3/5 − 1 2/5.");
+        // Câu đòi phân số cũng là câu hỏi thì không xoá (review 27/12).
+        for (const q of ["Viết tổng 1/2 + 1/4 dưới dạng phân số.", "Viết kết quả của phép tính 1/2 + 1/4 dưới dạng phân số tối giản.", "Give the result of 1/2 + 1/4 as a fraction.", "Lan đang ôn phép cộng. Viết kết quả của phép tính 1/2 + 1/4 dưới dạng phân số."]) expect(kept(q, 0.75, "1/2 + 1/4")).toBe(q);
+        expect(kept("**Tính 1/2 + 1/4. Viết kết quả dưới dạng phân số.**", 0.75, "1/2 + 1/4")).toBe("Tính 1/2 + 1/4.");
+        expect(kept("Có 12 bi, 9 bi đỏ. Viết kết quả tỉ số bi đỏ và tất cả bi dưới dạng phân số tối giản.", 0.75, "9 / 12")).toContain("tỉ số bi đỏ");
+        expect(kept("Tính A = 1/2 + 1/3. Viết kết quả dưới dạng phân số tối giản.", 0.83, "1/2 + 1/3")).toBe("Tính A = 1/2 + 1/3.\n\n(Làm tròn đến 2 chữ số thập phân.)");
+        // Đề đúng, không được đụng tới (review 27/12).
+        for (const [lang, q, a, e, over] of [
+            ["vi", "Tính 3/4 + 1/6. Viết kết quả dưới dạng phân số tối giản, sau đó chuyển thành số thập phân (làm tròn đến 2 chữ số thập phân).", 0.92, "3/4 + 1/6", { tolerance: 0.005 }],
+            ["vi", "Viết số thập phân 0,(3) dưới dạng phân số tối giản $\\frac{a}{b}$. Tính giá trị của **a + b**.", 4, "1 + 3", {}],
+            ["vi", "Tính 1/2 + 1/3. Viết kết quả dưới dạng phân số tối giản a/b. Tính a + b.", 11, "5 + 6", {}],
+            ["en", "Express the sum 1/2 + 1/3 as a fraction m/n in lowest terms. Find m + n.", 11, "5 + 6", {}],
+            ["vi", "Tính cạnh huyền theo Pi-ta-go, biết hai cạnh góc vuông dài 3 cm và 4 cm.", 5, "sqrt(3^2 + 4^2)", { unit: "cm" }],
+            ["vi", "Hình tròn có bán kính 5 cm. Tính chu vi theo π = 3,14.", 31.4, "2 * 3.14 * 5", { unit: "cm" }],
+            ["vi", "Diện tích đáy tính theo π là 9π cm². Tính bán kính đáy.", 3, "sqrt(9)", { unit: "cm" }],
+            ["en", "A cylinder has a volume, written in terms of π, of 36π cm³ and a height of 4 cm. What is its radius?", 3, "sqrt(36 / 4)", { unit: "cm" }],
+            ["vi", "Kim phút quay đúng một vòng thì hết bao nhiêu phút?", 60, "12 * 5", { unit: "phút" }],
+            ["en", "Find the density correct to 3 s.f.", 11.3, "34 / 3", { tolerance: 0.05 }],
+        ] as const) expect(make(lang, q, a, e, over).content, q).toMatchObject({ prompt: [{ markdown: q }], unit: (over as { unit?: string }).unit ?? null });
+        expect(shown("en", "Six friends share a round table and 4 pizzas. How many pizzas does each get?", 0.67, "4 / 6", { tolerance: 0.005 })).toContain("2 decimal places");
+        // Bỏ ví dụ trùng đáp số thì đơn vị nói thay.
+        expect(make("en", "A circle has a radius of 5 cm. Give its circumference as a multiple of π (e.g., if the answer is 10π, enter 10).", 10, "2 * 5", { unit: "cm" }).content).toMatchObject({ unit: "π cm", prompt: [{ markdown: "A circle has a radius of 5 cm. Give its circumference as a multiple of π." }] });
+    });
+
+    it("NUMERIC chủ đề giờ giấc: dặn trước ô chỉ ghi được một số", () => {
+        const sent = (type: "NUMERIC" | "MCQ", topic: string) => String(buildActivityMessages(ofType(type, { content_language: "vi", topic, objective: null })).at(-1)!.content);
+        for (const topic of ["Xem đồng hồ", "xem dong ho", "Giờ, phút", "tính thời gian"]) expect(sent("NUMERIC", topic), topic).toContain("The learner types one number");
+        for (const topic of ["Bảng nhân 3", "Vận tốc, quãng đường, thời gian", "Speed, distance and time"]) expect(sent("NUMERIC", topic), topic).not.toContain("The learner types one number");
+        expect(sent("MCQ", "Xem đồng hồ")).not.toContain("The learner types one number");
+    });
+
+    it("NUMERIC hỏi mấy giờ mà kết quả có phút lẻ → soạn lại (đo 27/12: 8 giờ + 30 phút = 9)", () => {
+        const clock = (question: string, answer: number, unit: string | null = null) => () => toActivity(ofType("NUMERIC", { content_language: /[à-ỹ]/i.test(question) ? "vi" : "en", subject: "Toán", source: null, topic: null, instructions: null, learner_age: 8 }), { title: /[à-ỹ]/i.test(question) ? "Xem đồng hồ" : "Clock", question, answer, answer_expression: String(answer), tolerance: 0, unit, explanation: /[à-ỹ]/i.test(question) ? "Ta cộng giờ." : "Add the time." });
+        for (const [q, a] of [["Đồng hồ chỉ **8 giờ**. Mẹ nấu cơm trong **30 phút**. Bây giờ là mấy giờ?", 9], ["Đồng hồ chỉ 7 giờ 15 phút, đi thêm 20 phút nữa. Hỏi bây giờ là mấy giờ? (8 giờ 30 phút ghi là 830)", 735], ["The film starts at 3:00 and lasts 45 minutes. What time does it end?", 4], ["Kim ngắn chỉ giữa số 3 và số 4. Kim dài chỉ đúng số 6. Đồng hồ đang chỉ mấy giờ?", 3.5], ["Kim ngắn nằm giữa số 3 và số 4. Kim dài chỉ số 6. Đồng hồ đang chỉ mấy giờ rưỡi?", 3.5]] as const)
+            expect(clock(q, a), q).toThrow(expect.objectContaining({ soft: false, message: expect.stringContaining("not a whole hour") }));
+        for (const [q, a, unit] of [["Đồng hồ chỉ 8 giờ 30 phút. Mẹ nấu cơm trong 30 phút. Bây giờ là mấy giờ?", 9], ["Đồng hồ chỉ 7 giờ. Lan chơi đàn trong 1 giờ. Bây giờ là mấy giờ?", 8], ["Lúc 5 giờ rưỡi, An học thêm nửa giờ. Bây giờ là mấy giờ?", 6], ["Đồng hồ chỉ 2 giờ 10 phút, thêm 45 phút nữa. Bây giờ là 2 giờ bao nhiêu phút?", 55, "phút"], ["Đồng hồ chỉ 8 giờ kém 15 phút. 15 phút nữa là mấy giờ?", 8], ["It is 3:30. What time is it 30 minutes later?", 4], ["Kim ngắn chỉ số 3, kim dài chỉ số 12. Đồng hồ đang chỉ mấy giờ?", 3], ["Kim ngắn nằm giữa số 3 và số 4. Kim dài chỉ số 6. Đồng hồ đang chỉ mấy giờ rưỡi?", 3]] as const)
+            expect(clock(q, a, unit ?? null), q).not.toThrow(/not a whole hour/);
+        // Số phút của giờ, số trên mặt đồng hồ (đo 27/12).
+        const film = "Phim bắt đầu lúc 8 giờ và dài 95 phút. Phim kết thúc lúc 9 giờ bao nhiêu phút?";
+        expect(clock(film, 95, "phút")).toThrow(/0 to 59/);
+        expect(clock(film, 35, "phút")).not.toThrow();
+        expect(clock("Một bộ phim dài 45 phút và kết thúc lúc 10 giờ bao nhiêu phút?", 15, "phút")).toThrow(/no clock time/);
+        for (const q of ["Kim ngắn ở giữa số 7 và số 8, kim dài chỉ số 3. Lúc đó là 7 giờ bao nhiêu phút?", "95 phút bằng 1 giờ bao nhiêu phút?", "Phim hết lúc 10:00 và dài 45 phút. Phim bắt đầu lúc 9 giờ bao nhiêu phút?"]) expect(clock(q, 15, "phút"), q).not.toThrow();
+        expect(clock("Phim bắt đầu lúc 8 giờ, hết lúc 9 giờ 30 phút. Phim dài bao nhiêu phút?", 90, "phút")).not.toThrow();
+        expect(clock("Minh đi học lúc 8 giờ rưỡi. Hỏi kim phút chỉ số mấy?", 30, "phút")).toThrow(/from 1 to 12/);
+        expect(clock("Minh đi học lúc 8 giờ rưỡi. Hỏi kim phút chỉ số mấy?", 6)).not.toThrow();
+        // Câu đúng từng bị loại nhầm (review 27/12).
+        for (const [q, a, unit] of [
+            ["Bộ phim kết thúc lúc 9 giờ 45 phút và dài 1 giờ 45 phút. Phim bắt đầu lúc mấy giờ?", 8], ["A film ends at 8:45 and lasts 45 minutes. What time did it start?", 8],
+            ["Bây giờ là 7 giờ 30. Sau 30 phút nữa là mấy giờ?", 8], ["Bây giờ là 7h30. Sau 30 phút nữa là mấy giờ?", 8], ["Tiết 1 bắt đầu lúc 7 giờ. Mỗi tiết 45 phút, học 4 tiết liền. Tan học lúc mấy giờ?", 10],
+            ["Đồng hồ chỉ 8 giờ. Sau đó kim dài quay đúng 1 vòng. Bây giờ là mấy giờ?", 9], ["It is quarter past 3. What time will it be in 45 minutes?", 4], ["It is 3:30. What time will it be in thirty minutes?", 4],
+            ["Đồng hồ chỉ 8 giờ 30 phút (kim dài chỉ số 6). Sau 30 phút nữa là mấy giờ?", 9], ["Trận đấu bắt đầu lúc 7 giờ, có 2 hiệp, một hiệp 45 phút, nghỉ 30 phút. Trận đấu kết thúc lúc mấy giờ?", 9],
+            ["Một ô tô đi 90 km với vận tốc 60 km/giờ. Hỏi ô tô đi hết mấy giờ?", 1.5, "giờ"], ["Bây giờ là 9 giờ 20 phút. Làm tròn đến giờ gần nhất là mấy giờ?", 9], ["Lan học 4 môn, 45 phút một môn, bắt đầu lúc 7 giờ. Lan học xong lúc mấy giờ?", 10],
+            ["Lúc 4 giờ, kim giờ chỉ số mấy và kim phút chỉ số mấy? Tính tổng hai số đó.", 16], ["Lan bắt đầu học lúc bảy giờ và học trong 40 phút. Lan học xong lúc 7 giờ bao nhiêu phút?", 40, "phút"], ["90 phút bằng mấy giờ? Viết kết quả dưới dạng số thập phân.", 1.5], ["A ball is thrown upward at 15 m/s with g = 10 m/s². At what time does it reach its highest point?", 1.5, "s"],
+        ] as const) expect(clock(q, a, unit ?? null), q).not.toThrow(/not a whole hour|no clock time|from 1 to 12/);
+    });
+
+    it("mặt đồng hồ đúng giờ trong đề (đo 27/12: model vẽ 🕒 cho mọi giờ)", () => {
+        for (const [text, shown] of [
+            ["Kim ngắn chỉ vào số **6**, kim dài chỉ vào số **12**. 🕒 Đồng hồ chỉ mấy giờ?", "🕕"],
+            ["Kim ngắn chỉ vào số 3. Kim dài chỉ vào số 12.\n\n🕘", "🕒"],
+            ["Đồng hồ chỉ **12 giờ**. 🕒 Kim ngắn chỉ số mấy?", "🕛"],
+            ["Bây giờ là 2 giờ sáng. 🕒 Hùng đi ngủ lúc 3 giờ 15 phút.", "🕑"],
+            ["It is 7:30. 🕒", "🕢"], ["It is half past 4. 🕒", "🕟"], ["Now it is 5 o'clock. 🕒", "🕔"], ["Lan dậy lúc 6 giờ rưỡi. 🕒", "🕡"], ["Lúc 14 giờ 🕒", "🕑"],
+            ["The hour hand is between 10 and 11. The minute hand points to 4. 🕒", "⏰"],
+            ["An dậy lúc 6 giờ 20 phút. 🕒", "⏰"], ["Từ 7 giờ đến 9 giờ 🕒", "🕒"],
+            ["Look at the clock 🕓. It is {{1}} o'clock. School starts at 8 o'clock.", "🕓"], ["🕓 Bây giờ là {{1}} giờ. Lan đi học lúc 7 giờ.", "🕓"],
+            ["Đồng hồ này 🕓 chỉ 3 giờ. Đúng hay sai?", "🕓"], ["It is 3 o'clock. 🕓 True or false?", "🕓"], ["Look at the clock 🕓. Is it 3 o'clock?", "🕓"], ["Đồng hồ 🕓 chỉ 3 giờ hay 4 giờ?", "🕓"],
+            ["What is the time? 🕓 Lan's class starts at 7:00.", "🕓"], ["Kim ngắn chỉ số {{1}}, kim dài chỉ số 12. 🕓", "🕓"], ["Which clock shows 3 o'clock? 🕓", "🕓"],
+            ["Đồng hồ chỉ mấy giờ? 🕒", "🕒"],
+            // Review 27/12: hình là câu hỏi; hai kim viết ngược thứ tự; "giữa số 11 và số 12"; giờ kém.
+            ["🕘 chỉ 9 giờ. 🕒 chỉ {{1}} giờ. 🕕 chỉ {{2}} giờ.", "🕘🕒🕕"], ["Đồng hồ nào chỉ 3 giờ? 🕐 🕒 🕔", "🕐🕒🕔"],
+            ["Đồng hồ 🕓 chỉ mấy giờ? Trả lời theo mẫu: 7 giờ.", "🕓"],
+            ["Kim ngắn nằm giữa số 11 và số 12, kim dài chỉ số 6. 🕒", "🕦"], ["The hour hand is between 12 and 1 and the minute hand is on 6. 🕒", "🕧"],
+            ["Kim ngắn nằm giữa số 5 và số 6, kim dài chỉ số 3. 🕒", "⏰"], ["10 giờ kém 5 phút 🕒", "⏰"],
+            ["Lan đi học lúc 7 giờ. 🕓 Bây giờ là {{1}} giờ.", "🕓"], ["School starts at 8 o'clock. 🕓 It is {{1}} o'clock now.", "🕓"], ["Lan ngủ 8 giờ mỗi ngày. 🕘 Lan đi ngủ lúc mấy giờ theo đồng hồ này?", "🕘"],
+            ["Đồng hồ chỉ mấy giờ? Trả lời theo mẫu: 7 giờ. 🕓", "🕓"], ["What time is it? (for example 7:00) 🕓", "🕓"], ["Đồng hồ chỉ 9 giờ. 🕒 Sau 3 giờ nữa là mấy giờ?", "🕘"],
+            ["Kim dài chỉ số 12, kim ngắn chỉ số 5. 🕒 Hỏi 6 giờ nữa là mấy giờ?", "🕔"],
+        ]) expect([...clockFaces(text!).matchAll(/[\u{1F550}-\u{1F567}⏰]/gu)].map((m) => m[0]).join(""), text).toBe(shown);
+        expect(clockFaces("Kim ngắn chỉ số 3, kim dài chỉ số 12: {{1}} giờ. 🕒\nKim ngắn chỉ số 6, kim dài chỉ số 12: {{2}} giờ. 🕒")).toMatch(/🕒[\s\S]*🕕/u);
     });
 
     it("FLASHCARD: phiên âm và câu ví dụ có thì giữ, trống thì bỏ; id để moov-app tự suy", () => {

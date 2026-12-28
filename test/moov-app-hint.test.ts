@@ -33,6 +33,27 @@ const prep = (r: HintRequestT) => {
     return p;
 };
 
+describe("chấm và so đáp án như app (27/12)", () => {
+    it("iPhone gõ ’ thay cho ': đúng là đúng, và gợi ý viết kiểu nào cũng bị bắt lộ", () => {
+        const blank = (answer: string) => ({ type: "FILL_BLANK", title: "Present simple", content: { text: "He {{1}} apples. (not like)", blanks: [{ answers: [answer], caseSensitive: false }], explanation: "Use does not." } });
+        expect(prepareHint(req(blank("doesn't like"), { blanks: ["doesn’t like"] }))).toMatchObject({ error: { code: "ANSWER_IS_CORRECT" } });
+        expect(prepareHint(req(blank("doesn’t like"), { blanks: ["Doesn't like"] }))).toMatchObject({ error: { code: "ANSWER_IS_CORRECT" } });
+        const p = prep(req(blank("doesn't like"), { blanks: ["doesnt like"] }));
+        expect(findLeak("Try doesn’t like here.", p.view, p.grade, "en", p)).toMatch(/blank 1/);
+    });
+
+    it("lựa chọn có công thức $$…$$: gợi ý viết bằng chữ thường vẫn bị bắt lộ; lựa chọn chỉ khác chữ hoa thì nhắc cái sai không phải lộ", () => {
+        const choose = (texts: string[]) => prep(req({ type: "MCQ", title: "Câu hỏi", content: { prompt: [{ type: "TEXT", markdown: "Chọn đáp án đúng." }], options: texts.map((text, i) => ({ id: "abc"[i], text, correct: i === 0 })), multiple: false, explanation: "Xem lại bài." } }, { selected: ["b"] }));
+        const leak = (texts: string[], hint: string) => { const p = choose(texts); return findLeak(hint, p.view, p.grade, "vi", p); };
+        const roots = ["$$\\frac{\\sqrt{3}}{6}$$", "$$\\frac{1}{6}$$", "0"];
+        expect(leak(roots, "Kết quả là √3/6 đó em.")).toMatch(/names the correct option/);
+        expect(leak(roots, "Em xem lại 1/6 nhé.")).toBeNull();
+        expect(JSON.stringify(buildHintMessages(choose(roots)))).not.toContain("frac");
+        expect(leak(["AaBb", "aabb", "AABB"], "Cây aabb có mấy loại giao tử?")).toBeNull();
+        expect(leak(["AaBb", "aabb", "AABB"], "Cây AaBb có mấy loại giao tử?")).toMatch(/names the correct option/);
+    });
+});
+
 describe("ngôn ngữ gợi ý theo ngôn ngữ bài", () => {
     // Prod 21/12: khoá tiếng Anh mà gợi ý "Em đếm xem sau số 8 là số nào nhé?" vì moov-app luôn gửi language "vi".
     it("bài viết hẳn tiếng Anh → gợi ý tiếng Anh dù language là vi; bài tiếng Việt (kể cả có từ tiếng Anh) giữ vi", () => {
@@ -223,7 +244,7 @@ describe("sai gần đúng (học sinh gõ thật: thiếu dấu, gõ nhầm, th
             ["photo", "photos"], ["photos", "photo"], ["am playing", "is playing"], ["was playing", "is playing"], ["isn't", "wasn't"], ["a apple", "an apple"], ["two hundreds", "two hundred"], ["rain", "rainy"]];
         for (const [given, answer] of forms) expect(blankNearMiss(given!, [answer!], false), `${given} → ${answer}`).toBeNull();
         // Gõ sai thật (kể cả thêm đuôi sai luật) vẫn nhắc chính tả.
-        const typos = [["writeing", "writing"], ["gos", "goes"], ["stoped", "stopped"], ["studyed", "studied"], ["babys", "babies"], ["swiming", "swimming"], ["knifes", "knives"], ["realy", "really"], ["gras", "grass"], ["clas", "class"], ["pensils", "pencils"], ["becouse", "because"], ["wich", "which"], ["ha", "has"], ["have livd", "have lived"], ["alway", "always"], ["potatos", "potatoes"], ["realy", "really"], ["biếts", "biết"], ["it’s", "it's"]];
+        const typos = [["writeing", "writing"], ["gos", "goes"], ["stoped", "stopped"], ["studyed", "studied"], ["babys", "babies"], ["swiming", "swimming"], ["knifes", "knives"], ["realy", "really"], ["gras", "grass"], ["clas", "class"], ["pensils", "pencils"], ["becouse", "because"], ["wich", "which"], ["ha", "has"], ["have livd", "have lived"], ["alway", "always"], ["potatos", "potatoes"], ["realy", "really"], ["biếts", "biết"]];
         for (const [given, answer] of typos) expect(blankNearMiss(given!, [answer!], false), `${given} → ${answer}`).toBe("spelling");
     });
 
@@ -407,6 +428,17 @@ describe("câu có hình/âm thanh model không xem được (user 09/12: nói c
         expect((await generateHint(prep(req(numeric, { value: 20 }, { hint_level: 3 })))).hint).toBe("Em lấy 10 trừ 4 xem sao nhé.");
         expect(leak).toHaveBeenCalledTimes(2);
         leak.mockRestore();
+        // Đáp án đúng là phân số, gợi ý viết nó bằng LaTeX: học sinh thấy "1/2" (review 28/12). Lời giải gửi model bằng chữ thường.
+        const half = { type: "MCQ", title: "Một nửa", content: { prompt: [{ type: "TEXT", markdown: "Phần tô màu là bao nhiêu?" }], options: ["$$\\frac{1}{2}$$", "$$\\frac{1}{3}$$"].map((text, i) => ({ id: "ab"[i], text, correct: i === 0 })), multiple: false, explanation: "Tô một trong hai phần: $$\\frac{1}{2}$$." } };
+        const latex = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(reply("Kết quả là $\\frac{1}{2}$ nhé.")).mockResolvedValueOnce(reply("Em đếm xem hình chia mấy phần bằng nhau nhé."));
+        expect((await generateHint(prep(req(half, { selected: ["b"] }, { hint_level: 2 })))).hint).toBe("Em đếm xem hình chia mấy phần bằng nhau nhé.");
+        expect(JSON.stringify(latex.mock.calls[0])).not.toContain("frac{1}{2}");
+        latex.mockRestore();
+        // Nhắc lại phân số của đề thì được, dù "2" trong "1/2" bằng đáp số.
+        const again = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(reply("Em nhân 4 với $\\frac{1}{2}$, tức là chia đôi."));
+        const times = { ...numeric, title: "Nhân phân số", content: { ...numeric.content, prompt: [{ type: "TEXT", markdown: "Tính $$\\frac{1}{2} \\times 4$$." }], answer: 2, unit: null, explanation: "Lấy 4 chia đôi." } };
+        expect((await generateHint(prep(req(times, { value: 8 }, { hint_level: 2 })))).hint).toBe("Em nhân 4 với 1/2, tức là chia đôi.");
+        again.mockRestore();
         // Mỗi ca một đáp án riêng: gợi ý được nhớ trong RAM theo đáp án, dùng chung thì đụng test route bên dưới.
         for (const [i, [raw, shown]] of cases.entries()) {
             const spy = vi.spyOn(gateway, "streamChat").mockResolvedValueOnce(reply(raw));
