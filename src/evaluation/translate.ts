@@ -154,8 +154,8 @@ export function applyTranslations(activity: ActivityIn, translations: unknown, t
         }
         if (slot.group) {
             // Hai lựa chọn/cặp/mục khác nhau mà dịch ra trùng chữ → bài hỏng (vd "big", "large" cùng thành "to").
-            // ORDER phân biệt hoa/thường như lúc sinh bài.
-            const key = slot.group === "items" ? s : s.toLowerCase();
+            // ORDER và lựa chọn trắc nghiệm phân biệt hoa/thường như app.
+            const key = slot.group === "items" || slot.group.startsWith("options") ? s : s.toLowerCase();
             const group = seen.get(slot.group) ?? new Set<string>();
             if (group.has(key)) throw new Error(`translations[${i}] duplicates another ${slot.group} entry; keep them distinct`);
             seen.set(slot.group, group.add(key));
