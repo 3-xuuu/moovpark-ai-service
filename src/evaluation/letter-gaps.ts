@@ -90,11 +90,45 @@ export const dropStaleGaps = (text: string, blanks: { answers: string[] }[], bef
         return t.replace(new RegExp(String.raw`(\{\{${i + 1}\}\})[ \t]*\([^(){}\n]*_[^(){}\n]*\)`, "g"), "$1").replaceAll(` (${old})`, "").replaceAll(`(${old})`, "");
     }, text);
 
+const flat = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, " ").trim()} `;
 /** Từ đang luyện mà bài viết sẵn ở tên bài hay câu khác: em chỉ việc chép. */
 export function shownWord(title: string, text: string, blanks: { answers: string[] }[]): string | null {
-    const flat = (s: string) => ` ${s.toLowerCase().replace(/[^\p{L}\p{N}']+/gu, " ").trim()} `;
-    const seen = flat(`${title} ${text.replace(HOW_TO, " ").replace(/\([^()\n]*_[^()\n]*\)/g, " ")}`);
+    const shown = `${title} ${text.replace(HOW_TO, " ").replace(/\([^()\n]*_[^()\n]*\)/g, " ")}`;
+    // "Your uncle's child" cũng in sẵn "uncle".
+    const seen = flat(shown) + flat(shown.replace(/['’]s(?!\p{L})/giu, ""));
     return blanks.map((b) => b.answers[0]!).find((w) => [w, `${w}s`].some((x) => seen.includes(flat(x)))) ?? null;
+}
+
+/**
+ * "The child of your aunt or uncle is your {{3}}" trong bài cũng hỏi "aunt" (khoá Explorer A1 28/12: 15/24 bài lộ một từ, bảo model làm lại vẫn vậy): bỏ dòng để lộ;
+ * dòng đó hỏi từ giáo viên nêu (`asked`) thì bỏ dòng của từ bị lộ. Không bỏ từ giáo viên nêu, giữ ít nhất `least` ô; còn lộ thì `shownWord` báo model.
+ */
+export function dropLeaks<B extends { answers: string[] }>(text: string, blanks: B[], asked: string, least = 2): { text: string; blanks: B[] } {
+    // "boxes" ↔ "box", "strawberries" ↔ "strawberry", "uncle's" ↔ "uncle": cắt mạnh tay, trùng nhầm thì chỉ là không bỏ.
+    const stem = (w: string) => w.replace(/^'+|'s?$|'+$/g, "").replace(/y$/, "i").replace(/(?:e?s)*e?$/, "");
+    const named = new Set(flat(asked).trim().split(" ").map(stem));
+    // Giáo viên gõ cả gạch thừa ("h_m_w_r_k", "s_h_u_l_d_r"): gạch là mấy chữ cũng được, nhận nhầm thì chỉ là không bỏ.
+    const puzzles = [...asked.matchAll(new RegExp(PUZZLE, "gu"))].filter((m) => /\p{L}/u.test(m[0])).map((m) => new RegExp(`^${m[0].replaceAll(" ", "").replace(/_+/g, ".*")}s?$`, "iu"));
+    const listed = (word: string) => puzzles.some((p) => p.test(word.replace(/[^\p{L}]/gu, ""))) || flat(word).trim().split(" ").every((w) => named.has(stem(w)) || puzzles.some((p) => p.test(w)));
+    const asks = (line: string) => [...line.matchAll(/\{\{(\d+)\}\}/g)].map((m) => Number(m[1]));
+    const all = text.split("\n");
+    let lines = all;
+    const canDrop = (line: string) => asks(line).every((n) => !listed(blanks[n - 1]!.answers[0]!)) && (!asks(line).length || lines.flatMap(asks).length - asks(line).length >= least);
+    for (let changed = true; changed; ) {
+        changed = false;
+        for (const n of lines.flatMap(asks)) {
+            const leak = lines.find((l) => shownWord("", l, [blanks[n - 1]!]));
+            if (leak === undefined) continue;
+            const drop = [leak, lines.find((l) => asks(l).includes(n))!].filter(canDrop).sort((a, b) => asks(a).length - asks(b).length)[0];
+            if (drop === undefined) continue;
+            lines = lines.filter((l) => l !== drop);
+            changed = true;
+            break;
+        }
+    }
+    if (lines.length === all.length) return { text, blanks };
+    const kept = lines.flatMap(asks);
+    return { text: lines.join("\n").replace(/\n{3,}/g, "\n\n").replace(/\{\{(\d+)\}\}/g, (_, n: string) => `{{${kept.indexOf(Number(n)) + 1}}}`), blanks: kept.map((n) => blanks[n - 1]!) };
 }
 
 const NAMED_LETTER = [
