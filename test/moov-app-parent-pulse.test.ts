@@ -212,7 +212,7 @@ describe("POST /api/moov-app/parent-pulse", () => {
         const bad: object[] = [
             { ...base, milestone: undefined },
             { ...base, milestone: "WEEK" },
-            { ...base, language: "fr" },
+            { ...base, language: "ja" },
             { ...base, student_name: "Minh" },
             { ...base, course_title: "   " },
             { ...base, course_title: "a".repeat(301) },

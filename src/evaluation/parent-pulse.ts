@@ -6,6 +6,7 @@ import { PARENT_PULSE_PROMPT } from "../prompt/builder.js";
 import { languageName, parseJson, scrub, VI_MARKS, viShare, type ApiError } from "./activity-generate.js";
 import { MEDICAL_LABEL } from "./growth-profile.js";
 import { scriptProblem } from "./hint.js";
+import { ADDRESS, languageNote, newLanguage, ReplyLanguageSchema, wrongAddress, wrongLanguage } from "./reply-language.js";
 
 // Tên do giáo viên gõ: có ít nhất một chữ không phải dấu cách.
 const Title = Type.String({ minLength: 1, maxLength: 300, pattern: "\\S" });
@@ -18,7 +19,7 @@ const Count = Type.Integer({ minimum: 0, maximum: 100_000 });
  */
 export const ParentPulseRequest = Type.Object(
     {
-        language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
+        language: ReplyLanguageSchema,
         milestone: Type.Union([Type.Literal("STAGE"), Type.Literal("CHECKPOINT"), Type.Literal("MOCK"), Type.Literal("CERT")]),
         course_title: Title,
         stage_title: Type.Optional(Type.Union([Type.String({ maxLength: 300 }), Type.Null()])),
@@ -125,7 +126,7 @@ export function buildParentPulseMessages(input: ParentPulseRequestT): LlmMessage
         { role: "system", content: PARENT_PULSE_PROMPT },
         {
             role: "user",
-            content: `<data type="parent_pulse_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite the note in ${data.answer_language}. Return only the JSON object.`,
+            content: `<data type="parent_pulse_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite the note in ${data.answer_language}.${languageNote(input.language, "parent")} Return only the JSON object.`,
         },
     ];
 }
@@ -165,19 +166,53 @@ const EN_GENDERED = /\b(?:he|she|him|his|her|hers|himself|herself|son|daughter|b
 const VI_NAME = /(?<!\p{L})[Cc]on[ \t]+(\p{Lu}\p{Ll}*)/gu;
 const EN_NAME = /\b[Yy]our child,?[ \t]+([A-Z][a-z]*)/g;
 // So với chính con ("so với các bài trước") là được (live 16/12: 2/4 lượt bị chặn nhầm); chỉ bắt so với bạn khác, lớp, điểm trung bình.
-const COMPARE = { vi: /so với\s+(?:(?:các|những|mọi)\s+)?(?:bạn|lớp|học sinh|trung bình)|(?:điểm|mức)\s+trung bình|(?:hơn|vượt)\s+trung bình|trung bình\s+(?:của\s+)?lớp|xếp hạng|đứng đầu|nhất lớp|cả lớp|các bạn (?:khác|cùng lớp)/iu, en: /\b(?:other (?:children|kids|students|learners)|classmates?|peers?|average|rank(?:ed|ing|s)?|top of)\b/i };
+const COMPARE: Record<ParentPulseRequestT["language"], RegExp> = {
+    zh: /(?:其他|别的|同班|班上)(?:的)?(?:孩子|同学|学生|小朋友)|同龄|班(?:里|上|级)?的?第一|大多数(?:同学|孩子|学生)|全班|(?:高于|低于|超过|达到)[^，。]{0,4}平均|(?:班级|全班)平均|排名|名列前茅/u,
+    fr: /(?<!\p{L})(?:(?:que|parmi) les autres(?! (?:leçons|exercices|blocs|jeux))|que ses (?:amis|copains)|meilleure? (?:élève )?de (?:la|sa) classe|autres (?:enfants|élèves)|camarades|(?:dessus|dessous) de la moyenne|moyenne de (?:la|sa) classe|classement|premi(?:er|ère)s? de (?:la|sa) classe)(?!\p{L})/iu,
+    es: /(?<!\p{L})(?:que los demás|otros (?:niños|estudiantes|alumnos)|que sus (?:compañeros|amigos)|(?:el|la) mejor (?:alumn\p{L}* |estudiante )?de (?:la|su) clase|(?:encima|debajo) (?:del promedio|de la media)|(?:promedio|media) de (?:la|su) clase|ranking)(?!\p{L})/iu,
+    id: /(?<!\p{L})(?:anak(?:-anak)? lain|siswa lain(?:nya)?|paling \p{L}+ di kelas(?:nya)?|teman(?:-teman)? sekelas|dari(?:pada)? teman(?:-teman)?(?:nya)?|(?:di atas|di bawah) rata-rata|rata-rata kelas|peringkat)(?!\p{L})/iu,
+    vi: /so với\s+(?:(?:các|những|mọi)\s+)?(?:bạn|lớp|học sinh|trung bình)|(?:điểm|mức)\s+trung bình|(?:hơn|vượt)\s+trung bình|trung bình\s+(?:của\s+)?lớp|xếp hạng|đứng đầu|nhất lớp|cả lớp|các bạn (?:khác|cùng lớp)/iu, en: /\b(?:other (?:children|kids|students|learners)|classmates?|peers?|average|rank(?:ed|ing|s)?|top of)\b/i };
 // "nắm chắc chắn", "để đảm bảo con hiểu bài", "sự cam kết với lộ trình" (lời khen) không phải hứa: chỉ bắt khi nói kết quả sẽ tới.
-const PROMISE = { vi: /chắc chắn\s+(?:con\s+)?sẽ|đảm bảo\s+(?:rằng\s+)?con\s+sẽ|(?<!(?:sự|tinh thần)\s+)cam kết\s*:?\s+(?:với\s+(?:ba mẹ|phụ huynh|gia đình)\s+)?(?:(?:rằng|là)\s+)?(?:con\s+)?(?:sẽ|giúp|đạt|đỗ|đậu|mang lại|hỗ trợ|đầu ra)|nhất định sẽ/iu, en: /\b(?:guarantee[sd]?|definitely|certainly|surely|will (?:pass|ace|succeed))\b/i };
+const PROMISE: Record<ParentPulseRequestT["language"], RegExp> = {
+    zh: /保证|(?:一定|肯定)(?:会|能|可以)|必定/u,
+    fr: /(?<!\p{L})(?:garanti\p{L}*|certainement|à coup sûr|c'est sûr|sans aucun doute)(?!\p{L})/iu,
+    es: /(?<!\p{L})(?:garantiza\p{L}*|definitivamente|seguro que|sin duda|con toda seguridad)(?!\p{L})/iu,
+    id: /(?<!\p{L})(?:dijamin|menjamin|pasti (?:akan|lulus|bisa|berhasil|sukses)|sudah pasti)(?!\p{L})/iu,
+    vi: /chắc chắn\s+(?:con\s+)?sẽ|đảm bảo\s+(?:rằng\s+)?con\s+sẽ|(?<!(?:sự|tinh thần)\s+)cam kết\s*:?\s+(?:với\s+(?:ba mẹ|phụ huynh|gia đình)\s+)?(?:(?:rằng|là)\s+)?(?:con\s+)?(?:sẽ|giúp|đạt|đỗ|đậu|mang lại|hỗ trợ|đầu ra)|nhất định sẽ/iu, en: /\b(?:guarantee[sd]?|definitely|certainly|surely|will (?:pass|ace|succeed))\b/i };
 // Thuật ngữ Toán/đời sống không phải lời chê: "tiền tệ", "9 giờ kém 15", "hơn kém nhau" (đêm 25/12: "tiền tệ" làm cả hai lượt hỏng → 422).
-const BLAME = {
+const BLAME: Record<ParentPulseRequestT["language"], RegExp> = {
+    zh: /懒|粗心|失败(?!后)|很差|糟糕|笨/u,
+    fr: /(?<!\p{L})(?:paresseu\p{L}*|négligent\p{L}*|échec|échoué|mauvais\p{L}*|nul(?:le)?|faiblesses?|faibles?)(?!\p{L})/iu,
+    es: /(?<!\p{L})(?:perezos\p{L}*|vag[oa]|floj[oa]|descuidad\p{L}*|fracas\p{L}*|suspend\p{L}*|mal(?:os?|as?)? (?:alumn\p{L}*|estudiantes?|notas?|resultados?|desempeño)|debilidad(?:es)?)(?!\p{L})/iu,
+    id: /(?<!\p{L})(?:malas|ceroboh|(?:anak anda|dia) (?:\p{L}+ )?gagal|buruk|bodoh|kelemahan|lemah)(?!\p{L})/iu,
     vi: /(?<!\p{L})(?:lười|(?<!(?:giờ|hơn)\s+)kém(?!\s+nhau)|cẩu thả|ham chơi|bất cẩn|thất bại|(?<!tiền\s+)tệ)(?!\p{L})/iu,
     en: /\b(?:lazy|careless|poor(?:ly)?|weak(?:ness|nesses)?|fail(?:s|ed|ing|ure|ures)?|bad(?:ly)?)\b/i,
 };
 // Dữ liệu không nói em đỗ hay trượt, có chứng chỉ hay chưa.
-const RESULT_CLAIM = {
+const RESULT_CLAIM: Record<ParentPulseRequestT["language"], RegExp> = {
+    zh: /(?<!为了?|准备|帮助孩子|帮孩子|争取|将|以)(?:获得|取得|拿到|得到)了?[^，。]{0,6}证书|(?:没有?|未|已经?|顺利|成功)通过(?:了)?[^，。]{0,6}考试|通过了[^，。]{0,6}考试|通过[^，。]{0,6}考试了|考试[^，。]{0,3}(?:通过|及格)了/u,
+    fr: /(?<!\p{L})(?:obtenu|reçu|décroché) (?:\p{L}+ )?certificat|(?:a (?:\p{L}+ )?(?:réussi|raté)) (?:l['’]|son |cet )examen/iu,
+    es: /(?<!\p{L})(?:obtuvo|recibió|consiguió|ha obtenido|ha recibido) (?:\p{L}+ )?certificado|(?<!\p{L})(?:aprobó|suspendió|ha aprobado) (?:el|su|este) examen/iu,
+    id: /(?<!\p{L})(?<!(?:untuk|akan|agar|siap|bisa) )(?:mendapatkan|menerima|meraih|memperoleh) (?:\p{L}+ )?sertifikat|(?<!\p{L})(?:lulus|tidak lulus) (?:\p{L}+ )?ujian/iu,
     // "để/sẽ/chuẩn bị đạt chứng chỉ" là mục tiêu, không phải khẳng định đã có.
     vi: /(?<!(?:để|sẽ|bị|tới|nhằm)\s+)(?:nhận|đạt|được cấp|giành)\s+(?:được\s+)?chứng\s+chỉ|thi\s+(?:đỗ|đậu|trượt|rớt)|(?:đã|bị)\s+(?:đỗ|đậu|trượt|rớt)(?!\p{L})/iu,
     en: /\b(?:earn(?:ed|s)?|receiv(?:ed|es)|got|awarded|achiev(?:ed|es))\s+(?:(?:the|a|their)\s+)?(?:course\s+)?certificate|\bpassed\s+(?:the|this|their)\s+(?:\w+\s+)?(?:exam|test)\b/i,
+};
+/**
+ * Con được gọi thế nào ở bốn tiếng mới: phải có cách gọi này, không được có cách gọi đoán giới tính. "elle", "ils" giữa câu, "une petite fille",
+ * "他们", "mereka" là đồ vật, nhân vật ("son application… comment elle fonctionne"); đứng đầu câu tiếng Pháp mới là con. "弹吉他" không phải "他".
+ */
+const CHILD: Record<"zh" | "fr" | "es" | "id", { say: RegExp; never: RegExp }> = {
+    zh: { say: /孩子/u, never: /她(?!们)|(?<![其吉])他(?!们)|儿子|女儿/u },
+    fr: { say: /(?<!\p{L})votre enfant(?!\p{L})/iu, never: /(?<!\p{L})(?:votre (?:petite? )?(?:fils|fille|garçon)|(?:ce|le) (?:fils|garçon))(?!\p{L})|(?:^|[.!?\n])\s*(?:elles?|ils)(?!\p{L})/iu },
+    es: { say: /(?<!\p{L})su hijo o hija(?!\p{L})/iu, never: /(?<!\p{L})(?:él|ella|(?:el|la) niñ[oa](?! (?:del|de|que))|su hija|su hijo(?! o hija))(?!\p{L})/iu },
+    id: { say: /(?<!\p{L})anak anda(?!\p{L})/iu, never: /(?<!\p{L})(?:putra|putri|anak (?:laki-laki|perempuan)) anda(?!\p{L})/iu },
+};
+// "Votre enfant, Tom, …": tên bịa ngay sau cách gọi con. Tiếng Trung không có chữ hoa để nhận ra tên.
+const NEW_NAME: Record<"fr" | "es" | "id", RegExp> = {
+    fr: /(?<!\p{L})[Vv]otre enfant,?[ \t]+(\p{Lu}\p{Ll}+)/gu,
+    es: /(?<!\p{L})[Ss]u hijo o hija,?[ \t]+(\p{Lu}\p{Ll}+)/gu,
+    id: /(?<!\p{L})[Aa]nak Anda,?[ \t]+(?!Anda(?!\p{L}))(\p{Lu}\p{Ll}+)/gu,
 };
 // Như LINK của buddy.ts (không import để khỏi đụng file Buddy đang sửa ở nhánh khác): thư gửi phụ huynh không dẫn ra trang web nào.
 const LINK = /https?:\/\/|www\.|(?<![\p{L}\p{N}@.])[a-z0-9-]+\.(?:com|vn|net|org|io|xyz|edu|app|me|tv|info)(?![\p{L}\p{N}])/iu;
@@ -202,7 +237,12 @@ export function parentPulseProblem(out: ParentPulse, input: ParentPulseRequestT)
     const script = scriptProblem(all, lang);
     if (script) return script;
     // Tiếng Anh: tên bài tiếng Việt được phép, nên chỉ đếm chữ ngoài tên và ngoài ngoặc kép; dưới 15% từ có dấu là tên bài bị rút gọn.
-    if (lang === "vi" ? texts.some((t) => !VI_MARKS.test(t)) : viShare([words.replace(/"[^"\n]*"|“[^”\n]*”/gu, " ")]) > 0.15) {
+    const other = newLanguage(lang);
+    if (other) {
+        // Tên bài tiếng Việt, tiếng Anh do giáo viên đặt đã bỏ khỏi `words`; tên trong ngoặc kép thì `wrongLanguage` tự bỏ.
+        const wrong = wrongLanguage(words, other) ?? wrongAddress(words, other, "parent");
+        if (wrong) return wrong;
+    } else if (lang === "vi" ? texts.some((t) => !VI_MARKS.test(t)) : viShare([words.replace(/"[^"\n]*"|“[^”\n]*”/gu, " ")]) > 0.15) {
         return `write every part of the note in ${languageName(lang)}`;
     }
     if (scrub(all) !== all || /\[(?:phone|email)\]/iu.test(all) || LINK.test(words)) return "remove all phone numbers, email addresses and links";
@@ -210,7 +250,9 @@ export function parentPulseProblem(out: ParentPulse, input: ParentPulseRequestT)
     if (/\b(?:STAGE|CHECKPOINT|MOCK|CERT)\b/.test(words) || /\b[a-z]+_[a-z0-9_]+\b/i.test(words) || /\b(?:null|undefined|NaN)\b/i.test(words)) {
         return "do not write field names or codes from the data; describe them in plain words";
     }
-    if (lang === "vi") {
+    if (other) {
+        if (!CHILD[other].say.test(words) || CHILD[other].never.test(words)) return ADDRESS.parent[other];
+    } else if (lang === "vi") {
         if (!/(?<!\p{L})con(?!\p{L})/iu.test(words)) return 'refer to the child as "con"';
         if (VI_OTHER_CHILD.test(words)) return 'call the child only "con" (never "em", "bé", "cháu" or "bạn") and the parent "Ba mẹ"';
     } else {
@@ -219,9 +261,9 @@ export function parentPulseProblem(out: ParentPulse, input: ParentPulseRequestT)
     }
     // Tên bịa: chữ viết hoa ngay sau "con"/"your child" ("con Minh", "your child, Tom"), trừ chữ của tên bài/khoá.
     const titleWords = new Set(names.flatMap((n) => n.toLowerCase().split(/[^\p{L}\p{N}]+/u)));
-    const named = [...words.matchAll(lang === "vi" ? VI_NAME : EN_NAME)].map((m) => m[1]!.toLowerCase())
+    const named = (other === "zh" ? [] : [...words.matchAll(other ? NEW_NAME[other] : lang === "vi" ? VI_NAME : EN_NAME)]).map((m) => m[1]!.toLowerCase())
         .find((w) => w && !titleWords.has(w) && !GENERIC_TITLE_WORDS.has(w));
-    if (named) return `do not give the child a name; write ${lang === "vi" ? '"con"' : '"your child"'}`;
+    if (named) return `do not give the child a name; write ${lang === "vi" ? '"con"' : other ? "only that phrase" : '"your child"'}`;
     if (COMPARE[lang].test(words)) return "never compare the child with other children, the class or an average";
     // Nêu đúng chữ bị bắt: chỉ nói "đừng chê" thì model không biết chữ nào sai, lượt làm lại viết y như cũ ("tiền tệ" hỏng cả hai lượt).
     const promise = PROMISE[lang].exec(words)?.[0];
@@ -253,10 +295,23 @@ export function namedTooMany(out: ParentPulse, input: ParentPulseRequestT): stri
     return named.size > PARENT_PULSE_MAX_NAMED ? `the note names ${named.size} lessons or exam parts; name at most 3 in the whole note, the most telling ones` : null;
 }
 
+/**
+ * Model hay gọi một con bằng "他们"/"mereka" (họ) để tránh đoán giới tính (chạy thật 28/12: zh 8/26 lượt đầu). Chỉ đổi khi phụ huynh được dặn làm gì cùng con
+ * ("请听听他们的想法", "Tanyakan pendapat mereka"): câu kể thì "họ" có thể là nhân vật, em nhỏ, bạn bè nên để nguyên (review 29/12: đổi cả câu kể làm sai nghĩa).
+ */
+const SEVERAL = /角色|人物|同学|朋友|伙伴|老师|父母|家人|兄弟|姐妹|弟弟|妹妹|karakter|tokoh|sprite|teman|guru|orang tua|keluarga|adik|kakak/iu;
+const ASK_CHILD: Partial<Record<ParentPulseRequestT["language"], RegExp>> = {
+    zh: /(?<=(?:^|[，；])\s*(?:请|您|也|还|在家|平时|可以|不妨|继续|多){0,4}(?:请|听听|听一听|问问|问一问|鼓励|陪着?|夸夸|夸一夸|表扬))他们/gu,
+    id: /(?<=(?:^|, )\s*(?:(?:anda )?(?:bisa|dapat) )?(?:tanyakan|tanya|ajak|ajaklah|dengarkan|minta|mintalah|puji|pujilah|dorong|doronglah|temani|temanilah|dampingi)(?: (?:kepada|pada|pendapat|cerita|ide))? )mereka(?!\p{L})/giu,
+};
+function oneChild(text: string, language: ParentPulseRequestT["language"]): string {
+    const they = ASK_CHILD[language];
+    return they ? text.replace(/[^.!?。！？\n]+/gu, (sentence) => (SEVERAL.test(sentence) ? sentence : sentence.replace(they, language === "zh" ? "孩子" : "anak Anda"))) : text;
+}
 function readPulse(raw: unknown, input: ParentPulseRequestT): ParentPulse {
     const o = raw && typeof raw === "object" && !Array.isArray(raw) ? raw as Record<string, unknown> : {};
     // Chữ Việt dạng tổ hợp (NFD) không khớp các luật dấu tiếng Việt.
-    const text = (v: unknown) => (typeof v === "string" ? v.normalize("NFC").trim() : null);
+    const text = (v: unknown) => (typeof v === "string" ? oneChild(v.normalize("NFC").trim(), input.language) : null);
     const list = (v: unknown) => (Array.isArray(v) ? v.map(text) : null);
     const summary = text(o.summary);
     const strengths = list(o.strengths);

@@ -3,7 +3,8 @@ import { AiActionError } from "../billing/charged.js";
 import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { CODE_DEBUG_PROMPT } from "../prompt/builder.js";
-import { parseJson, scrub, VI_MARKS, CJK, type ApiError } from "./activity-generate.js";
+import { parseJson, scrub, VI_MARKS, viShare, CJK, type ApiError } from "./activity-generate.js";
+import { ADDRESS, newLanguage, REPLY_LANGUAGE_NAME, ReplyLanguageSchema, withoutQuotes, wrongAddress, wrongLanguage } from "./reply-language.js";
 
 /**
  * code-debug — học sinh làm bài lập trình bằng chữ (CODE_TEXT) bị lỗi hoặc ra sai, bấm "Nhờ AI tìm lỗi" → giải thích chỗ sai
@@ -29,6 +30,8 @@ export const CodeDebugRequest = Type.Object(
                 { maxItems: 5 },
             ),
         ),
+        // Tiếng của câu giải thích (issue 22, 28/12); thiếu thì tiếng Việt như trước. `language` là ngôn ngữ lập trình.
+        answer_language: Type.Optional(ReplyLanguageSchema),
     },
     { additionalProperties: false },
 );
@@ -45,6 +48,14 @@ const RUNTIME = {
 
 /** Mỗi dòng code đánh số "N| " để model chỉ đúng dòng (học sinh và moov-app đếm dòng từ 1). */
 const numbered = (code: string) => code.replace(/\r\n?/g, "\n").split("\n").map((line, i) => `${i + 1}| ${line}`).join("\n");
+/** Prompt viết cho tiếng Việt: tiếng khác thì thay hai chỗ dặn ngôn ngữ và xưng hô, tiếng Việt giữ nguyên từng chữ. */
+const VI_RULE = "in Vietnamese with full tone marks";
+const EM_RULE = 'Use "em" for the student.';
+export function codeDebugPrompt(lang: NonNullable<CodeDebugRequestT["answer_language"]>): string {
+    if (lang === "vi") return CODE_DEBUG_PROMPT;
+    const other = newLanguage(lang);
+    return CODE_DEBUG_PROMPT.replace(VI_RULE, `in ${REPLY_LANGUAGE_NAME[lang]}`).replace(EM_RULE, other ? ADDRESS.learner[other] : 'Talk to the student as "you".');
+}
 const cap = (s: string, max: number) => (s.length > max ? `${s.slice(0, max)}…` : s);
 
 export function buildCodeDebugMessages(input: CodeDebugRequestT): LlmMessage[] {
@@ -57,8 +68,8 @@ export function buildCodeDebugMessages(input: CodeDebugRequestT): LlmMessage[] {
         failed_tests: (input.failedTests ?? []).map((t) => ({ input: scrub(cap(t.input, 500)), expected: scrub(cap(t.expected, 500)), actual: scrub(cap(t.actual, 500)) })),
     };
     return [
-        { role: "system", content: CODE_DEBUG_PROMPT },
-        { role: "user", content: `<data type="code_debug_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nFind the bug. Write "explanation" in Vietnamese. Return only the JSON object.` },
+        { role: "system", content: codeDebugPrompt(input.answer_language ?? "vi") },
+        { role: "user", content: `<data type="code_debug_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nFind the bug. Write "explanation" in ${REPLY_LANGUAGE_NAME[input.answer_language ?? "vi"]}. Return only the JSON object.` },
     ];
 }
 
@@ -83,8 +94,10 @@ export function readReply(raw: unknown, input: CodeDebugRequestT): { explanation
     if (!explanation) throw new Error('"explanation" must be a non-empty string');
     if (explanation.length > EXPLANATION_MAX) throw new Error(`"explanation" exceeds ${EXPLANATION_MAX} characters; shorten it to 2-4 sentences`);
     // Qwen thỉnh thoảng chen chữ Trung vào câu tiếng Việt (eval 2026-12-01: "bị重置 về 0").
-    if (CJK.test(explanation)) {
-        throw new Error('"explanation" contains Chinese, Japanese or Korean characters; write it only in Vietnamese');
+    const lang = input.answer_language ?? "vi";
+    const other = newLanguage(lang);
+    if (lang !== "zh" && CJK.test(lang === "vi" ? explanation : withoutQuotes(explanation))) {
+        throw new Error(`"explanation" contains Chinese, Japanese or Korean characters; write it only in ${REPLY_LANGUAGE_NAME[lang]}`);
     }
     const fresh = freshCodeLines(explanation, input.code);
     if (fresh.length > 1) {
@@ -94,7 +107,10 @@ export function readReply(raw: unknown, input: CodeDebugRequestT): { explanation
     // Dòng ngoài code (0, âm, quá số dòng, không phải số nguyên) → null như moov-app làm, không bắt viết lại.
     const line = Number.isInteger(o.line) && (o.line as number) >= 1 && (o.line as number) <= lines ? (o.line as number) : null;
     const reply = { explanation, line };
-    if (!VI_MARKS.test(explanation)) throw Object.assign(new Error('write "explanation" in Vietnamese with full tone marks'), { soft: true, reply });
+    const wrong = other ? (wrongLanguage(explanation, other) ?? wrongAddress(explanation, other, "learner"))
+        : lang === "en" ? (viShare([withoutQuotes(explanation)]) > 0.1 ? 'write "explanation" in English' : null)
+        : VI_MARKS.test(explanation) ? null : 'write "explanation" in Vietnamese with full tone marks';
+    if (wrong) throw Object.assign(new Error(wrong), { soft: true, reply });
     return reply;
 }
 
