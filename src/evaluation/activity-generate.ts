@@ -811,7 +811,10 @@ export function askedWordBox(c: C, input: ActivityGenerateRequestT): C {
     const text = String(c.text);
     if (!asked.some((x) => ASKED_BOX.test(x)) || asked.some((x) => CHANGES_FORM.test(x)) || letterLesson(input) || /\}\}\s*\(/.test(text) || OWN_BOX.test(text) || practisedTones(input).length || lessonRhymes(input).length) return c;
     const flat = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
-    if ((c.blanks as { answers: string[] }[]).every((b) => flat(text).includes(flat(b.answers[0]!)))) return c;
+    const shown = (where: string) => (c.blanks as { answers: string[] }[]).every((b) => flat(where).includes(flat(b.answers[0]!)));
+    const typed = teacherInstructions(input.instructions);
+    // "từ cho sẵn: go, play" mà đáp án là "goes", "plays": khung in đáp án là in luôn dạng đã chia (chạy thật 28/12).
+    if (shown(text) || (/(?:sẵn|san|trước|truoc|từ|tu|box|bank)\s*:/iu.test(typed) && !shown(typed))) return c;
     return withWordBox(c, input.content_language) ?? c;
 }
 /** Kho chữ cho bài điền luyện vần ("Vần ao, au" → { ao: […], au: […] }); điều kiện như `toneWords`. */

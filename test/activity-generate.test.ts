@@ -4473,7 +4473,8 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(make("điền từ cho sẵn: go, play", verbs)).toBe(verbs);
         for (const t of ["chia động từ cho sẵn trong ngoặc", "điền dạng đúng của từ cho sẵn", "dien dang dung cua tu cho san", "cho sẵn khung từ, chia đúng dạng quá khứ", "word bank, use the correct form"]) expect(make(t, verbs), t).toBe(verbs);
         expect(make("điền từ cho sẵn trong khung")).toBe(boxed);
-        for (const t of ["từ cho sẵn: dog, cat, fish", "có khung từ: 5 từ, trong đó 3 từ thừa"]) expect(make(t), t).toBe(boxed);
+        // Danh sách thầy cô gõ không phải đáp án thì không in đáp án ra.
+        for (const t of ["từ cho sẵn: dog, cat, fish", "điền từ cho sẵn: cows, birds", "word bank: go, play"]) expect(make(t), t).toBe("A {{1}} says moo. A {{2}} can fly.");
         // Bài luyện dấu, âm đầu, vần: khung in sẵn đúng cái em phải chọn.
         const drill = (topic: string, text: string, answers: string[]) => box(ofType("FILL_BLANK", { instructions: "cho sẵn khung từ", topic, content_language: "vi", source: null }), text, answers);
         expect(drill("Chính tả: dấu hỏi, dấu ngã", "Bé {{1}} tranh rất đẹp. Mẹ {{2}} nhà.", ["vẽ", "quét"])).not.toMatch(/Dùng mỗi từ/);
