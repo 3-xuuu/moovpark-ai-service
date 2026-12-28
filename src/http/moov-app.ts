@@ -672,7 +672,7 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
             } catch (e) {
                 logger.warn({ err: e, kind: "pdf", big: true }, "source extract failed");
                 // Hết giờ không phải file hỏng: cho app thử lại.
-                if (/SIGTERM|SIGKILL|ABORT/i.test(String((e as Error).message))) return fail(502, "EXTRACT_TIMEOUT", "Đọc file quá lâu, hãy thử lại sau ít phút.");
+                if (/SIGTERM|ABORT/i.test(String((e as Error).message))) return fail(502, "EXTRACT_TIMEOUT", "Đọc file quá lâu, hãy thử lại sau ít phút.");
                 return fail(422, "FILE_UNREADABLE", "Không đọc được file: file hỏng, có mật khẩu hoặc không phải tài liệu chữ (ví dụ ảnh đổi đuôi).");
             }
             if (isScannedPdf(pdf.text, pdf.pages)) {

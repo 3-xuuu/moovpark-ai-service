@@ -146,7 +146,7 @@ describe("POST /api/moov-app/sources/extract", () => {
         await upload(padded("scan-2p.pdf"), "scan.pdf");
         await upload("xin chào", "a.txt", "text/plain");
         // fail() gửi trả lời ngay, thư mục tạm xoá trong finally ngay sau đó.
-        await new Promise((r) => setTimeout(r, 300));
+        for (let i = 0; i < 40 && temp() !== before; i++) await new Promise((r) => setTimeout(r, 50));
         expect(temp()).toBe(before);
     });
 
