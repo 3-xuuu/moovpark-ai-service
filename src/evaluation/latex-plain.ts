@@ -4,7 +4,7 @@
  * bỏ ngoặc thành "q^n-1" (sai nghĩa). Lệnh không có trong bảng → null, nơi gọi giữ nguyên chữ gốc.
  */
 const SYMBOLS: Record<string, string> = {
-    times: "×", div: "÷", cdot: "·", ast: "*", star: "⋆", pm: "±", mp: "∓", le: "≤", leq: "≤", leqslant: "≤", ge: "≥", geq: "≥", geqslant: "≥", ne: "≠", neq: "≠", approx: "≈", equiv: "≡", sim: "∼",
+    times: "×", div: "÷", cdot: "·", ast: "*", star: "⋆", pm: "±", mp: "∓", le: "≤", leq: "≤", leqslant: "≤", ge: "≥", geq: "≥", geqslant: "≥", ne: "≠", neq: "≠", approx: "≈", equiv: "≡", sim: "∼", backsim: "∽",
     cong: "≅", propto: "∝", ll: "≪", gg: "≫", degree: "°", circ: "°", infty: "∞", to: "→", rightarrow: "→", longrightarrow: "→", leftarrow: "←", leftrightarrow: "↔", rightleftharpoons: "⇌", uparrow: "↑",
     downarrow: "↓", Rightarrow: "⇒", implies: "⇒", Leftrightarrow: "⇔", iff: "⇔", angle: "∠", triangle: "△", Delta: "Δ", perp: "⊥", parallel: "∥", ldots: "…", dots: "…", cdots: "…", vdots: "⋮",
     in: "∈", notin: "∉", ni: "∋", cup: "∪", cap: "∩", subset: "⊂", supset: "⊃", subseteq: "⊆", supseteq: "⊇", setminus: "∖", emptyset: "∅", varnothing: "∅", forall: "∀", exists: "∃",
