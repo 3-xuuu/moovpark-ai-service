@@ -4168,6 +4168,72 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(toActivity(ofType("WRITING", { ...exam, instructions: "Viết đoạn văn về gia đình" }), raw).content.maxWords).toBe(100);
     });
 
+    it("WRITING: mức tối thiểu và \"5 từ mới\" không thành trần số từ (prod 27/12)", () => {
+        const make = (input: object, task: string, title = "Viết về gia đình") => toActivity(ofType("WRITING", input), { title, task, maxWords: 70 }).content;
+        const max = (instructions: string | null, task = "Viết về gia đình em.") => make({ instructions }, task).maxWords;
+        const wrong: unknown[] = [];
+        const check = (n: number | null, texts: (string | null)[]) => { for (const t of texts) if (max(t) !== n) wrong.push([t, max(t), n]); };
+        check(null, [
+            "viết ít nhất 100 từ", "it nhat 100 tu", "ít nhất là 100 từ", "it nhat khoang 100 tu", "tối thiểu: 100 từ", "toi thieu 100 tu", "hơn 100 từ", "viet tren 100 tu", "nhiều hơn 100 từ", "120 từ trở lên",
+            "không dưới 100 từ", "không được dưới 100 từ", "khong duoc duoi 100 tu", "ko duoi 100 tu", "không ít hơn 100 từ",
+            "không ngắn hơn 100 từ", "k duoi 100 tu", "đừng viết dưới 100 từ", "không lan man, viết trên 100 từ",
+            "đoạn văn trên 100 từ", "em viet bai van tren 100 tu", "yêu cầu: hơn 100 từ", "write an essay of over 100 words",
+            "at least 60 words", "at least about 100 words", "more than 60 words", "60 words or more", "no less than 100 words", "min 100 words", "100 words minimum",
+            // Số nhỏ hơn mức tối thiểu là một phần của bài.
+            "it nhat 100 tu, mo bai khoang 20 tu", "ít nhất 150 từ, mỗi đoạn khoảng 50 từ", "su dung 30 tu vung da hoc, viet it nhat 100 tu",
+        ]);
+        check(100, [
+            "it nhat 50 tu, toi da 100 tu", "it nhat 50 tu toi da 100 tu", "80-100 tu", "từ 80 từ đến 100 từ", "tu 80 den 100 tu", "viet 100 tu, mo bai khoang 20 tu", "it nhat 3 cau, khoang 100 tu", "100 tu tro xuong", "duoi 100 tu", "ít hơn 100 từ",
+            "không hơn 100 từ", "không được hơn 100 từ", "khong duoc hon 100 tu", "khong viet nhieu hon 100 tu", "ko hơn 100 từ", "đừng viết hơn 100 từ", "không quá 100 từ", "no more than 100 words", "do not write more than 100 words", "don't write more than 100 words", "cannot be more than 100 words",
+            "viết ngắn hơn 100 từ", "nho hon 100 tu", "k viết hơn 100 từ", "cấm viết hơn 100 từ", "không nên viết dài hơn 100 từ",
+            // "trên", "hơn", "min" nghĩa khác.
+            "dựa vào gợi ý trên viết khoảng 100 từ", "dua vao tranh tren viet 100 tu", "viet dai hon khoang 100 tu", "đề khó hơn 100 từ", "tả bạn Min 100 từ", "tránh viết hơn 100 từ", "won't be more than 100 words",
+            // Độ dài của bài đọc, của phần nhỏ, của câu sau.
+            "viet 100 tu, khong chep bai mau 150 tu", "write 100 words about a 300 words article", "mỗi đoạn 50 từ, cả bài 100 từ", "write 100 words minimum 3 paragraphs", "write 100 words at least three sentences",
+            "Viết bài văn 100 từ. Bài trên 150 từ bị trừ điểm", "viet 100 tu, bai dai hon 150 tu khong cham", "viết 100 từ nối tiếp câu chuyện sau", "viết đủ 100 từ mới đủ điểm", "ta con meo va so thich cua no duoi 100 tu",
+            // Chữ "không", "ít nhất" nói về chuyện khác.
+            "viết đoạn văn về ô nhiễm không khí dưới 100 từ", "ta khong gian lop hoc duoi 100 tu", "khong can mo bai ket bai viet duoi 100 tu", "viết đoạn văn có ít nhất một phép so sánh khoảng 100 từ", "neu it nhat hai ly do viet duoi 100 tu",
+            "viet 100 tu noi ve gia dinh", "viết 100 từ mới được điểm tối đa", "trên lớp viết 100 từ", "write for 15 min about 100 words", "dung 5 tu moi, viet 100 tu", "5 từ trong bài, viết 100 từ", "viết 100 từ, dùng 2 từ nối",
+        ]);
+        // Không phải độ dài: giữ số model đặt.
+        check(70, ["dung 5 tu moi da hoc", "viết 5 câu, dùng 2 từ nối", "dung it nhat 20 tu vung", "viết đoạn văn dựa trên 20 từ vựng Unit 3", "dua tren 30 tu da hoc, viet doan van ngan", "dựa vào 20 từ gợi ý viết đoạn văn", "dùng 5 từ trong bài", "dùng tối đa 5 từ mới", null]);
+        check(15, ["viết 15 từ", "toi da 15 tu", "dưới 15 từ", "viet khoang 15 tu", "at most 15 words", "khoảng 15 từ", "15 tu"]);
+        expect(wrong).toEqual([]);
+
+        // Đề model viết tự nêu độ dài.
+        expect([max(null, "Viết đoạn văn (ít nhất **100** từ) về mùa hè."), max(null, "Viết đoạn văn (ít nhất 50 từ, không quá 70 từ) về mùa hè."), max(null, "Viết đoạn văn, không viết hơn 70 từ."), max(null, "Viết đoạn văn về ô nhiễm không khí dưới 70 từ.")]).toEqual([null, 70, 70, 70]);
+        // Mức tối thiểu ở chủ đề; lời dặn có trần thì theo lời dặn; mục tiêu "nhớ ít nhất 30 từ" không phải độ dài.
+        const topic = "viết ít nhất 100 từ về gia đình";
+        expect([topic, topic.normalize("NFD")].map((t) => make({ topic: t }, "Viết về gia đình em.").maxWords)).toEqual([null, null]);
+        expect(make({ topic, instructions: "chi can 80 tu" }, "Viết về gia đình em.")).toMatchObject({ maxWords: 80, prompt: [{ markdown: "Viết về gia đình em." }] });
+        expect(make({ objective: "Học sinh nhớ ít nhất 30 từ về gia đình" }, "Viết về gia đình em.")).toMatchObject({ maxWords: 70, prompt: [{ markdown: "Viết về gia đình em." }] });
+
+        // minWords cho app nhắc thiếu từ (BE nhận 27/12): chỉ khi có mức tối thiểu của cả bài, không lớn hơn maxWords.
+        const least = (instructions: string | null, text = "Viết về gia đình em.") => { const c = make({ instructions }, text); return [c.minWords, c.maxWords]; };
+        expect([least("it nhat 100 tu"), least("it nhat 50 tu, toi da 100 tu"), least("it nhat 40 tu, khong qua 100 tu"), least(null, "Viết ít nhất **60** từ về mùa hè."), least(null, "Viết ít nhất 40 từ, không quá 100 từ."), least("dua vao bai doc viet it nhat 100 tu"), least("mỗi đoạn ít nhất 50 từ, cả bài ít nhất 150 từ")])
+            .toEqual([[100, null], [50, 100], [40, 100], [60, null], [40, 70], [100, null], [150, null]]);
+        // Mức của một đoạn, của mở bài, của bài đọc, của danh sách từ; đề ghi số khác; quá trần 2000 của app.
+        for (const t of ["mỗi đoạn ít nhất 50 từ", "viet 3 doan, moi doan it nhat 40 tu", "viết 150 từ, 2 đoạn, mỗi đoạn ít nhất 75 từ", "100 tu, moi doan it nhat 30 tu", "ít nhất 40 từ mỗi đoạn", "at least 40 words per paragraph", "mở bài ít nhất 30 từ, cả bài khoảng 50 từ", "dùng ít nhất 20 từ trong danh sách", "đọc đoạn văn ít nhất 200 từ rồi viết cảm nghĩ", "dung it nhat 20 tu vung", "at least 5000 words", null]) expect(least(t)[0], String(t)).toBeUndefined();
+        for (const text of ["Viết 3 đoạn về gia đình, mỗi đoạn ít nhất 40 từ.", "Write two paragraphs. Each paragraph should have at least 40 words."]) expect(least(null, text)[0], text).toBeUndefined();
+        expect([least("viet 80 tu", "Viết ít nhất 60 từ."), least("ít nhất 50 từ, tối đa 100 từ", "Viết ít nhất 80 từ.")]).toEqual([[undefined, 80], [undefined, 100]]);
+
+        // Đề quên ghi mức tối thiểu: code thêm một câu; đã ghi thì để nguyên.
+        const task = (input: object, text: string) => (make({ instructions: "it nhat 60 tu", ...input }, text, "content_language" in input ? "My family" : undefined).prompt as { markdown: string }[])[0]!.markdown;
+        expect(task({ content_language: "en" }, "Write about your family.")).toBe("Write about your family.\n\nWrite at least 60 words.");
+        expect(task({ instructions: "mỗi đoạn ít nhất 50 từ, cả bài ít nhất 150 từ" }, "Viết về gia đình.")).toBe("Viết về gia đình.\n\nViết ít nhất 150 từ.");
+        for (const text of ["Viết về gia đình (ít nhất **60** từ).", `Viết về gia đình.${" a".repeat(1950)}`]) expect(task({}, text)).toBe(text);
+        for (const instructions of ["viet 60 tu", "viet 100 tu, moi doan it nhat 30 tu", "mỗi đoạn ít nhất 50 từ"]) expect(task({ instructions }, "Viết về gia đình.")).toBe("Viết về gia đình.");
+    });
+
+    it("WRITING: dặn mở bài, thân bài, kết bài mà đề không có là lỗi mềm (prod 27/12)", () => {
+        const make = (instructions: string, task: string) => toActivity(ofType("WRITING", { instructions, content_language: "vi" }), { title: "Tả con mèo", task, maxWords: 80 });
+        const short = "Em hãy viết một đoạn văn (5-7 câu) tả con mèo nhà em.";
+        for (const text of ["mo bai than bai ket bai", "Viết bài văn đủ mở bài, thân bài, kết bài", "MỞ BÀI\nTHÂN BÀI\nKẾT BÀI", "em viết mở bài, thân bài, kết bài", "cần mở bài thân bài kết bài", "mở bài, thân bài, kết luận"]) expect(() => make(text, short), text).toThrow(/a whole essay/);
+        for (const text of ["viết ngắn thôi", "chỉ viết thân bài, không cần mở bài, kết bài", "khong viet mo bai ket bai", "không có mở bài, kết bài", "khong can phai viet mo bai ket bai", "chưa cần mở bài, kết bài", "không cần  phần mở bài và kết bài", "cho sẵn mở bài và kết bài, em viết thân bài"]) expect(() => make(text, short), text).not.toThrow();
+        expect(() => make("mo bai than bai ket bai", "Viết bài văn tả con mèo.\n- **Mở bài**: giới thiệu.\n- **Thân bài**: tả.\n- **Kết bài**: cảm nghĩ.")).not.toThrow();
+        expect(() => make("mo bai than bai ket bai", "Viết bài văn đủ ba phần: mở bài, thân bài, kết luận.")).not.toThrow();
+    });
+
     it("WRITING: bảo nhìn tranh mà không có hình là lỗi mềm, câu mẫu sau nhãn ví dụ thì code xoá (moovAI 25/12, tranh Starters Part 5)", () => {
         for (const task of [
             "Look at the kitchen scene. There are people, a chair, and some animals.\n\nWrite **2 or 3 simple sentences**.",
@@ -4445,6 +4511,29 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         // IELTS Task 2: server chọn kiểu câu hỏi gửi model.
         const ielts = String(buildActivityMessages(ofType("WRITING", { content_language: "en", writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } }))[1]?.content);
         expect(IELTS_QUESTIONS.some((q) => ielts.includes(`"question":"${q}"`))).toBe(true);
+        // Giáo viên dặn dạng đề (lời dặn trước, rồi tới chủ đề) thì không bốc ngẫu nhiên (prod 27/12: 6/14 đề ra sai dạng).
+        const question = (instructions: string | null, topic = "zoos") => /"question":"([^"]*)"/.exec(String(buildActivityMessages(ofType("WRITING", { content_language: "en", topic, instructions, writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } }))[1]?.content))?.[1];
+        const [agree, both, pros, causes] = IELTS_QUESTIONS;
+        const twoPart = "two direct questions about one situation (two-part question)";
+        const wrong: unknown[] = [];
+        const check = (want: string, texts: string[]) => { for (const t of texts) for (const got of [question(t), question("viet it nhat 280 tu", t)]) if (got !== want) wrong.push([t, got]); };
+        check(agree, ["dang agree or disagree", "đề dạng agree/disagree nha", "opinion essay", "dạng đồng ý hay không", "IELTS Writing Task 2 question, agree or disagree", "dung dang agree or disagree", "de tranh luan agree or disagree", "opinion essay ve social problems", "không quá khó, dạng agree or disagree",
+            "The best way to solve traffic problems is to raise petrol prices. To what extent do you agree or disagree?", "Both parents should share housework. To what extent do you agree?"]);
+        check(both, ["discuss both views and give your own opinion", "dang discuss both views", "dạng discussion", "ban hai quan diem", "nêu 2 ý kiến trái chiều"]);
+        check(pros, ["advantages and disadvantages", "do the advantages outweigh the disadvantages", "To what extent do the advantages of tourism outweigh its disadvantages?", "ưu nhược điểm", "ưu/nhược điểm", "uu diem va nhuoc diem", "lợi ích và tác hại của du lịch", "pros and cons"]);
+        check(causes, ["dang nguyen nhan giai phap", "problem - solution", "causes of obesity", "Obesity affects both children and adults. What are the causes and solutions?"]);
+        check(twoPart, ["two-part question", "double question", "dạng 2 câu hỏi", "tra loi hai cau hoi"]);
+        expect(wrong).toEqual([]);
+        expect(question("advantages and disadvantages", "causes of obesity")).toBe(pros);
+        // Không rõ dạng, hoặc dặn tránh một dạng: vẫn bốc ngẫu nhiên.
+        const random = vi.spyOn(Math, "random").mockReturnValue(0);
+        try {
+            for (const t of ["Task 2 question about education", "writing task  2 question", "part 2 question", "To what extent is this a positive or negative development?", "use both simple and complex sentences", "không ra dạng discuss both views nữa", "tránh dạng advantages and disadvantages", "smoking causes cancer", "không phải dạng nguyên nhân giải pháp"]) expect(question(t), t).toBe(agree);
+            random.mockReturnValue(0.99);
+            expect(question("dung ra de agree/disagree")).toBe(causes);
+        } finally {
+            random.mockRestore();
+        }
         expect(String(buildActivityMessages(ofType("WRITING", en))[1]?.content)).not.toContain('"question"');
         // Dạng đề G1 không có hình: ảnh tài liệu không gửi model (bài viết thường vẫn gửi).
         const media = { source: { kind: "TEXT" as const, text: "Look and write. [ẢNH img-1]" }, available_media: [{ mediaId: "0b6f8f2e-3c1a-4d2b-9a7e-1f2d3c4b5a69", kind: "IMAGE" as const, description: "A red apple", source_ref: "img-1" }] };
@@ -4516,6 +4605,14 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         const sent = JSON.parse(/<data type="activity_input">(.*)<\/data>/s.exec(String(buildActivityMessages(toeic)[1]?.content))![1]!).writing_guide;
         expect(sent.reply_tasks).toEqual(tasks);
         expect(new Set(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l"].map((t) => toeicReplyTasks({ ...toeic, topic: t }).join()))).toHaveProperty("size", TOEIC_REPLY_TASKS.length);
+        // Giáo viên dặn việc trong thư thì làm theo, không chọn theo đề (prod 27/12).
+        const asked = (instructions: string) => toeicReplyTasks({ ...toeic, instructions }).join(", ");
+        for (const text of ["yeu cau hoi 2 cau va dua 1 goi y", "hỏi hai câu, đưa một gợi ý", "ask two questions and make one suggestion", "1 suggestion, 2 questions"]) expect(asked(text), text).toBe("ask TWO questions, make ONE suggestion");
+        expect(asked("gồm 3 thông tin và 1 câu hỏi")).toBe("ask ONE question, give THREE pieces of information");
+        expect(asked("3 cau hoi")).toBe("ask THREE questions");
+        for (const t of ["a", "b", "c", "d", "e"]) expect(toeicReplyTasks({ ...toeic, topic: t, instructions: "2 goi y" })).toEqual(["make TWO suggestions", "ask ONE question"]);
+        const free = (instructions: string) => new Set([..."abcdefghijklmnopqrstuvwxyz"].map((t) => toeicReplyTasks({ ...toeic, topic: t, instructions }).join())).size;
+        for (const text of ["email from a manager, ask for 2 pieces of information", "hoi them 2 thong tin", "trả lời 2 câu hỏi của khách hàng", "TOEIC writing part 2 question 6", "de co 2 yeu cau", "12 câu hỏi", "viet 2 cau"]) expect(free(text), text).toBe(TOEIC_REPLY_TASKS.length);
         // Thân thư nhắc "minutes" vẫn có câu thời gian; giáo viên dặn "2 từ nối" không phải độ dài.
         expect(markdown(toActivity({ ...toeic, instructions: "dùng 2 từ nối" }, { ...reply, email: { ...reply.email, body: "The meeting took 30 minutes." } }))).toMatch(/30 minutes\.[\s\S]*You have 10 minutes to read and answer the e-mail\.$/);
         // Model viết "task" như dạng khác → lỗi cứng (làm lại).
@@ -4537,6 +4634,30 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(essay("Some people believe the government should act, while others think individuals are responsible. To what extent do you agree or disagree?")).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("must not give two opposing views") }));
         expect(essay("Some people believe the government should act. Others think individuals are responsible. Discuss both these views and give your own opinion.")).not.toThrow();
         expect(essay("Some people say that helping others is the best way to be happy. To what extent do you agree or disagree?")).not.toThrow();
+    });
+
+    it("IELTS Task 2: lượt làm lại đúng dạng nhưng còn lỗi mềm khác thì vẫn hơn đề sai dạng", async () => {
+        const { activity } = await generateActivity(ofType("WRITING", { content_language: "en", instructions: "agree or disagree [wrong-type]", writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } }));
+        expect((activity.content.prompt as { markdown: string }[])[0]!.markdown).toContain("To what extent do you agree or disagree?");
+    });
+
+    it("IELTS Task 2: đề ra khác dạng giáo viên dặn → lỗi mềm (prod 27/12)", () => {
+        const tasks = {
+            "agree or disagree": "Some people believe zoos should be closed. To what extent do you agree or disagree?",
+            "discuss both views": "Some people like zoos, while others want them closed. Discuss both these views and give your own opinion.",
+            "advantages and disadvantages": "Many people now work from home. Do the benefits outweigh the drawbacks?",
+            "causes and solutions": "Traffic is getting worse. Why is this happening, and what measures can governments take?",
+            "two-part question": "People read fewer books now. Has this changed how children learn? Is it a good or a bad change?",
+        };
+        const make = (instructions: string | null, task: string) => () => toActivity(ofType("WRITING", { content_language: "en", topic: "zoos", instructions, writing_guide: { rubric: "IELTS_ACADEMIC", task_type: "IELTS_TASK_2" } }), { title: "Essay", task: `${task}\n\nWrite at least 250 words.`, content_points: ["answer the question"] });
+        for (const [asked, task] of [["causes and solutions", "Fewer people cook at home. What factors have led to this, and what can be done about it?"], ["discuss both views", "Some like zoos, others do not. Discuss both perspectives and give your opinion."], ["pros and cons", "What are the pros and cons of this trend?"]] as const) expect(make(asked, task), task).not.toThrow();
+        expect(make("causes and solutions", `${tasks["agree or disagree"]} Give reasons for your answer.`)).toThrow(/asked for the question type/);
+        for (const [asked, task] of Object.entries(tasks)) {
+            expect(make(asked, task), asked).not.toThrow();
+            expect(make(null, task), asked).not.toThrow();
+            expect(make(`không ra dạng ${asked}`, tasks["causes and solutions"]), asked).not.toThrow();
+            expect(make(asked, asked === "discuss both views" ? tasks["agree or disagree"] : tasks["discuss both views"]), asked).toThrow(expect.objectContaining({ soft: true, message: expect.stringContaining("the teacher asked for the question type") }));
+        }
     });
 
     it("PASSAGE ≥ 3 câu TFNG mà thiếu NOT_GIVEN → lỗi mềm (làm lại 1 lần, vẫn thiếu thì vẫn trả bài)", () => {

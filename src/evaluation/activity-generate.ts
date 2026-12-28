@@ -638,8 +638,47 @@ const MENTIONS_COINS = /(?<!(?:không|chưa|no|not|without|n't)\s(?![^.\n]{0,20}
 const ONE_TURN_ONLY = /(?<!\p{L})(?:chỉ|chi|only)(?!\p{L}|\s+(?:huy|dẫn|dan|đường|duong)(?!\p{L}))[^.\n]{0,20}(?<!\p{L})(?:rẽ|re|quay|quẹo|queo|turns?)\s+(?:sang\s+|bên\s+|ben\s+)?(?:trái|trai|phải|phai|left|right)(?!\p{L})/iu;
 /** Số từ đề đang ghi: "25 words", "**250** words", "about 100 words". */
 const STATED_WORDS = /(?<!\d)(\d{2,4})(?!\d)(?=[^\n\d]{0,12}?\bwords?\b)/gi;
-/** Số từ giáo viên gõ trong lời dặn: "viet 200 tu", "80 chữ", "150 words". */
-const TEACHER_WORDS = /(\d+)\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])/iu;
+/** Số từ giáo viên gõ trong lời dặn: "viet 200 tu", "80 chữ", "150 words"; đề model viết còn in đậm ("**100** từ"). "30 từ vựng", "dựa trên 20 từ" không phải độ dài. */
+const TEACHER_WORDS =
+    /(?<!(?:dựa|dua) (?:trên|tren|vào|vao) )(?<!\d)(\d+)\**\s*(?:từ|tu|chữ|chu|words?)(?![\p{L}])(?!\s+(?:vựng|vung|mới(?! (?:được|đạt|đủ))|nối(?! tiếp)|cái|(?:đã|da) (?:học|hoc))(?![\p{L}]))/giu;
+// Số từ là mức TỐI THIỂU chỉ khi có cụm rõ ràng đứng sát con số; mọi cách nói khác coi là trần như trước 27/12 ("có ít nhất một phép so sánh khoảng 100 từ").
+const MIN_BEFORE =
+    /(?<![\p{L}\d])(?:ít nhất|it nhat|tối thiểu|toi thieu|at least|minimum|(?:không|khong|ko|k|đừng)(?:\s+(?:được|duoc|dc|viết|viet))*\s+(?:dưới|duoi|(?:ít|it|ngắn|ngan) (?:hơn|hon))|(?:no|not) (?:less|fewer|shorter) than)(?:[\s:*]+(?:là|la|khoảng|khoang|phải|phai|viết|viet|about|around|of))*[\s:*]*$/iu;
+// "trên", "hơn", "min" nhiều nghĩa ("gợi ý trên viết 100 từ", "không hơn 100 từ", bạn Min): chỉ nhận khi từ đầu ý tới đó toàn chữ vô hại ("viết đoạn văn trên 100 từ").
+const OVER_BEFORE =
+    /^\s*(?:(?:em|hãy|hay|phải|phai|yêu cầu|yeu cau|viết|viet|một|mot|đoạn|doan|bài|bai|văn|van|độ dài|do dai|nhiều|nhieu|dài|dai|write|an?|paragraph|essay|of)[\s:]+)*(?:trên|tren|hơn|hon|more than|over|min)[\s:*]*$/iu;
+const PENALTY_AFTER = /^\s*(?:(?:thì|thi|sẽ|se|là|la)\s+)*(?:bị|bi|trừ|tru|không|khong)(?!\p{L})/iu;
+const MIN_AFTER = /^\**\s*(?:trở lên|tro len|or more|(?:minimum|at least)(?!\s*[\p{L}\d]))/iu;
+const LENGTH_BEFORE =
+    /(?<!\p{L})(?:tối đa|toi da|không quá|khong qua|dưới|duoi|giới hạn|gioi han|viết|viet|up to|max(?:imum)?|no more than|at most|under|write)(?:\s+(?:khoảng|khoang|about))?[\s:*]*$/iu;
+/** Độ dài nêu sau thay được độ dài nêu trước: hết khoảng ("80 từ đến 100 từ") hoặc nói về cả bài. */
+const WHOLE_BEFORE = /^\s*(?:-|–|đến|den|tới|toi|to)\s*$|(?<!\p{L})(?:cả bài|ca bai|tổng|tong)(?!\p{L})/iu;
+type Lengths = { min: number; max: number; whole: number };
+// "mỗi đoạn ít nhất 50 từ", "mở bài ít nhất 30 từ", "đọc đoạn văn ít nhất 200 từ": mức của một phần hay của bài đọc, không phải của cả bài viết.
+const PART_BEFORE = /(?<!\p{L})(?:(?:mỗi|moi|từng|tung|each|every|per)\s+(?:đoạn|doan|phần|phan|ý|câu|cau|paragraph|part|section|sentence)|(?:mở|mo|thân|than|kết|ket)\s+(?:bài|bai)|(?:dùng|dung|use|using|đọc|doc|read)(?!\p{L})(?!.*(?<!\p{L})(?:viết|viet|write)))(?!\p{L})/iu;
+const PART_AFTER = /^\**\s*(?:(?:cho|trong|ở|for|in)\s+)?(?:mỗi|moi|từng|tung|each|every|per)\s+(?:đoạn|doan|phần|phan|ý|câu|cau|paragraph|part|section|sentence)(?!\p{L})/iu;
+/** Độ dài nêu trong câu: `min` = mức tối thiểu lớn nhất, `max` = độ dài đầu tiên không phải tối thiểu (tối đa, khoảng, đúng; số sau thường là của phần nhỏ hay bài đọc), `whole` = mức tối thiểu của cả bài; 0 = không nêu. Dưới 20 chỉ tính khi ghi rõ là độ dài ("viết 15 từ", "khoảng 15 từ"): "dùng 5 từ trong bài" thì không (prod 27/12 ra trần 5 từ). */
+function statedLengths(raw: string): Lengths {
+    const text = raw.normalize("NFC");
+    const out = { min: 0, max: 0, whole: 0 };
+    let from = 0;
+    for (const m of text.matchAll(TEACHER_WORDS)) {
+        const before = text.slice(from, m.index).split(/[.,;\n]/).at(-1)!;
+        from = m.index + m[0].length;
+        const n = Number(m[1]);
+        if (n < 20 && !LENGTH_BEFORE.test(before) && !(n >= 10 && /^[\s~]*(?:(?:khoảng|khoang|tầm|tam)\s+)?$/iu.test(before))) continue;
+        const after = text.slice(from);
+        if (MIN_BEFORE.test(before) || (OVER_BEFORE.test(before) && !PENALTY_AFTER.test(after)) || MIN_AFTER.test(after)) {
+            out.min = Math.max(out.min, n);
+            if (!PART_BEFORE.test(before) && !PART_AFTER.test(after)) out.whole = Math.max(out.whole, n);
+        }
+        else if (!out.max || WHOLE_BEFORE.test(before)) out.max = n;
+    }
+    return out;
+}
+// Dặn bài văn ba phần; "không cần mở bài, kết bài", "cho sẵn mở bài" thì không tính.
+const THREE_PARTS =
+    /(?<!(?:không|khong|ko|chưa|chua|khỏi|khoi|bỏ|bo|cho sẵn|cho san)\s+(?:(?:cần|can|phải|phai|viết|viet|có|co|làm|lam|đủ|du|phần|phan|yêu cầu|yeu cau)\s+){0,3})(?:mở|mo) (?:bài|bai)(?![\p{L}]).*(?:kết|ket) (?:bài|bai|luận|luan)(?![\p{L}])/isu;
 /** Bỏ dòng chú thích của `starterCode` chép sẵn một câu lệnh của lời giải mà code cho sẵn chưa có ("# Gợi ý: arr.sort()", prod 27/12). */
 export function hideSolution(starter: string, solution: string): string {
     const bare = (s: string) => s.replace(/\s+/g, "");
@@ -673,14 +712,43 @@ export const TOEIC_REPLY_TASKS = [
     ["make TWO suggestions", "ask ONE question"],
     ["give ONE piece of information", "make ONE request", "ask ONE question"],
 ] as const;
-export const toeicReplyTasks = (input: ActivityGenerateRequestT): readonly string[] =>
-    TOEIC_REPLY_TASKS[createHash("sha256").update(JSON.stringify([input.topic, input.objective, input.instructions])).digest()[0]! % TOEIC_REPLY_TASKS.length]!;
+// Việc giáo viên dặn: "hỏi 2 câu và đưa 1 gợi ý". "2 yêu cầu" không đọc (thường chỉ số việc của đề).
+const TOEIC_ASKED: [RegExp, (n: string, s: string) => string][] = [
+    [/(?<!\p{L})(?:hỏi|hoi|ask) ([1-3]|one|two|three|một|mot|hai|ba) (?:câu|cau)(?!\p{L})|(?<!(?:trả lời|tra loi|answer|part)\s*)(?<![\p{L}\d])([1-3]|one|two|three|một|mot|hai|ba) (?:câu hỏi|cau hoi|questions?)(?!\p{L})/iu, (n, s) => `ask ${n} question${s}`],
+    [/(?<![\p{L}\d])([1-3]|one|two|three|một|mot|hai|ba) (?:gợi ý|goi y|đề xuất|de xuat|suggestions?)(?!\p{L})/iu, (n, s) => `make ${n} suggestion${s}`],
+    [/(?<![\p{L}\d])(?<!(?:ask for|hỏi|hoi)(?: thêm| them)? )([1-3]|one|two|three|một|mot|hai|ba) (?:thông tin|thong tin|pieces? of information)(?!\p{L})/iu, (n, s) => `give ${n} piece${s} of information`],
+];
+export const toeicReplyTasks = (input: ActivityGenerateRequestT): readonly string[] => {
+    const asked = TOEIC_ASKED.flatMap(([re, task]) => {
+        const n = re.exec(teacherInstructions(input.instructions))?.slice(1).find(Boolean)?.toLowerCase();
+        return !n ? [] : ["1", "one", "một", "mot"].includes(n) ? [task("ONE", "")] : [task(["2", "two", "hai"].includes(n) ? "TWO" : "THREE", "s")];
+    });
+    // Dặn một việc thì ghép với tổ hợp có việc đó.
+    const sets = asked.length > 1 ? [asked] : TOEIC_REPLY_TASKS.filter((tasks) => asked.every((task) => (tasks as readonly string[]).includes(task)));
+    return sets[createHash("sha256").update(JSON.stringify([input.topic, input.objective, input.instructions])).digest()[0]! % sets.length] ?? asked;
+};
 const toeicRequestTask = (email: Record<string, string>, name: string, points: readonly string[]) => {
     const tasks = points.length > 1 ? `${points.slice(0, -1).join(", ")} and ${points.at(-1)}` : points[0];
     return `Directions: Read the e-mail below.\n\n**From:** ${email.from}\n**To:** ${email.to}\n**Subject:** ${email.subject}\n\n${email.body}\n\nDirections: Respond to the e-mail as if you are ${name}. In your e-mail, ${tasks}.\n\nYou have 10 minutes to read and answer the e-mail.`;
 };
 /** IELTS Task 2: server chọn kiểu câu hỏi (model tự chọn thì 7/8 đề "agree or disagree", có đề nêu hai quan điểm mà vẫn hỏi agree). */
 export const IELTS_QUESTIONS = ["agree or disagree", "discuss both views and give your own opinion", "advantages and disadvantages", "causes and solutions"] as const;
+// Kiểu câu hỏi giáo viên dặn: tên dạng trong lời dặn, kiểu gửi model, chữ đề phải có. Chỉ nhận tên dạng đầy đủ: giáo viên hay dán cả đề vào chủ đề, chữ lẻ ("both parents", "traffic problems") không phải tên dạng.
+const IELTS_ASKED: [RegExp, string, RegExp][] = [
+    [/\bagree[\s/&-]+(?:(?:or|and)\s+)?disagree|to what extent do you/iu, IELTS_QUESTIONS[0], /agree|do you think/i],
+    [/\bboth\s+(?:of\s+)?(?:these\s+|the\s+)?(?:views|sides|opinions|perspectives)\b|\bdiscussion essay\b|(?:dạng|dang|đề|de) discuss(?:ion)?\b|(?<!\p{L})(?:hai|2) (?:quan điểm|quan diem|ý kiến|y kien|luồng|luong|phía|phia|phe|chiều|chieu)(?!\p{L})/iu, IELTS_QUESTIONS[1], /\b(?:both|two)\s+(?:of\s+)?(?:these\s+|the\s+)?(?:views|sides|opinions|perspectives|points of view)\b/i],
+    [/advantage|outweigh|\bpros\b|(?<!\p{L})(?:(?:ưu|uu)(?: điểm| diem)?[\s,/-]+(?:(?:và|va) )?(?:nhược|nhuoc|khuyết|khuyet)|lợi(?: ích)?[\s,/-]+(?:và )?(?:tác )?hại|loi ich[\s,/-]+(?:va )?tac hai)(?!\p{L})/iu, IELTS_QUESTIONS[2], /advantage|benefit|drawback|outweigh|\bpros\b/i],
+    [/\bcauses? (?:of|and)\b|\bproblems?(?: and |[\s/&-]+)solutions?\b|(?<!\p{L})(?:nguyên nhân|nguyen nhan|giải pháp|giai phap)(?!\p{L})/iu, IELTS_QUESTIONS[3], /\b(?:caused?|causes|reasons?(?! for your)|why|factors|solutions?|solved?|measures|address(?:ed)?|tackled?|can be done)\b/i],
+    [/(?<!(?:task|part)[\s-]*)(?<![\p{L}\d])(?:(?:two|double|2)[\s-]?(?:part|(?:direct )?questions?)|(?:hai|2) (?:câu hỏi|cau hoi))(?!\p{L})/iu, "two direct questions about one situation (two-part question)", /\?[^?]+\?/],
+    [/\bopinion essay\b|(?:dạng|dang) (?:opinion|đồng ý|dong y)(?!\p{L})/iu, IELTS_QUESTIONS[0], /agree|do you think/i],
+];
+// "không ra dạng agree or disagree nữa": không phải dạng giáo viên muốn. Chữ gõ không dấu "dung dang" thường là "dùng dạng".
+const REFUSED = /(?<!\p{L})(?:không|khong|ko|đừng|dung (?:ra|cho|lam|viet)|tránh|tranh(?! luan)|trừ|not|don['’]?t|avoid|except)(?!\p{L})[^.,;:\n]*$/iu;
+/** Lời dặn (rồi tới chủ đề) nêu dạng nào thì dùng dạng đó, không rõ thì bốc ngẫu nhiên: bốc cả khi giáo viên đã dặn thì 6/14 đề ra sai dạng dù prompt bảo ưu tiên lời dặn (prod 27/12). */
+const askedIeltsQuestion = (input: Pick<ActivityGenerateRequestT, "instructions" | "topic">) =>
+    [teacherInstructions(input.instructions), (input.topic ?? "").normalize("NFC")]
+        .map((s) => IELTS_ASKED.find(([re]) => { const m = re.exec(s); return m && !REFUSED.test(s.slice(0, m.index)); }))
+        .find(Boolean);
 /** Luật input không diễn được bằng schema. Chặn trước khi gọi LLM để khỏi tốn tiền. */
 export function validateActivityInput(input: ActivityGenerateRequestT): ApiError | null {
     if (!(SUPPORTED_TYPES as readonly string[]).includes(input.requested_type)) {
@@ -1103,7 +1171,7 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
                   exam: input.writing_guide.rubric,
                   task_type: input.writing_guide.task_type,
                   length_words: WRITING_TASKS[writingTaskKey(input.writing_guide)],
-                  question: input.writing_guide.task_type === "IELTS_TASK_2" ? IELTS_QUESTIONS[Math.floor(Math.random() * IELTS_QUESTIONS.length)] : undefined,
+                  question: input.writing_guide.task_type === "IELTS_TASK_2" ? (askedIeltsQuestion(input)?.[1] ?? IELTS_QUESTIONS[Math.floor(Math.random() * IELTS_QUESTIONS.length)]) : undefined,
                   reply_tasks: input.writing_guide.task_type === "TOEIC_W_WRITTEN_REQUEST" ? toeicReplyTasks(input) : undefined,
               }
             : undefined,
@@ -3275,7 +3343,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
                 task = `${task}\n\nYou have 10 minutes to read and answer the e-mail.`;
             }
             // Giáo viên dặn dài hơn chuẩn của đề ("viết 200 từ" cho thư IELTS 150 từ): giữ câu chuẩn, thêm mục tiêu của giáo viên. Dưới 20 từ không phải độ dài ("2 từ nối").
-            const asked = Number(TEACHER_WORDS.exec(teacherInstructions(input.instructions))?.[1] ?? 0);
+            const asked = Math.max(...Object.values(statedLengths(teacherInstructions(input.instructions))));
             if (asked > Math.max(words ?? 0, 20) && asked <= 2000 && !new RegExp(`(?<!\\d)${asked}(?!\\d)`).test(task)) task = `${task}\n\nAim for about ${asked} words.`;
         }
         const content: C = { prompt: [{ type: "TEXT", markdown: task }], maxWords };
@@ -3775,7 +3843,13 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     // IELTS Task 2 nêu hai phe mà câu hỏi không phải "discuss both views": người học không biết bàn hai phe hay chỉ nêu ý mình (người thật xem 24/12; server chọn kiểu câu hỏi + luật prompt vẫn lọt).
     if (type === "WRITING" && input.writing_guide?.task_type === "IELTS_TASK_2") {
         const task = learnerTexts(type, c).join("\n");
+        const asked = askedIeltsQuestion(input);
+        if (asked && !asked[2].test(task)) return soft(`the teacher asked for the question type "${asked[1]}", your task asks something else; write the statement and the question for that type`);
         if (TWO_VIEWS.test(task) && !BOTH_VIEWS.test(task)) return soft('the question does not ask the learner to discuss both views, so the statement must not give two opposing views ("while others think ..."): give only the one view, trend or problem that the question is about');
+    }
+    // Giáo viên dặn "mo bai than bai ket bai" mà đề ra "một đoạn văn 5-7 câu" (prod 27/12, 3/4 lượt gõ không dấu).
+    if (type === "WRITING" && input.content_language === "vi" && THREE_PARTS.test(teacherInstructions(input.instructions)) && !/kết (?:bài|luận)|phần kết/i.test(learnerTexts(type, c).join("\n").normalize("NFC"))) {
+        return soft('the teacher asks for a whole essay: ask for "một bài văn" (not "đoạn văn") and list its three parts: Mở bài, Thân bài, Kết bài');
     }
     // Eval 12/12: lời giải bài Bé ghi 'onclick', 'say' — trẻ không đọc được tên khối thô.
     if (type === "BLOCK_STAGE" || type === "BLOCK_JR") {
@@ -4060,8 +4134,24 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     if (type === "FILL_BLANK" && input.source?.text) fixBlankSpelling(content as C, input.source.text, acceptsUnmarked(input, String(content.text), (content.blanks as { answers: string[] }[]).map((b) => b.answers)));
     // Giáo viên gõ "80 từ" mà model vẫn đặt giới hạn 100 dù prompt dặn (eval 2026-12-01) → lấy đúng số giáo viên gõ.
     // writing_guide: đề thi chỉ có số từ TỐI THIỂU, trần hiển thị sẽ tô đỏ bài viết đủ dài (review G1) → giữ maxWords null.
-    const wordLimit = type === "WRITING" && !input.writing_guide ? TEACHER_WORDS.exec(teacherInstructions(input.instructions)) : null;
-    if (wordLimit && Number(wordLimit[1]) >= 1) content.maxWords = Math.min(Number(wordLimit[1]), 2000);
+    // Số TỐI THIỂU ("ít nhất 100 từ") cũng vậy: đặt làm trần thì app báo quá dài mọi bài viết đủ (prod 27/12, 3/3).
+    if (type === "WRITING" && !input.writing_guide) {
+        const task = learnerTexts(type, content as C).join("\n");
+        const [asked, topic, written] = [teacherInstructions(input.instructions), input.topic ?? "", task].map(statedLengths) as [Lengths, Lengths, Lengths];
+        const min = asked.min || (asked.max ? 0 : topic.min);
+        // "ít nhất 150 từ, mỗi đoạn 50 từ": số nhỏ hơn mức tối thiểu là một phần của bài, không phải trần.
+        if (asked.max > min) content.maxWords = Math.min(asked.max, 2000);
+        else if (min || (written.min && !written.max)) content.maxWords = null;
+        const whole = asked.whole || (asked.max || asked.min ? 0 : topic.whole);
+        // App nhắc "còn thiếu bao nhiêu từ" theo số này, và từ chối cả bài khi nó lớn hơn maxWords (BE 27/12). Đề model viết ghi mức khác thì không gửi.
+        const least = whole || (asked.max || asked.min || topic.min ? 0 : written.whole);
+        if (least && least <= ((content.maxWords as number | null) ?? 2000) && (!written.whole || written.whole === least)) content.minWords = least;
+        // Bỏ trần thì đề là chỗ duy nhất học sinh thấy độ dài; model có lượt quên ghi. Trần 4000 ký tự của khối chữ moov-app.
+        const last = (content.prompt as { markdown?: string }[]).at(-1)!;
+        if (whole && content.maxWords === null && last.markdown && last.markdown.length < 3900 && !new RegExp(`(?<!\\d)${whole}(?!\\d)`).test(task) && ["vi", "en"].includes(input.content_language)) {
+            last.markdown += input.content_language === "vi" ? `\n\nViết ít nhất ${whole} từ.` : `\n\nWrite at least ${whole} words.`;
+        }
+    }
     const labels = mediaLabels(input.available_media, input.source?.text);
     const media = mediaProblem(type, content, labels);
     const found = contentProblem(input, type, title, content as C) ?? (media ? { message: media, soft: true } : null);
@@ -4770,7 +4860,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                 // Câu trắc nghiệm đã bị cắt lựa chọn (mất cả lời giải) cũng vậy: lượt làm lại đủ lựa chọn mà chỉ lỗi mềm thì hơn, bước kiểm bên dưới xét tiếp.
                 const trimmed = fallbackSoft && checkedMcq.has(fallback);
                 // Đề nói hỏi về tranh không có thì em không trả lời được: lượt làm lại chỉ lỗi mềm khác thì hơn.
-                const weak = trimmed || (fallback.type === "TALK" && /no picture comes with it/.test(lastError)) || (checkedMatch.has(fallback) && !cleanMatch.has(fallback)) || (repaired && (repaired.clash || lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
+                const weak = trimmed || (fallback.type === "TALK" && /no picture comes with it/.test(lastError)) || /asked for the question type/.test(lastError) || (checkedMatch.has(fallback) && !cleanMatch.has(fallback)) || (repaired && (repaired.clash || lastError !== repaired.note || (fallback.content.pairs as unknown[]).length <= 2));
                 // Bài ghép cặp đã biết là nối chéo được mà không bỏ bớt được cặp nào: cũng vậy.
                 // Lượt làm lại còn nguyên cặp nối chéo thì không hơn bài đã bỏ cặp.
                 const worse = !!repaired && !!softError.activity && !!repairedPairs.get(softError.activity.content)?.clash;
