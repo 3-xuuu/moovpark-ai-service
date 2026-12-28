@@ -1,3 +1,4 @@
+import { spawn } from "node:child_process";
 import { inflateRawSync } from "node:zlib";
 import path from "node:path";
 import { extractText as pdfText, getDocumentProxy } from "unpdf";
@@ -62,6 +63,34 @@ export async function extractPdf(buf: Buffer): Promise<{ text: string; pages: nu
         // pdf.js 5+ bỏ PDFDocumentProxy.destroy(); huỷ loadingTask là giải phóng tài liệu.
         await pdf.loadingTask.destroy();
     }
+}
+
+/**
+ * PDF lớn (trên 30 MB, tới 400 MB, issue 21 hộp thư 28/12) đọc thẳng từ đĩa bằng pdftotext (poppler, đã cài cho OCR): pdf.js nạp cả file vào RAM
+ * mà container chỉ có 400 MB. pdftotext ngăn trang bằng "\f". Giữ tối đa `keepChars` ký tự, phần sau chỉ đếm (`totalChars`).
+ */
+export function extractPdfFile(file: string, keepChars: number, timeoutMs: number, signal?: AbortSignal): Promise<{ text: string; pages: number; totalChars: number }> {
+    return new Promise((resolve, reject) => {
+        const child = spawn("pdftotext", ["-q", "-enc", "UTF-8", file, "-"], { stdio: ["ignore", "pipe", "ignore"], timeout: timeoutMs, signal });
+        let raw = "";
+        let total = 0;
+        let breaks = 0;
+        child.stdout.setEncoding("utf8");
+        child.stdout.on("data", (chunk: string) => {
+            total += chunk.length;
+            breaks += chunk.split("\f").length - 1;
+            if (raw.length < keepChars) raw += chunk.slice(0, keepChars - raw.length);
+        });
+        child.on("error", (e) => reject((e as NodeJS.ErrnoException).code === "ENOENT" ? new Error("pdftotext not installed", { cause: e }) : e));
+        child.on("close", (code, sig) => {
+            if (code !== 0) return reject(new Error(`pdftotext exited with ${sig ?? code}`));
+            // Trang cuối cũng kết thúc bằng "\f"; file không có "\f" nào vẫn là 1 trang.
+            const pages = raw.split("\f");
+            if (pages.at(-1) === "") pages.pop();
+            const text = mergePdfPages(pages);
+            resolve({ text, pages: Math.max(1, breaks), totalChars: total > raw.length ? total : text.length });
+        });
+    });
 }
 
 export async function extractText(buf: Buffer, kind: Kind): Promise<string> {
