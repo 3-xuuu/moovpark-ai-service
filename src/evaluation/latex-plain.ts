@@ -1,5 +1,5 @@
 /**
- * LaTeX → chữ thường đọc được. moov-app chỉ vẽ công thức (KaTeX) ở khối TEXT/STEP; lựa chọn, lời giải, câu điền, cặp nối, thẻ là chữ thuần nên công thức
+ * LaTeX → chữ thường đọc được. moov-app chỉ vẽ công thức (KaTeX) ở khối TEXT/STEP, lựa chọn và lời giải; câu điền, cặp nối, thẻ là chữ thuần nên công thức
  * ở đó hiện nguyên mã. Prod 27/12 (Toán, Lí lớp 10–12): "$\frac{\sqrt{3}}{6}a^3$", "$\log_{a^2}(a^5)$", "\int_0^1 x e^{2x} dx" ra thô, còn "q^{n-1}"
  * bỏ ngoặc thành "q^n-1" (sai nghĩa). Lệnh không có trong bảng → null, nơi gọi giữ nguyên chữ gốc.
  */

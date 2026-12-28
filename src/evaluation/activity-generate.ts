@@ -1305,22 +1305,28 @@ function list(v: unknown, field: string, min: number, max: number): unknown[] {
 // NFKC như moov-app (ActivityCodec): "x²" và "x2", chữ full-width là trùng.
 const choiceKey = (s: string, caseSensitive = false) => (caseSensitive ? s : s.toLowerCase()).normalize("NFKC").replace(/\s+/g, " ");
 /**
+ * Lựa chọn của MCQ, PASSAGE, LISTENING: từ 27/12 app phân biệt chữ hoa ("AABB"/"AaBb", "CO"/"Co", "hà nội"/"Hà Nội" là các lựa chọn khác nhau; DIALOGUE thì không).
+ * Chỉ khác chữ hoa đầu ("Yellow"/"yellow") thì với học sinh vẫn là một, trừ kiểu gen, giao tử, phép lai, đơn vị ("Aabb"/"aabb", "Ab"/"ab", "Mg"/"mg") và câu hỏi về viết hoa.
+ */
+const optionKey = (s: string, question: string, symbols: boolean) =>
+    choiceKey(s, !/^\p{Lu}[^\p{Lu}]*$/u.test(s) || s.split(/[^\p{L}]+/u).every((t) => /^(?:([a-z])\1)*$/i.test(t) || (symbols && /^[a-z]{1,2}$/i.test(t))) || /viết hoa|chữ hoa|viết đúng|chính tả|capital|spell|(?:written|write) correctly|correctly written/iu.test(question));
+/**
  * Mặc định không phân biệt hoa/thường ("Yellow"/"yellow" là cùng một lựa chọn với người học).
  * ORDER thì phân biệt: xếp câu "The cat … the sofa" cần cả "The" lẫn "the" (eval live 2026-11-23).
  */
-export function unique(values: string[], field: string, caseSensitive = false): void {
-    const message = repeats(values, field, caseSensitive);
+export function unique(values: string[], field: string, caseSensitive = false, key?: (v: string) => string): void {
+    const message = repeats(values, field, caseSensitive, key);
     if (message) throw new Error(message);
 }
 
 /** Lỗi "không được trùng" nêu giá trị trùng (cắt 80 ký tự) cho lượt làm lại; null khi không trùng.
  *  Chỉ báo "must not repeat" thì model trả lại y nguyên ba phép trừ cùng "11" (Stage 1 24/12). */
-function repeats(values: string[], field: string, caseSensitive = false): string | null {
-    const keys = values.map((v) => choiceKey(v, caseSensitive));
+function repeats(values: string[], field: string, caseSensitive = false, key?: (v: string) => string): string | null {
+    const keys = values.map(key ?? ((v) => choiceKey(v, caseSensitive)));
     const repeated = [...new Set(keys.filter((k, i) => keys.indexOf(k) !== i))].map((k) => JSON.stringify(values[keys.indexOf(k)]!.slice(0, 80)));
     // App so không phân biệt hoa thường: kiểu gen "AABB", "AaBb", chất "CO", "Co" bị coi là một (đo 27/12). Không nói rõ thì model viết lại y cũ.
     const byCase = !caseSensitive && repeated.some((r) => !r.includes(" ")) && new Set(values.map((v) => choiceKey(v, true))).size === values.length;
-    return repeated.length ? `${field} must not repeat (repeated: ${repeated.join(", ")})${byCase ? '; the app ignores capital letters, so "AABB" and "AaBb" count as the same text: ask for something whose answers differ in more than capitals, such as a number, a ratio or a description in words' : ""}` : null;
+    return repeated.length ? `${field} must not repeat (repeated: ${repeated.join(", ")})${byCase && key ? "; two options that differ only in the capital first letter are the same answer to a learner" : byCase ? '; the app ignores capital letters, so "AABB" and "AaBb" count as the same text: ask for something whose answers differ in more than capitals, such as a number, a ratio or a description in words' : ""}` : null;
 }
 
 const BARE_NUMBER = /^[\s$]*[-−]?(?:\d+(?:[.,]\d+)*(?:\s*\/\s*\d+)?|\\[dt]?frac\{\d+\}\{\d+\})[\s$]*$/;
@@ -1560,16 +1566,19 @@ function nameOptions(explanation: string, question: string, raw: unknown): strin
     });
 }
 
-/** Lựa chọn của MCQ, lượt STUDENT trong DIALOGUE, câu MCQ trong PASSAGE: kiểm luật đáp án đúng, xáo, đánh ID a, b, c… */
-function choices(v: unknown, field: string, min: number, max: number, multiple: boolean, rng: () => number) {
+/** Lựa chọn của MCQ, lượt STUDENT trong DIALOGUE (`question` null), câu MCQ trong PASSAGE: kiểm luật đáp án đúng, xáo, đánh ID a, b, c… */
+function choices(v: unknown, field: string, min: number, max: number, multiple: boolean, rng: () => number, question: string | null) {
     const written = list(v, field, min, max).map((x, i) => {
         const opt = obj(x, `${field}[${i}]`);
         return { text: str(opt.text, `${field}[${i}].text`, 300), correct: opt.correct === true };
     });
+    // "Ab"/"ab" là hai giao tử, "No"/"no" là một câu trả lời: chữ ngắn chỉ là kí hiệu khi đề hỏi kí hiệu hay có lựa chọn kiểu "aB".
+    const symbols = /(?<!\p{L})(?:gen|giao tử|alen|phép lai|k[íý] hiệu|đơn vị)(?!\p{L})|gamete|allele|genotype|\b(?:cross|symbol|unit)/iu.test(question ?? "") || written.some((o) => /\p{Ll}\p{Lu}/u.test(o.text));
+    const key = (s: string) => (question === null ? choiceKey(s) : optionKey(s, question, symbols));
     // Lựa chọn sai chép trùng lựa chọn khác ("AaBb" hai lần, đo 27/12: 2/6 bài di truyền thành 422): bỏ cái thừa khi còn từ 3 lựa chọn.
-    const once = written.filter((o, i) => o.correct || !written.some((x, j) => choiceKey(x.text) === choiceKey(o.text) && (x.correct || j < i)));
+    const once = written.filter((o, i) => o.correct || !written.some((x, j) => key(x.text) === key(o.text) && (x.correct || j < i)));
     const options = once.length >= 3 ? once : written;
-    unique(options.map((x) => x.text), `${field} text`);
+    unique(options.map((x) => x.text), `${field} text`, false, key);
     const correct = options.filter((x) => x.correct).length;
     if (multiple ? correct < 1 : correct !== 1) {
         throw new Error(multiple ? `${field}: multiple=true needs at least one correct option` : `${field}: multiple=false needs exactly one correct option`);
@@ -2385,7 +2394,9 @@ export function displayMath(text: string): string {
     // KaTeX không có \\textpercent.
     return outsideCode(text, (part) => arrows(dollarMath(part).replace(/\\textpercent(?![a-zA-Z])/g, "\\%")).replace(SINGLE_DOLLAR_MATH, (span, expression: string, at: number, whole: string) => (looksMath(expression, whole[at - 1]) ? `$$${expression}$$` : span))
         // "10^-3": KaTeX chỉ đưa dấu trừ lên trên.
-        .replace(/\$\$[^$]{1,400}\$\$/g, (math) => math.replace(/([\^_])([-+]\d+)/g, "$1{$2}")));
+        .replace(/\$\$[^$]+\$\$/g, (math) => math.replace(/([\^_])([-+]\d+)/g, "$1{$2}")
+            // "50% = 10": với KaTeX "%" là chú thích, phần sau mất hẳn; "0,5" bị cách ra thành "0, 5" (review 28/12).
+            .replace(/(?<!\\)%/g, "\\%").replace(/(\d),(?=\d)/g, "$1{,}")));
 }
 /**
  * Mũi tên gõ bằng ký tự ("He play -> He plays", live 18/12) hiện thô trên web: đổi thành →, chỉ khi có khoảng trắng hai bên và chỉ trong khối Markdown
@@ -2394,12 +2405,14 @@ export function displayMath(text: string): string {
 const arrows = (text: string) => text.replace(/(?<=\s)-{1,2}>(?=\s)/gu, "→");
 
 const NON_MARKDOWN_FIELDS = new Set(["design", "rubric", "solutionBlocks", "tests", "sampleSolution", "starterCode", "input", "expected", "rows", "answers", "id", "type", "lang", "section", "code", "solution", "language"]);
-/** Chữ thuần của moov-app (lời giải, lựa chọn MCQ, câu điền, cặp nối, mục sắp xếp, thẻ): app không hiện Markdown/KaTeX ở đây (moov-app web: chỉ khối TEXT/STEP qua RichText). */
+/** Chữ thuần của moov-app (câu điền, cặp nối, mục sắp xếp, thẻ): app không hiện Markdown/KaTeX ở đây (lời giải, lựa chọn: `displayDrawn`). */
 export function displayPlain(text: string): string {
     return outsideCode(text, (part) => bareLatexToPlain(dollarMath(part)
-        .replace(/\$\$([^$\r\n]{1,200})\$\$|(?<!\$)\$(?!\$)([^$\r\n]{1,200})\$(?!\$)/g, (span, display: string | undefined, inline: string | undefined, at: number, whole: string) => {
+        .replace(/\$\$([^$]{1,400})\$\$|(?<!\$)\$(?!\$)([^$\r\n]{1,200})\$(?!\$)/g, (span, display: string | undefined, inline: string | undefined, at: number, whole: string) => {
             if (inline !== undefined && !looksMath(inline, whole[at - 1])) return span;
-            return latexToPlain(display ?? inline!) ?? span;
+            const shown = latexToPlain(display ?? inline!) ?? span;
+            // Hỗn số viết phần nguyên ngoài công thức ("3$\\frac{1}{5}$") thì thành "31/5".
+            return /\d/.test(whole[at - 1] ?? "") && /^\d+\/\d/.test(shown) ? ` ${shown}` : shown;
         })
         // Model đôi khi viết LaTeX trần không có $ ("\frac{5}{7}" ở lựa chọn, eval 18/12): đổi luôn nếu đổi trọn được.
         .replace(/(?:[\w.+\-×÷=()]*\\[a-zA-Z]+(?:\{[^{}\n]*\})*[\w.+\-×÷=()^{}]*)+/g, (latex) => latexToPlain(latex) ?? latex))
@@ -2407,6 +2420,31 @@ export function displayPlain(text: string): string {
         .replace(/(?<![\w*])\*\*(?=\S)([^*\n]+?)(?<=\S)\*\*(?![\w*])/g, "$1"))
         // Chữ thường không hiện code: bỏ cặp backtick quanh code một dòng ("`score`" → "score"), giữ nguyên chữ bên trong.
         .replace(/(?<!`)`([^`\n]+)`(?!`)/gu, "$1");
+}
+
+/** Công thức khó đọc khi viết bằng chữ thường; "2 × 3", "x²" thì chữ thường đủ rõ. */
+const DRAWN = /\\(?:[dtc]?frac|sqrt|i{1,2}nt|oint|sum|prod|lim|log|[dt]?binom|vec|overrightarrow|overline|widehat|begin)(?![a-zA-Z])/;
+/**
+ * KaTeX vẽ được trọn công thức: ngoặc nhọn, `\\left`/`\\right` đủ cặp, "&" chỉ trong bảng. Chữ tiếng Việt hay hai từ liền nhau ngoài `\\text{…}` thì KaTeX
+ * bỏ khoảng trắng ("\\frac{quãng đường}{thời gian}" → "quãngđường"): viết bằng chữ thường.
+ */
+function drawable(math: string): boolean {
+    const count = (re: RegExp) => (math.match(re) ?? []).length;
+    const words = math.replace(/\\(?:text|textbf|textit|mathrm|mathbf|mbox|operatorname)\{[^{}]*\}/g, "|").replace(/\\[a-zA-Z]+/g, "|");
+    return DRAWN.test(math) && count(/(?<!\\)\{/g) === count(/(?<!\\)\}/g) && count(/\\left(?![a-zA-Z])/g) === count(/\\right(?![a-zA-Z])/g) && (/\\begin/.test(math) || !/(?<!\\)&/.test(math))
+        && !/\p{L}{2,}\s+\p{L}|(?![×÷])[\u00c0-\u01b0\u1ea0-\u1ef9]/u.test(words);
+}
+/** Lời giải, lựa chọn trắc nghiệm: từ 27/12 app vẽ `$$…$$` trong dòng, phần còn lại vẫn là chữ thuần. Dài quá `max` thì viết hết bằng chữ thường. */
+function displayDrawn(text: string, max: number): string {
+    const drawn: string[] = [];
+    const held = outsideCode(text, (part) => dollarMath(part).replace(/\$\$([^$]{1,400})\$\$|(?<!\$)\$(?!\$)([^$\r\n]{1,200})\$(?!\$)/g, (span, display: string | undefined, inline: string | undefined, at: number, whole: string) => {
+        const math = display ?? inline!;
+        if (!drawable(math) || drawn.length > 200 || (inline !== undefined && !looksMath(inline, whole[at - 1]))) return span;
+        drawn.push(displayMath(`$$${math.trim().replace(/\s+/g, " ")}$$`));
+        return String.fromCharCode(0xf000 + drawn.length - 1);
+    }));
+    const shown = displayPlain(held).replace(/[\uf000-\uf0ff]/g, (ch) => drawn[ch.charCodeAt(0) - 0xf000] ?? ch);
+    return drawn.length && shown.length <= max ? shown : displayPlain(text);
 }
 
 /**
@@ -2478,6 +2516,9 @@ export function displayActivityMath<T>(activity: T): T {
                 // Kiểm độ dài đã chạy trước bước này: bản đổi dài quá 4000 thì thử bỏ bước đổi công thức, vẫn quá mới giữ nguyên (bảng thô hiếm hơn bài bị từ chối).
                 return [tables(displayMath(value)), tables(value)].find((shown) => shown.length <= 4000) ?? value;
             }
+            if (key === "explanation") return displayDrawn(value, 1000);
+            // Lượt hội thoại cũng có lựa chọn, app chưa vẽ công thức ở đó.
+            if (key === "text" && typeof parent?.correct === "boolean" && (activity as { type?: unknown }).type !== "DIALOGUE") return displayDrawn(value, 300);
             return displayPlain(value);
         }
         if (Array.isArray(value)) {
@@ -3187,7 +3228,7 @@ function readingQuestions(raw: unknown, rng: () => number, input: ActivityGenera
         const out = { id: `q${i + 1}`, kind: q.kind, prompt: str(q.prompt, `${f}.prompt`, 500), options: null as unknown[] | null, multiple: false, answer: null as string | null, answers: null as string[] | null, caseSensitive: false };
         if (q.kind === "MCQ") {
             out.multiple = q.multiple === true;
-            out.options = choices(q.options, `${f}.options`, 2, 6, out.multiple, rng);
+            out.options = choices(q.options, `${f}.options`, 2, 6, out.multiple, rng, String(q.prompt));
         } else if (q.kind === "TFNG") {
             // Bài nghe chỉ có câu đúng/sai: model hay ghi theo khuôn MCQ, options "True"/"False" có correct, không có answer (28/12: 4/16 lượt thành 422).
             const ticked = (Array.isArray(q.options) ? q.options : []).filter((o) => (o as C | null)?.correct === true) as C[];
@@ -3235,7 +3276,7 @@ function listeningProblem(c: Record<string, unknown>): string | null {
 const BUILDERS: Record<SupportedType, Builder> = {
     MCQ(o, rng, input) {
         const multiple = o.multiple === true;
-        const options = choices(o.options, "options", 2, 8, multiple, rng);
+        const options = choices(o.options, "options", 2, 8, multiple, rng, String(o.question));
         const language = subjectKind(input.subject) === "language";
         const written = dropListedOptions(str(o.question, "question", 4000), options);
         const question = language ? reopenGaps(written, options) : written;
@@ -3552,7 +3593,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
             }
             if (t.speaker !== "STUDENT") throw new Error(`turns[${i}].speaker must be PARTNER or STUDENT`);
             if (previous?.speaker === "STUDENT") throw new Error(`turns[${i - 1}] and turns[${i}] are both STUDENT; put a PARTNER turn between them`);
-            const options = choices(t.options, `turns[${i}].options`, 2, 4, false, rng);
+            const options = choices(t.options, `turns[${i}].options`, 2, 4, false, rng, null);
             if (input.content_language === "en" && previous?.speaker === "PARTNER") explanation = fixReplies(turnText, options, explanation);
             previous = { speaker: "STUDENT", correct: options.find((x) => x.correct)?.text };
             return { id: `t${i + 1}`, speaker: "STUDENT", text: null, audioMediaId: null, options: options as unknown[] };

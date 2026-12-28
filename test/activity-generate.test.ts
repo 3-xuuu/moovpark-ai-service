@@ -538,7 +538,42 @@ describe("friendly emoji and display math", () => {
         expect(texts(["*Cây một", "Cây hai", "cây một", "Cây ba"])).toEqual(["*Cây một", "Cây ba", "Cây hai"]);
         expect(texts(["Cây hai", "Cây  hai", "*Cây một", "Cây ba"])).toHaveLength(3);
         expect(() => texts(["*Cây một", "Cây hai", "Cây một"])).toThrow(/must not repeat \(repeated: "Cây một"\)$/);
-        expect(() => texts(["*AABB", "AaBb", "aaBb", "aabb"])).toThrow(/the app ignores capital letters/);
+        // Từ 27/12 app phân biệt chữ hoa ở lựa chọn.
+        for (const four of [["*AABB", "AaBb", "aaBb", "aabb"], ["*Aabb", "aabb", "AAbb", "aaBb"], ["*CO", "Co", "C", "O"], ["*Ab", "AB", "aB", "ab"], ["*Aa × aa", "aa × aa", "AA × aa", "AA × AA"], ["*Ab/ab", "ab/ab", "AB/ab", "Ab/aB"], ["*Hà Nội", "hà nội", "hà Nội", "HÀ NỘI"]]) expect(texts(four), four[0]).toHaveLength(4);
+        expect(() => texts(["*Đồng", "đồng", "Sắt"])).toThrow(/capital first letter/);
+        expect(() => texts(["*Có", "có", "Không"])).toThrow(/capital first letter/);
+        const spelled = toActivity(ofType("MCQ", { content_language: "en", source: null }), { title: "Days", question: "Which word is written correctly?", multiple: false, explanation: "Days start with a capital letter.", options: [{ text: "Monday", correct: true }, { text: "monday", correct: false }] });
+        expect(spelled.content.options).toHaveLength(2);
+    });
+
+    it("công thức ở lựa chọn, lời giải: gửi $$…$$ khi chữ thường khó đọc; chỗ app chưa vẽ thì vẫn chữ thường", () => {
+        const shown = (type: string, content: Record<string, unknown>) => displayActivityMath({ type, title: "Căn $\\sqrt{2}$", content }).content as Record<string, unknown>;
+        const option = (text: string, type = "MCQ") => (shown(type, { options: [{ id: "a", text, correct: true }, { id: "b", text: "0", correct: false }] }).options as { text: string }[])[0]!.text;
+        expect(option("$\\frac{\\sqrt{3}}{6}a^3$")).toBe("$$\\frac{\\sqrt{3}}{6}a^3$$");
+        expect(option("\\(\\frac{1}{2}\\) cái bánh, $x^2$")).toBe("$$\\frac{1}{2}$$ cái bánh, x²");
+        // Hỗn số viết phần nguyên ngoài công thức (đo 28/12: gợi ý ghi "Em chọn 31/5").
+        expect(option("3$\\frac{1}{5}$")).toBe("3$$\\frac{1}{5}$$");
+        for (const mixed of ["3$\\frac{1}{5}$", "3$$\\frac{1}{5}$$"]) expect(displayPlain(mixed)).toBe("3 1/5");
+        expect(option("$$\\int_0^1 x\\,dx$$")).toBe("$$\\int_0^1 x\\,dx$$");
+        // KaTeX coi "%" là chú thích, cách "0, 5"; công thức xuống dòng; hệ phương trình (review 28/12).
+        expect(option("$\\frac{20}{100} \\times 50% = 10%$")).toBe("$$\\frac{20}{100} \\times 50\\% = 10\\%$$");
+        expect(displayMath("Có $25% = \\frac{1}{4}$, $0,5 \\%$")).toBe("Có $$25\\% = \\frac{1}{4}$$, $$0{,}5 \\%$$");
+        expect(option("$$\n\\text{Diện tích} = \\frac{1}{2} \\times 4\n$$")).toBe("$$\\text{Diện tích} = \\frac{1}{2} \\times 4$$");
+        expect(option("$\\left\\{\\begin{array}{l} x + y = 5 \\\\ x - y = 1 \\end{array}\\right.$")).toMatch(/^\$\$\\left.*right\.\$\$$/);
+        // Chữ ngoài \\text mất khoảng trắng, \\left thiếu \\right: chữ thường.
+        expect(option("$v = \\frac{quãng đường}{thời gian}$")).toBe("v = (quãng đường)/(thời gian)");
+        expect(option("$\\left(\\frac{1}{2}$")).not.toContain("$$");
+        for (const geometry of ["S = \\frac{1}{2} \\cdot AB \\cdot AC", "\\frac{2}{3} × \\frac{4}{5}", "\\begin{array}{l} AB \\perp CD \\\\ x = 1 \\end{array}"]) expect(option(`$${geometry}$`), geometry).toBe(`$$${geometry}$$`);
+        const long = `$$\\frac{1}{2}${" + x".repeat(120)}$$ Giảm 20% còn 0,5 kg. $$x = 1$$`;
+        expect(displayMath(long)).toBe(long);
+        // Đọc được bằng chữ thường, tiền, công thức hỏng: như cũ.
+        for (const [raw, plain] of [["$2 \\times 3$", "2 × 3"], ["$5 and $10", "$5 and $10"], ["$H_2O$", "H₂O"], ["$\\frac{1}{2$", "$\\frac{1}{2$"]]) expect(option(raw!)).toBe(plain);
+        expect(option(`${"a".repeat(285)} $\\frac{1}{2}$`)).toBe(`${"a".repeat(285)} 1/2`);
+        expect(shown("NUMERIC", { explanation: "**Ta có** $\\frac{6}{8} = \\frac{3}{4}$, $2 + 1 = 3$." }).explanation).toBe("Ta có $$\\frac{6}{8} = \\frac{3}{4}$$, 2 + 1 = 3.");
+        const half = "$\\frac{1}{2}$";
+        expect(shown("PASSAGE", { questions: [{ prompt: half, options: [{ text: half, correct: true }, { text: "2", correct: false }] }] }).questions).toEqual([{ prompt: "1/2", options: [{ text: "$$\\frac{1}{2}$$", correct: true }, { text: "2", correct: false }] }]);
+        expect((shown("DIALOGUE", { turns: [{ options: [{ text: half, correct: true }] }] }).turns as { options: unknown[] }[])[0]!.options).toEqual([{ text: "1/2", correct: true }]);
+        expect(shown("MATCH", { pairs: [{ left: half, right: "0,5" }] }).pairs).toEqual([{ left: "1/2", right: "0,5" }]);
     });
 
     it("MCQ, NUMERIC: lời giải quá 1.000 ký tự → viết lại, lượt cuối thì bỏ lời giải chứ không bỏ bài", () => {
@@ -757,7 +792,7 @@ describe("friendly emoji and display math", () => {
         } });
         expect(shown).toEqual({ type: "MCQ", title: "Phân số", content: {
             prompt: [{ type: "TEXT", markdown: "Tính $$\\frac{3}{7} + \\frac{2}{7}$$ **nhé**" }],
-            options: [{ id: "a", text: "5/7", correct: true }, { id: "b", text: "6/7", correct: false }],
+            options: [{ id: "a", text: "$$\\frac{5}{7}$$", correct: true }, { id: "b", text: "$$\\frac{6}{7}$$", correct: false }],
             explanation: "5/7 vì 3 + 2 = 5",
         } });
         // Đổi sang chữ thuần mà trùng lựa chọn thì giữ nguyên mảng (moov-app từ chối lựa chọn trùng).
@@ -1834,7 +1869,7 @@ describe("activity output validation", () => {
         ["MCQ 2 đáp án đúng khi multiple=false", base, mcq({ options: [{ text: "A", correct: true }, { text: "B", correct: true }] }), /exactly one correct/],
         ["MCQ multiple=true mà không có đáp án đúng", base, mcq({ multiple: true, options: [{ text: "A" }, { text: "B" }] }), /at least one correct/],
         ["MCQ chỉ 1 lựa chọn", base, mcq({ options: [{ text: "A", correct: true }] }), /options must have 2-8/],
-        ["MCQ lựa chọn trùng (khác hoa/thường)", base, mcq({ options: [{ text: "Yellow", correct: true }, { text: "yellow", correct: false }] }), /must not repeat/],
+        ["MCQ lựa chọn trùng (khác chữ hoa đầu)", base, mcq({ options: [{ text: "Yellow", correct: true }, { text: "yellow", correct: false }] }), /must not repeat/],
         ["MCQ chép [phone] đã che", base, mcq({ question: "Gọi [phone] để hỏi?" }), /removed contact/],
         ["title quá 200 ký tự", base, mcq({ title: "x".repeat(201) }), /title exceeds 200/],
         ["FILL_BLANK {{1}} lặp, thiếu {{2}}", ofType("FILL_BLANK"), { title: "Tiêu đề", text: "{{1}} and {{1}}", blanks: [{ answers: ["a"] }, { answers: ["b"] }], explanation: "Giải thích." }, /placeholders \[1, 1\] but blanks has 2/],

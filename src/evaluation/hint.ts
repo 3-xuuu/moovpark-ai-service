@@ -99,11 +99,14 @@ export function unseenMedia(c: Record<string, unknown>): string[] {
     return [...kinds].sort();
 }
 
+// App vẽ công thức ở lựa chọn (`$$…$$`); gợi ý viết chữ thường nên so và gửi model bằng chữ thường.
 const options = (v: unknown, field: string): Option[] =>
     list(v, field).map((x, i) => {
         const o = obj(x, `${field}[${i}]`);
-        return { id: text(o.id, `${field}[${i}].id`), text: text(o.text, `${field}[${i}].text`), correct: o.correct === true };
+        return { id: text(o.id, `${field}[${i}].id`), text: displayPlain(text(o.text, `${field}[${i}].text`)), correct: o.correct === true };
     });
+/** Có lựa chọn khác chỉ khác chữ hoa ("AaBb"/"aabb"): nhắc lựa chọn kia không phải là lộ đáp án. */
+const hasTwin = (o: Option, all: Option[]) => all.some((x) => x !== o && x.text.toLowerCase() === o.text.toLowerCase());
 const answerList = (v: unknown, field: string) => list(v, field).map((s, j) => text(s, `${field}[${j}]`));
 const uniqueIds = (ids: string[], field: string) => {
     if (new Set(ids).size !== ids.length) throw new Error(`${field} has the same id twice`);
@@ -111,7 +114,7 @@ const uniqueIds = (ids: string[], field: string) => {
 
 function readView(a: HintRequestT["activity"]): View {
     const c = a.content;
-    const base = { title: a.title ?? "", media: unseenMedia(c), explanation: optional(c.explanation) };
+    const base = { title: a.title ?? "", media: unseenMedia(c), explanation: displayPlain(optional(c.explanation) ?? "") || null };
     switch (a.type) {
         case "MCQ": {
             const opts = options(c.options, "content.options");
@@ -282,8 +285,10 @@ function readAnswer(v: View, a: Record<string, unknown>): Answer {
     }
 }
 
+/** Bàn phím iPhone, iPad đổi ' và " thành dấu cong; app coi là một (ActivityScorer, 27/12). */
+const straight = (s: string) => s.replace(/[‘’]/g, "'").replace(/[“”]/g, '"');
 const norm = (s: string, caseSensitive: boolean) => {
-    const t = s.normalize("NFC").trim().replace(/\s+/g, " ");
+    const t = straight(s).normalize("NFC").trim().replace(/\s+/g, " ");
     return caseSensitive ? t : t.toLowerCase();
 };
 const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
@@ -392,7 +397,7 @@ export type NearMiss = "capitalization" | "diacritics" | "spelling" | "place_val
 
 /** Em viết đúng các từ của đáp án nhưng có từ sai dạng ("have live" ở ô nhận "have lived"). Hai tham số đã qua `norm`. */
 function wrongForm(given: string, keys: string[]): boolean {
-    const words = (t: string) => t.replace(/’/g, "'").split(" ");
+    const words = (t: string) => t.split(" ");
     const mine = words(given);
     return keys.some((key) => {
         const right = words(key);
@@ -431,7 +436,7 @@ export function numericNearMiss(value: number, answer: number): NearMiss | null 
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const hasWord = (hay: string, word: string, caseSensitive: boolean) =>
-    new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(word.normalize("NFC"))}(?![\\p{L}\\p{N}])`, caseSensitive ? "u" : "iu").test(hay.normalize("NFC"));
+    new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(straight(word).normalize("NFC"))}(?![\\p{L}\\p{N}])`, caseSensitive ? "u" : "iu").test(straight(hay).normalize("NFC"));
 /**
  * Mọi số trong chữ: "$\frac{1}{2}$" là 0,5; số tách hàng nghìn đọc theo ngôn ngữ của gợi ý (tiếng Việt "1.000" = 1000, "2,5" = 2,5;
  * tiếng Anh "5,000" = 5000, "2.5" = 2,5); ngôn ngữ khác thì đọc cả hai nghĩa (đọc thừa chỉ làm chặt hơn việc chặn lộ đáp án).
@@ -598,7 +603,7 @@ function namesCopiedOption(hint: string, visible: string, right: Option, others:
 }
 function optionLeak(hint: string, opts: Option[], visible: string, language: string, chosen: string[] = []): string | null {
     const right = opts.filter((o) => o.correct && !chosen.includes(o.id));
-    if (right.some((o) => mentions(hint, o.text, visible, false, 0, language))) return "the hint names the correct option; remove it and guide the student without naming it";
+    if (right.some((o) => mentions(hint, o.text, visible, hasTwin(o, opts), 0, language))) return "the hint names the correct option; remove it and guide the student without naming it";
     const others = [visible, ...opts.filter((o) => !o.correct).map((o) => o.text)];
     return right.some((o) => describes(hint, o.text, others))
         ? "the hint describes the correct option in other words; say only why the student's choice does not fit, without describing the right one"
@@ -659,11 +664,11 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
     switch (v.type) {
         case "MCQ": {
             const visible = `${v.title}\n${v.question}`;
-            const named = v.options.find((o) => g.missedOptions.includes(o.id) && mentions(hint, o.text, visible, false, 0, language));
+            const named = v.options.find((o) => g.missedOptions.includes(o.id) && mentions(hint, o.text, visible, hasTwin(o, v.options), 0, language));
             if (named) return "the hint names the correct option; remove it and guide the student without naming it";
             const rest = v.options.filter((o) => !g.missedOptions.includes(o.id));
             // Kể tên mọi lựa chọn sai thì còn đúng một lựa chọn ("forget, decide, begin đều nhấn âm hai, từ nào nhấn âm đầu?", prod 27/12: 9/26 câu trọng âm, phát âm).
-            if (g.missedOptions.length === 1 && rest.length >= 2 && rest.every((o) => /\p{L}{3}/u.test(o.text) && hasWord(hint, o.text.trim(), false))) {
+            if (g.missedOptions.length === 1 && rest.length >= 2 && rest.every((o) => /\p{L}{3}/u.test(o.text) && hasWord(hint, o.text.trim(), hasTwin(o, v.options)))) {
                 return "the hint names every option except the correct one, which gives the answer away; name only the student's choice and give a way to test each option";
             }
             if (!fixedText && v.options.some((o) => g.missedOptions.includes(o.id) && namesCopiedOption(hint, visible, o, rest, language))) {
@@ -1265,10 +1270,14 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             if (BLIND.test(hint)) throw new Error("the hint says you cannot see the picture or recording; never mention that, guide the student to look at (or listen to) the right part of it again");
             if (tonedAnswer(p.view) && describesToneSound(hint)) throw new Error("the hint describes how a tone mark sounds (voice, pitch or reading aloud); such tips are often wrong, so never describe the sound of a mark: quote the words around the blank and ask the student to check its mark");
             if (tonedAnswer(p.view) && assertsMark(hint)) throw new Error("the hint says which mark (dấu hỏi or dấu ngã) or which letter a blank needs, which gives the answer away; ask whether each blank needs dấu hỏi or dấu ngã and let the student choose");
-            const leak = findLeak(hint, p.view, p.grade, p.input.language, p) ?? slipProblem(hint, p) ?? gapLeak(hint, p);
+            // Kiểm cả chữ gốc (đọc được phân số LaTeX) lẫn chữ học sinh thấy ("$\\frac{1}{2}$" hiện ra là "1/2", trùng lựa chọn đúng).
+            const plainHint = displayPlain(hint);
+            // Đề cũng đổi: nhắc lại "$\\frac{1}{2}$" của đề không phải lộ đáp số 2.
+            const plainView = "question" in p.view ? { ...p.view, question: displayPlain(p.view.question) } : p.view;
+            const leak = findLeak(hint, p.view, p.grade, p.input.language, p) ?? findLeak(plainHint, plainView, p.grade, p.input.language, p) ?? slipProblem(hint, p) ?? gapLeak(hint, p);
             if (leak) throw new Error(leak);
-            // Kiểm trên chữ gốc (findLeak đọc được phân số LaTeX); moov-app hiện gợi ý là chữ thường: "$8 \times 5$" ra nguyên dấu $ (prod 18/12) → "8 × 5".
-            const shown = earlyLabel(p) + displayPlain(hint);
+            // moov-app hiện gợi ý là chữ thường: "$8 \times 5$" ra nguyên dấu $ (prod 18/12) → "8 × 5".
+            const shown = earlyLabel(p) + plainHint;
             remember(p.key, { hint: shown, model: result.model });
             return { hint: shown, model: result.model, usage };
         } catch (error) {
