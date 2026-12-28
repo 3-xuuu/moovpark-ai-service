@@ -128,6 +128,8 @@ const TERMS = `chủ ngữ, vị ngữ, trạng ngữ, bổ ngữ, định ngữ
     Ngô Quyền, Lê Lợi, Quang Trung, Nguyễn Huệ, Nguyễn Trãi, Lý Bí, Phùng Hưng, Trương Định, Lê Hoàn, Kim Đồng, Bác Hồ, Hùng Vương, Hồ Xuân Hương, Bà Huyện Thanh Quan, Đoàn Thị Điểm, Nguyễn Đình Chiểu, Nguyễn Khuyến, Trần Tế Xương, Tố Hữu,
     Xuân Diệu, Huy Cận, Hàn Mặc Tử, Chế Lan Viên, Nam Cao, Ngô Tất Tố, Vũ Trọng Phụng, Thạch Lam, Tô Hoài, Xuân Quỳnh, Phạm Tiến Duật, Nguyễn Quang Sáng, Nguyễn Thành Long, Nguyễn Minh Châu, Lê Minh Khuê, Trần Đăng Khoa,
     Thục Phán, Yết Kiêu, Sọ Dừa, Huỳnh Thúc Kháng, Mỵ Châu Trọng Thuỷ, Mị Châu Trọng Thuỷ, Hoàng Liên Sơn`;
+/** Bỏ thanh điệu, giữ ă â ê ô ơ ư. */
+export const toneless = (s: string) => s.normalize("NFD").replace(/[\u0300\u0301\u0303\u0309\u0323]/g, "").normalize("NFC");
 export const unmark = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/g, "d").replace(/Đ/g, "D");
 const TERM_OF = new Map(TERMS.split(/\s*,\s*/).filter((t) => t.includes(" ")).map((t) => [unmark(t).toLowerCase(), t]));
 const oneOf = (terms: string[]) => `(?<![\\p{L}\\p{M}])(?:${terms.sort((a, b) => b.length - a.length).join("|")})(?![\\p{L}\\p{M}])`;
@@ -199,11 +201,17 @@ export const misspell = (phrase: string, from: string, to: string) => {
     return syllables.map((s, i) => {
         if (i !== at) return s;
         // "giếng" là gi + iêng, "giềng" viết một chữ i: "riếng", không phải "rếng"; "củ giềng", không phải "giiềng".
-        const rest = from === "gi" && /^ê/u.test(s.slice(2).normalize("NFD").replace(/[\u0300\u0301\u0303\u0309\u0323]/g, "").normalize("NFC")) ? s.slice(1) : s.slice(from.length);
+        const rest = from === "gi" && /^ê/u.test(toneless(s.slice(2))) ? s.slice(1) : s.slice(from.length);
         const start = to === "gi" && /^i/u.test(rest.normalize("NFD")) ? "g" : to;
         return (/^\p{Lu}/u.test(s) ? start[0]!.toUpperCase() + start.slice(1) : start) + rest;
     }).join(" ");
 };
+// Từ chắc chắn viết đúng của bài c/k, g/gh, ng/ngh: cụm trong kho, từng tiếng của cụm có âm đầu đó, và các từ AI hay lấy làm đáp án (đo 27/12).
+const KNOWN_SPELLINGS = new Set([
+    ...INITIAL_PHRASES.flatMap((g) => ["c", "k", "g", "gh", "ng", "ngh"].flatMap((x) => (g[x] ?? []).flatMap((p) => [p, ...p.split(" ").filter((s) => initialOf(s) === x)]))),
+    ...phrases("nghỉ ngơi, nghĩ ngợi, nghi ngờ, nghề, người, ngồi, kính, kê, cáo, cô, cửa, ghé, ghép, gạo, gấu"),
+]);
+export const knownSpelling = (text: string) => KNOWN_SPELLINGS.has(text.normalize("NFC").toLowerCase().trim());
 /** Cụm từ của các âm đầu bài đang luyện; các âm không cùng một nhóm dễ lẫn thì không có. */
 export function initialPhrases(initials: readonly string[]): Record<string, string[]> | undefined {
     const group = initials.length >= 2 ? INITIAL_PHRASES.find((g) => initials.every((x) => x in g)) : undefined;
@@ -232,6 +240,45 @@ export function soundFacts(initials: readonly string[]): string {
         ? `Explain how the sounds differ with exactly these facts, in simple words: ${facts.join("; ")}. Many people mix them up when speaking, so the spelling of each word has to be remembered. Say nothing else about the tongue, lips, breath or voice, and unless the teacher asks for a tip give no rule by meaning or kind of word (things, animals, nature, movement…): none holds for every word.`
         : `${initials.map((x) => `"${x}"`).join(" and ")} are read exactly alike; ${alike ? "the spelling of each word has to be remembered" : "only the spelling rule tells them apart"}.`;
     return `${how} For each letter give 6 phrases of spelling_bank as examples, a few of them inside short, natural sentences.`;
+}
+// Kiến thức mà bài Tiếng Việt hay dạy sai khi không được nhắc (đo 27/12): "c đứng trước a, o, ê", "vần qu đọc giống âm g", "ghi" làm ví dụ cho chữ g;
+// "Cô: em gái của bố hoặc mẹ". Chỉ xét chủ đề viết thường.
+const LETTER = /(?<!\p{L})(?:ngh?|gh?|qu?|c|k)(?!\p{L})/gu;
+// Vitamin C và K, chữ hoa C, bảng chữ cái, công thức Q = mc: không phải bài chính tả c/k/q.
+const NOT_SPELLING = /vitamin|chữ hoa|chu hoa|tập viết|tap viet|bảng chữ cái|bang chu cai|công thức|cong thuc|(?:kí|ký) hiệu|k[iy] hieu/u;
+const SPELLING_CUE = /(?<!\p{L})(?:chính tả|chinh ta|quy tắc|quy tac|luật|luat|phân biệt|phan biet|cách viết|cach viet|điền|dien|dùng|dung|khi nào|khi nao|âm|am)(?!\p{L})/u;
+// "c, k, q" đi liền nhau thì chỉ có thể là bài chính tả, không cần chữ báo hiệu ("Tuần 5: c k q", "Viết c, k hay q?").
+const CKQ = /(?<!\p{L})[ckq](?:[\s,/–-]+(?:(?:và|va|hay|hoặc|hoac|với|voi)\s+)?(?:c|k|qu?)(?!\p{L})){2}/u;
+// "Đại từ xưng hô", "chú bác sĩ", "hồ nói gì" không phải bài họ hàng.
+const FAMILY = /(?<!\p{L})(?:gia đình|gia dinh|họ hàng|ho hang|họ (?:nội|ngoại)|ho noi(?:,| va)? ho ngoai|(?:ông|bà) (?:nội|ngoại)|ông bà|chú,? thím|cậu,? mợ|người thân|nguoi than|(?<!từ )(?<!tu )(?:xưng hô|xung ho)|cô,? dì|co,? di,? chu|chú,? bác(?! sĩ)|chu,? bac(?! (?:si|ho)(?!\p{L})))(?!\p{L})/u;
+const BACK_VOWELS = "a, ă, â, o, ô, ơ, u, ư";
+const LETTER_FACTS: [string[], string][] = [
+    [["c", "k"], `k is written before i, y, e, ê (kẻ, kính, kéo, kể, kiến); c is written before ${BACK_VOWELS} (cá, cô, cửa, cơm)`],
+    [["q", "qu"], 'q is always followed by u, and "qu" is read "quờ" (quả, quê, quyển, quà)'],
+    [["g", "gh"], `gh is written before i, e, ê (ghế, ghi, ghé, ghép); g is written before ${BACK_VOWELS} (gà, gỗ, gạo, gấu)`],
+    [["ng", "ngh"], `ngh is written before i, e, ê (nghỉ, nghe, nghề, nghĩ); ng is written before ${BACK_VOWELS} (ngủ, ngồi, người, ngày)`],
+];
+/** Các chữ c/k/q, g/gh, ng/ngh mà bài chính tả nhắc tới; rỗng khi không phải bài về các chữ này. */
+export function topicLetters(topic: string): Set<string> {
+    const t = topic.normalize("NFC").toLowerCase().replace(/\s+/g, " ");
+    const letters = new Set(t.match(LETTER));
+    // "gh", "ngh", "qu" đứng riêng chỉ có thể là bài chính tả; "c, k" thì cần chữ báo hiệu, hoặc chủ đề không còn gì ngoài các chữ đó ("Bài 5: c, k, q").
+    const bare = !/\p{L}/u.test(t.replace(LETTER, " ").replace(/(?<!\p{L})(?:bài|bai|ôn tập|on tap|luyện tập|luyen tap|và|va|hay|hoặc|hoac)(?!\p{L})/gu, " "));
+    return !NOT_SPELLING.test(t) && (["gh", "ngh", "qu"].some((x) => letters.has(x)) || CKQ.test(t) || (letters.size >= 2 && (bare || SPELLING_CUE.test(t)))) ? letters : new Set();
+}
+export function topicFacts(topic: string): string | null {
+    const letters = topicLetters(topic);
+    if (letters.size) {
+        // Chỉ nêu điều đúng và ví dụ có sẵn: dặn "nghe không phải ví dụ của ng" thì model lôi ra bàn trong bài ("Tôi sẽ tránh dùng từ nghe…", đo 27/12: 4/10 bài).
+        const facts = LETTER_FACTS.filter(([group]) => group.some((x) => letters.has(x))).map(([, fact]) => fact);
+        if (letters.has("c") && (letters.has("q") || letters.has("qu"))) facts.push('before u both c and q are found ("cuốc", "quốc"), so the spelling of such a word has to be remembered');
+        return `Everything this activity says about these letters must agree with these facts: ${facts.join("; ")}. Unless the teacher asks for other words, take the examples of each letter from the brackets after it. State no other rule or exception, and compare these letters only with each other.`;
+    }
+    if (FAMILY.test(topic.normalize("NFC").toLowerCase().replace(/\s+/g, " "))) {
+        // Chỉ nêu cách gọi giống nhau ở mọi miền: chị của bố là "bác" (Bắc) hay "cô" (Nam), chồng của dì là "chú" hay "dượng".
+        return "Whatever this activity says about relatives must agree with these facts: ông bà nội là bố mẹ của bố; ông bà ngoại là bố mẹ của mẹ; bác là anh của bố; chú là em trai của bố; cô là em gái của bố; cậu là em trai của mẹ; dì là em gái của mẹ; thím là vợ của chú; mợ là vợ của cậu. When this activity explains or asks about relatives beyond parents, grandparents, brothers and sisters, use only those listed here, worded as here, unless the teacher names others. Never mix up the father's side and the mother's side, in example sentences too.";
+    }
+    return null;
 }
 export const TONE_FACTS =
     'This lesson is about the tone marks dấu hỏi and dấu ngã on a vowel, not about the question mark. Explain them with exactly these facts, in simple words: dấu hỏi: giọng đi xuống rồi hơi lên ở cuối, như "hỏi"; dấu ngã: giọng đi lên và bị ngắt ở giữa, như "ngã". In many regions people say them alike, so the mark of each word has to be remembered. Unless the teacher asks for a tip, give no rule by meaning or kind of word.';
