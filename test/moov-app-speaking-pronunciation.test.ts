@@ -90,7 +90,8 @@ const ok = { text: "I like apples", language: "en", audio: new Uint8Array([1, 2,
 describe("POST /api/moov-app/speaking/pronunciation", () => {
     it("chuyển câu + bản ghi base64 kèm khoá dịch vụ, trả đúng khuôn hợp đồng (bỏ trường thừa)", async () => {
         on();
-        next = { status: 200, body: { ...RESULT, debug: "x", words: RESULT.words.map((w) => ({ ...w, start_ms: 1 })) } };
+        // meta.window_words: máy chấm ghi khi chấm theo cụm (từ 27/12), ngoài khuôn moov-app nên bỏ
+        next = { status: 200, body: { ...RESULT, debug: "x", meta: { ...RESULT.meta, window_words: 10 }, words: RESULT.words.map((w) => ({ ...w, start_ms: 1 })) } };
         const r = await send(ok);
         expect(r.status).toBe(200);
         expect(r.body).toEqual(RESULT);
@@ -99,7 +100,7 @@ describe("POST /api/moov-app/speaking/pronunciation", () => {
         // deadline_s: máy chấm thôi giữ lượt khi ai-service sắp hết chờ (giây còn chờ làm tròn xuống, trừ 1 giây đường truyền:
         // còn 11,99 giây → 10; máy CI nhanh tới mức còn trọn 12 giây → 11)
         const { deadline_s, ...rest } = seen!.body;
-        expect(rest).toEqual({ text: "I like apples", audio_b64: Buffer.from([1, 2, 3, 4]).toString("base64"), phone_caps: [[-3, 70], [-5, 55]] });
+        expect(rest).toEqual({ text: "I like apples", audio_b64: Buffer.from([1, 2, 3, 4]).toString("base64"), phone_caps: [[-3, 70], [-5, 55]], window_words: 10 });
         expect([10, 11]).toContain(deadline_s);
     });
 

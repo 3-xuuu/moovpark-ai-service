@@ -25,6 +25,13 @@ export const isLongReading = (text: string) => [...text].length > 200 || (text.m
  * âm sai dưới 60 điểm 18% → 52%, dưới 80 điểm 42% → 74%; câu đọc đúng báo nhầm 0,3%. User chốt bật 25/12.
  */
 export const PRONUN_PHONE_CAPS = [[-3, 70], [-5, 55]];
+/**
+ * Điểm câu chấm theo cụm ≤ 10 từ (máy chấm `window_words`, cài 27/12): công thức điểm câu của máy chấm học trên câu ≤ 10 từ
+ * (speechocean762) nên câu dài đọc đúng bị trừ oan (giọng Google đọc đúng: 5 từ 86–89, 12 từ 81–83, 24 từ 68–72, 35 từ 62–63),
+ * nói tự do nói nhanh thì đoạn dài ra và tụt điểm (cùng bài 160 → 216 từ/phút: 75 → 64). Điểm từng từ/âm không đổi. Bỏ trường = cách chấm cũ.
+ * Máy chấm chỉ nhận số nguyên 6–40 (ngoài khoảng đó mọi lượt 400). Câu đúng 10 từ đọc được chấm cả câu, 11 từ chia hai cụm: bậc nhảy ~2–4 điểm.
+ */
+export const PRONUN_WINDOW_WORDS = 10;
 
 const Score = Type.Number({ minimum: 0, maximum: 100 });
 const Str = Type.String({ maxLength: 200 });
@@ -124,7 +131,7 @@ function unwrap<T extends TSchema>(schema: T, { status, body }: Upstream): Stati
 export async function scorePronunciation(text: string, audio: Buffer, signal: AbortSignal, deadlineMs: number): Promise<PronunciationScoreT> {
     // chừa 1–2 giây cho đường truyền (máy chấm tính hạn từ lúc nhận request): máy chấm báo bận kịp trước khi ai-service thôi chờ
     const deadline_s = Math.min(95, Math.max(5, Math.floor(deadlineMs / 1000) - 1));
-    return unwrap(PronunciationScore, await post("/score", { text, audio_b64: audio.toString("base64"), phone_caps: PRONUN_PHONE_CAPS, deadline_s }, signal));
+    return unwrap(PronunciationScore, await post("/score", { text, audio_b64: audio.toString("base64"), phone_caps: PRONUN_PHONE_CAPS, window_words: PRONUN_WINDOW_WORDS, deadline_s }, signal));
 }
 
 export async function checkPronunciationText(text: string, signal: AbortSignal): Promise<PronunciationTextCheckT> {

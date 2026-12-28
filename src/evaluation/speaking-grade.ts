@@ -5,7 +5,7 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { SPEAKING_GRADE_PROMPT } from "../prompt/builder.js";
 import { parseJson, scrub, type ApiError } from "./activity-generate.js";
-import { post, PRONUN_MAX_AUDIO_BYTES, PRONUN_PHONE_CAPS, scorePronunciation, type PronunciationScoreT } from "./pronunciation-score.js";
+import { post, PRONUN_MAX_AUDIO_BYTES, PRONUN_PHONE_CAPS, PRONUN_WINDOW_WORDS, scorePronunciation, type PronunciationScoreT } from "./pronunciation-score.js";
 import {
     clip,
     combine,
@@ -38,7 +38,7 @@ import {
  */
 
 /** Đổi bảng tiêu chí (tiêu chí, điểm tối đa, cách quy phát âm) thì tăng số này. */
-export const SPEAKING_RUBRIC_VERSION = "3";
+export const SPEAKING_RUBRIC_VERSION = "4";
 export const SPEAKING_MAX_FILES = 12;
 export const SPEAKING_MAX_BYTES = 20_000_000;
 const MAX_TOTAL_MS = 600_500; // hợp đồng 4.3: tổng tối đa 10 phút (máy chấm cũng chặn từng file 10 phút)
@@ -53,7 +53,10 @@ const PRON_MIN_PART_S = 9;
 const ASR_RESERVE_S = 3;
 /** Phát âm cần ít nhất ngần này từ nghe rõ có điểm âm, ít hơn thì NOT_ASSESSED. */
 const PRON_MIN_WORDS = 5;
-/** Điểm âm 0–100 của máy chấm → thang 0–5. shortcut: ngưỡng tự đặt theo số đo giọng Google (đọc đúng ~79, đọc sai âm ~71); có bài giáo viên chấm thì chỉnh lại. */
+/**
+ * Điểm âm 0–100 của máy chấm → thang 0–5. shortcut: ngưỡng tự đặt theo số đo giọng Google (đọc đúng ~79, đọc sai âm ~71, trước `window_words`); có bài giáo viên chấm thì chỉnh lại.
+ * 28/12 bật `window_words`: giọng Google đọc đúng 82–85 ở mọi tốc độ; 100 bài speechocean762 có điểm giám khảo, cùng ngưỡng này khớp mức giám khảo 33% → 52% (lệch ≤ 1 mức 82% → 91%) nên giữ ngưỡng.
+ */
 const PRON_BANDS: [number, number][] = [[80, 5], [70, 4], [60, 3], [45, 2]];
 const UNSURE_CONFIDENCE = 0.4;
 /** Phần từ máy nghe không chắc từ mức này: cờ LOW_ASR_CONFIDENCE. */
@@ -79,7 +82,7 @@ interface SpeakingRubric {
 const CAMBRIDGE_TASKS = ["ANSWER_QUESTION", "DESCRIBE_PICTURE", "TELL_STORY", "DISCUSSION"];
 const YLE = (first: string): SpeakingRubric => ({ reader: "a young child", tasks: CAMBRIDGE_TASKS, pron: PRON_BANDS, criteria: [[first, 5], ["PRONUNCIATION", 5], ["INTERACTION", 5]] });
 const KEY: [string, number][] = [["GRAMMAR_VOCABULARY", 5], ["PRONUNCIATION", 5], ["INTERACTIVE_COMMUNICATION", 5], ["GLOBAL_ACHIEVEMENT", 5]];
-/** shortcut: điểm âm → band IELTS tự đặt cùng mốc với PRON_BANDS (giọng Google đọc đúng ~79 → 7, sai âm ~71 → 6); máy chưa chấm trọng âm/ngữ điệu; có bài giám khảo chấm thì chỉnh lại. */
+/** shortcut: điểm âm → band IELTS tự đặt cùng mốc với PRON_BANDS (giọng Google đọc đúng ~79 → 7, sai âm ~71 → 6; từ `window_words` 28/12 đọc đúng 82–84 → 8, 85 → 9; 100 bài speechocean762: máy thấp hơn band suy từ điểm giám khảo 1,06 → 0,14 band, khớp 17% → 28%); máy chưa chấm trọng âm/ngữ điệu; có bài giám khảo chấm thì chỉnh lại. */
 const IELTS_PRON: [number, number][] = [[85, 9], [80, 8], [75, 7], [70, 6], [65, 5], [58, 4], [50, 3], [40, 2]];
 const IELTS: SpeakingRubric = {
     reader: "a teenager",
@@ -183,7 +186,7 @@ const fail = (status: number, code: string, message: string) => new AiActionErro
 const NO_SPEECH = "Máy không nghe ra lời nói, hãy nói to, rõ và gần micro hơn.";
 
 async function listen(r: ResponseIn, audio: Buffer, budgetS: number, deadlineS: number, signal: AbortSignal): Promise<SpeechT | null> {
-    const up = await post("/speech", { audio_b64: audio.toString("base64"), phone_caps: PRONUN_PHONE_CAPS, pron_budget_s: budgetS, deadline_s: deadlineS }, signal);
+    const up = await post("/speech", { audio_b64: audio.toString("base64"), phone_caps: PRONUN_PHONE_CAPS, window_words: PRONUN_WINDOW_WORDS, pron_budget_s: budgetS, deadline_s: deadlineS }, signal);
     if (up.status === 200) {
         if (Value.Check(Speech, up.body)) {
             const got = Value.Clean(Speech, up.body) as SpeechT;
