@@ -160,8 +160,9 @@ RAG, tool calling, prompt caching, đánh giá hallucination, tối ưu chi phí
   Trần: 30/30/30 theo PlatformSettings, mỗi lần soạn ≤ 500 bài học và ≤ 2.500 bài tập (BE 28/12, issue 21; 100/600 tới 28/12; `COURSE_OUTLINE_TOO_LARGE`);
   hạn `COURSE_OUTLINE_DEADLINE_MS` 470s (app chờ 480s). Live 4 cỡ: 8–24 giây, 3,7–26đ/dàn bài. Chưa có golden eval riêng.
   **2026-12-28 dàn bài > 100 bài học:** khung chia lượt (lượt tên khoá + tên chương, rồi từng nhóm chương ≤ 100 bài học song song, có nguồn thì gợi ý dải
-  khối theo tỉ lệ); bước kế hoạch chỉ gửi khung các chương có bài đang lên kế hoạch, 10/12 lượt song song; dạng bài ngoài danh sách là lỗi mềm (đổi dạng
-  dự phòng). Live 500 bài học × 5: không nguồn vi 103 giây ≈ 1.900đ, en 166 giây ≈ 1.550đ; có nguồn 200 bài học 69 giây ≈ 3.100đ.
+  khối theo tỉ lệ; khối, thứ tự, luật tài liệu xét một lần trên cả khoá đã ghép); bước kế hoạch chỉ gửi khung các chương có bài đang lên kế hoạch, 10/12
+  lượt song song; một nhóm hỏng thì huỷ các lượt còn lại; dạng bài ngoài danh sách là lỗi mềm (đổi dạng dự phòng). Live 500 bài học × 5: không nguồn vi
+  103 giây ≈ 1.900đ, en 166 giây ≈ 1.550đ; có nguồn (giáo trình Explorer A1, 200k ký tự) 145 giây ≈ 7.700đ, đoạn nguồn mỗi bài ≤ 2.320 ký tự.
   **2026-12-03:** quy mô từng chương: request nhận `module_sizes: [{lessons, activities_per_lesson}]` thay ba số đều
   (ba số cũ vẫn nhận; moov-app chỉ gửi `module_sizes` khi các chương khác cỡ). Kiểm đúng số bài học từng chương, số bài tập từng bài học.
   **2026-11-26 — gợi ý từng bước (nhánh `feat/moov-app-hint`)**: `POST /api/moov-app/activities/hint` (`src/evaluation/hint.ts`,

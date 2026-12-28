@@ -372,12 +372,118 @@ describe("dàn bài lớn (BE 28/12: tới 500 bài học)", () => {
             expect(skeletons).toHaveLength(3);
             expect(skeletons.filter((t) => t.includes("Write ONLY modules 1-4") && t.includes('\\"Chương 1\\", \\"Chương 2\\", \\"Chương 3\\", \\"Chương 4\\"'))).toHaveLength(1);
             expect(skeletons.filter((t) => t.includes("Write ONLY modules 5-5"))).toHaveLength(1);
-            // 100 bài học trở xuống: một lượt khung như cũ.
-            seen.length = 0;
-            await generateOutline({ ...base, source: null, modules: 4, lessons_per_module: 25, activities_per_lesson: 2 }).catch(() => null);
-            expect(seen.filter((t) => t.includes("course_outline_input")).every((t) => !t.includes("Write ONLY"))).toBe(true);
         } finally {
             spy.mockRestore();
+        }
+    });
+
+    // Mô phỏng model cho dàn bài lớn: lượt tên chương, lượt nhóm chương (bài k có khối [k, k] trừ các bài trong `skip`), lượt kế hoạch.
+    const bigModel = async (opts: { skip?: number[]; fail?: string; slow?: string; allSizes?: number[] } = {}) => {
+        const gateway = await import("../src/llm/gateway.js");
+        const seen: string[] = [];
+        let aborted = 0;
+        const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (o) => {
+            const text = String(o.messages.find((m) => m.role === "user")!.content);
+            seen.push(text);
+            const data = JSON.parse(/<data type="(?:course_outline_input|course_plan_input)">(.*)<\/data>/s.exec(text)![1]!);
+            const reply = (r: unknown) => ({ content: JSON.stringify(r), usage: { promptTokens: 1, completionTokens: 1 }, model: "m" }) as Awaited<ReturnType<typeof gateway.streamChat>>;
+            if (data.write_for) return reply({ lessons: data.write_for.map((n: number) => ({ n, plan: [entry("MCQ", `Chủ đề ${n}a`), entry("MATCH", `Chủ đề ${n}b`)] })) });
+            const sizes: number[] = data.module_sizes ? data.module_sizes.map((m: { lessons: number }) => m.lessons) : Array(data.modules).fill(data.lessons_per_module);
+            if (sizes.every((x) => x === 1) && !/Write ONLY/.test(text)) return reply({ ...(/topic_read/.test(text) ? { topic_read: "Toán lớp 3 cả năm" } : {}), title: "Khoá lớn", description: "Mô tả.", modules: sizes.map((_, i) => ({ title: `Chương ${i + 1}`, lessons: [{ title: `Mở đầu ${i + 1}`, objective: "Mục tiêu." }] })) });
+            const at = /Write ONLY modules (\d+)-/.exec(text)![1]!;
+            if (opts.fail === at) return reply({ broken: true });
+            if (opts.slow === at) {
+                return new Promise((_, reject) => o.signal!.addEventListener("abort", () => {
+                    aborted++;
+                    reject(new Error("aborted"));
+                }));
+            }
+            // Số thứ tự bài đầu nhóm trên cả khoá: cộng số bài của các chương trước nhóm.
+            const first = Number(at) - 1;
+            const all: number[] = opts.allSizes ?? [];
+            let n = all.slice(0, first).reduce((s, x) => s + x, 0);
+            return reply({ title: "x", description: "y", modules: sizes.map((count, i) => ({ title: `Tên khác ${i}`, lessons: Array.from({ length: count }, () => {
+                n++;
+                return { title: `Bài ${n}`, objective: `Mục tiêu ${n}.`, ...(opts.skip?.includes(n) ? {} : { blocks: [n, n] }) };
+            }) })) });
+        });
+        return { seen, spy, aborted: () => aborted };
+    };
+    const bookText = Array.from({ length: 125 }, (_, i) => `Bài ${i + 1}: Chủ đề số ${i + 1}\n` + `Nội dung bài ${i + 1}. `.repeat(30)).join("\n\n");
+
+    it("có nguồn: gợi ý dải khối theo nhóm, khối thiếu ở ranh giới nhóm điền trên cả khoá, source_range đúng khối", async () => {
+        expect(sourceBlocks(bookText)).toHaveLength(125);
+        const m = await bigModel({ skip: [100, 101], allSizes: [25, 25, 25, 25, 25] });
+        try {
+            const input = { ...base, source: { kind: "TEXT" as const, text: bookText }, modules: 5, lessons_per_module: 25, activities_per_lesson: 2 };
+            const { outline } = await generateOutline(input);
+            const lessons = outline.modules.flatMap((x) => x.lessons);
+            const blocks = sourceBlocks(bookText);
+            // Bài 100 (cuối nhóm 1) và 101 (đầu nhóm 2) không có khối: điền giữa bài 99 và bài 102, không lan ra cả nguồn.
+            expect(lessons[99]!.source_range).toEqual(sourceRange(blocks, [100, 100]));
+            expect(lessons[100]!.source_range).toEqual(sourceRange(blocks, [101, 101]));
+            expect(lessons[109]!.source_range).toEqual(sourceRange(blocks, [110, 110]));
+            const group2 = m.seen.find((t) => t.includes("Write ONLY modules 5-5"))!;
+            expect(group2).toContain("They are taught from about blocks [#101] to [#125] of source_text");
+            expect(m.seen.find((t) => t.includes("Write ONLY modules 1-4"))).toContain("They are taught from about blocks [#1] to [#100] of source_text");
+        } finally {
+            m.spy.mockRestore();
+        }
+    });
+
+    it("quy mô từng chương không đều: nhóm theo số bài học từng chương, đủ bài từng chương", async () => {
+        const allSizes = [30, 30, 30, 10, 25];
+        const m = await bigModel({ allSizes });
+        try {
+            const { outline } = await generateOutline({ ...base, source: null, modules: undefined, lessons_per_module: undefined, activities_per_lesson: undefined, module_sizes: allSizes.map((lessons) => ({ lessons, activities_per_lesson: 2 })) });
+            expect(outline.modules.map((x) => x.lessons.length)).toEqual(allSizes);
+            expect(outline.modules[4]!.lessons[0]!.title).toBe("Bài 101");
+            expect(outline.modules[4]!.lessons[24]!.plan.map((p) => p.topic)).toEqual(["Chủ đề 125a", "Chủ đề 125b"]);
+            expect(m.seen.filter((t) => /Write ONLY modules (1-4|5-5)\b/.test(t))).toHaveLength(2);
+            // Chủ đề gõ không dấu: lượt tên chương đọc, các nhóm nhận bản đã đọc và không phải đọc lại.
+            m.seen.length = 0;
+            await generateOutline({ ...base, source: null, topic: "toan lop 3 ca nam", modules: 5, lessons_per_module: 25, activities_per_lesson: 2 });
+            const groupCalls = m.seen.filter((t) => t.includes("Write ONLY"));
+            expect(m.seen[0]).toContain('Start the JSON object with "topic_read"');
+            expect(groupCalls).toHaveLength(2);
+            for (const t of groupCalls) {
+                expect(t).toContain('"topic":"Toán lớp 3 cả năm"');
+                expect(t).not.toContain("topic_read");
+            }
+        } finally {
+            m.spy.mockRestore();
+        }
+    });
+
+    it("một nhóm chương hỏng hẳn → 422 và huỷ các lượt còn lại", async () => {
+        const m = await bigModel({ fail: "5", slow: "1", allSizes: [25, 25, 25, 25, 25] });
+        try {
+            await expect(generateOutline({ ...base, source: null, modules: 5, lessons_per_module: 25, activities_per_lesson: 2 })).rejects.toMatchObject({ status: 422 });
+            await vi.waitFor(() => expect(m.aborted()).toBe(1));
+        } finally {
+            m.spy.mockRestore();
+        }
+    });
+
+    it("100 bài học trở xuống: một lượt khung như cũ", async () => {
+        const m = await bigModel({ allSizes: [25, 25, 25, 25] });
+        // Lượt khung một lượt không có "Write ONLY": trả khung đủ 4 chương.
+        m.spy.mockImplementation(async (o) => {
+            const text = String(o.messages.find((x) => x.role === "user")!.content);
+            m.seen.push(text);
+            const data = JSON.parse(/<data type="(?:course_outline_input|course_plan_input)">(.*)<\/data>/s.exec(text)![1]!);
+            const r = data.write_for
+                ? { lessons: data.write_for.map((n: number) => ({ n, plan: [entry("MCQ", `Chủ đề ${n}a`), entry("MATCH", `Chủ đề ${n}b`)] })) }
+                : { title: "Khoá", description: "Mô tả.", modules: Array.from({ length: 4 }, (_, i) => ({ title: `Chương ${i + 1}`, lessons: Array.from({ length: 25 }, (_, j) => ({ title: `Bài ${i * 25 + j + 1}`, objective: "Mục tiêu." })) })) };
+            return { content: JSON.stringify(r), usage: { promptTokens: 1, completionTokens: 1 }, model: "m" } as Awaited<ReturnType<typeof import("../src/llm/gateway.js").streamChat>>;
+        });
+        try {
+            const { outline } = await generateOutline({ ...base, source: null, modules: 4, lessons_per_module: 25, activities_per_lesson: 2 });
+            expect(outline.modules.flatMap((x) => x.lessons)).toHaveLength(100);
+            expect(m.seen.filter((t) => t.includes("course_outline_input"))).toHaveLength(1);
+            expect(m.seen.some((t) => t.includes("Write ONLY"))).toBe(false);
+        } finally {
+            m.spy.mockRestore();
         }
     });
 });
