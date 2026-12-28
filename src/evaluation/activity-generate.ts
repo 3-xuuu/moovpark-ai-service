@@ -1165,6 +1165,7 @@ const wordFormLesson = (input: ActivityGenerateRequestT) => input.requested_type
         return WORD_FORM.test(plain(text)) || (plain(text) === text ? VI_FORM_PLAIN : VI_FORM).test(text);
     });
 
+const articleLesson = (input: ActivityGenerateRequestT) => input.requested_type === "FILL_BLANK" && input.content_language === "en" && subjectKind(input.subject) === "language" && ARTICLES.test(plain(`${input.topic?.trim() || (input.objective ?? "")} ${teacherInstructions(input.instructions)}`));
 /** Bài điền tiếng Anh "điền chữ cái còn thiếu": server in từ khuyết chữ sau mỗi ô (letter-gaps.ts). */
 const gapLesson = (input: ActivityGenerateRequestT) => input.requested_type === "FILL_BLANK" && input.content_language === "en" && subjectKind(input.subject) === "language" && letterGapLesson(input, teacherInstructions(input.instructions));
 /** Bài điền tiếng Anh "sửa chữ viết hoa, dấu câu": mỗi dòng một câu sai, ô đứng sau câu (proofreading.ts). */
@@ -1511,6 +1512,38 @@ function reopenGaps(asked: string, options: { text: string; correct: boolean }[]
     const text = sentence.replace(bold, (m, inner: string, at: number) =>
         k < parts.length && inSentence(at, m) && choiceKey(inner.trim()) === parts[k] && !/(?:\b(?:verbs?|words?|nouns?|adjectives?|forms?|of)|(?<!\p{L})(?:từ|chữ|tiếng))\s*["“']?$/iu.test(sentence.slice(0, at)) ? (k++, "___") : m);
     return k === parts.length ? question.slice(0, from + end + 1) + text : asked;
+}
+
+/**
+ * Hai lỗi của bài điền tiếng Anh về "to be" (khoá Explorer A1 28/12): "{{1}} are eating" mà đáp án "They're" (4/18 lượt) thành "They're are eating" → bỏ chữ in thừa;
+ * "Fill in is or are." mà mọi ô đáp án là "There is"/"There are" (5/9 lượt) → lời dặn gọi đúng chữ phải gõ, kẻo em gõ "is" bị chấm sai.
+ */
+function fitBeVerb(text: string, blanks: { answers: string[] }[]): string {
+    const be = (a: string) => (/^(?:they|we|you)(?:['’]re| are)$/i.test(a) ? "are" : /^i(?:['’]m| am)$/i.test(a) ? "am" : /^(?:it|he|she|that|there)(?:['’]s| is)$/i.test(a) ? "is" : null);
+    // "{{1}} is the short form of it is": "is" ở đây là động từ của câu.
+    const once = text.replace(/(\{\{(\d+)\}\}) (are|am|is)\b(?!['’])(?! (?:(?:just|only) )?(?:(?:the|a) )?(?:short (?:for|form|way)|contract|same as)| (?:another way|how) )/g, (m, tag: string, n: string, verb: string) => (be(blanks[Number(n) - 1]?.answers[0]?.trim() ?? "") === verb ? tag : m));
+    if (!blanks.every((b) => /^there \p{L}+/iu.test(b.answers[0]!.trim()))) return once;
+    return once.split("\n").map((line) => (/\bthere\b/i.test(line) ? line : line.replace(/(?<!\p{L})([*"“‘']*)(is|was|isn['’]t|wasn['’]t)([*"”’']*) or ([*"“‘']*)(are|were|aren['’]t|weren['’]t)(?!\p{L})/giu, "$1There $2$3 or $4There $5"))).join("\n");
+}
+
+/** Bài mạo từ (a/an/the/không có gì): chỉ ở đây "-" mới nghĩa là "không điền gì"; ở bài từ ghép, số đếm ("well-known", "twenty-one") nó là dấu gạch nối phải gõ. */
+const ARTICLES = /\barticles?\b|\bmao tu\b|\ba ?(?:\/|,|or|and|hay|hoac|va) ?an\b|\b(?:un)?countable\b/;
+/** Ô không có từ nào để gõ: đáp án chỉ là "-" hay "no article", đứng riêng ngay trước một chữ ("He has got {{2}} black hair."). */
+const wordless = (text: string, blanks: { answers: string[] }[]) => blanks.flatMap((b, i) =>
+    (b.answers.every((a) => /^(?:[-–—∅Ø]|(?:no|zero) article|nothing)$/i.test(a.trim())) && !/^nothing$/i.test(b.answers[0]!.trim()) && new RegExp(String.raw`(?<![\p{L}\p{N}])\{\{${i + 1}\}\}[ \t]+\p{L}`, "u").test(text) ? [i + 1] : []));
+/** Bỏ các ô đó (chủ đề "a beard / - hair", khoá Explorer A1 28/12: 6/15 lượt, bảo model làm lại vẫn vậy), đánh số lại ô còn lại. */
+function dropWordless(text: string, blanks: { answers: string[] }[]): string {
+    const drop = wordless(text, blanks);
+    // Ô nào cũng vậy thì bỏ hết là không còn bài: contentProblem bảo model làm lại.
+    if (!drop.length || drop.length === blanks.length) return text;
+    const kept = blanks.map((_, i) => i + 1).filter((n) => !drop.includes(n));
+    blanks.splice(0, blanks.length, ...kept.map((n) => blanks[n - 1]!));
+    return text.replace(/\{\{(\d+)\}\}([ \t]+\p{L})?/gu, (_, k: string, next: string | undefined, at: number) => {
+        const n = Number(k);
+        if (!drop.includes(n)) return `{{${kept.indexOf(n) + 1}}}${next ?? ""}`;
+        const letter = (next ?? "").trimStart();
+        return /(?:^|[.!?\n])\s*$/.test(text.slice(0, at)) ? letter.toUpperCase() : letter;
+    });
 }
 
 const HELPER = /^(?:would|could|can|should|shall|will|may|must|is|are|am|was|were|do|does|did|has|have)(?:n['’]t)?$/i;
@@ -3500,6 +3533,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
                     `put each of {{1}}..{{${expected.length}}} exactly once in text where its answer goes`,
             );
         }
+        if (articleLesson(input)) text = dropWordless(text, blanks);
         // Ô so sánh hai số/hai lượng chỉ nhận "bé hơn" mà gợi ý/lời giải nói "nhỏ hơn", "ít hơn" (prod 22/12): em gõ theo gợi ý bị chấm sai → nhận cả nhóm.
         // Làm SAU bước che ô: thêm "<" trước đó thì bước che ô dò thấy "<" một lần và che nó, lộ đáp án ở chữ "bé hơn" còn lại (review 22/12).
         blanks.forEach((b, i) => {
@@ -3530,7 +3564,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
         // "Nước {{1}}iếng" (gi), "{{1}}on Tum" (tên riêng) không theo luật này.
         const exempt = blanks.some((b, i) => (b.answers[0] === "g" && rests[i]!.normalize("NFD").startsWith("i")) || (/^k$/i.test(b.answers[0]!) && breaksRule(`k${rests[i]}`)));
         const rule = exempt ? null : letters && asked.every((x) => initials.includes(x)) ? spellingRule(initials) : ruleLesson(input) ? spellingRules(asked) : null;
-        const printed = gapLesson(input) ? printGaps(spelled, blanks) : proofreads(input) ? printProof(spelled, blanks) : spelled;
+        const printed = gapLesson(input) ? printGaps(spelled, blanks) : proofreads(input) ? printProof(spelled, blanks) : input.content_language === "en" ? fitBeVerb(spelled, blanks) : spelled;
         if (printed.length > 1000) throw new Error(`text is too long: write shorter sentences, at most ${1000 - (printed.length - spelled.length)} characters in all`);
         return { text: printed, blanks, explanation: rule ?? str(explanation, "explanation", 1000) };
     },
@@ -4530,6 +4564,9 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     if (draft) return soft(`write only the final text of each pair, without a note to yourself (found "${draft}"); replace that pair with a right one`);
     if (long) return soft("explanation exceeds 1000 characters; keep only the steps the learner needs");
     if (aloud) return soft(`write the explanation as a clean final solution for the learner, without thinking aloud or correcting yourself (found "${aloud.trim()}")`);
+    if (type === "FILL_BLANK" && articleLesson(input) && wordless(String(c.text), c.blanks as { answers: string[] }[]).length) {
+        return soft("the blanks need no word, so the learner cannot know what to type there: blank the article or the noun where a real word is missing");
+    }
     if (type === "FILL_BLANK" && gapLesson(input)) {
         const shown = shownWord(title, String(c.text), c.blanks as { answers: string[] }[]);
         if (shown) return soft(`the title or a sentence already shows the practised word "${shown}", so the learner only copies it: describe it in other words`);
