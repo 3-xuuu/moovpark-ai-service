@@ -61,6 +61,8 @@ export const UNSEEN_STORY_PROMPT = stripComments(load("unseen-story-check.system
 export const MCQ_SOLVE_PROMPT = stripComments(load("mcq-solve.system.md"));
 /** Điền đáp số từ lớp 6: lượt riêng giải lại bài (không thấy đáp số), code so hai số. */
 export const NUMERIC_SOLVE_PROMPT = stripComments(load("numeric-solve.system.md"));
+/** ORDER: lượt riêng xếp lại các mục đã xáo để bắt bài xếp sai hay có hai bước đổi chỗ được. */
+export const ORDER_CHECK_PROMPT = stripComments(load("order-check.system.md"));
 /** Tài liệu có từ khoá bạo lực: lượt riêng hỏi đúng 1 câu "có phải tin bạo lực không" trước khi sinh bài/dàn bài. */
 export const SOURCE_SAFETY_PROMPT = stripComments(load("source-safety.system.md"));
 /** C13: có tài liệu mà chủ đề không có trong đó → lượt riêng hỏi "chủ đề có trong tài liệu không" (prompt sinh bài không giữ được luật này với tiếng Anh). */
