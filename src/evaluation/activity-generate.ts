@@ -1399,10 +1399,10 @@ const OFFER = /\bshall (?:i|we)\b|\bwould you like\b|\bdo you want\b|\b(?:how|wh
 function fixReplies(asked: string, options: { text: string; correct: boolean }[], explanation: string): string {
     const right = options.find((o) => o.correct)?.text ?? "";
     const aux = OWN_QUESTION.exec(asked)?.[1]?.toLowerCase();
-    const short = (t: string) => /^(yes|no)\b[,.!]?\s*(i|we|he|she|it|they)\s+([a-z]+?)(?:n['’]t|\s+not)?\W*$/iu.exec(t.trim().replace(/['’]m\b/iu, " am").replace(/['’]re\b/iu, " are").replace(/\bwon['’]t\b/iu, "will not"));
+    const short = (t: string) => /^(yes|no)\b[,.!]?\s*(i|we|he|she|it|they)\s+([a-z]+?)(?:n['’]t|\s+not)?\W*$/iu.exec(t.trim().replace(/['’]m\b/iu, " am").replace(/['’]re\b/iu, " are").replace(/\b(he|she|it)['’]s\b/iu, "$1 is").replace(/\bwon['’]t\b/iu, "will not"));
     const said = (t: string) => { const m = short(t); return m && /^(i|we)$/i.test(m[2]!) ? [m[0], m[1], m[3]] : null; };
     // "Look at Ben. Is he climbing the tree?": bài không có tranh nên "Yes, he is." và "No, he isn't." đều đáp được (khoá Explorer 28/12).
-    const scene = SCENE_QUESTION.exec(asked)?.[1]?.toLowerCase().slice(0, 2);
+    const scene = SCENE_QUESTION.exec(asked)?.[1]?.toLowerCase();
     let kept = explanation;
     const swap = (o: { text: string; correct: boolean }, ...replies: string[]) => {
         const text = replies.find((r) => !options.some((x) => choiceKey(x.text) === choiceKey(r)));
@@ -1427,7 +1427,7 @@ function fixReplies(asked: string, options: { text: string; correct: boolean }[]
             swap(o, ...(aux === "do" || aux === "have" ? [past!] : [present!, past!]));
         } else if (scene && short(right) && short(o.text)) {
             const [a, b] = [short(right)!, short(o.text)!];
-            if (a[1]!.toLowerCase() === b[1]!.toLowerCase() || a[2]!.toLowerCase() !== b[2]!.toLowerCase() || [a[3], b[3]].some((x) => x!.toLowerCase().slice(0, 2) !== scene)) continue;
+            if (a[1]!.toLowerCase() === b[1]!.toLowerCase() || a[2]!.toLowerCase() !== b[2]!.toLowerCase() || /^(i|we)$/i.test(b[2]!) || [a[3], b[3]].some((x) => x!.toLowerCase() !== scene)) continue;
             const one = /^(he|she|it)$/i.test(b[2]!);
             const no = /^no/i.test(o.text);
             const who = b[2]!.toLowerCase();

@@ -185,6 +185,10 @@ describe("lỗi soạn bài khác thấy ở giáo trình Explorer A1 (prod 27/1
         expect(dialogue("Is Anna skating?", "No, she isn't.", "Yes, she is.")).toBe("Yes, she does.");
         expect(dialogue("Are they waving at us?", "Yes, they are.", "No, they're not.")).toBe("No, they don't.");
         expect(dialogue("Was the dog sleeping?", "Yes, it was.", "No, it wasn't.")).toBe("No, it doesn't.");
+        expect(dialogue("Is she reading a book?", "Yes, she is.", "No, she's not.")).toBe("No, she doesn't.");
+        expect(dialogue("Were they playing football?", "No, they weren't.", "Yes, they were.")).toBe("Yes, they do.");
+        expect(dialogue("Is it raining now?", "Yes, it is.", "No, it isn't.")).toBe("No, it doesn't.");
+        expect(dialogue("Are you and Tom playing?", "Yes, we are.", "No, we aren't.")).toBe("No, I don't.");
         const three = toActivity(input("DIALOGUE", "Actions"), { title: "Actions", partnerName: "Ben", turns: [{ speaker: "PARTNER", text: "Is he climbing the tree?" }, { speaker: "STUDENT", options: [{ text: "Yes, he is.", correct: true }, { text: "No, he doesn't.", correct: false }, { text: "No, he isn't.", correct: false }] }], explanation: "We use is." });
         expect((three.content as { turns: { options: { text: string }[] }[] }).turns[1]!.options.map((o) => o.text).sort()).toEqual(["No, he doesn't.", "No, he hasn't.", "Yes, he is."]);
         // Không phải hỏi cảnh (hỏi sự thật, hỏi khả năng), câu sai đã lệch, khác ngôi: giữ.
