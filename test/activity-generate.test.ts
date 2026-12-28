@@ -910,7 +910,7 @@ describe("activity contract shape (trang 3–6)", () => {
         // Có cặp tính sai, kể cả cặp sẽ bị bỏ (lời giải có thể còn nhắc "18 − 6 = 11"); nối theo nhóm là hiểu sai dạng bài (review 24/12).
         expect(outcome([["18 − 6", "11"], ["15 − 4", "11"], ["12 − 5", "7"]])).toEqual({ hard: r11 });
         expect(outcome([["15 − 4", "11"], ["12 − 5", "7"], ["18 − 6", "11"], ["16 − 5", "11"]])).toEqual({ hard: r11 });
-        expect(outcome([["Cá voi", "Động vật có vú"], ["Con dơi", "Động vật có vú"], ["Đại bàng", "Chim"], ["Chim sẻ", "Chim"]])).toEqual({ hard: 'pairs right must not repeat (repeated: "Động vật có vú", "Chim")' });
+        expect(outcome([["Cá voi", "Động vật có vú"], ["Con dơi", "Động vật có vú"], ["Đại bàng", "Chim"], ["Chim sẻ", "Chim"]])).toEqual({ hard: expect.stringMatching(/^pairs right must not repeat \(repeated: "Động vật có vú", "Chim"\); .*cannot sort words into groups/) });
         // Hai cặp khác chữ mà cùng giá trị (đo 27/12: "1/2 ↔ 2/4", "4/8 ↔ 1/2"): nối chéo vẫn đúng. Phép tính ở cả hai vế thì vẫn phân biệt được, chữ thì không xét.
         expect(outcome([["1/2", "2/4"], ["3/5", "6/10"], ["2/3", "4/6"], ["4/8", "1/2"]])).toEqual({ soft: `pair 4 has the same value as an earlier pair, so its items fit that pair too${replace}`, lefts: ["1/2", "3/5", "2/3"] });
         expect(outcome([["$\\frac{1}{2}$", "0,5"], ["3/4", "0,75"], ["$\\frac{2}{4}$", "0,50"]])).toMatchObject({ lefts: ["$\\frac{1}{2}$", "3/4"] });

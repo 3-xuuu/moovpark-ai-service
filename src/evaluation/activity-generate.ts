@@ -18,6 +18,7 @@ import { fixVerseQuestion, poemRules } from "./vi-poem-rules.js";
 import { RHYME_WORDS } from "./vi-rhyme-words.js";
 import { INITIAL_PHRASES, initialOf, initialPhrases, markTerms, misspell, soundFacts, THANH_NGU, TONE_FACTS, TU_GHEP, TU_LAY, TUC_NGU, unmark, withoutTerms } from "./vi-word-banks.js";
 import { fixStressQuestion } from "./en-stress.js";
+import { GAPPED_NOTE, LETTER_GAP_RULE, letterGapLesson, printGaps, shownWord } from "./letter-gaps.js";
 
 /**
  * activity-generate — sinh 1 Activity cho Moov App Studio theo hợp đồng dữ liệu V2
@@ -984,6 +985,9 @@ const wordFormLesson = (input: ActivityGenerateRequestT) => input.requested_type
         return WORD_FORM.test(plain(text)) || (plain(text) === text ? VI_FORM_PLAIN : VI_FORM).test(text);
     });
 
+/** Bài điền tiếng Anh "điền chữ cái còn thiếu": server in từ khuyết chữ sau mỗi ô (letter-gaps.ts). */
+const gapLesson = (input: ActivityGenerateRequestT) => input.requested_type === "FILL_BLANK" && input.content_language === "en" && subjectKind(input.subject) === "language" && letterGapLesson(input, teacherInstructions(input.instructions));
+
 export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWritten: string[] = []): LlmMessage[] {
     const labels = mediaLabels(input.available_media, input.source?.text);
     // writing_guide chỉ có dạng đề không hình; máy chấm chỉ đọc chữ của đề.
@@ -1066,10 +1070,13 @@ export function buildActivityMessages(input: ActivityGenerateRequestT, alreadyWr
                   : ""
           }`
         : null;
-    const forms = wordFormLesson(input)
+    const gaps = gapLesson(input) ? LETTER_GAP_RULE : null;
+    const forms = !gaps && wordFormLesson(input)
         ? 'This lesson drills the form of a word, and several words would fit a bare gap. Right after every gap that takes a changed form of a word, write the base word in brackets, for example "She {{1}} (go) to school by bus." (answer "goes"), "My house is {{2}} (big) than yours.", "Her {{3}} (decide) surprised us." Never join the base word to the gap ("decide{{3}}"). No brackets after a gap for a word that never changes form ("since", "already", "than", "who", "often"), or when the learner rewrites a sentence that is printed in full just above the gap.'
         : null;
-    const notes = [script, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling, tones, times, forms].filter(Boolean).join("\n");
+    // "Match people with hobbies": model cho cả 4–5 người cùng nói, giọng đọc chỉ có hai (prod 27/12: 3/5 lượt 422).
+    const cast = input.requested_type === "LISTENING" ? "Only one or two people speak in the script (with two: one female voice, one male voice). When the task is about more people, such as matching people with hobbies, these speakers talk about the others by name; the others never speak." : null;
+    const notes = [script, cast, lostPicturesRule(data.source_text, !!images), rhymes, verse, bank, spelling, tones, times, forms, gaps].filter(Boolean).join("\n");
     return [
         { role: "system", content: `${PROMPT_COMMON.trim()}\n\n${TYPE_PROMPTS.get(input.requested_type) ?? ""}${blockNamesPrompt(input.requested_type, input.content_language)}` },
         {
@@ -1199,6 +1206,75 @@ function markedLetters(question: string, options: { text: string }[]): string {
     for (const o of options) if (PART_BOLD.test(o.text)) o.text = o.text.replaceAll("**", "");
     const text = marked.some((m) => !question.includes(m)) ? `${question}\n\n${marked.join(" · ")}` : question;
     return /\*\*/.test(text) && !/<u>/i.test(text) ? text.replace(UNDERLINED, (w) => (/^u/i.test(w) ? "bold" : "in đậm")) : text;
+}
+
+const COMPLETE = /\b(?:complete|fill)\b|\bmissing words?\b|\bcorrect (?:\w+ ){0,3}forms?\b|\bgaps?\b|\bblanks?\b|điền|hoàn (?:thành|chỉnh) (?:các )?(?:câu|đoạn)|chỗ trống/iu;
+/**
+ * Đề bảo hoàn thành câu mà câu đã điền sẵn đáp án in đậm ("Yesterday, I **went** to the park and I **saw** a big dog.", đáp án "went / saw", prod 27/12: 2/6 bài động từ
+ * bất quy tắc có 2–3 ô): trả lại chỗ trống. Chỉ xét chữ in đậm nằm trong câu đứng SAU lời dặn, khi mọi phần của đáp án đúng đều in đậm ở đó, đúng thứ tự, và không phần nào
+ * của lựa chọn sai in đậm. Chữ in đậm trong lời dặn hay sau "the verb", "of" là chữ được hỏi tới ("the past simple form of **cut**", đáp án cũng là "cut").
+ */
+function reopenGaps(asked: string, options: { text: string; correct: boolean }[]): string {
+    const question = asked.normalize("NFC");
+    const right = options.filter((o) => o.correct);
+    const bold = /\*\*(.+?)\*\*/gu;
+    const told = COMPLETE.exec(question.replace(bold, (m) => " ".repeat(m.length)));
+    if (right.length !== 1 || GAP.test(question) || !told) return asked;
+    const from = told.index + told[0].length;
+    const end = question.slice(from).search(/[:.?!\n]/);
+    if (end < 0) return asked;
+    const split = (o: { text: string }) => o.text.split(/\s*[/,;]\s*|\s+[–-]\s+/).filter(Boolean).map((x) => choiceKey(x));
+    const parts = split(right[0]!);
+    const others = options.filter((o) => !o.correct).flatMap(split).filter((x) => !parts.includes(x));
+    const sentence = question.slice(from + end + 1);
+    if ([...sentence.matchAll(bold)].some((m) => others.includes(choiceKey(m[1]!.trim())))) return asked;
+    let k = 0;
+    // Chữ in đậm đứng một mình ("the correct past form: **cut**") hay được lời dặn gọi tới ("the verb in bold") là chữ được hỏi, không phải chỗ đã điền sẵn.
+    if (/\bbold\b|in đậm/iu.test(question)) return asked;
+    const inSentence = (at: number, m: string) => {
+        const line = sentence.slice(sentence.lastIndexOf("\n", at) + 1).split("\n")[0]!.replace(m, " ");
+        return (line.match(/\p{L}+/gu) ?? []).length >= 3;
+    };
+    const text = sentence.replace(bold, (m, inner: string, at: number) =>
+        k < parts.length && inSentence(at, m) && choiceKey(inner.trim()) === parts[k] && !/(?:\b(?:verbs?|words?|nouns?|adjectives?|forms?|of)|(?<!\p{L})(?:từ|chữ|tiếng))\s*["“']?$/iu.test(sentence.slice(0, at)) ? (k++, "___") : m);
+    return k === parts.length ? question.slice(0, from + end + 1) + text : asked;
+}
+
+const OWN_QUESTION = /\b(do|did|are|were|have|can|could|will|would)\s+you\b[^?]*\?\W*$/iu;
+const OFFER = /\bshall (?:i|we)\b|\bwould you like\b|\bdo you want\b|\b(?:how|what) about\b[^?]*ing\b|\bcan i (?:get|bring|help|make|buy)\b/iu;
+/**
+ * Câu hỏi về chính em thì "Yes, I did." và "No, I didn't." đều đáp được, "Shall I buy some balloons?" thì "Yes, please!" và "No, thank you." cũng vậy (prod 27/12: 3 bài
+ * chấm sai câu đáp đúng). Đổi lựa chọn sai đó thành câu đáp lệch trợ động từ hay lệch tình huống. Trả lời giải đã bỏ câu nhắc tới lựa chọn bị đổi.
+ */
+function fixReplies(asked: string, options: { text: string; correct: boolean }[], explanation: string): string {
+    const right = options.find((o) => o.correct)?.text ?? "";
+    const aux = OWN_QUESTION.exec(asked)?.[1]?.toLowerCase();
+    const said = (t: string) => /^(yes|no)\b[,.!]?\s*(?:i|we)\s+([a-z]+?)(?:n['’]t|\s+not)?\W*$/iu.exec(t.trim().replace(/['’]m\b/iu, " am").replace(/['’]re\b/iu, " are").replace(/\bwon['’]t\b/iu, "will not"));
+    let kept = explanation;
+    const swap = (o: { text: string; correct: boolean }, ...replies: string[]) => {
+        const text = replies.find((r) => !options.some((x) => choiceKey(x.text) === choiceKey(r)));
+        if (!text) return;
+        const old = o.text.trim().replace(/[.!?]+$/, "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/['’]/g, "['’]");
+        // Chỉ giữ các câu trọn vẹn đứng trước chỗ nhắc tới, bỏ hết phần sau của dòng: cắt giữa dòng dễ để lại câu cụt ("We answer \"Yes, I did.").
+        kept = kept.split("\n").flatMap((line) => {
+            const at = line.search(new RegExp(old, "iu"));
+            if (at < 0) return [line];
+            const head = line.slice(0, at);
+            const ends = [...head.matchAll(/(?<!\d|\be\.g|\bi\.e)[.!?]["'”’)]*(?=\s+["'“‘(]?(?:\p{Lu}|$))/gu)].map((m) => m.index + m[0].length).filter((end) => (head.slice(0, end).match(/["“”]/g) ?? []).length % 2 === 0);
+            return ends.length ? [head.slice(0, ends.at(-1))] : [];
+        }).join("\n");
+        o.text = text;
+    };
+    for (const o of options) {
+        if (o.correct) continue;
+        const [a, b] = [said(right), said(o.text)];
+        if (aux && a && b && a[1]!.toLowerCase() !== b[1]!.toLowerCase() && a[2]!.toLowerCase().slice(0, 2) === b[2]!.toLowerCase().slice(0, 2)) {
+            const yes = /^yes/i.test(o.text);
+            const [present, past] = yes ? ["Yes, I do.", "Yes, I was."] : ["No, I don't.", "No, I wasn't."];
+            swap(o, ...(aux === "do" || aux === "have" ? [past!] : [present!, past!]));
+        } else if (OFFER.test(asked) && !/^no\b/i.test(right) && /^no\b,?\s*thank/iu.test(o.text)) swap(o, ...(/thank/i.test(asked) ? [] : ["You're welcome."]), "Yes, I did.");
+    }
+    return kept.trim() || `"${right}" is the reply that fits.`;
 }
 
 const LETTER_OPTION = /^\(?[A-Ha-h][.)]?$/;
@@ -2643,6 +2719,11 @@ function readingQuestions(raw: unknown, rng: () => number, input: ActivityGenera
         } else if (q.kind === "FILL") {
             out.answers = withTypedForms(list(q.answers, `${f}.answers`, 1, 10).map((a, j) => str(a, `${f}.answers[${j}]`, 100)), input.content_language, undefined, unmarked);
             out.caseSensitive = q.caseSensitive === true;
+            // Một ô trả lời mà câu có hai chỗ trống ("Mia wanted to ___ the boats in the ___.", answers ["see", "sea"], prod 27/12): máy nhận "see" hay "sea" đều đúng.
+            // "Mia lives in ___ ___." (đáp án "New York") là một chỗ trống; "__init__" không phải chỗ trống.
+            const gapsIn = (x: string) => x.match(/(?<![\p{L}\p{N}_])_{2,}(?:(?:[ \t]+|-)_{2,})*(?![\p{L}\p{N}_])/gu) ?? [];
+            const gaps = gapsIn(out.prompt);
+            if (gaps.length > 1 && ((out.answers?.length ?? 0) > 1 || out.prompt.split(/[.!?]\s/).some((x) => gapsIn(x).length > 1))) throw new Error(`${f} has ${gaps.length} gaps but the learner types one answer: keep only one gap in each FILL question and write the other words out`);
         } else {
             throw new Error(`${f}.kind must be MCQ, TFNG or FILL`);
         }
@@ -2675,8 +2756,9 @@ const BUILDERS: Record<SupportedType, Builder> = {
     MCQ(o, rng, input) {
         const multiple = o.multiple === true;
         const options = choices(o.options, "options", 2, 8, multiple, rng);
-        const question = dropListedOptions(str(o.question, "question", 4000), options);
         const language = subjectKind(input.subject) === "language";
+        const written = dropListedOptions(str(o.question, "question", 4000), options);
+        const question = language ? reopenGaps(written, options) : written;
         const stress = !multiple && language ? fixStressQuestion(question, options, input.content_language === "vi", rng, requestedCount("MCQ", input.instructions) ? 0 : 4) : null;
         if (stress) {
             const content = { prompt: [{ type: "TEXT", markdown: stress.question }], options: stress.options.map((x, i) => ({ id: "abcdefgh"[i]!, ...x })), multiple, explanation: stress.explanation, answer_expression: null };
@@ -2684,11 +2766,18 @@ const BUILDERS: Record<SupportedType, Builder> = {
             return content;
         }
         const spelled = multiple ? null : fixSpellingOptions(question, options, bankInitials(input));
+        // Đọc lời giải sau cùng: bài trọng âm, chính tả có lời giải do code viết nên model để trống cũng được. "Which reply is NOT polite?" thì "No, thank you." là lựa chọn sai đúng nghĩa.
+        const offer = language && !multiple && input.content_language === "en" && OFFER.test(question) && !/\bnot\b|n['’]t\b|\bwrong\b|\bincorrect\b|\bexcept\b/i.test(question);
+        const reason = () => {
+            const draft = nameOptions(str(o.explanation, "explanation", EXPLANATION_DRAFT_MAX), question, o.options);
+            return offer ? fixReplies(question, options, draft) : draft;
+        };
+        const explanation = spelled ?? reason();
         return {
             prompt: [{ type: "TEXT", markdown: (language ? markedLetters : (q: string) => q)(unboldAnswer(fixVerseQuestion(question, options.filter((x) => x.correct).map((x) => x.text)), options), options) }],
             options,
             multiple,
-            explanation: spelled ?? nameOptions(str(o.explanation, "explanation", EXPLANATION_DRAFT_MAX), question, o.options),
+            explanation,
             // Chỉ để contentProblem kiểm đáp số (không bắt buộc); toActivity xoá trước khi trả BE.
             answer_expression: multiple ? null : typeof o.answer_expression === "number" ? String(o.answer_expression) : typeof o.answer_expression === "string" ? o.answer_expression.slice(0, 300) : null,
         };
@@ -2804,7 +2893,9 @@ const BUILDERS: Record<SupportedType, Builder> = {
         const initials = lessonInitials(input, title);
         const spelled = letters ? blankInitials(shown, blanks, initials, bankInitials(input).length > 0) : shown;
         const rule = letters && blanks.every((b) => initials.includes(b.answers[0]!.toLowerCase())) ? spellingRule(initials) : null;
-        return { text: spelled, blanks, explanation: rule ?? str(explanation, "explanation", 1000) };
+        const printed = gapLesson(input) ? printGaps(spelled, blanks) : spelled;
+        if (printed.length > 1000) throw new Error(`text is too long: write shorter sentences, at most ${1000 - (printed.length - spelled.length)} characters in all`);
+        return { text: printed, blanks, explanation: rule ?? str(explanation, "explanation", 1000) };
     },
     MATCH(o, _rng, input) {
         let pairs = list(o.pairs, "pairs", 2, 10).map((x, i) => {
@@ -2845,6 +2936,9 @@ const BUILDERS: Record<SupportedType, Builder> = {
             o.pairs = (o.pairs as unknown[]).filter((_, i) => keep[i]);
             pairs = pairs.filter((_, i) => keep[i]);
         }
+        const sorted = !numeric && pairs.length >= 4 && new Set(pairs.map((p) => choiceKey(p.right))).size * 2 <= pairs.length;
+        // "/g/ hay /dʒ/": xếp từ vào nhóm không làm được bằng ghép cặp, báo "must not repeat" thì model viết lại y cũ (27/12: 3/3 lượt 422).
+        if (sorted) throw new Error(`${repeats(pairs.map((p) => p.right), "pairs right")}; this activity joins one left item to one right item, so it cannot sort words into groups: pair each word with its own short meaning instead, and say in the explanation which group each word belongs to`);
         unique(pairs.map((p) => p.left), "pairs left");
         unique(pairs.map((p) => p.right), "pairs right");
         const content = {
@@ -2911,8 +3005,10 @@ const BUILDERS: Record<SupportedType, Builder> = {
             answer_expression: expression,
         };
     },
-    DIALOGUE(o, rng) {
+    DIALOGUE(o, rng, input) {
         const partnerName = str(o.partnerName, "partnerName", 100);
+        let turnText = "";
+        let explanation = str(o.explanation, "explanation", 1000);
         let previous: { speaker: string; correct?: string } | null = null;
         const turns = list(o.turns, "turns", 2, 20).map((x, i) => {
             const t = obj(x, `turns[${i}]`);
@@ -2924,16 +3020,18 @@ const BUILDERS: Record<SupportedType, Builder> = {
                     throw new Error(`turns[${i}] (PARTNER) repeats the correct reply of the STUDENT turn before it; react to that reply without repeating it`);
                 }
                 previous = { speaker: "PARTNER" };
+                turnText = text;
                 return { id: `t${i + 1}`, speaker: "PARTNER", text, audioMediaId: null, options: [] as unknown[] };
             }
             if (t.speaker !== "STUDENT") throw new Error(`turns[${i}].speaker must be PARTNER or STUDENT`);
             if (previous?.speaker === "STUDENT") throw new Error(`turns[${i - 1}] and turns[${i}] are both STUDENT; put a PARTNER turn between them`);
             const options = choices(t.options, `turns[${i}].options`, 2, 4, false, rng);
+            if (input.content_language === "en" && previous?.speaker === "PARTNER") explanation = fixReplies(turnText, options, explanation);
             previous = { speaker: "STUDENT", correct: options.find((x) => x.correct)?.text };
             return { id: `t${i + 1}`, speaker: "STUDENT", text: null, audioMediaId: null, options: options as unknown[] };
         });
         if (!turns.some((t) => t.speaker === "STUDENT")) throw new Error("turns need at least one STUDENT turn");
-        return { partnerName, turns, explanation: str(o.explanation, "explanation", 1000) };
+        return { partnerName, turns, explanation };
     },
     WRITING(o, _rng, input) {
         const guide = input.writing_guide;
@@ -3069,7 +3167,7 @@ const BUILDERS: Record<SupportedType, Builder> = {
             if (!text) throw new Error(`script[${i}].text is empty`);
             return { id: `l${i + 1}`, speaker, voice, text };
         });
-        if (voices.size > 2) throw new Error(`use at most 2 speakers, you used ${voices.size}`);
+        if (voices.size > 2) throw new Error(`use at most 2 speakers, you used ${voices.size}: keep one woman or girl and one man or boy; when the task is about more people (who likes what, who does what), these two talk about the others by name and the others never speak`);
         if (voices.size === 2 && new Set(voices.values()).size === 1) throw new Error("the two speakers need different voices: make one female and one male so learners can tell them apart");
         const chars = script.reduce((n, l) => n + l.text.length, 0);
         if (chars > LISTENING_MAX_CHARS) throw new Error(`the script is ${chars} characters, more than ${LISTENING_MAX_CHARS}; shorten it`);
@@ -3621,6 +3719,10 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     if (draft) return soft(`write only the final text of each pair, without a note to yourself (found "${draft}"); replace that pair with a right one`);
     if (long) return soft("explanation exceeds 1000 characters; keep only the steps the learner needs");
     if (aloud) return soft(`write the explanation as a clean final solution for the learner, without thinking aloud or correcting yourself (found "${aloud.trim()}")`);
+    if (type === "FILL_BLANK" && gapLesson(input)) {
+        const shown = shownWord(title, String(c.text), c.blanks as { answers: string[] }[]);
+        if (shown) return soft(`the title or a sentence already shows the practised word "${shown}", so the learner only copies it: describe it in other words`);
+    }
     if (type === "FILL_BLANK" && letterLesson(input, title)) {
         // Ô chỉ có phụ âm đầu ("tr") mà đứng riêng như một chữ (tester 21/12: "Con {{2}} là bạn của em"): học sinh không biết chữ nào cần điền.
         const text = String(c.text);
@@ -4154,7 +4256,8 @@ export function fillInBlanks(c: Record<string, unknown>, ns: number[]): Record<s
     const blanks = c.blanks as { answers: string[] }[];
     const keep = blanks.map((_, i) => i + 1).filter((n) => !ns.includes(n));
     if (!ns.length || !keep.length || ns.some((n) => /\{\{|\}\}/.test(blanks[n - 1]?.answers[0] ?? "{{"))) return null;
-    const text = String(c.text).replace(/\{\{(\d+)\}\}/g, (m, k: string) => (ns.includes(Number(k)) ? (blanks[Number(k) - 1]?.answers[0] ?? m) : `{{${keep.indexOf(Number(k)) + 1}}}`));
+    // Bài khuyết chữ: ô điền sẵn thì bỏ luôn từ khuyết in sau ô.
+    const text = String(c.text).replace(new RegExp(String.raw`\{\{(\d+)\}\}(${GAPPED_NOTE})`, "g"), (m, k: string, note: string) => (ns.includes(Number(k)) ? (blanks[Number(k) - 1]?.answers[0] ?? m) : `{{${keep.indexOf(Number(k)) + 1}}}${note}`));
     return text.length > 1000 ? null : { ...c, text, blanks: keep.map((n) => blanks[n - 1]!) };
 }
 type Verdict = { n: number; verdict: "given" | "open" | "wrong" | "swap"; why: string; answer: string };
@@ -4318,7 +4421,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
     const rhymes = input.requested_type === "FILL_BLANK" && !tones.length ? lessonRhymes(input) : [];
     const bankLetters = letters ? bankInitials(input) : [];
     // Bài luyện dấu, âm đầu, vần: khung từ in sẵn đúng cái em phải chọn, và các bài này đã có lượt kiểm nghĩa riêng.
-    const story = needsStoryCheck(input) && !tones.length && !letters && !rhymes.length;
+    const story = needsStoryCheck(input) && !tones.length && !letters && !rhymes.length && !gapLesson(input);
     const checkedStory = new WeakSet<Activity>();
     /** Bài đã qua lượt kiểm truyện (bài điền có thể được thêm khung từ), hoặc phần không ai trả lời được. */
     const settle = async (a: Activity): Promise<Activity | { missing: string }> => {
