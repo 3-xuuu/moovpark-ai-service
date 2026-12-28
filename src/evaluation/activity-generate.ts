@@ -794,14 +794,14 @@ const rotated = <T>(words: readonly T[]): T[] => {
     return [...words.slice(k), ...words.slice(0, k)];
 };
 const ASKED_BOX = /(?<!(?<!\p{L})(?:không|khong|ko|đừng|bỏ|bo|no|not|without)(?!\p{L})[^.,;\n]{0,20})(?<!\p{L})(?:khung từ|khung tu|hộp từ|(?<!(?:phu|ket|to) )hop tu|(?:từ|tu) (?:cho|có|co|gợi ý|goi y) (?:sẵn|san|trước|truoc)(?! (?:trong|ở|o) (?!(?:khung|hộp|hop|bảng|bang|box)))|(?:cho|có|co) (?:sẵn|san|trước|truoc) (?:(?:\d+|các|cac|một số|mot so) )?(?:từ|tu)|word ?(?:bank|box)|(?:words|choose|pick|select) (?:in|from) (?:the|a) box)(?!\p{L})/iu;
-// Bài chia động từ: ô là dạng đã chia, in ra khung là in luôn đáp án (review 27/12).
+// Bài chia động từ (dặn trong lời giáo viên, hoặc từ gốc trong ngoặc cạnh ô): ô là dạng đã chia, in ra khung là in luôn đáp án (review 27/12).
 const CHANGES_FORM = /(?<!\p{L})(?:chia|dạng đúng|dang dung|đúng dạng|dung dang|ngoặc|ngoac|nguyên mẫu|nguyen mau|(?:correct|right|base) (?:form|verb)s?|brackets?)(?!\p{L})/iu;
 const OWN_BOX = /^[^{}\n]*(?:word ?(?:bank|box)|(?<!\p{L})box|từ cho sẵn|khung từ)[^{}\n]*[/|,][^{}\n]*$/imu;
 /** Giáo viên dặn cho sẵn khung từ mà model quên (prod 27/12: 6/8 bài): thêm khung ở đầu bài. Bài luyện dấu, luyện vần thì thôi: bước sau còn đổi ô. */
 function askedWordBox(c: C, input: ActivityGenerateRequestT): C {
     const asked = teacherInstructions(input.instructions);
     const text = String(c.text);
-    if (!ASKED_BOX.test(asked) || CHANGES_FORM.test(asked) || OWN_BOX.test(text) || practisedTones(input).length || lessonRhymes(input).length) return c;
+    if (!ASKED_BOX.test(asked) || CHANGES_FORM.test(asked) || /\}\}\s*\(/.test(text) || OWN_BOX.test(text) || practisedTones(input).length || lessonRhymes(input).length) return c;
     const flat = (t: string) => ` ${t.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
     if ((c.blanks as { answers: string[] }[]).every((b) => flat(text).includes(flat(b.answers[0]!)))) return c;
     return withWordBox(c, input.content_language) ?? c;
@@ -2655,7 +2655,9 @@ function readingQuestions(raw: unknown, rng: () => number, input: ActivityGenera
             out.multiple = q.multiple === true;
             out.options = choices(q.options, `${f}.options`, 2, 6, out.multiple, rng);
         } else if (q.kind === "TFNG") {
-            const answer = String(q.answer ?? "").trim().toUpperCase().replace(/[\s-]+/g, "_");
+            // Bài nghe chỉ có câu đúng/sai: model hay ghi theo khuôn MCQ, options "True"/"False" có correct, không có answer (28/12: 4/16 lượt thành 422).
+            const ticked = (Array.isArray(q.options) ? q.options : []).filter((o) => (o as C | null)?.correct === true) as C[];
+            const answer = String(q.answer ?? (ticked.length === 1 ? ticked[0]!.text : "")).trim().toUpperCase().replace(/[\s-]+/g, "_");
             if (answer !== "TRUE" && answer !== "FALSE" && answer !== "NOT_GIVEN") throw new Error(`${f}.answer must be TRUE, FALSE or NOT_GIVEN`);
             out.answer = answer;
         } else if (q.kind === "FILL") {

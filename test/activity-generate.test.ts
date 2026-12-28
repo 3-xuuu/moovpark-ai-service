@@ -4435,6 +4435,10 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         expect(make("dạng đúng sai", ["TRUE", "FALSE", "TRUE"])).not.toThrow();
         expect(make("dạng đúng sai", ["FALSE", "FALSE", "FALSE"])).toThrow(/meets both TRUE and FALSE/);
         expect(make("dạng đúng sai", ["FALSE"])).not.toThrow();
+        // Model ghi câu đúng/sai theo khuôn trắc nghiệm (28/12): lấy lựa chọn được đánh dấu; không rõ thì vẫn là lỗi.
+        const ticked = (...right: string[]) => toActivity(ofType("PASSAGE", { instructions: "1 câu đúng sai" }), { title: "Đọc hiểu", passage: "Tom likes blue.", explanation: "Giải thích.", questions: [{ kind: "TFNG", prompt: "Tom likes red.", options: ["True", "False", "Not Given"].map((text) => ({ text, correct: right.includes(text) })) }] }).content.questions;
+        expect([ticked("False"), ticked("Not Given")]).toMatchObject([[{ kind: "TFNG", answer: "FALSE", options: null }], [{ answer: "NOT_GIVEN" }]]);
+        for (const right of [[], ["True", "False"]]) expect(() => ticked(...right)).toThrow(/must be TRUE, FALSE or NOT_GIVEN/);
         // Lượt kiểm bỏ câu FALSE thì còn 2 câu TRUE: vẫn trả bài như trước, không thành 422 (review 27/12).
         expect(make("dạng đúng sai", ["TRUE", "TRUE"])).not.toThrow();
         expect(["4 câu dễ, 2 câu vừa, 2 câu khó", "4 câu nhận biết, 2 câu thông hiểu, 2 câu vận dụng", "5 câu dễ, 3 câu trung bình, 2 câu khó", "bài đọc 5 câu, trong đó 2 câu khó", "bài gồm 6 câu, trong đó 2 câu đúng sai", "10 câu trắc nghiệm gồm 5 câu dễ, 5 câu khó", "10 câu: 5 câu trắc nghiệm, 5 câu điền"].map((t) => requestedCount("PASSAGE", t))).toEqual([8, 8, 10, 5, 6, 10, 10]);
@@ -4456,6 +4460,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         for (const t of ["ket hop tu vung va ngu phap", "bai phu hop tu lop 3 den lop 5", "chỉ dùng từ có sẵn trong bài đọc", "dung tu co san trong tai lieu", "giới từ: in the box, on the table", "write the missing word in the box", "đừng cho sẵn từ", "bỏ khung từ"]) expect(make(t), t).toBe("A {{1}} says moo. A {{2}} can fly.");
         // Bài chia động từ: khung in dạng đã chia là in luôn đáp án (review 27/12).
         const verbs = "A {{1}} (cow) says moo. A {{2}} (bird) can fly.";
+        expect(make("điền từ cho sẵn: go, play", verbs)).toBe(verbs);
         for (const t of ["chia động từ cho sẵn trong ngoặc", "điền dạng đúng của từ cho sẵn", "dien dang dung cua tu cho san", "cho sẵn khung từ, chia đúng dạng quá khứ", "word bank, use the correct form"]) expect(make(t, verbs), t).toBe(verbs);
         expect(make("điền từ cho sẵn trong khung")).toBe(box);
         for (const t of ["từ cho sẵn: dog, cat, fish", "có khung từ: 5 từ, trong đó 3 từ thừa"]) expect(make(t), t).toBe(box);
