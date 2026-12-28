@@ -196,16 +196,30 @@ export type SourceBlock = { start: number; end: number };
 const BLOCK_MIN = 300;
 const BLOCK_MAX = 1500;
 // Dòng mở đầu một phần của giáo trình: "# …", "Chương 2", "Bài 1.", "Unit 3", "1.2. Tạo dự án". Ranh giới chữ không dùng \b (chỉ biết ASCII).
-const HEADING = /^(?:#{1,6}\s|(?:chương|bài|phần|chủ đề|tiết|chapter|lesson|unit|part|section|module|topic)\s*[\dIVX]+(?![\p{L}\p{N}])|\d+\.\d+(?:\.\d+)*\.?\s+\p{L})/iu;
+const HEADING = /^(?:#{1,6}\s|(?:chương|bài|phần|chủ đề|tiết|chapter|lesson|unit|part|section|module|topic|buổi|tuần|week|session)\s*[\dIVX]+(?![\p{L}\p{N}])|\d+\.\d+(?:\.\d+)*\.?\s+\p{L})/iu;
+
+const lineAt = (text: string, at: number) => text.slice(at, at + 200).split("\n", 1)[0]!.trim();
+/**
+ * Dòng "# …" in lại từ 3 lần là đầu bảng của file PDF ("# Dạng bài Đề bài luyện tập Đáp án chuẩn" ở mỗi trang), không mở bài mới: cắt ở đó thì tên bài và dòng từ vựng đứng riêng
+ * một khối ngắn, model bỏ sót (giáo trình Explorer A1 27/12: 5/6 bài học mất dòng từ vựng). Dòng ngắn ("# Grammar" ở mỗi Unit) vẫn là tiêu đề.
+ */
+function repeatedHeads(text: string): Set<string> {
+    const count = new Map<string, number>();
+    for (const m of text.matchAll(/^[ \t]*(?=#)/gm)) {
+        const line = lineAt(text, m.index + m[0].length);
+        count.set(line, (count.get(line) ?? 0) + 1);
+    }
+    return new Set([...count].filter(([line, n]) => n >= 3 && line.split(/\s+/).length > 6).map(([line]) => line));
+}
 
 /** Vị trí bắt đầu khối sau khối bắt đầu ở `pos`. Ưu tiên: tiêu đề → dòng trống → xuống dòng → hết câu → khoảng trắng → cắt cứng. */
-function cutAt(text: string, pos: number, hardLimit = text.length): number {
+function cutAt(text: string, pos: number, hardLimit: number, tableHeads: Set<string>): number {
     const limit = Math.min(pos + BLOCK_MAX, hardLimit);
     const window = text.slice(pos, limit);
     // Không cắt "số<1 khoảng trắng>số": SĐT "0912 345\n678" bị tách thì che từng khối không bắt được.
     const cuts = (re: RegExp) =>
         [...window.matchAll(re)].map((m) => pos + m.index + m[0].length).filter((c) => c - pos >= BLOCK_MIN && c < text.length && !/^\d\s\d$/.test(text.slice(c - 2, c + 1)));
-    const heading = cuts(/\n[ \t]*/g).find((c) => HEADING.test(text.slice(c, c + 80)));
+    const heading = cuts(/\n[ \t]*/g).find((c) => HEADING.test(text.slice(c, c + 80)) && !(text[c] === "#" && tableHeads.has(lineAt(text, c))));
     if (heading !== undefined) return heading;
     if (limit === hardLimit && hardLimit < text.length) return limit;
     if (limit === text.length) return limit;
@@ -253,14 +267,15 @@ function cutBlocks(text: string): { blocks: SourceBlock[]; docs: SourceDoc[] } {
     const parts = heads.length ? heads.map((h, i) => ({ name: h[1]!, from: h.index + h[0].length, to: heads[i + 1]?.index ?? text.length })) : [{ name: "", from: 0, to: text.length }];
     const blocks: SourceBlock[] = [];
     const docs: SourceDoc[] = [];
+    const tableHeads = repeatedHeads(text);
     for (const part of parts) {
         const first = blocks.length + 1;
-        cutPart(text, part.from, part.to, blocks);
+        cutPart(text, part.from, part.to, blocks, tableHeads);
         if (blocks.length >= first) docs.push({ name: part.name, first, last: blocks.length });
     }
     return { blocks, docs: heads.length && docs.length > 1 ? docs : [] };
 }
-function cutPart(text: string, from: number, to: number, blocks: SourceBlock[]) {
+function cutPart(text: string, from: number, to: number, blocks: SourceBlock[], tableHeads: Set<string>) {
     const skipSpace = (i: number) => {
         while (i < to && /\s/.test(text[i]!)) i++;
         return i;
@@ -273,7 +288,7 @@ function cutPart(text: string, from: number, to: number, blocks: SourceBlock[]) 
             pos = skipSpace(pos + pageMarker[0].length);
             continue;
         }
-        const cut = cutAt(text, pos, Math.min(pageMarker?.index ?? to, to));
+        const cut = cutAt(text, pos, Math.min(pageMarker?.index ?? to, to), tableHeads);
         let end = cut;
         while (/\s/.test(text[end - 1]!)) end--;
         blocks.push({ start: pos, end });
