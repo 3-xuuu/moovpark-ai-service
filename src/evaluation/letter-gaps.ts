@@ -30,10 +30,29 @@ const spacedPuzzle = (x: string) => [...x.matchAll(SPACED)].some(([m]) => {
         && !run((k) => k.code - k.i) && !run((k, at) => k.code - at) && !/^(?:s _ v(?: _(?: [oc])?)?|v _ s(?: _(?: o)?)?|c _ v(?: _(?: c)?)?)$/.test(m);
 });
 
+// "Spelling practice for key job words like 'dentist'" (khoá Explorer A1 28/12: 7/8 lượt in "A {{1}} (dentist) checks your teeth." hay viết sẵn từ rồi khoét chữ) cũng là bài
+// điền chữ cái. Chỉ nhận khi chủ đề nói rõ là từ vựng hay kể ra từ hai từ trở lên: "chính tả", "spelling" còn là tên của bài quy tắc, dấu câu, nghe viết, sửa lỗi.
+const SPELL_HEAD = /^\s*(?:(?:(?:on|luyen) )?(?:viet )?chinh ta|(?:practi[cs](?:e|ing) )?spelling)\b(?!(?: practice)? (?:(?:rules?|and|va)\b|&))(?: practice\b)?/;
+const SPELL_OTHER = /\b(?:with|that|end(?:ing)? in|rules? (?:for|of)|add(?:ing)?|them|irregular|past|plurals?|adverbs?|correct(?!ly)\w*|wrong|mis-?spel\w*|\w*scrambl\w*|jumbled|anagrams?|rearrang\w*|listen\w*|dictation|homophones?|confus\w*|silent|doubl\w*|sounds?|numbers?|names?(?! of)|british|punctuation|apostrophes?|commas?|full stops?|question marks?|grammar|capitals?|quy tac|dau (?:cau|phay|cham|hoi)|loi(?! chao)|sai|xep|nghe(?! nghiep)|phan biet|dong am|so sanh|ngu phap|viet hoa)\b/;
+function spellsWords(topic: string): boolean {
+    const head = SPELL_HEAD.exec(topic);
+    if (!head || SPELL_OTHER.test(topic)) return false;
+    const rest = topic.slice(head[0].length);
+    if (/\b(?:words|nouns|vocabulary|names of|tu vung)\b/.test(rest)) return true;
+    const words = rest.split(/:| [-–] /).pop()!.split(/[,;/&\n]|\b(?:and|va)\b/).map((w) => w.replace(/["'‘’“”.]/g, "").trim()).filter(Boolean);
+    // "their, there", "big, bigger", "baby, babies": học sinh phải chọn hay biến đổi, từ khuyết in ra sẽ cho luôn đáp án.
+    // shortcut: cặp khác nhau từ đầu ("which, witch", "man, men") vẫn lọt, cần bảng cặp từ khi giáo viên gặp.
+    const alike = (a: string, b: string) => { let n = 0; while (n < a.length && a[n] === b[n]) n += 1; return n * 2 >= Math.min(a.length, b.length); };
+    return words.length > 1 && words.every((w, i) => /^[a-z-]{3,}(?: [a-z-]+)?$/.test(w) && !words.some((other, j) => j < i && alike(other, w)));
+}
+
 export function letterGapLesson(input: { topic?: string | null; objective?: string | null }, teacher = ""): boolean {
     // Mục tiêu là của cả bài học (job gửi kèm mọi bài tập): chỉ xét khi chủ đề trống.
-    const asked = [input.topic?.trim() || input.objective, teacher].map((x) => plain(x ?? "").replace(NEGATED, " "));
-    return asked.some((x) => new RegExp(TASK, "u").test(x) || typedPuzzle(x) || spacedPuzzle(x)) && !asked.some((x) => LETTER_ANSWER.test(x));
+    const said = [input.topic?.trim() || input.objective, teacher].map((x) => plain(x ?? ""));
+    const asked = said.map((x) => x.replace(NEGATED, " "));
+    // "Spelling practice: food" với lời dặn "không khoét chữ" hay "cho khung từ" thì làm theo lời dặn.
+    const otherwise = asked.some((x, i) => x !== said[i]) || said.some((x) => /\b(?:khong|not|no|n['’]t)\b[^.,;\n]{0,20}\b(?:khoet|khuyet)\b/.test(x)) || /(?<!\b(?:no|without|khong(?: \w+){0,2}) (?:a )?)\b(?:word[ -]?(?:bank|box)|(?:khung|hop) tu)\b/.test(said[1]!);
+    return (asked.some((x) => new RegExp(TASK, "u").test(x) || typedPuzzle(x) || spacedPuzzle(x)) || (!otherwise && spellsWords(said[0]!))) && !asked.some((x) => LETTER_ANSWER.test(x));
 }
 
 export const LETTER_GAP_RULE = `This lesson practises spelling: the learner sees each word with some letters missing and writes the whole word. The app prints that gapped word next to every blank by itself, so you never write single letters, dashes or underscores, and never blank only part of a word. For each word the teacher lists (no list: 5 useful words of the topic) write one short, natural sentence that only that word completes, on its own line, with the whole word replaced by one blank: "Look at the {{1}} on the wall to know the time." with the answer "clock", "The farmer built a wooden {{2}} so the cows stay in the field." with the answer "fence". Never write a practised word itself in the title, in any sentence or as a picture caption: the learner would only copy it. No numbering and no instruction line.`;
