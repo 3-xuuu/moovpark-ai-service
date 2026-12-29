@@ -46,6 +46,11 @@ describe("ngôn ngữ trả lời zh, fr, es, id (issue 22)", () => {
             expect(wrongAddress(casual[l], l, "parent"), l).not.toBeNull();
             expect(wrongAddress(formal[l], l, "parent"), l).toBeNull();
         }
+        // Chữ của bài ("mini", "nói xin chào") không phải gọi phụ huynh là 你; "tu", "te" không dấu vẫn là gọi thân mật.
+        for (const t of ["孩子做了一个迷你计算器。", "孩子学会了让小猫说你好。", "小猫会说出你好。", "孩子完成了\"你好世界\"这一课。"]) expect(wrongAddress(t, "zh", "parent"), t).toBeNull();
+        for (const t of ["你好！您的孩子学完了。", "你的孩子学完了。", "你们可以一起练习。"]) expect(wrongAddress(t, "zh", "parent"), t).not.toBeNull();
+        for (const t of ["Tu hijo o hija terminó la etapa.", "Te recomendamos repasar juntos.", "Puedes repasar con su hijo.", "Pregúntale cómo lo hizo."]) expect(wrongAddress(t, "es", "parent"), t).not.toBeNull();
+        expect(wrongAddress("Su hijo o hija terminó \"Tu primer programa\". Pregúntele cómo tomó té.", "es", "parent")).toBeNull();
     });
 });
 
