@@ -5909,3 +5909,67 @@ describe("Ngân hàng câu thi: difficulty, avoid, câu đứng một mình (BE 
         spy.mockRestore();
     });
 });
+
+describe("DIALOGUE: lựa chọn đánh dấu sai mà cũng đáp được (soạn lại khoá Explorer 29/12: 9/67 bài)", () => {
+    const say = (o: unknown) => ({ content: JSON.stringify(o), usage: { promptTokens: 10, completionTokens: 5 }, model: "test" }) as never;
+    const LINES = ["How about some lemonade?", "Shall I bring some cake?"];
+    // Mỗi danh sách là một lượt STUDENT, "*" = đáp án đánh dấu; lời PARTNER xen giữa.
+    const dialogue = (...students: string[][]) => ({
+        title: "Making plans", partnerName: "Leo", explanation: "Accept the suggestion politely. 'Good idea!' is not about lemonade.",
+        turns: [...students.flatMap((opts, i) => [{ speaker: "PARTNER", text: LINES[i] }, { speaker: "STUDENT", options: opts.map((t) => ({ text: t.replace(/^\*/, ""), correct: t.startsWith("*") })) }]), { speaker: "PARTNER", text: "Great, see you soon." }],
+    });
+    // Lượt kiểm trả "right" cho các lựa chọn có trong `right`, còn lại "wrong"; "throw" = bước kiểm lỗi.
+    const run = async (writes: unknown[], right: string[] | "throw") => {
+        const gateway = await import("../src/llm/gateway.js");
+        const sent: string[] = [];
+        const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
+            const user = String(p.messages.at(-1)!.content);
+            const check = /<data type="mcq_check_input">(.*)<\/data>/s.exec(user)?.[1];
+            if (check) {
+                if (right === "throw") throw new Error("provider down");
+                const { options, question } = JSON.parse(check) as { question: string; options: { id: string; text: string }[] };
+                sent.push(question);
+                return say({ options: options.map((o) => ({ id: o.id, why: "lý do", verdict: right.includes(o.text) ? "right" : "wrong" })) });
+            }
+            if (/<data type="(?!activity_input)\w+_input">/.test(user)) return say({});
+            sent.push(`WRITE ${user.slice(0, 300)}`);
+            return say(writes.shift());
+        });
+        try {
+            const r = await generateActivity(ofType("DIALOGUE", { content_language: "en", source: null, topic: "Responding to suggestions", instructions: null }));
+            const turns = (r.activity.content.turns as { speaker: string; options: { text: string; correct: boolean }[] }[]).filter((t) => t.speaker === "STUDENT");
+            return { sent, explanation: r.activity.content.explanation, turns: turns.map((t) => t.options.map((o) => `${o.correct ? "*" : ""}${o.text}`).sort()) };
+        } finally {
+            spy.mockRestore();
+        }
+    };
+    const writesOf = (sent: string[]) => sent.filter((s) => s.startsWith("WRITE"));
+
+    it("bỏ lựa chọn cũng đúng khi lượt vẫn còn 2 lựa chọn, không soạn lại; bỏ câu lời giải nhắc lựa chọn đó", async () => {
+        const r = await run([dialogue(["*Yes, please.", "Good idea!", "I am nine."])], ["Yes, please.", "Good idea!"]);
+        expect(r.turns).toEqual([["*Yes, please.", "I am nine."]]);
+        expect(writesOf(r.sent)).toHaveLength(1);
+        expect(r.explanation).toBe("Accept the suggestion politely.");
+    });
+
+    it("hai lượt: chỉ bỏ ở lượt bị kiểm ra; lượt sau thấy câu đúng của lượt trước", async () => {
+        const r = await run([dialogue(["*Yes, please.", "It is blue.", "I am nine."], ["*Yes, thank you!", "Good idea!", "My cat is black."])], ["Yes, please.", "Yes, thank you!", "Good idea!"]);
+        expect(r.turns).toEqual([["*Yes, please.", "I am nine.", "It is blue."], ["*Yes, thank you!", "My cat is black."]]);
+        expect(r.sent.find((s) => s.includes("Shall I bring"))).toContain("Learner: Yes, please.");
+    });
+
+    it("kiểm cho đáp án đánh dấu là sai → không bỏ gì; bước kiểm lỗi → vẫn trả bài", async () => {
+        const marked = await run([dialogue(["*It is a cake.", "Yes, please.", "I am nine."])], ["Yes, please."]);
+        expect(marked.turns).toEqual([["*It is a cake.", "I am nine.", "Yes, please."]]);
+        const failed = await run([dialogue(["*Yes, please.", "Good idea!", "I am nine."])], "throw");
+        expect(failed.turns).toEqual([["*Yes, please.", "Good idea!", "I am nine."]]);
+    });
+
+    it("lượt chỉ có 2 lựa chọn mà cả hai đều đúng → soạn lại một lần, nêu lựa chọn đó", async () => {
+        const r = await run([dialogue(["*Yes, please.", "Good idea!"]), dialogue(["*Yes, please.", "I am nine.", "It is blue."])], ["Yes, please.", "Good idea!"]);
+        const writes = writesOf(r.sent);
+        expect(writes).toHaveLength(2);
+        expect(writes[1]).toContain('"Good idea!"');
+        expect(r.turns).toEqual([["*Yes, please.", "I am nine.", "It is blue."]]);
+    });
+});
