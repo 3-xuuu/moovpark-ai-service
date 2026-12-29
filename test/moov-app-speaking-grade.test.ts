@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { config } from "../src/config.js";
 import * as gateway from "../src/llm/gateway.js";
 import { logger } from "../src/logger.js";
+import { speakText } from "../src/evaluation/speaking-text.js";
 
 /**
  * POST /api/moov-app/speaking/grade (hợp đồng 4.3, N2): multipart payload + file ghi âm → máy chấm tự chạy POST /speech (giả: server HTTP cục bộ,
@@ -125,7 +126,7 @@ describe("POST /api/moov-app/speaking/grade", () => {
         expect(q1.corrections).toEqual([{ start: 2, end: 9, original: "like go", suggestion: "like going", type: "VERB_FORM", explanation: "Sau like dùng động từ thêm -ing." }]);
         expect(q1.transcript.text.slice(2, 9)).toBe("like go");
         expect(b.feedback.summary).toMatch(/Em/);
-        expect(b.meta).toMatchObject({ rubric_version: "4", prompt_version: "speaking-grade-3", engine: "whisper-large-v3-turbo+moov-gop/gop1-test" });
+        expect(b.meta).toMatchObject({ rubric_version: "4", prompt_version: "speaking-grade-4", engine: "whisper-large-v3-turbo+moov-gop/gop1-test" });
         expect(b.meta.model).toBeTruthy();
         // Gửi máy chấm: khoá dịch vụ, mức chấm chặt âm, ngân sách chấm âm (một phần: 45 giây), hạn trong 5–95 giây.
         expect(seen[0]!.headers["x-pronun-key"]).toBe("svc-key");
@@ -609,6 +610,46 @@ describe("POST /api/moov-app/speaking/grade", () => {
         const { SPEAKING_GRADE_PROMPT } = await import("../src/prompt/builder.js");
         const sections = SPEAKING_GRADE_PROMPT.split(SCALE_SECTION).slice(1).map((x) => x.split("\n")[0]);
         for (const [code, r] of Object.entries(SPEAKING_RUBRICS)) expect(sections.filter((h) => h === `## ${r.prompt ?? code}`), code).toHaveLength(1);
+    });
+
+    it("nhận xét zh/fr/es/id (BE issue #22): model nhận tên ngôn ngữ + chữ xưng hô thân mật; câu do code (phát âm, ghi âm một chiều, không chấm được, đọc to) đúng ngôn ngữ", async () => {
+        on();
+        const spy = vi.spyOn(gateway, "streamChat");
+        engine.k1 = speech("I like go to the beach with my family.");
+        engine.vi = speech("In the picture there is a girl running.", { foreign: 0.9 });
+        const passage = "Welcome to the Riverside Library. Our opening hours have changed this month.";
+        const words = passage.split(" ").map((text) => ({ text, score: 85, error_type: "NONE", phonemes: [] }));
+        engine.read = { "/score": { status: 200, body: { score: 78, accuracy: 84, fluency: 80, completeness: 100, words, extra_words: [], tips: [], meta: { engine: "moov-gop", engine_version: "gop1-test" } } }, "/speech": speech(passage) };
+        // chữ chỉ tiếng Việt có (ă, đ, ơ, ư, dấu nặng/hỏi/ngã): không được lọt vào nhận xét ngôn ngữ khác
+        const VI_ONLY = /[ăđơưạảãẹẻẽĩỉịọỏõụủũỳỵỷỹấầẩẫậắằẳẵặếềểễệốồổỗộớờởỡợứừửữự]/i;
+        for (const [lang, name, you] of [["zh", "Simplified Chinese", "你"], ["fr", "French", "tu"], ["es", "Spanish", "tú"], ["id", "Indonesian", "kamu"]] as const) {
+            const t = speakText(lang, false);
+            spy.mockClear();
+            let r = await send(payload([{ id: "q1" }], { feedback_language: lang, learner_age: 30 }), { audio_q1: "k1" });
+            expect(r.status, JSON.stringify(r.body)).toBe(200);
+            const user = String(spy.mock.calls[0]![0].messages.at(-1)!.content);
+            const data = JSON.parse(/<data type="speaking_task">([\s\S]*?)<\/data>/.exec(user)![1]!);
+            // người lớn vẫn gọi thân mật (chỉ phụ huynh mới gọi lịch sự)
+            expect([data.feedback_language, data.address]).toEqual([name, you]);
+            expect(user).toMatch(new RegExp(`all of "feedback" in ${name}\\.`));
+            const b = r.body;
+            expect(b.criteria[1].reason).toBe(t.pron(85, 9, ""));
+            expect(b.criteria[2].reason).toBe(t.oneWay);
+            expect(b.criteria[3].reason).toBe(t.examiner);
+            // một câu chữ cứng mỗi ngôn ngữ: bảng lắp nhầm (zh ↔ en, fr ↔ es) thì hỏng
+            expect(b.criteria[2].reason).toBe({ zh: "单向录音，没有对话对象。", fr: "Enregistrement à sens unique, sans interlocuteur.", es: "Grabación unidireccional, sin interlocutor.", id: "Rekaman satu arah tanpa lawan bicara." }[lang]);
+            expect(b.responses[0].corrections[0].explanation).not.toMatch(VI_ONLY);
+            expect(JSON.stringify([b.feedback, b.criteria])).not.toMatch(VI_ONLY);
+            if (lang === "zh") expect(b.feedback.summary).toMatch(/\p{Script=Han}/u);
+            r = await send(payload([{ id: "q1" }], { feedback_language: lang }), { audio_q1: "vi" });
+            expect([r.body.not_rateable_reason, r.body.feedback]).toEqual(["WRONG_LANGUAGE", { strengths: [], next_steps: [t.canned.WRONG_LANGUAGE[0]], summary: t.canned.WRONG_LANGUAGE[1] }]);
+            r = await send(payload([{ id: "q1", task_type: "TOEIC_S_READ_ALOUD", prompt_text: passage }], { rubric: "TOEIC_SW", feedback_language: lang }), { audio_q1: "read" });
+            expect([r.body.criteria[0].score, r.body.criteria[0].reason, r.body.feedback.summary]).toEqual([3, t.readReason(78, 100, 0, ""), t.band3(false)]);
+            expect(r.body.feedback.strengths).toEqual([t.strengths.whole, t.strengths.clear, t.strengths.smooth]);
+            expect(JSON.stringify(r.body.feedback)).not.toMatch(VI_ONLY);
+        }
+        const r = await send(payload([{ id: "q1" }], { feedback_language: "de" }), { audio_q1: "k1" });
+        expect([r.status, r.body.error.code]).toEqual([400, "INVALID_REQUEST"]);
     });
 
     it("kiểm đầu vào trước khi gọi máy chấm; chưa cài máy chấm → 503", async () => {

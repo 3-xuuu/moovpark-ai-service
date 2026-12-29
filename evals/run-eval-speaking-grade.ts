@@ -6,6 +6,7 @@
  *   WT=… run-live.sh evals/run-eval-speaking-grade.ts [file.jsonl …]   (mặc định evals/speaking-grade.golden.jsonl)
  *   EVAL_REPEAT=3   chấm lại mỗi bài 3 lần (mọi lượt đều phải đạt; báo độ lệch giữa các lượt)
  *   EVAL_ONLY=id1,id2
+ *   EVAL_LANG=fr    mọi bài nhận xét bằng ngôn ngữ này (vi en zh fr es id); zh/fr/es/id còn kiểm đúng ngôn ngữ và xưng hô thân mật (BE issue #22)
  *
  * Mỗi dòng: id, rubric, learner_age, feedback_language? (mặc định vi), mode? (PRACTICE), source,
  *   parts: [{id, task_type, prompt_text, visual_facts?, say, pron?, non_en_share?}]
@@ -24,13 +25,15 @@ import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { Value } from "@sinclair/typebox/value";
 import type { SpeakingGradeRequestT, SpeakingGradeResult } from "../src/evaluation/speaking-grade.js";
+import type { FeedbackLanguage } from "../src/evaluation/writing-grade.js";
+import { newLanguage, wrongAddress, wrongLanguage } from "../src/evaluation/reply-language.js";
 
 type Part = { id: string; task_type: string; prompt_text: string; visual_facts?: string | null; say: string; pron?: number; non_en_share?: number };
 type Case = {
     id: string;
     rubric: string;
     learner_age: number | null;
-    feedback_language?: "vi" | "en";
+    feedback_language?: FeedbackLanguage;
     mode?: "PRACTICE" | "EXAM";
     parts: Part[];
     expect_error?: string;
@@ -51,6 +54,23 @@ const wordCount = (s: string, word: string) => (s.toLowerCase().match(new RegExp
 assert.equal(wordCount("Um, the, um boy", "um"), 2);
 assert.equal(wordCount("umbrella there's", "um"), 0);
 assert.equal(wordCount("their there", "there"), 1);
+
+/** Nhận xét không đúng ngôn ngữ zh/fr/es/id hay xưng hô lịch sự: dùng đúng bộ kiểm của server (reply-language.ts), không viết bộ kiểm thứ hai. */
+function languageFails(lang: string, texts: string[]): string[] {
+    const n = newLanguage(lang);
+    if (!n) return [];
+    return texts.filter((x) => x.trim()).flatMap((s) => [
+        ...(wrongLanguage(s, n) ? [`sai ngôn ngữ: "${s.slice(0, 60)}"`] : []),
+        ...(wrongAddress(s, n, "learner") ? [`xưng hô lịch sự: "${s.slice(0, 60)}"`] : []),
+    ]);
+}
+assert.deepEqual(languageFails("fr", ["Tu as bien répondu à la question.", "You answered the question."]), ['sai ngôn ngữ: "You answered the question."']);
+assert.deepEqual(languageFails("es", ["¿Puede usted añadir una razón?"]), ['xưng hô lịch sự: "¿Puede usted añadir una razón?"']);
+assert.equal(languageFails("zh", ["你回答了问题。"]).length, 0);
+assert.equal(languageFails("id", ["Kamu menjawab dengan jelas, ya."]).length, 0);
+assert.deepEqual(languageFails("fr", ["Bonne prononciation.", "Dis « I like going to the park » au lieu de « I like go to the park ».", 'Dis "I like going to the park".']), []);
+assert.deepEqual(languageFails("es", ['Practica diciendo frases un poco más largas, como "The boy is running to the park".', "Practica diciendo frases completas como 'It is red' o 'The ball is red'."]), []);
+assert.deepEqual(languageFails("id", ["Pelafalan jelas.", "Coba tambahkan warna, misalnya “red T-shirt and the blue hat”."]), []);
 
 /** Máy chấm giả: "file ghi âm" là JSON của phần ({say, pron, non_en_share}); trả khuôn POST /speech như máy chấm thật. */
 function speechOf(p: { say: string; pron?: number; non_en_share?: number }) {
@@ -96,10 +116,14 @@ process.env.PRONUN_KEY = "eval";
 const { config } = await import("../src/config.js");
 const { costUsd } = await import("../src/llm/cost.js");
 const { gradeSpeaking, speakingGradeIssue, SpeakingGradeRequest } = await import("../src/evaluation/speaking-grade.js");
+// nạp sau khi đặt biến môi trường máy chấm giả (writing-grade nạp config)
+const { FEEDBACK_LANGUAGES } = await import("../src/evaluation/writing-grade.js");
 
 const files = process.argv.slice(2).length ? process.argv.slice(2) : [new URL("./speaking-grade.golden.jsonl", import.meta.url).pathname];
 const only = (process.env.EVAL_ONLY ?? "").split(",").filter(Boolean);
 const repeat = Math.max(1, Number(process.env.EVAL_REPEAT ?? 1));
+const lang = (process.env.EVAL_LANG || undefined) as FeedbackLanguage | undefined;
+if (lang && !(FEEDBACK_LANGUAGES as readonly string[]).includes(lang)) throw new Error(`EVAL_LANG phải là một trong ${FEEDBACK_LANGUAGES.join(", ")}`);
 const cases = files
     .flatMap((f) => readFileSync(f, "utf8").split("\n"))
     .filter((line) => line.trim())
@@ -128,6 +152,10 @@ function check(c: Case, r: SpeakingGradeResult): string[] {
     }
     const said = JSON.stringify([r.feedback, r.criteria.map((k) => k.reason)]);
     for (const w of c.feedback_not ?? []) if (wordCount(said, w)) fails.push(`nhận xét nhắc "${w}"`);
+    // lý do do code viết (phát âm, ghi âm một chiều) đã có test: chỉ xét chữ model viết
+    const byModel = r.criteria.filter((k) => !["PRONUNCIATION", "INTERACTION", "INTERACTIVE_COMMUNICATION", "GLOBAL_ACHIEVEMENT"].includes(k.code));
+    const texts = [...r.feedback.strengths, ...r.feedback.next_steps, r.feedback.summary, ...byModel.map((k) => k.reason), ...r.responses.flatMap((s) => s.corrections.map((x) => x.explanation))];
+    fails.push(...languageFails(lang ?? c.feedback_language ?? "vi", texts));
     return fails;
 }
 
@@ -141,7 +169,7 @@ for (const c of cases) {
         rubric: c.rubric,
         mode: c.mode ?? "PRACTICE",
         content_language: "en",
-        feedback_language: c.feedback_language ?? "vi",
+        feedback_language: lang ?? c.feedback_language ?? "vi",
         learner_age: c.learner_age,
         responses: c.parts.map((p) => ({ id: p.id, task_type: p.task_type, prompt_text: p.prompt_text, visual_facts: p.visual_facts ?? null, audio_field: `audio_${p.id}` })),
     } as SpeakingGradeRequestT;
@@ -182,7 +210,8 @@ for (const c of cases) {
     const shown = r
         ? `${r.status}${r.not_rateable_reason ? `/${r.not_rateable_reason}` : ""} ${r.criteria.map((k) => `${k.code}=${k.score ?? "—"}`).join(" ")} | cờ [${r.flags.join(",")}] | ${r.confidence}` +
           `${runs.length > 1 ? ` | các lượt ${runs.map((x) => x.criteria.filter((k) => k.code !== "PRONUNCIATION" && k.score != null).map((k) => k.score).join("/") || x.status).join(" ")}` : ""}` +
-          ` | ${r.responses.reduce((n, s) => n + s.corrections.length, 0)} lỗi · ${Date.now() - t0}ms\n    ${r.feedback.summary}`
+          ` | ${r.responses.reduce((n, s) => n + s.corrections.length, 0)} lỗi · ${Date.now() - t0}ms\n    ${r.feedback.summary}` +
+          (lang ? `\n    + ${r.feedback.strengths.join(" / ")}\n    → ${r.feedback.next_steps.join(" / ")}\n    lý do: ${r.criteria.map((k) => k.reason).join(" / ")}` : "")
         : c.expect_error ? `lỗi ${c.expect_error} như mong đợi` : "";
     console.log(`${fails.length ? "✗" : "✓"} ${c.id}${fails.length ? ` — ${fails.join("; ")}` : ""}\n    ${shown}`);
 }

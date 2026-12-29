@@ -12,20 +12,24 @@ import {
     contentBlocked,
     countWords,
     englishReason,
+    FEEDBACK_LANGUAGES,
     feedbackProblem,
     ieltsLevel,
     locate,
     MODEL_FLAGS,
     placeCorrections,
     readFeedback,
+    reasonLanguageNote,
     TO_MARKER,
     totalOf,
     WRITING_AI_FAILED,
     type Correction,
     type CriterionOut,
+    type FeedbackLanguage,
     type Read,
     wordsOf,
 } from "./writing-grade.js";
+import { speakText, type SpeakText } from "./speaking-text.js";
 
 /**
  * Chấm nói tự do (hợp đồng BE 23/12 mục 3.2, 3.3, 4.3): Cambridge (N2), IELTS Part 1–3 và TOEIC câu 1–11 (N3, một câu mỗi lần gọi); một câu luyện hoặc cả bài thi nhiều phần.
@@ -109,12 +113,8 @@ export const SPEAKING_RUBRICS: Record<string, SpeakingRubric> = {
 const criteriaOf = (input: SpeakingGradeRequestT): [string, number][] =>
     input.rubric === "TOEIC_SW" ? [["HOLISTIC", TOEIC_MAX[input.responses[0]!.task_type]!]] : SPEAKING_RUBRICS[input.rubric]!.criteria;
 const PICTURE_TASKS = new Set(["DESCRIBE_PICTURE", "TOEIC_S_DESCRIBE_PICTURE"]);
-/** Tiêu chí không đo được qua ghi âm một chiều (hợp đồng 3.2): lý do theo ngôn ngữ nhận xét. */
-const ONE_WAY: Record<string, { vi: string; en: string }> = {
-    INTERACTION: { vi: "Ghi âm một chiều, không có người đối thoại.", en: "One-way recording with no conversation partner." },
-    INTERACTIVE_COMMUNICATION: { vi: "Ghi âm một chiều, không có người đối thoại.", en: "One-way recording with no conversation partner." },
-    GLOBAL_ACHIEVEMENT: { vi: "Cần giám khảo đánh giá cả buổi thi.", en: "Needs an examiner to judge the whole test." },
-};
+/** Tiêu chí không đo được qua ghi âm một chiều (hợp đồng 3.2) → câu lý do trong `SpeakText`. */
+const ONE_WAY: Record<string, "oneWay" | "examiner"> = { INTERACTION: "oneWay", INTERACTIVE_COMMUNICATION: "oneWay", GLOBAL_ACHIEVEMENT: "examiner" };
 
 const Nullable = <T extends TSchema>(t: T) => Type.Optional(Type.Union([t, Type.Null()]));
 export const SpeakingGradeRequest = Type.Object(
@@ -122,7 +122,7 @@ export const SpeakingGradeRequest = Type.Object(
         rubric: Type.String({ minLength: 1, maxLength: 60 }),
         mode: Type.Union([Type.Literal("PRACTICE"), Type.Literal("EXAM")]),
         content_language: Type.Literal("en"),
-        feedback_language: Type.Union([Type.Literal("vi"), Type.Literal("en")]),
+        feedback_language: Type.Union(FEEDBACK_LANGUAGES.map((l) => Type.Literal(l))),
         learner_age: Nullable(Type.Integer()),
         responses: Type.Array(
             Type.Object(
@@ -261,7 +261,8 @@ const audience = (input: SpeakingGradeRequestT): Who => {
     const age = input.learner_age;
     return age == null ? SPEAKING_RUBRICS[input.rubric]!.reader : age < 12 ? "a young child" : age < 18 ? "a teenager" : "an adult";
 };
-const address = (input: SpeakingGradeRequestT) => (audience(input) === "an adult" ? "bạn" : "em");
+/** Câu chữ do code viết, theo ngôn ngữ nhận xét và người đọc. */
+const textOf = (input: SpeakingGradeRequestT) => speakText(input.feedback_language, audience(input) === "an adult");
 const bareWord = (s: string) => s.replace(/^[^\p{L}\p{N}']+|[^\p{L}\p{N}']+$/gu, "");
 
 /** Từ có điểm âm thấp nhất (< 60), không trùng, dùng cho lý do PRONUNCIATION và gợi ý luyện trong nhận xét. */
@@ -280,11 +281,9 @@ function pronEstimate(graded: Heard[]): { pct: number; words: number; parts: Hea
 }
 
 /** PRONUNCIATION do code: điểm âm máy ước → thang của rubric (`bands`); trích dẫn = cụm 5 từ quanh từ yếu nhất (điểm ≤ 60% thang) hay tốt nhất. */
-function pronunciationCriterion(graded: Heard[], lang: "vi" | "en", bands: [number, number][], max: number): CriterionOut {
+function pronunciationCriterion(graded: Heard[], t: SpeakText, bands: [number, number][], max: number): CriterionOut {
     const est = pronEstimate(graded);
-    if (!est) {
-        return { code: "PRONUNCIATION", status: "NOT_ASSESSED", score: null, max, evidence: [], reason: lang === "vi" ? "Máy chưa nghe đủ từ rõ để chấm phát âm." : "Too few clearly heard words to judge pronunciation." };
-    }
+    if (!est) return { code: "PRONUNCIATION", status: "NOT_ASSESSED", score: null, max, evidence: [], reason: t.pronFew };
     const { pct, words, parts } = est;
     const score = bands.find(([min]) => pct >= min)?.[1] ?? 1;
     // Từ đứng làm bằng chứng: điểm thấp thì từ yếu nhất, điểm cao thì từ tốt nhất (cụm từ là chuỗi con của bản chữ vì bản chữ = các từ nối bằng dấu cách).
@@ -296,10 +295,7 @@ function pronunciationCriterion(graded: Heard[], lang: "vi" | "en", bands: [numb
     }
     const quote = clip(h.speech!.words.slice(Math.max(0, i - 2), i + 3).map((w) => w.text).join(" "), 200);
     const hard = hardWords(parts, 3).map((w) => `"${w}"`).join(", ");
-    const reason = lang === "vi"
-        ? `Máy chấm âm ước ${pct}/100 trên ${words} từ nghe rõ.${hard ? ` Từ khó nghe nhất: ${hard}.` : ""}`
-        : `Machine estimate ${pct}/100 over ${words} clearly heard words.${hard ? ` Hardest words: ${hard}.` : ""}`;
-    return { code: "PRONUNCIATION", status: "ASSESSED", score, max, evidence: [{ quote, response_id: h.input.id }], reason: clip(reason, 300) };
+    return { code: "PRONUNCIATION", status: "ASSESSED", score, max, evidence: [{ quote, response_id: h.input.id }], reason: clip(t.pron(pct, words, hard), 300) };
 }
 
 const REASONS = new Set(["WRONG_LANGUAGE", "COPIED_PROMPT", "NO_CONTENT"]);
@@ -311,7 +307,7 @@ const integer = (v: unknown) => (typeof v === "string" && /^\d+$/.test(v.trim())
 const unquote = (s: string) => s.trim().replace(/^["“”'‘’]+|["“”'‘’]+$/g, "").replace(/^(?:\.\.\.|…)\s*|\s*(?:\.\.\.|…)$/g, "");
 
 interface Ctx {
-    lang: "vi" | "en";
+    lang: FeedbackLanguage;
     /** Tiêu chí model chấm (không gồm PRONUNCIATION và tiêu chí ghi âm một chiều). */
     codes: [string, number][];
     graded: Heard[];
@@ -435,7 +431,7 @@ export function readSpeaking(raw: unknown, ctx: Ctx): Read {
         if (typeof score === "number" && score > 0 && !evidence.length) soft.push(`the evidence for ${code} is not copied exactly from a transcript; give 1 to 3 {"response_id", "quote"} with the quote copied character for character`);
         return { code, status: score === null ? "NOT_ASSESSED" : "ASSESSED", score: score as number | null, max, evidence, reason: clip(typeof c.reason === "string" ? c.reason.normalize("NFC").trim() : "", 300) };
     });
-    if (englishReason(criteria, ctx.lang) && !soft.length) soft.push('write every "reason" in Vietnamese');
+    if (englishReason(criteria, ctx.lang) && !soft.length) soft.push(reasonLanguageNote(ctx.lang));
     if ((Array.isArray(o.corrections) ? o.corrections : []).some((c) => isObj(c) && soundChange(c.original, c.suggestion) === "homophone")) soft.push(HOMOPHONE_FIX);
     return { status: "GRADED", reason: null, criteria, corrections: spokenCorrections(ctx, o.corrections), flags, confidence, feedback, soft };
 }
@@ -450,7 +446,7 @@ function delivery(s: SpeechT) {
 }
 
 export function buildSpeakingMessages(input: SpeakingGradeRequestT, graded: Heard[], codes: string[]): LlmMessage[] {
-    const lang = input.feedback_language === "vi" ? "Vietnamese" : "English";
+    const t = textOf(input);
     const rubric = SPEAKING_RUBRICS[input.rubric]!;
     // SĐT/email trong bản chữ, đề, mô tả tranh che trước khi tới model (bất biến PII); trích dẫn [phone]/[email] vẫn khớp nhờ `locate`.
     const data = {
@@ -470,15 +466,15 @@ export function buildSpeakingMessages(input: SpeakingGradeRequestT, graded: Hear
         hard_words: hardWords(graded, 5),
         // rubric không có tiêu chí PRONUNCIATION riêng (TOEIC): độ dễ nghe nằm trong điểm chung nên model cần điểm âm máy ước
         ...(rubric.criteria.some(([c]) => c === "PRONUNCIATION") ? {} : { pronunciation_estimate: pronEstimate(graded)?.pct ?? null }),
-        feedback_language: lang,
+        feedback_language: t.name,
         audience: audience(input),
-        address: input.feedback_language === "vi" ? address(input) : null,
+        address: t.address,
     };
     const heading = new RegExp(`^## ${rubric.prompt ?? input.rubric}$`, "m");
     const [common = "", ...sections] = SPEAKING_GRADE_PROMPT.split(SCALE_SECTION);
     return [
         { role: "system", content: `${common.trim()}\n\n${sections.find((s) => heading.test(s))?.trim() ?? ""}` },
-        { role: "user", content: `<data type="speaking_task">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nGrade the spoken answers on the ${input.rubric} scale. Write every "reason", every "explanation" and all of "feedback" in ${lang}. Return only the JSON object.` },
+        { role: "user", content: `<data type="speaking_task">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nGrade the spoken answers on the ${input.rubric} scale. Write every "reason", every "explanation" and all of "feedback" in ${t.name}. Return only the JSON object.` },
     ];
 }
 
@@ -521,16 +517,8 @@ async function sampleSpeaking(ctx: Ctx, messages: LlmMessage[], seed: number, us
 
 type Feedback = Read["feedback"];
 function canned(input: SpeakingGradeRequestT, kind: Reason | "CONTENT_BLOCKED"): Feedback {
-    const vi = input.feedback_language === "vi";
-    const you = address(input) === "em" ? "Em" : "Bạn";
-    const t = {
-        NO_CONTENT: vi ? [`${you} nói câu trả lời bằng tiếng Anh, to và rõ nhé.`, "Máy chưa nghe được câu trả lời để chấm."] : ["Say your answer in English, loudly and clearly.", "There is no answer to grade yet."],
-        WRONG_LANGUAGE: vi ? [`${you} trả lời lại bằng tiếng Anh nhé.`, "Bài nói cần dùng tiếng Anh nên chưa chấm được."] : ["Answer again in English.", "The answer needs to be in English, so it cannot be graded."],
-        COPIED_PROMPT: vi ? [`${you} trả lời bằng lời của mình, đừng đọc lại câu hỏi nhé.`, "Bài nói đang đọc lại đề nên chưa chấm được."] : ["Answer in your own words instead of reading the question.", "The answer repeats the task, so it cannot be graded."],
-        // Trung tính, không bảo em nói lại: bài bị chặn có thể là em kể chuyện bị hại (cờ SENSITIVE_CONTENT để giáo viên nghe).
-        CONTENT_BLOCKED: vi ? [`${you} nhờ thầy cô nghe bài này nhé.`, "AI chưa chấm được bài này."] : ["Ask your teacher to listen to this answer.", "The AI could not grade this answer."],
-    }[kind];
-    return { strengths: [], next_steps: [t[0]!], summary: t[1]! };
+    const [step, summary] = textOf(input).canned[kind];
+    return { strengths: [], next_steps: [step], summary };
 }
 
 const FLAG_ORDER = [...MODEL_FLAGS, "LOW_ASR_CONFIDENCE"];
@@ -621,53 +609,37 @@ function readEvidence(h: Heard, scored: PronunciationScoreT["words"], weakest: b
     return [{ quote: clip(ws.slice(Math.max(0, i - 2), i + 3).map((w) => w.text).join(" "), 200), response_id: h.input.id }];
 }
 
-const readOnScreen = (input: SpeakingGradeRequestT) =>
-    input.feedback_language === "vi" ? `${address(input) === "em" ? "Em" : "Bạn"} đọc to, rõ đoạn văn tiếng Anh trên màn hình nhé.` : "Read the English passage on the screen aloud and clearly.";
 
 /** Nhận xét do code (không gọi model): không nêu điểm; người lớn "bạn", trẻ "em" như các câu khác; câu nào cũng khớp đúng chỗ sót/từ khó máy chấm thấy. */
 function readAloudFeedback(input: SpeakingGradeRequestT, band: number, read: PronunciationScoreT | null, hard: string[], partial: boolean): Feedback {
-    const vi = input.feedback_language === "vi";
-    const you = address(input) === "em" ? "Em" : "Bạn";
+    const t = textOf(input);
     if (!read) {
         // máy chấm không khớp được: đọc một phần (bảo đọc hết) hay đọc gần đủ mà rất khó nghe (bảo đọc chậm, rõ)
-        if (!band) return { strengths: [], next_steps: [readOnScreen(input)], summary: vi ? "Máy chưa nghe ra đoạn văn của đề trong bản ghi." : "The machine could not find the passage in the recording." };
-        return partial
-            ? { strengths: [], next_steps: [vi ? `${you} đọc hết đoạn văn, chậm và rõ từng từ nhé.` : "Read the whole passage slowly and say each word clearly."], summary: vi ? "Máy chỉ nghe ra một phần đoạn văn trong bản ghi." : "The machine could only make out part of the passage in the recording." }
-            : { strengths: [], next_steps: [vi ? `${you} đọc chậm, rõ từng từ của đoạn văn nhé.` : "Read the passage slowly and say each word clearly."], summary: vi ? "Máy khó nghe ra đoạn văn trong bản ghi." : "The passage is hard to make out in the recording." };
+        if (!band) return { strengths: [], next_steps: [t.readOnScreen], summary: t.notFound };
+        const [step, summary] = partial ? t.partial : t.unclearPassage;
+        return { strengths: [], next_steps: [step], summary };
     }
     const words = read.words;
     const omitted = words.some((w) => w.error_type === "OMISSION");
     // điểm máy chấm tính từ độ đúng âm và độ trôi chảy: câu tóm tắt chỉ nêu điều máy thấy (từ khó, chỗ sót, ngắt quãng), cùng điều kiện với phần khen nên không nói ngược nhau
     const choppy = read.fluency < 75;
     const gaps = [
-        hard.length > 0 && (vi ? "vài từ chưa rõ" : "a few unclear words"),
-        omitted && (read.completeness < 75 ? (vi ? "nhiều đoạn chưa đọc" : "large parts not read") : vi ? "vài chỗ bị bỏ sót" : "some parts left out"),
-        choppy && (vi ? "nhiều chỗ ngắt quãng" : "many breaks"),
+        hard.length > 0 && t.gaps.words,
+        omitted && (read.completeness < 75 ? t.gaps.mostMissing : t.gaps.someMissing),
+        choppy && t.gaps.breaks,
     ].filter((x): x is string => !!x);
-    const list = gaps.join(vi ? " và " : " and ");
-    const summary = [
-        "",
-        gaps.length ? (vi ? `Bài đọc còn nhiều chỗ cần luyện: ${list}.` : `The reading needs more practice: ${list}.`) : vi ? "Bài đọc còn nhiều chỗ cần luyện thêm." : "The reading needs more practice.",
-        gaps.length ? (vi ? `${you} đọc được ${read.completeness < 75 ? "hơn nửa" : "phần lớn"} đoạn văn, còn ${list}.` : `You read ${read.completeness < 75 ? "over half" : "most"} of the passage, with ${list}.`)
-            : vi ? `${you} đọc đủ đoạn văn, cần đọc rõ và tự nhiên hơn nữa.` : "You read the whole passage; aim to sound clearer and more natural.",
-        omitted ? (vi ? `${you} đọc rõ ràng, còn sót một số chỗ.` : "You read clearly, with some parts left out.") : vi ? `${you} đọc rõ ràng và đủ cả đoạn văn.` : "You read the whole passage clearly.",
-    ][band]!;
-    const strengths = [
-        !omitted && (vi ? "Đọc đủ cả đoạn, không bỏ sót câu nào." : "You read the whole passage without leaving anything out."),
-        read.accuracy >= 80 && (vi ? "Phần lớn các từ đọc rõ, đúng âm." : "Most words are pronounced clearly."),
-        !choppy && (vi ? "Đọc liền mạch, ít ngắt quãng." : "You read smoothly with few breaks."),
-    ].filter((x): x is string => !!x);
+    const list = gaps.length ? t.list(gaps) : "";
+    const summary = ["", t.band1(list), t.band2(list, read.completeness < 75), t.band3(omitted)][band]!;
+    const strengths = [!omitted && t.strengths.whole, read.accuracy >= 80 && t.strengths.clear, !choppy && t.strengths.smooth].filter((x): x is string => !!x);
     // câu sót = từ 3 từ bỏ liền nhau (máy chấm bỏ cả câu nó không nghe ra); trích tối đa 5 từ đầu của chỗ sót
     const run = words.findIndex((_, i) => i + 3 <= words.length && words.slice(i, i + 3).every((x) => x.error_type === "OMISSION"));
     const stop = words.findIndex((x, j) => j > run && x.error_type !== "OMISSION");
     const start = run >= 0 ? words.slice(run, Math.min(run + 5, stop < 0 ? words.length : stop)).map((w) => w.text).join(" ") : "";
-    const quoted = hard.map((w) => `“${w}”`).join(", ");
     const steps = [
-        start ? (vi ? `Đọc theo từng câu để không bỏ sót, ví dụ đoạn “${start}…”.` : `Follow the text sentence by sentence so nothing is skipped, for example “${start}…”.`)
-            : omitted && (vi ? "Đọc đủ từng từ, kể cả các từ ngắn." : "Say every word, including the short ones."),
-        hard.length > 0 && (vi ? `Luyện lại cách đọc các từ ${quoted}.` : `Practise saying ${quoted}.`),
-        choppy && (vi ? "Đọc theo cụm từ, chỉ ngừng ở dấu chấm, dấu phẩy." : "Read in phrases and pause only at full stops and commas."),
-        vi ? "Luyện ngữ điệu: hạ giọng cuối câu kể, lên giọng ở câu hỏi có/không, nhấn vào từ mang ý chính." : "Practise intonation: fall at the end of statements, rise on yes/no questions, and stress the key words.",
+        start ? t.follow(start) : omitted && t.everyWord,
+        hard.length > 0 && t.practise(hard.map(t.quote).join(t.sep)),
+        choppy && t.phrases,
+        t.intonation,
     ].filter((x): x is string => !!x);
     return { strengths, next_steps: steps.slice(0, 2), summary };
 }
@@ -682,7 +654,7 @@ async function gradeReadAloud(input: SpeakingGradeRequestT, audio: Map<string, B
     const buf = audio.get(r.audio_field)!;
     // route nhận file tới 20 MB, máy chấm đọc to chỉ 2 MB (file lớn hơn nó cắt kết nối giữa chừng → 502 khó hiểu)
     if (buf.length > PRONUN_MAX_AUDIO_BYTES) throw fail(400, "INVALID_REQUEST", "Bản ghi đọc to lớn hơn 2 MB.");
-    const lang = input.feedback_language;
+    const t = textOf(input);
     const usage = { promptTokens: 0, completionTokens: 0 };
     const speech = await listen(r, buf, 0, Math.min(SPEECH_DEADLINE_S, Math.max(5, Math.floor((endAt - Date.now()) / 1000) - 2)), signal);
     if (!speech) throw fail(422, "NO_SPEECH", NO_SPEECH);
@@ -711,7 +683,7 @@ async function gradeReadAloud(input: SpeakingGradeRequestT, audio: Map<string, B
             confidence: reason === "WRONG_LANGUAGE" ? "MEDIUM" : "LOW",
             flags: reason === "NO_CONTENT" ? ["LOW_ASR_CONFIDENCE"] : [],
             responses: [spoken(h, "NOT_RATEABLE", reason, [])],
-            feedback: { ...canned(input, reason), next_steps: [readOnScreen(input)] },
+            feedback: { ...canned(input, reason), next_steps: [t.readOnScreen] },
         };
         return { result, model: null, usage, engine };
     }
@@ -720,13 +692,7 @@ async function gradeReadAloud(input: SpeakingGradeRequestT, audio: Map<string, B
     const hard = read ? [...new Set(read.words.filter((w) => w.error_type === "MISPRONUNCIATION").sort((a, b) => a.score - b.score).map((w) => bareWord(w.text).toLowerCase()).filter(Boolean))].slice(0, 3) : [];
     const omitted = read?.words.filter((w) => w.error_type === "OMISSION").length ?? 0;
     const quoted = hard.map((w) => `"${w}"`).join(", ");
-    const reason = read
-        ? lang === "vi"
-            ? `Máy chấm âm ước ${read.score}/100, đọc đủ ${read.completeness}% đoạn văn${omitted ? ` (sót ${omitted} từ)` : ""}.${quoted ? ` Từ khó nghe nhất: ${quoted}.` : ""} Máy chưa chấm ngữ điệu và trọng âm câu.`
-            : `Machine estimate ${read.score}/100, ${read.completeness}% of the passage read${omitted ? ` (${omitted} words left out)` : ""}.${quoted ? ` Hardest words: ${quoted}.` : ""} Intonation and sentence stress are not machine-scored yet.`
-        : close
-            ? lang === "vi" ? "Máy chấm không khớp được đoạn văn dù bản chữ phần lớn là chữ của đề: đọc thiếu nhiều hoặc rất khó nghe." : "The scorer could not match the passage, although most of the transcript comes from it: much was left out or hard to understand."
-            : lang === "vi" ? "Máy không nghe ra đoạn văn của đề trong bản ghi." : "The machine could not find the passage in the recording.";
+    const reason = read ? t.readReason(read.score, read.completeness, omitted, quoted) : close ? t.closeReason : t.notFoundReason;
     const criteria: CriterionOut[] = [{ code: "HOLISTIC", status: "ASSESSED", score, max: TOEIC_MAX[r.task_type]!, evidence: score > 0 ? readEvidence(h, read?.words ?? [], score < 3) : [], reason: clip(reason, 300) }];
     const result: SpeakingGradeResult = {
         status: "GRADED",
@@ -754,6 +720,7 @@ export async function gradeSpeaking(
     if (input.responses[0]!.task_type === "TOEIC_S_READ_ALOUD") return gradeReadAloud(input, audio, endAt, signal);
     const rubric = SPEAKING_RUBRICS[input.rubric]!;
     const lang = input.feedback_language;
+    const t = textOf(input);
     const usage = { promptTokens: 0, completionTokens: 0 };
     // Máy chấm chỉ một lượt nói tự do mỗi lúc: gửi từng phần một (gửi song song chỉ làm các phần sau chờ rồi báo bận).
     const n = input.responses.length;
@@ -835,7 +802,7 @@ export async function gradeSpeaking(
     for (const c of read.criteria) if (c.score !== null && c.score > lowest && !c.evidence.length) [c.score, c.status, unquoted] = [null, "NOT_ASSESSED", true];
     const byCode = new Map(read.criteria.map((c) => [c.code, c]));
     const criteria = all.map(([code, max]): CriterionOut =>
-        code === "PRONUNCIATION" ? pronunciationCriterion(graded, lang, rubric.pron, max) : ONE_WAY[code] ? { code, status: "NOT_ASSESSED", score: null, max, evidence: [], reason: ONE_WAY[code][lang] } : byCode.get(code)!);
+        code === "PRONUNCIATION" ? pronunciationCriterion(graded, t, rubric.pron, max) : ONE_WAY[code] ? { code, status: "NOT_ASSESSED", score: null, max, evidence: [], reason: t[ONE_WAY[code]] } : byCode.get(code)!);
     // Không tiêu chí nào có điểm (TOEIC chỉ có HOLISTIC mà model không trích được; Cambridge câu ngắn chưa chấm âm): AI chấm hỏng, không phải em
     // không nói → 502 như model hỏng sau lượt làm lại (moov-app hoàn lượt, em bấm chấm lại được), đừng trả GRADED rỗng (app trừ lượt mà chỉ hiện "Chưa chấm").
     if (criteria.every((c) => c.score === null)) {

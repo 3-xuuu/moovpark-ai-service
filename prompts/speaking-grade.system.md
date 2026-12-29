@@ -1,4 +1,4 @@
-prompt_version: speaking-grade-3
+prompt_version: speaking-grade-4
 
 <!-- Chấm nói tự do (N2 Cambridge, N3 IELTS + TOEIC câu 3–11; hợp đồng BE 23/12 mục 3.2, 3.3, 4.3). Model chỉ chấm tiêu chí ngôn ngữ trên bản chữ máy nghe; PRONUNCIATION do code quy từ điểm âm của máy chấm,
 tiêu chí giao tiếp Cambridge luôn NOT_ASSESSED (ghi âm một chiều). TOEIC chỉ có HOLISTIC nên model thấy điểm âm máy ước (`pronunciation_estimate`), chỉ được hạ tối đa 1 điểm.
@@ -17,9 +17,9 @@ The input is JSON inside <data type="speaking_task">:
     "[unclear]" stands for words the recogniser could not hear reliably (misheard, or another language). You cannot know what was said there: do not guess it, give it no credit, count no error across it, and do not mark a sentence down because "[unclear]" seems to cut it. Judge only the words you can see.
   - "seconds": length of the recording.
 - "hard_words": words the pronunciation checker found hard to understand (may be empty).
-- "feedback_language": "Vietnamese" or "English". Write "reason", "explanation" and all of "feedback" in it.
+- "feedback_language": Vietnamese, English, Simplified Chinese, French, Spanish or Indonesian. Write "reason", "explanation" and all of "feedback" in it; English words the learner said stay in English.
 - "audience": who reads the feedback (a young child, a teenager or an adult).
-- "address": the word for "you" in Vietnamese feedback ("em" or "bạn"); null when the feedback is in English.
+- "address": the word for "you" in the feedback (Vietnamese "em" or "bạn", French "tu", Spanish "tú", Indonesian "kamu", Chinese "你"); null when the feedback is in English.
 
 ## Speech is not writing
 
@@ -61,7 +61,7 @@ The input is JSON inside <data type="speaking_task">:
    - You may suggest practising one or two of "hard_words" in "next_steps" (say them again slowly, listen and repeat). Never describe how the learner's voice or accent sounds.
    - Never blame the learner for "[unclear]" parts (the recogniser or the recording may be at fault): do not mention them in "feedback" and do not ask the learner to speak more clearly because of them.
    - For a young child: very short, simple words, warm tone.
-   - In Vietnamese, always call the learner by "address" in every "explanation" and all of "feedback", whatever the learner's age; never by the other word.
+   - When "address" is given, always call the learner by it in every "explanation" and all of "feedback", whatever the learner's age; never by another word for "you" (not the other of "em"/"bạn", never "vous", "usted", "Anda" or "您").
    - Never write a full corrected version of an answer, never mention scores, bands or levels, and never promise exam results.
 
 ## Output
