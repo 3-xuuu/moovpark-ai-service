@@ -1222,7 +1222,7 @@ describe("activity contract shape (trang 3–6)", () => {
     it("FILL_BLANK: tên chất nhận cả cách viết mới và cũ (prod 27/12: ô chỉ nhận 'hidro', sách mới viết 'hydrogen')", () => {
         const fill = (subject: string, answers: string[], content_language: "vi" | "en" = "vi") =>
             (toActivity(ofType("FILL_BLANK", { subject, content_language, instructions: null, source: null }), {
-                title: content_language === "vi" ? "Tính chất của nước" : "Water", explanation: content_language === "vi" ? "Khí này nhẹ hơn không khí." : "It is lighter than air.", text: content_language === "vi" ? "Điện phân nước thu được khí nhẹ nhất là {{1}}." : "Splitting water gives the lightest gas, {{1}}.", blanks: [{ answers }],
+                title: content_language === "vi" ? "Điện phân" : "Water", explanation: content_language === "vi" ? "Khí này nhẹ hơn không khí." : "It is lighter than air.", text: content_language === "vi" ? "Điện phân nước thu được khí nhẹ nhất là {{1}}." : "Splitting water gives the lightest gas, {{1}}.", blanks: [{ answers }],
             }).content.blanks as { answers: string[] }[])[0]!.answers;
         expect(fill("Hoá học", ["hidro"])).toEqual(expect.arrayContaining(["hidro", "hiđro", "hydrogen"]));
         expect(fill("Khoa học tự nhiên", ["khí Oxi"])).toEqual(expect.arrayContaining(["khí Oxi", "khí oxygen"]));

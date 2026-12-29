@@ -161,7 +161,7 @@ describe("T7: gắn ảnh tài liệu vào bài", () => {
         expect(labels.slice(0, 3).map((l) => [l.label, l.sourceRef])).toEqual([["m1", "img-55"], ["m2", "img-50"], ["m3", "img-0"]]);
         expect(labels[11]!.label).toBe("m12");
         expect(mediaLabels([{ mediaId: "not-a-uuid", kind: "IMAGE", description: "x" }, { mediaId: A, kind: "IMAGE", description: null, source_ref: "a".repeat(64) }])).toEqual([]);
-        const long = toActivity(of({ requested_type: "MCQ", available_media: [{ mediaId: A, kind: "IMAGE", description: "x".repeat(300) }] }), { title: "Chú mèo trên sân khấu", question: "Nhìn hình.\n[IMAGE m1]\nĐây là nhân vật nào?", multiple: false, explanation: "Đây là chú mèo có sẵn.", options: [{ text: "Chú mèo", correct: true }, { text: "Chú chó", correct: false }] }, () => 0);
+        const long = toActivity(of({ requested_type: "MCQ", available_media: [{ mediaId: A, kind: "IMAGE", description: "x".repeat(300) }] }), { title: "Nhân vật trên sân khấu", question: "Nhìn hình.\n[IMAGE m1]\nĐây là nhân vật nào?", multiple: false, explanation: "Đây là chú mèo có sẵn.", options: [{ text: "Chú mèo", correct: true }, { text: "Chú chó", correct: false }] }, () => 0);
         expect((long.content.prompt as { alt?: string }[])[1]!.alt).toHaveLength(200);
     });
 
