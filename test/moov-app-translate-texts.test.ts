@@ -99,7 +99,7 @@ describe("POST /api/moov-app/texts/translate", () => {
         const one = [{ key: "a", text: "Bài 1" }];
         expect((await post({ target_language: "vi", texts: one }, {})).statusCode).toBe(401);
         for (const bad of [
-            { target_language: "fr", texts: one },
+            { target_language: "th", texts: one },
             { target_language: "vi" },
             { target_language: "vi", texts: [] },
             { target_language: "vi", texts: [{ key: "", text: "x" }] },

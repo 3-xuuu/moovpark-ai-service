@@ -39,7 +39,7 @@ import {
     textNotSupported,
     type PronunciationCheckRequestT,
 } from "../evaluation/pronunciation-score.js";
-import { cachedTranslation, translateActivity, TranslateRequest, type TranslateRequestT } from "../evaluation/translate.js";
+import { cachedTranslation, languageIssue, translateActivity, TranslateRequest, type TranslateRequestT } from "../evaluation/translate.js";
 import { translateTexts, TranslateTextsRequest, validateTextsInput, type TranslateTextsRequestT } from "../evaluation/translate-texts.js";
 import { config } from "../config.js";
 import { detectKind, docxWithImages, extractPdf, extractPdfFile, extractText, imageMediaType, legacyOffice, normalize, pptxWithImages, rawImageMark, truncateText, type ImageMediaType, type RawImage } from "../kb/extract.js";
@@ -97,13 +97,15 @@ export function registerMoovAppRoutes(app: FastifyInstance) {
     });
 
     /**
-     * POST /api/moov-app/activities/translate — bấm 1 nút dịch cả bài tập đã sinh (Việt ↔ Anh). Trả activity cùng cấu
+     * POST /api/moov-app/activities/translate — bấm 1 nút dịch cả bài tập đã sinh (Việt ↔ Anh, hoặc sang zh, fr, es, id kèm `source_language`). Trả activity cùng cấu
      * trúc, chỉ chữ được dịch. Bài đã dịch rồi (cùng chữ, cùng ngôn ngữ đích) → trả từ cache, không gọi AI.
      */
     app.post<{ Body: unknown }>("/api/moov-app/activities/translate", async (req, reply) => {
         if (!requireServiceKey(req, reply)) return;
         if (!Value.Check(TranslateRequest, req.body)) return invalidBody(reply, TranslateRequest, req.body);
         const input = req.body as TranslateRequestT;
+        const pair = languageIssue(input, true);
+        if (pair) return reply.code(400).send({ error: pair });
         // Trần content 32.000 ký tự theo hợp đồng V1: bài đúng hợp đồng không bao giờ vượt, quá thì chắc chắn gửi nhầm.
         if (JSON.stringify(input.activity.content).length > 32_000) {
             return reply.code(400).send({ error: { code: "INVALID_REQUEST", message: "activity.content vượt 32.000 ký tự." } });

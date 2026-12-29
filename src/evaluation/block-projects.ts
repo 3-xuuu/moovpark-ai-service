@@ -211,13 +211,16 @@ export const rubricBlocks = (rubric: unknown): string[] => {
     const r = (rubric ?? {}) as { requiredEvents?: unknown; requiredOpcodes?: unknown };
     return [r.requiredEvents, r.requiredOpcodes].flatMap((list) => (Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []));
 };
-const BLOCK_LIST = /\n*(?:Em cần dùng các khối|Use these blocks): [^\n]*$/u;
+// Tên khối ở bốn tiếng mới vẫn là tên tiếng Anh in trên màn hình; chỉ câu dẫn đổi tiếng.
+const BLOCK_LIST_LEAD: Record<string, string> = { vi: "Em cần dùng các khối: ", en: "Use these blocks: ", zh: "请使用这些积木：", fr: "Utilise ces blocs : ", es: "Usa estos bloques: ", id: "Gunakan blok-blok ini: " };
+const BLOCK_LIST = new RegExp(`\\n*(?:${Object.values(BLOCK_LIST_LEAD).join("|")})[^\\n]*$`, "u");
 /**
  * Dòng cuối đề, server viết: đúng tên in trên các khối rubric đòi. Model hay đòi khối mà đề không bắt buộc (~1/5 bài, 12/12)
  * → học sinh làm cách khác bị chấm sai; user chốt 12/12: rubric đòi khối nào thì đề nói khối đó.
  */
 export function blockList(ids: readonly string[], lang: string, original?: "vi" | "en"): string {
-    const vi = lang.toLowerCase().split(/[-_]/u)[0] === "vi";
+    const code = lang.toLowerCase().split(/[-_]/u)[0]!;
+    const vi = code === "vi";
     const label = (id: string) => {
         const name = BLOCK_NAMES[id]?.[vi ? "vi" : "en"] ?? id;
         // Bản dịch ghi kèm tên ở ngôn ngữ gốc (BE 12/12 mục 8.3): em xem giao diện công cụ tiếng nào cũng tìm được khối.
@@ -225,13 +228,13 @@ export function blockList(ids: readonly string[], lang: string, original?: "vi" 
         return before && before !== name ? `"${name}" ("${before}")` : `"${name}"`;
     };
     const names = [...new Set(ids.map(label))].join(", ");
-    return vi ? `Em cần dùng các khối: ${names}.` : `Use these blocks: ${names}.`;
+    return `${BLOCK_LIST_LEAD[code] ?? BLOCK_LIST_LEAD.en}${names}${code === "zh" ? "。" : "."}`;
 }
-/** Tên in trên các khối `ids` ở hai ngôn ngữ, [nguồn, đích], gửi kèm lượt dịch bài khối. */
-export function blockNamePairs(ids: readonly string[], target: string): [string, string][] {
+/** Tên in trên các khối `ids` ở hai ngôn ngữ, [nguồn, đích], gửi kèm lượt dịch bài khối. Đích ngoài tiếng Việt là tên tiếng Anh. */
+export function blockNamePairs(ids: readonly string[], target: string, source: "vi" | "en" = target === "vi" ? "en" : "vi"): [string, string][] {
     return [...new Set(ids)].flatMap((id): [string, string][] => {
         const n = BLOCK_NAMES[id];
-        return n ? [target === "vi" ? [n.en, n.vi] : [n.vi, n.en]] : [];
+        return n ? [[n[source], target === "vi" ? n.vi : n.en]] : [];
     });
 }
 /** Tên in trên từng khối, gửi kèm prompt bài khối: model tự đặt tên ("lặp mãi mãi") lệch dòng tên khối cuối đề (đo 12/12). */
