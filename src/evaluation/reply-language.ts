@@ -35,7 +35,8 @@ export const ADDRESS: Record<"learner" | "parent", Record<NewLanguage, string>> 
 // "ce que vous allez faire" (em và bạn) là số nhiều: câu đã gọi "tu" thì "vous" không phải xưng trang trọng.
 const WRONG_ADDRESS: Record<"learner" | "parent", Record<NewLanguage, RegExp>> = {
     learner: { zh: /您/u, fr: /^(?![\s\S]*(?<!\p{L})(?:tu|ton|ta|tes|toi)(?!\p{L}))[\s\S]*(?<!\p{L}|rendez-)(?:vous|votre|vos)(?!\p{L})/iu, es: /(?<!\p{L})(?:ustedes|usted|vos)(?!\p{L})/iu, id: /(?<!\p{L})anda(?!\p{L})/iu },
-    parent: { zh: /你/u, fr: /(?<!\p{L})(?:tu|te|ton|ta|tes|toi)(?!\p{L})/iu, es: /(?<!\p{L})(?:tú|tus|ti|contigo)(?!\p{L})/iu, id: /(?<!\p{L})(?:kamu|kalian)(?!\p{L})/iu },
+    // 迷你 (mini), 说你好 (nói xin chào) là chữ của bài, không phải gọi phụ huynh.
+    parent: { zh: /(?<!迷)你(?!好)|(?<![说讲写学出声问语])你好/u, fr: /(?<!\p{L})(?:tu|te|ton|ta|tes|toi)(?!\p{L})/iu, es: /(?<!\p{L})(?:tú|tu|tus|te|ti|contigo|puedes|pregúntale)(?!\p{L})/iu, id: /(?<!\p{L})(?:kamu|kalian)(?!\p{L})/iu },
 };
 
 // Chữ chức năng chỉ một tiếng dùng. Bỏ chữ trùng giữa các tiếng ("la", "de", "que", "en", "a", "on", "sur" của es, "dan" ít trùng).
