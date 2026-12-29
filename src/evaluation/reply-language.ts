@@ -42,7 +42,7 @@ const WRONG_ADDRESS: Record<"learner" | "parent", Record<NewLanguage, RegExp>> =
 const COMMON: Record<"en" | "fr" | "es" | "id", Set<string>> = {
     en: new Set("the is are was were of and to in it you your this that with for from what which how when where not don't doesn't can try look read think again check has have be then there their they".split(" ")),
     fr: new Set("le les des du et est une dans pour avec tu ton ta tes vous votre qui pas ce cette ces il elle au aux sont ne plus c'est relis regarde quel quelle sur chaque ou mais fait être as".split(" ")),
-    es: new Set("el los las y es una para con del lo se su sus qué cuál no por pero más cada está son hay como cómo mira lee piensa otra vez al tú te".split(" ")),
+    es: new Set("el los las y es una para con del lo se su sus qué cuál no por pero más cada está son hay como cómo mira lee piensa otra vez al tu tú te".split(" ")),
     id: new Set("yang dan di ini itu kamu untuk dengan adalah ke dari pada tidak bisa akan coba sudah ada apa juga lagi anda anak lihat baca setiap atau mana dulu bagian".split(" ")),
 };
 const VI_LETTERS = /[ăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỷỹỵ]/iu;
