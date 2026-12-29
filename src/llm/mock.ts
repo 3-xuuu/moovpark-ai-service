@@ -8,6 +8,16 @@ import { META_SENTINEL } from "../chat/meta.js";
  * để test chat.stop giữa chừng hoạt động thật.
  */
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Chấm nói giả: câu chữ theo `feedback_language` model nhận (tên ngôn ngữ). */
+const SG_MOCK_TEXT: Record<string, { reason: string; like: string; he: string; feedback: { strengths: string[]; next_steps: string[]; summary: string }; copied: [string, string] }> = {
+    Vietnamese: { reason: "Dùng từ đúng chủ đề, còn vài lỗi nhỏ.", like: "Sau like dùng động từ thêm -ing.", he: "He đi với goes.", feedback: { strengths: ["Em trả lời đúng câu hỏi."], next_steps: ["Em tập nói like với động từ thêm -ing."], summary: "Em nói rõ ràng. Lần sau em kể thêm một lý do nhé." }, copied: ["Em trả lời bằng lời của mình nhé.", "Em đang đọc lại câu hỏi."] },
+    English: { reason: "Uses topic words with a few small errors.", like: "Use -ing after like.", he: "Use goes with he.", feedback: { strengths: ["You answered the question."], next_steps: ["Practise like + -ing."], summary: "You speak clearly. Next time add a reason." }, copied: ["Answer in your own words.", "You read the question aloud."] },
+    "Simplified Chinese": { reason: "用词符合话题，有几个小错误。", like: "like 后面的动词要加 -ing。", he: "he 后面用 goes。", feedback: { strengths: ["你回答了问题。"], next_steps: ["练习 like 后面接动词 -ing 形式。"], summary: "你说得很清楚。下次再多说一个理由吧。" }, copied: ["请用你自己的话回答。", "你在照读题目。"] },
+    French: { reason: "Utilise des mots liés au sujet, avec quelques petites erreurs.", like: "Après like, on met le verbe en -ing.", he: "Avec he, on dit goes.", feedback: { strengths: ["Tu as répondu à la question."], next_steps: ["Entraîne-toi à utiliser like avec un verbe en -ing."], summary: "Tu parles clairement. La prochaine fois, ajoute une raison." }, copied: ["Réponds avec tes propres mots.", "Tu lis la question à voix haute."] },
+    Spanish: { reason: "Usa palabras del tema, con algunos errores pequeños.", like: "Después de like, el verbo va en -ing.", he: "Con he se dice goes.", feedback: { strengths: ["Respondiste a la pregunta."], next_steps: ["Practica like con un verbo en -ing."], summary: "Hablas con claridad. La próxima vez añade una razón." }, copied: ["Responde con tus propias palabras.", "Estás leyendo la pregunta en voz alta."] },
+    Indonesian: { reason: "Memakai kata yang sesuai topik, dengan beberapa kesalahan kecil.", like: "Setelah like, kata kerjanya memakai -ing.", he: "Dengan he, pakai goes.", feedback: { strengths: ["Kamu menjawab pertanyaannya."], next_steps: ["Latih penggunaan like dengan kata kerja -ing."], summary: "Kamu berbicara dengan jelas. Lain kali tambahkan satu alasan, ya." }, copied: ["Jawab dengan kata-katamu sendiri, ya.", "Kamu sedang membaca ulang pertanyaannya."] },
+};
 export let ocrMockCalls = 0;
 export function resetOcrMockCalls() {
     ocrMockCalls = 0;
@@ -550,22 +560,20 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         const parts = input.responses ?? [];
         const said = parts.map((r) => r.transcript).join("\n");
         if (said.includes("[sg-blocked]")) throw new BadRequestError(400, { code: "data_inspection_failed", message: "Input text data may contain inappropriate content.", type: "data_inspection_failed" }, undefined, new Headers());
-        const vi = input.feedback_language === "Vietnamese" && !said.includes("[sg-english-feedback]");
+        const L = SG_MOCK_TEXT[said.includes("[sg-english-feedback]") ? "English" : input.feedback_language ?? ""] ?? SG_MOCK_TEXT.English!;
         const first = parts[0];
         const quote = said.includes("[sg-bad-quote]") ? "words the learner never said" : (first?.transcript ?? "").split(/\s+/).slice(0, 4).join(" ");
-        const criteria = (input.criteria ?? []).map((code) => ({ code, evidence: [{ response_id: first?.id, quote }], reason: vi ? "Dùng từ đúng chủ đề, còn vài lỗi nhỏ." : "Uses topic words with a few small errors.", score: said.includes("[sg-off-topic]") ? 5 : said.includes("[sg-seed-score]") ? (p.seed ?? 1) - 1 : 3 }));
+        const criteria = (input.criteria ?? []).map((code) => ({ code, evidence: [{ response_id: first?.id, quote }], reason: L.reason, score: said.includes("[sg-off-topic]") ? 5 : said.includes("[sg-seed-score]") ? (p.seed ?? 1) - 1 : 3 }));
         const corrections = parts.flatMap((r) => [
-            ...(r.transcript.includes("like go") ? [{ response_id: r.id, original: "like go", suggestion: "like going", type: "VERB_FORM", explanation: vi ? "Sau like dùng động từ thêm -ing." : "Use -ing after like." }] : []),
-            ...(r.transcript.includes("He go") ? [{ response_id: r.id, original: "He go", suggestion: "He goes", type: "AGREEMENT", explanation: vi ? "He đi với goes." : "Use goes with he." }] : []),
+            ...(r.transcript.includes("like go") ? [{ response_id: r.id, original: "like go", suggestion: "like going", type: "VERB_FORM", explanation: L.like }] : []),
+            ...(r.transcript.includes("He go") ? [{ response_id: r.id, original: "He go", suggestion: "He goes", type: "AGREEMENT", explanation: L.he }] : []),
             { response_id: r.id, original: r.transcript.split(/\s+/)[0] ?? "", suggestion: "x", type: "SPELLING", explanation: "" },
         ]);
-        const feedback = vi
-            ? { strengths: ["Em trả lời đúng câu hỏi."], next_steps: ["Em tập nói like với động từ thêm -ing."], summary: "Em nói rõ ràng. Lần sau em kể thêm một lý do nhé." }
-            : { strengths: ["You answered the question."], next_steps: ["Practise like + -ing."], summary: "You speak clearly. Next time add a reason." };
+        const feedback = L.feedback;
         visible = said.includes("[sg-broken]")
             ? "not json"
             : JSON.stringify(said.includes("[sg-copied]")
-                ? { status: "NOT_RATEABLE", not_rateable_reason: "COPIED_PROMPT", corrections: [], criteria: [], flags: [], confidence: "HIGH", feedback: { strengths: [], next_steps: [vi ? "Em trả lời bằng lời của mình nhé." : "Answer in your own words."], summary: vi ? "Em đang đọc lại câu hỏi." : "You read the question aloud." } }
+                ? { status: "NOT_RATEABLE", not_rateable_reason: "COPIED_PROMPT", corrections: [], criteria: [], flags: [], confidence: "HIGH", feedback: { strengths: [], next_steps: [L.copied[0]], summary: L.copied[1] } }
                 : { status: "GRADED", not_rateable_reason: null, corrections, criteria, flags: said.includes("[sg-off-topic]") ? ["OFF_TOPIC"] : said.includes("[sg-sensitive]") ? ["SENSITIVE_CONTENT"] : [], confidence: "HIGH", feedback });
         meta = {};
     } else if (p.purpose === "pronunciation") {
