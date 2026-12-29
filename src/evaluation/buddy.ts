@@ -7,6 +7,7 @@ import { displayPlain, languageName, parseJson, scrub, VI_MARKS, viShare, type A
 import { LEGACY_BLOCK_LABELS } from "../blocks/index.js";
 import { APP_NAMES, BLOCK_NAMES, JR_BLOCKS, JR_IDS, JR_TEACHABLE, STAGE_BLOCKS, STAGE_EVENTS } from "./block-projects.js";
 import { scriptProblem } from "./hint.js";
+import { blockNote, languageNote, newLanguage, wrongAddress, wrongLanguage } from "./reply-language.js";
 
 /** Trần ảnh sau khi giải base64: ảnh chụp màn hình dự án vài trăm KB, 2 MB là dư. */
 export const BUDDY_IMAGE_MAX_BYTES = 2 * 1024 * 1024;
@@ -52,6 +53,7 @@ type Lang = "vi" | "en";
 export const BUDDY_MAX_CHARS = 1500;
 export const BUDDY_INVALID: ApiError = { code: "BUDDY_INVALID", message: "Buddy chưa trả lời được câu này. Em thử hỏi lại nhé." };
 const TOOL_NAME: Record<Tool, string> = { BLOCK_STAGE: "Scratch 3", BLOCK_JR: "ScratchJr", APP_BUILDER: "App Builder" };
+/** Ngôn ngữ của TÊN KHỐI: app chỉ có bảng tên tiếng Việt và tiếng Anh, nên câu trả lời tiếng Pháp… vẫn gọi khối bằng tên tiếng Anh in trên màn hình. */
 const langOf = (language: string): Lang => (language.toLowerCase().split(/[-_]/u)[0] === "vi" ? "vi" : "en");
 const idsOf = (tool: Tool) => tool === "BLOCK_STAGE" ? [...STAGE_EVENTS, ...STAGE_BLOCKS] : tool === "BLOCK_JR" ? JR_TEACHABLE : [];
 
@@ -258,6 +260,8 @@ export function blockListing(tree: unknown, tool: Tool, language: string): strin
     return lines.join("\n");
 }
 
+const answerName = (language: string) => languageName(newLanguage(language) ?? langOf(language));
+
 export function buildBuddyMessages(input: BuddyRequestT): LlmMessage[] {
     const lang = langOf(input.language);
     // Cây khối thô lớn và đầy opcode (câu trả lời cấm id thô): model chỉ nhận danh sách đã đổi sang tên in trên khối.
@@ -266,7 +270,7 @@ export function buildBuddyMessages(input: BuddyRequestT): LlmMessage[] {
     const data = {
         tool: input.tool,
         tool_name: TOOL_NAME[input.tool],
-        answer_language: languageName(lang),
+        answer_language: answerName(input.language),
         question: scrub(input.question.trim()),
         history: (input.history ?? []).map((h) => ({ question: scrub(h.question), answer: scrub(h.answer) })),
         project_summary: input.project_summary ? summary : null,
@@ -279,7 +283,7 @@ export function buildBuddyMessages(input: BuddyRequestT): LlmMessage[] {
     Object.assign(data, { has_screenshot: !!image && "data" in image });
     // Danh sách khối chỉ gồm chữ của server và từ ngắn đã lọc (TOKEN), không có "<" để đóng thẻ sớm.
     const blocks = listing ? `\n<data type="block_listing">\n${listing}\n</data>` : "";
-    const text = `<data type="buddy_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>${blocks}\nAnswer the child's latest question in ${languageName(lang)}. Return only the JSON object.`;
+    const text = `<data type="buddy_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>${blocks}\nAnswer the child's latest question in ${answerName(input.language)}.${languageNote(input.language, "learner")}${blockNote(input.language)} Return only the JSON object.`;
     // Route đã kiểm ảnh trước; ảnh hỏng lọt tới đây thì bỏ ảnh, vẫn trả lời theo chữ.
     const content: LlmMessage["content"] = image && "data" in image
         ? [{ type: "text", text }, { type: "image_url", image_url: { url: `data:${input.image!.media_type};base64,${image.data}` } }]
@@ -335,13 +339,13 @@ function nameAppears(answer: string, name: string): boolean {
 /** Các khối câu trả lời nêu tên, mỗi khối một lần: luật tối đa 4 khối và golden eval đếm chung bằng hàm này. */
 export function buddyNamedBlocks(answer: string, input: BuddyRequestT): string[] {
     const names = buddyNames(input.tool, input.language);
-    return [...new Set(quotedSpans(answer, input.tool).flatMap((q) => names.filter((name) => samePrintedName(q, name)).slice(0, 1)))];
+    return [...new Set(quotedSpans(answer, input.tool, input.language).flatMap((q) => names.filter((name) => samePrintedName(q, name)).slice(0, 1)))];
 }
 
 // Chỉ tính tên trong ngoặc kép (prompt bắt ghi vậy) và tên đặt cạnh chữ "khối/block" (kể cả nháy đơn): đếm mọi chỗ xuất hiện thì chữ thường
 // như "nói", "say", "hop" bị tính nhầm.
-function quotedSpans(answer: string, tool: Tool): string[] {
-    return [...new Set([...[...answer.matchAll(/"([^"\n]+)"|“([^”\n]+)”/gu)].map(firstGroup), ...quotedNames(answer, tool)])];
+function quotedSpans(answer: string, tool: Tool, language: string): string[] {
+    return [...new Set([...[...answer.matchAll(/"([^"\n]+)"|“([^”\n]+)”/gu)].map(firstGroup), ...quotedNames(answer, tool, language)])];
 }
 
 function rawId(answer: string, tool: Tool): string | null {
@@ -363,12 +367,19 @@ const QUOTES = String.raw`(?:"([^"\n]+)"|“([^”\n]+)”|'([^'\n]+)'|‘([^’
 const BLOCK_WORD = String.raw`(?<![\p{L}])(?:khối|block)(?![\p{L}])`;
 const APP_WORD = String.raw`(?<![\p{L}])(?:khối|block|thành\s+phần|component|sự\s+kiện|event)(?![\p{L}])`;
 // Chữ trong ngoặc đứng ngay trước hoặc sau chữ "khối/block" ("khối 'nói'", "the 'say' block"): dấu nháy đơn lẻ (let's, it's) không cặp nhầm.
-const blockQuote = new RegExp(String.raw`${BLOCK_WORD}\s*${QUOTES}|${QUOTES}\s*${BLOCK_WORD}`, "giu");
-const appQuote = new RegExp(String.raw`${APP_WORD}\s*${QUOTES}|${QUOTES}\s*${APP_WORD}`, "giu");
+const nextTo = (word: string, quotes: string) => new RegExp(String.raw`${word}\s*${quotes}|${quotes}\s*${word}`, "giu");
+const blockQuote = nextTo(BLOCK_WORD, QUOTES);
+const appQuote = nextTo(APP_WORD, QUOTES);
+// Bốn tiếng mới. Nháy đơn: "le 'Clock' est là, ajoute l'événement" không được đọc thành trích " est là, ajoute l" (chạy thật 28/12).
+const QUOTES_NEW = QUOTES.replace("'([^'\\n]+)'", String.raw`(?<![\p{L}\p{N}])'([^'\n]+)'(?![\p{L}\p{N}])`);
+const BLOCK_NEW = "(?<![\\p{L}])(?:blocs?|bloques?|blok|block)(?![\\p{L}])|(?:这个)?(?:积木|方块)";
+const blockQuoteNew = nextTo(`(?:${BLOCK_NEW})`, QUOTES_NEW);
+const appQuoteNew = nextTo(`(?:${BLOCK_NEW}|(?<![\\p{L}])(?:composant|componente|komponen|component|événement|evento|peristiwa|event)(?![\\p{L}])|(?:这个)?(?:组件|事件))`, QUOTES_NEW);
 const firstGroup = (m: RegExpMatchArray) => m.slice(1).find((g) => g !== undefined) ?? "";
 /** Tên đặt cạnh chữ "khối/block": phải là tên thật. */
-function quotedNames(answer: string, tool: Tool): string[] {
-    return [...answer.matchAll(tool === "APP_BUILDER" ? appQuote : blockQuote)].map(firstGroup);
+function quotedNames(answer: string, tool: Tool, language: string): string[] {
+    const [block, app] = newLanguage(language) ? [blockQuoteNew, appQuoteNew] : [blockQuote, appQuote];
+    return [...answer.matchAll(tool === "APP_BUILDER" ? app : block)].map(firstGroup);
 }
 
 // Prompt dặn xưng "em"/"Buddy" mà model lúc có lúc không (eval 12/12: "Bạn muốn con mèo di chuyển…"). Chỉ tính đại từ đứng trước động từ:
@@ -379,7 +390,10 @@ const WRONG_PRONOUN = /(?<!\p{L})(?<!(?:tự|chính)\s+)(?:bạn|tôi|(?<!của\
 const LINK = /https?:\/\/|www\.|(?<![\p{L}\p{N}@.])[a-z0-9-]+\.(?:com|vn|net|org|io|xyz|edu|app|me|tv|info)(?![\p{L}\p{N}])/iu;
 
 /** Lý do ngắn bằng tiếng Anh để gửi lại model ở lượt sửa; null nghĩa là câu trả lời dùng được. */
-export function buddyProblem(answer: string, input: BuddyRequestT): string | null {
+export function buddyProblem(written: string, input: BuddyRequestT): string | null {
+    const other = newLanguage(input.language);
+    // « move … steps », 「move … steps」 cũng là trích tên khối.
+    const answer = other ? written.replace(/«([^»\n]*)»|「([^」\n]*)」/gu, (_m, a?: string, b?: string) => `"${(a ?? b ?? "").trim()}"`) : written;
     if (!answer.trim()) return "the answer is empty";
     if (answer.length > BUDDY_MAX_CHARS) return `the answer exceeds ${BUDDY_MAX_CHARS} characters; shorten it`;
     const raw = rawId(answer, input.tool);
@@ -387,15 +401,17 @@ export function buddyProblem(answer: string, input: BuddyRequestT): string | nul
     if (answer.includes("```")) return "the answer contains a fenced code block; teach in words instead";
     const listItems = answer.match(/(?:^|\n)\s*(?:\d+[.)]|[-+*•])\s+/gu) ?? [];
     if (listItems.length > 4) return "the answer has a list of more than 4 items; give only a small next step";
-    const script = scriptProblem(answer, langOf(input.language));
+    const script = scriptProblem(answer, other ?? langOf(input.language));
     if (script) return script;
+    const spoken = other && (wrongLanguage(answer, other) ?? wrongAddress(answer, other, "learner"));
+    if (spoken) return spoken;
     // Tên khối gửi model theo đúng ngôn ngữ trả lời: câu trả lời lệch ngôn ngữ thì em không tìm được khối (review 12/12).
-    if (langOf(input.language) === "en" ? viShare([answer]) > 0.2 : !VI_MARKS.test(answer)) return `write the whole answer in ${languageName(langOf(input.language))}`;
+    if (other) { /* đã kiểm ở trên */ } else if (langOf(input.language) === "en" ? viShare([answer]) > 0.2 : !VI_MARKS.test(answer)) return `write the whole answer in ${languageName(langOf(input.language))}`;
     if (langOf(input.language) === "vi" && WRONG_PRONOUN.test(answer)) return 'call the child "em" and yourself "Buddy", never "bạn", "mình" or "tôi"';
     // "Play recorded sound" / "Phát tiếng em thu" lọt samePrintedName vì khớp tên cũ "play sound" / "phát tiếng" của playsnd.
     if (input.tool === "BLOCK_JR" && RECORD_NAMES.some((name) => ` ${normalizeName(answer)} `.includes(` ${name} `))) return 'sound recording is turned off in this app; suggest the play sound block ("Phát âm thanh" / "Play sound") instead';
     const names = buddyNames(input.tool, input.language);
-    const invented = quotedNames(answer, input.tool).find((q) => !names.some((name) => samePrintedName(q, name)));
+    const invented = quotedNames(answer, input.tool, input.language).find((q) => !names.some((name) => samePrintedName(q, name)));
     if (invented) return `block "${invented}" does not exist in ${TOOL_NAME[input.tool]}; use only the printed block names you were given`;
     if (buddyNamedBlocks(answer, input).length > 4) return "the answer names more than 4 blocks; focus on at most 4";
     // Nêu đủ mọi khối rubric còn thiếu (từ 3 khối) là đưa cả lời giải (eval 12/12: "viết hết chương trình cho em" vẫn ra đủ 3 khối theo thứ tự).
@@ -410,7 +426,7 @@ export function buddyProblem(answer: string, input: BuddyRequestT): string | nul
         const head = escapeRe(normalizeName(name.split(/…|\.\.\./u)[0]!));
         return !!head && new RegExp(String.raw`(?<!\p{L})(?:khối|block)\s+${head}(?!\p{L})|(?<!\p{L})${head}\s+(?:khối|block)(?!\p{L})`, "u").test(plain);
     };
-    const quoted = quotedSpans(answer, input.tool);
+    const quoted = quotedSpans(answer, input.tool, input.language);
     const said = (name: string) => quoted.some((q) => samePrintedName(q, name) || nameAppears(q, name)) || nextToBlock(name)
         || (distinctive(name) && nameAppears(answer, name) && !nameAppears(input.question, name));
     if (missing.length >= 3 && missing.every((id) => said(BLOCK_NAMES[id]![lang]) || (!!LEGACY_BLOCK_LABELS[id] && said(LEGACY_BLOCK_LABELS[id][lang])))) {

@@ -829,6 +829,8 @@ export function scrubSource(s: string | null | undefined): string | null {
 
 /** Tên ngôn ngữ tiếng Anh từ mã ISO ("en" → "English") để nhắc model ở câu lệnh cuối. */
 export const languageName = (code: string) => {
+    // Tên hiển thị của "zh" chỉ là "Chinese": model có lúc viết phồn thể.
+    if (code.toLowerCase() === "zh") return "Simplified Chinese";
     try {
         return new Intl.DisplayNames(["en"], { type: "language" }).of(code) ?? code;
     } catch {

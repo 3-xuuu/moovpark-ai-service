@@ -4,6 +4,7 @@ import { streamChat, type LlmMessage } from "../llm/gateway.js";
 import { logger } from "../logger.js";
 import { HINT_PROMPT } from "../prompt/builder.js";
 import { CJK, COMPARE_WORDS_ALL, compareGroup, displayPlain, isCjkLanguage, languageName, noMarks, obj, parseJson, scrub, str, viShare, withoutWordBox, type ApiError } from "./activity-generate.js";
+import { blockNote, languageNote, newLanguage, type NewLanguage, withoutQuotes, wrongAddress, wrongLanguage } from "./reply-language.js";
 import { namesMissingLetter } from "./letter-gaps.js";
 import { LEGACY_BLOCK_LABELS } from "../blocks/index.js";
 import { APP_NAMES, BLOCK_NAMES, blockGroup, JR_IDS } from "./block-projects.js";
@@ -435,15 +436,22 @@ export function numericNearMiss(value: number, answer: number): NearMiss | null 
 // ---- Chặn lộ đáp án ----
 
 const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const hasWord = (hay: string, word: string, caseSensitive: boolean) =>
-    new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(straight(word).normalize("NFC"))}(?![\\p{L}\\p{N}])`, caseSensitive ? "u" : "iu").test(straight(hay).normalize("NFC"));
+/** Trước/sau một từ hay một số không được là chữ khác. Chữ Hán không tính: tiếng Trung viết liền, "选苹果吧", "是5" phải bắt được "苹果" và 5. */
+const EDGE_L = "(?<!(?!\\p{Script=Han})[\\p{L}\\p{N}])";
+const EDGE_R = "(?!(?!\\p{Script=Han})[\\p{L}\\p{N}])";
+const NUMBER_RUN = /(?<![\p{L}\p{N}])-?\d+(?:[.,]\d+)*/gu;
+const NUMBER_RUN_HAN = new RegExp(`${EDGE_L}-?\\d+(?:[.,]\\d+)*`, "gu");
+// Chỉ gợi ý bốn tiếng mới đổi cách tách từ; gợi ý vi, en của bài có chữ Hán giữ nguyên cách cũ (review 29/12).
+const numberRun = (language: string) => (newLanguage(language) ? NUMBER_RUN_HAN : NUMBER_RUN);
+const hasWord = (hay: string, word: string, caseSensitive: boolean, language: string) =>
+    new RegExp(`${newLanguage(language) ? EDGE_L : "(?<![\\p{L}\\p{N}])"}${escapeRe(straight(word).normalize("NFC"))}${newLanguage(language) ? EDGE_R : "(?![\\p{L}\\p{N}])"}`, caseSensitive ? "u" : "iu").test(straight(hay).normalize("NFC"));
 /**
  * Mọi số trong chữ: "$\frac{1}{2}$" là 0,5; số tách hàng nghìn đọc theo ngôn ngữ của gợi ý (tiếng Việt "1.000" = 1000, "2,5" = 2,5;
  * tiếng Anh "5,000" = 5000, "2.5" = 2,5); ngôn ngữ khác thì đọc cả hai nghĩa (đọc thừa chỉ làm chặt hơn việc chặn lộ đáp án).
  */
 const numbersIn = (s: string, language = "") => {
     const group = language.startsWith("vi") ? "." : language.startsWith("en") ? "," : null;
-    return [...s.replace(/\\[dt]?frac\{(\d+)\}\{(\d+)\}/g, (_m, a: string, b: string) => ` ${Number(a) / Number(b)} `).matchAll(/(?<![\p{L}\p{N}])-?\d+(?:[.,]\d+)*/gu)].flatMap((m) => {
+    return [...s.replace(/\\[dt]?frac\{(\d+)\}\{(\d+)\}/g, (_m, a: string, b: string) => ` ${Number(a) / Number(b)} `).matchAll(numberRun(language))].flatMap((m) => {
         const raw = m[0];
         // Có cả tách nghìn lẫn phần thập phân: "1,000.5" (en), "1.000,5" (vi).
         const mixed = /^-?\d{1,3}([.,])\d{3}(?:\1\d{3})*(?!\1)[.,]\d+$/.exec(raw);
@@ -468,7 +476,7 @@ const namedItem = (hint: string, item: string, language: string) => {
         // "2,5×2" không khớp trong "12,5×2" hay "2,5×2,5".
         return new RegExp(`(?<!\\d)(?<!\\d[.,])${escapeRe(math)}(?![.,]?\\d)`, "u").test(compactMath(hint));
     }
-    return has(hint, item);
+    return has(hint, item, language);
 };
 
 /**
@@ -477,16 +485,21 @@ const namedItem = (hint: string, item: string, language: string) => {
  */
 // Số có trong đề vẫn là lộ khi gợi ý chốt nó làm kết quả trong khoảng 3 từ ("kết quả là 10", "= 10"; BE L5).
 // Không tính "là"/"is" trần: "Số câu trong bài là 10" là nhắc lại đề (review 12/12).
+// Bốn tiếng mới (28/12): so phần chữ ngay trước số ("La réponse est donc 5", "La respuesta correcta es 5", "答案应该是5").
+const CONCLUDE_NEW = /(?:^|[^\p{L}])(?:(?:réponse|résultat|total|somme)(?:[\s,]+\p{L}+){0,2}[\s,]+(?:est|c'est|donne)(?:\s+\p{L}+)?|ça fait|cela (?:fait|donne)|égale?|(?:est )?égal à|il reste|(?:respuesta|resultado|total|suma)(?:\s+\p{L}+){0,2}\s+es|es igual a|quedan?|(?:jawaban|hasil|total|sisa)(?:nya)?(?:\s+\p{L}+){0,2}\s+(?:adalah|yaitu)|(?:hasil|jawaban|total|sisa)nya|sama dengan|tersisa)$|(?:^|[.!?:]\s*)c'est$|(?:等于|结果(?:应该|就)?是|答案(?:应该|就)?是|得到|一共[是有]?|总共[是有]?|就是|剩下?|还剩下?)$/iu;
 const CONCLUDE = /(?:^|[^\p{L}])(?:=|bằng|kết quả(?: là)?|đáp số(?: là)?|đáp án(?: là)?|sẽ được|sẽ là|được tất cả|tổng cộng|tất cả là|còn lại|equals?|the answer is|answer is|will be|will get|total|altogether)(?![\p{L}])/iu;
 function concluded(hint: string, n: number, tolerance: number, language: string): boolean {
-    for (const m of hint.matchAll(/(?<![\p{L}\p{N}])-?\d+(?:[.,]\d+)*/gu)) {
+    for (const m of hint.matchAll(numberRun(language))) {
         if (!numbersIn(m[0], language).some((x) => Math.abs(x - n) <= Math.max(tolerance, 1e-9))) continue;
         const before = hint.slice(0, m.index).split(/\s+/).slice(-4).join(" ");
         const after = hint.slice(m.index + m[0].length).split(/\s+/).slice(0, 4).join(" ");
-        if (CONCLUDE.test(before) || /^\s*(?:\S+\s+)?(?:là|=|is)\s*(?:đáp số|kết quả|đáp án|the answer|the result)/iu.test(after)) return true;
+        if (CONCLUDE.test(before) || (newLanguage(language) && CONCLUDE_NEW.test(straight(hint.slice(0, m.index)).trimEnd())) || /^\s*(?:\S+\s+)?(?:là|=|is)\s*(?:đáp số|kết quả|đáp án|the answer|the result)/iu.test(after)) return true;
     }
     return false;
 }
+
+/** Câu chốt tiếng Trung: "答案是cat", "选苹果吧", "应该填“大”". Sau đáp án phải hết chữ số, chữ Latin; đáp án một chữ thì phải hết cụm ("填大一点" không phải). */
+const statesZh = (hint: string, t: string) => new RegExp(`(?:答案(?:应该|就)?是|选择?|填)\\s*["“「『]?\\s*${escapeRe(straight(t))}${t.length > 1 ? EDGE_R : '(?=\\s*(?:["”」』，。！？,.!?吧哦呢]|$))'}`, "iu").test(straight(hint));
 
 function mentions(hint: string, target: string | number, visible: string, caseSensitive = false, tolerance = 0, language = ""): boolean {
     const values = typeof target === "number" ? [target] : numberValues(target, language);
@@ -497,7 +510,9 @@ function mentions(hint: string, target: string | number, visible: string, caseSe
         });
     }
     const t = String(target).trim();
-    return t.length >= 2 && hasWord(hint, t, caseSensitive) && !hasWord(visible, t, caseSensitive);
+    // Tiếng Trung: một chữ đã là một từ ("大"), và đề có sẵn lựa chọn thì câu chốt vẫn là lộ.
+    if (newLanguage(language) === "zh" && statesZh(hint, t)) return true;
+    return t.length >= 2 && (hasWord(hint, t, caseSensitive, language) && !hasWord(visible, t, caseSensitive, language));
 }
 
 // Chữ chỉ tiếng Việt có (é, à… cũng có trong "café", tiếng Pháp).
@@ -506,7 +521,8 @@ const VI_ONLY = /đ|Đ|\u0306|\u031B|\u0323|\u0309/u;
 /** Gợi ý ngôn ngữ khác mà viết tiếng Việt (eval 12/12: bài nối từ en↔vi, language "en" ra gợi ý tiếng Việt); chữ trong ngoặc là trích nội dung bài. */
 export function vietnameseProblem(hint: string, language: string): string | null {
     if (primaryLang(language) === "vi") return null;
-    const own = hint.replace(/(['"‘“])[^'"‘’“”]*['"’”]/gu, " ");
+    // "Regarde l'ordre… «đỏ»": dấu nháy đơn của tiếng Pháp không phải ngoặc.
+    const own = newLanguage(language) ? withoutQuotes(hint) : hint.replace(/(['"‘“])[^'"‘’“”]*['"’”]/gu, " ");
     return VI_ONLY.test(own.normalize("NFD")) ? `the hint is in Vietnamese; write it in ${languageName(language)}, quoting words of the exercise only when needed` : null;
 }
 
@@ -535,7 +551,7 @@ function describes(hint: string, option: string, others: string[]): boolean {
 }
 
 // Có nhắc tới chữ `s` (cả cụm, không phân biệt hoa/thường; 1 ký tự thì bỏ: quá dễ trùng nhầm).
-const has = (hint: string, s: string) => s.trim().length >= 2 && hasWord(hint, s.trim(), false);
+const has = (hint: string, s: string, language: string) => s.trim().length >= 2 && hasWord(hint, s.trim(), false, language);
 // "con mèo" → "mèo", "the cat" → "cat": gợi ý hay bỏ từ chỉ loại/mạo từ (review 12/12).
 const bareNoun = (s: string) => s.trim().replace(/^(?:con|cái|quả|chiếc|cây|bông|tấm|the|a|an)\s+/iu, "");
 const sentences = (s: string) => s.split(/(?<=[.!?;])\s+|\n+/u);
@@ -575,7 +591,7 @@ function namesCopiedOption(hint: string, visible: string, right: Option, others:
     const question = visible.normalize("NFC").replace(/\*\*/g, "");
     // Bỏ dấu câu, emoji hai đầu ("📖 đọc sách", "Con voi rất to lớn 🐘").
     const bare = (o: Option) => o.text.normalize("NFC").replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
-    if (!has(question, bare(right))) return false;
+    if (!has(question, bare(right), language)) return false;
     // Bỏ chỗ khớp CUỐI của từng lựa chọn: "Trong câu "Ông câu cá"" thì chữ "câu" của đề vẫn ở lại phần đề.
     const stem = [right, ...others].reduce((q, o) => {
         const m = bare(o) ? [...q.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])${escapeRe(bare(o))}(?![\\p{L}\\p{N}])`, "giu"))].at(-1) : undefined;
@@ -605,6 +621,7 @@ function optionLeak(hint: string, opts: Option[], visible: string, language: str
     const right = opts.filter((o) => o.correct && !chosen.includes(o.id));
     if (right.some((o) => mentions(hint, o.text, visible, hasTwin(o, opts), 0, language))) return "the hint names the correct option; remove it and guide the student without naming it";
     const others = [visible, ...opts.filter((o) => !o.correct).map((o) => o.text)];
+    if (quotesOption(hint, right, others, language)) return "the hint quotes part of the correct reply; never quote any part of it";
     return right.some((o) => describes(hint, o.text, others))
         ? "the hint describes the correct option in other words; say only why the student's choice does not fit, without describing the right one"
         : null;
@@ -631,7 +648,7 @@ function projectLeak(hint: string, p: PreparedHint): string | null {
     const vi = primaryLang(p.input.language) === "vi";
     const ids = [...checks.map((c) => c.name), ...used];
     const raw = /\b(?:motion|looks|sound|event|control|sensing|operator|data|pen)_[a-z_]+\b/u.exec(hint)?.[0]
-        ?? ids.find((id) => /^[a-z]+$/.test(id) && id in BLOCK_NAMES && (vi || JR_IDS.test(id) ? hasWord(hint, id, false) : new RegExp(`['"\`‘“]${id}['"\`’”]`, "u").test(hint)));
+        ?? ids.find((id) => /^[a-z]+$/.test(id) && id in BLOCK_NAMES && (vi || JR_IDS.test(id) ? hasWord(hint, id, false, p.input.language) : new RegExp(`['"\`‘“]${id}['"\`’”]`, "u").test(hint)));
     if (raw) return `the hint writes the block id "${raw}"; call the block by the words on it instead`;
     // Bậc 3 hay bảo "kéo khối … ra sân khấu" (live 16/12: 3/28): khối thả vào vùng lập trình, sân khấu chỉ hiện nhân vật.
     if (p.view.type !== "APP_BUILDER" && hint.split(/[,;.!?\n]|(?<!\p{L})(?:để|rồi|sau đó|so|then)(?!\p{L})/iu).some((c) => STAGE_DROP.every((re) => re.test(c)) && !CODE_AREA.test(c))) {
@@ -659,6 +676,35 @@ const COMPARE_ALT = COMPARE_WORDS_ALL.filter((w) => /\p{L}/u.test(w)).sort((a, b
 // "nào" cách chữ so sánh ≤ 3 chữ ("con vật nào có số lượng ít hơn"; chữ số chặn chuỗi nên "nào … 3 nhỏ hơn 5" vẫn là lộ); "A hay B" cho một số chen giữa ("nhỏ hơn 5 hay lớn hơn 5"). Dấu câu chặn: "Từ nào? Vì 3 nhỏ hơn 5" vẫn là lộ.
 const COMPARE_QUESTION = new RegExp(String.raw`(?<!\p{L})(?:nào(?:\s+\p{L}+){0,3}?|which(?:\s+\p{L}+){0,2}?\s+(?:is|are|has|have))\s+(?:${COMPARE_ALT})(?!\p{L})|(?<!\p{L})(?:${COMPARE_ALT})(?:\s+\p{N}+)?\s+(?:hay|or)\s+(?:${COMPARE_ALT})(?!\p{L})`, "giu");
 
+/** Lộ kiểu "khẳng định" ở bốn tiếng mới: chỉ xét câu không phải câu hỏi, bỏ câu bảo em tự tìm, tự nghĩ, tự so ("Cherche la première étape."). */
+const LOOK_FOR = /^\s*(?:(?:请|再|你|先)*(?:想一?想|找|看看|比一?比|比较|读)|(?:alors |maintenant )?(?:cherche|trouve|pense|réfléchis|demande-toi|compare|regarde|relis)(?!\p{L})|(?:ahora )?(?:busca|encuentra|piensa|compara|mira|revisa|lee)(?!\p{L})|(?:coba |sekarang )*(?:cari|temukan|pikirkan|bandingkan|lihat|periksa|perhatikan|baca)(?!\p{L}))/iu;
+// Nói về câu trả lời của em ("你的答案不对", "Ta réponse est fausse") không phải phán câu của bài; "ta réponse doit être Faux" thì là lộ.
+const OWN_ANSWER = /(?:你的?(?:答案|选择|回答)(?![^，。]*(?:应该|要))|(?<!\p{L})(?:(?:ta réponse|ton choix)(?![^,;.!?]*(?:doit|devrait))|tu (?:respuesta|elección|opción)(?![^,;.!?]*(?:debe|debería))|(?:jawaban|pilihan)mu(?![^,;.!?]*(?:harus|seharusnya))))(?:(?!因为|(?<!\p{L})(?:car|parce|puisque|porque|karena|sebab)(?!\p{L}))[^，。,;.!?！？])*/giu;
+const NEW_VERDICT = /正确|错误|不对|是[错对]的|(?:没有?|未)(?:提到|提及|提过|说|写|讲)|没有(?:这|任何|相关|关于)[^，。]{0,8}(?:信息|内容)|(?<!\p{L})(?:vrai|fausse?|faux|non mentionné|n'est pas (?:dans le texte|mentionnée?|correcte?|exacte?|vraie?)|phrase est (?:juste|correcte|exacte)|(?:texte|passage|auteur) (?:ne |n')[^.!?]*(?:parle|dit|mentionne|donne|précise|évoque)|verdader[oa]|fals[oa]|(?:no|nunca) (?:se )?(?:menciona|aparece|dice|habla|cuenta)|(?:frase|oración|afirmación) (?:no )?es (?:in)?correcta|(?<!yang )(?:benar|salah)|tidak (?:disebut(?:kan)?|dijelaskan|ada di teks)|(?:teks|bacaan|penulis) (?:tidak|tak|belum|juga tidak)(?: pernah)? (?:menyebut|mengatakan|membahas|menjelaskan|menulis|menceritakan|bercerita|berbicara|bicara|memberi|bilang|ada)\p{L}*|pernyataan (?:itu|ini) (?:tidak )?(?:tepat|keliru))(?!\p{L})/iu;
+// "Tu dois mouiller tes mains d'abord": nói luôn việc nào làm trước (đo 28/12).
+const NEW_POSITION = /要先|先(?:让|把|放)|最后一步(?:是|才)|交换|互换|对调|反了|颠倒|应该(?:放|排)?在[^，。]{0,8}(?:前|后)|第\s*[一二三四五六七八九十\d]+\s*[步个位]|(?:放在|排在|移到)(?:最前|最后|开头|末尾|前面|后面)|(?<!\p{L})(?:(?:tu dois|il faut)[^,;:]*d'abord|d'abord,? (?:tu|il faut)|il faut [^,;:]*avant (?:de|d'|que)|(?:place|mets)[^,;:]*(?:avant|après)|échang\p{L}*|invers(?:er?|ez?|ée?s?)|doit (?:être|aller|venir) (?:avant|après)|(?:première|deuxième|troisième|quatrième|dernière) (?:étape|place|position)|au début|à la fin|(?:debes|tienes que|hay que)[^,;:]*(?:primero|antes de)|primero (?:debes|tienes|hay)|(?:coloca|pon)[^,;:]*(?:antes|después) de|intercambi\p{L}*|debe (?:ir|estar) (?:antes|después)|(?:primer|segundo|tercer|cuarto|último) (?:paso|lugar)|(?:primera|segunda|tercera|última) posición|al principio|al final|(?:kamu )?harus[^,;:]*(?:dulu|terlebih dahulu)|(?:letakkan|taruh|tempatkan)[^,;:]*(?:sebelum|setelah|sesudah)|tukar(?:kan)?|tertukar|harus (?:di|ada di)?\s?(?:sebelum|setelah|depan|belakang)|(?:langkah|urutan|posisi) (?:pertama|kedua|ketiga|keempat|terakhir)|di awal|di akhir)(?!\p{L})/iu;
+// Như FIRST_LAST, SEQUENCE: chỉ lộ khi cùng câu nêu tên mục.
+const FIRST_LAST_NEW = /[先首]|第一|最[前后]|开始|开头|末尾|(?<!\p{L})(?:premi(?:er|ère)s?|derni(?:er|ère)s?|d'abord|commen(?:ce|cer|çons)|début|fin|primer[oa]?s?|últim[oa]s?|empieza|comienza|principio|final|pertama|terakhir|dulu|mulai|awal|akhir)(?!\p{L})/iu;
+const SEQUENCE_NEW = /[先前后]|然后|接着|(?<!\p{L})(?:avant|après|puis|ensuite|suivie?|suivante?|au-dessus|en dessous|antes|después|luego|seguid[oa]|siguiente|encima|debajo|detrás|delante|sebelum|setelah|sesudah|lalu|kemudian|berikutnya|di atas|di bawah)(?!\p{L})/iu;
+/** "Ba từ đầu đều nhấn âm hai": không nêu tên lựa chọn nào mà vẫn loại hết, còn đúng một. */
+const NEW_ELIMINATED = /(?:前[两三四]个|其(?:他|余))[^，。]{0,6}都(?!再?(?:读|看|听|念|试|想|比|说|数|写))|(?<!(?<!\p{L})(?:lis|lire|prononce|prononcer|dis|dire|écoute|écouter|compare|comparer|leer|lee|di|decir|escucha|escuchar|comparar|compara|pronuncia|baca|membaca|ucapkan|dengarkan|bandingkan)(?:\s+\p{L}+){0,2}\s+)(?<!\p{L})(?:les (?:deux|trois) (?:premiers|premières|autres)|(?:los|las) (?:dos|tres|otros|otras) (?:primer[oa]s|tres|dos)|(?:dua|tiga) (?:kata|pilihan) (?:pertama|lainnya))(?!\p{L})/iu;
+/** Phần đầu đáp án trong ngoặc ('la réponse qui dit "My name is..."') cũng là nêu đáp án. */
+const quotesOption = (hint: string, right: Option[], others: string[], language: string) => newLanguage(language) !== null
+    && [...hint.matchAll(/["“«「]\s*([^"”»」\n]+?)\s*(?:\.{3}|…)?\s*["”»」]/gu)].map((m) => words(m[1]!).join(" ")).some((q) => q.includes(" ")
+        && right.some((o) => ` ${words(o.text).join(" ")} `.includes(` ${q} `)) && !others.some((t) => ` ${words(t).join(" ")} `.includes(` ${q} `)));
+/** Các câu khẳng định của gợi ý; rỗng với vi, en (hai tiếng đó có luật riêng). */
+const claims = (hint: string, language: string) => (newLanguage(language) ? straight(hint).match(/[^.!?。！？\n]+[.!?。！？]?/gu) ?? [] : []).filter((x) => !/[?？]\s*$/u.test(x));
+/** Vế câu là câu hỏi hay để ngỏ ("第一步应该做什么，…", "décide si c'est vrai ou faux"). */
+const ASKS = /[¿?？]|什么|哪|几|吗|是否|怎么|对还是错|(?:正确|对)还是|(?<!\p{L})(?:quel(?:le)?s?|lequel|laquelle|qu'est-ce|où|comment|si|vrai ou faux|cuál(?:es)?|qué|dónde|cómo|verdader[oa] o fals[oa]|apa|apakah|mana|bagaimana|benar atau salah)(?!\p{L})/iu;
+/**
+ * Xét từng vế: "Relis bien : le texte ne parle pas d'un café" có vế đầu bảo đọc lại mà vế sau vẫn phán (review 29/12); "先放“…”，再想下一步是什么？" cũng vậy.
+ * Dấu phẩy giữa hai chữ số không tách ("2,5").
+ */
+// Phán câu Đúng/Sai: "Le texte ne dit pas si/où il y a un café" có chữ hỏi mà vẫn là phán, chỉ tha câu hỏi thật, câu để ngỏ hai khả năng và vế "nếu".
+const OPEN = /[¿?？]|是否|对还是错|(?:正确|对)还是|(?<!\p{L})(?:vrai ou faux|verdader[oa] o fals[oa]|benar atau salah)(?!\p{L})|^\s*(?:如果|要是|(?:si|jika|kalau)(?!\p{L}))/iu;
+const statements = (hint: string, language: string, skip: RegExp) => (newLanguage(language) ? straight(hint).match(/[^.!?。！？\n]+[.!?。！？]?/gu) ?? [] : [])
+    .flatMap((x) => x.split(/[，：；;:](?!\s*还是)|,(?!\d|\s*(?:ou|o|atau)\s)/u)).filter((x) => !LOOK_FOR.test(x) && !skip.test(withoutQuotes(x)));
+const asserts = (hint: string, language: string, re: RegExp, skip = ASKS) => statements(hint, language, skip).some((x) => re.test(withoutQuotes(x)));
 /** `fixedText`: câu mẫu soạn sẵn, không phụ thuộc đáp án, nên không xét chữ riêng của lựa chọn đúng (đáp án "chậm" trùng chữ "thật chậm" của câu mẫu). */
 export function findLeak(hint: string, v: View, g: Grade, language = "", p?: PreparedHint, fixedText = false): string | null {
     switch (v.type) {
@@ -668,9 +714,10 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
             if (named) return "the hint names the correct option; remove it and guide the student without naming it";
             const rest = v.options.filter((o) => !g.missedOptions.includes(o.id));
             // Kể tên mọi lựa chọn sai thì còn đúng một lựa chọn ("forget, decide, begin đều nhấn âm hai, từ nào nhấn âm đầu?", prod 27/12: 9/26 câu trọng âm, phát âm).
-            if (g.missedOptions.length === 1 && rest.length >= 2 && rest.every((o) => /\p{L}{3}/u.test(o.text) && hasWord(hint, o.text.trim(), hasTwin(o, v.options)))) {
+            if (g.missedOptions.length === 1 && rest.length >= 2 && rest.every((o) => /\p{L}{3}/u.test(o.text) && hasWord(hint, o.text.trim(), hasTwin(o, v.options), language))) {
                 return "the hint names every option except the correct one, which gives the answer away; name only the student's choice and give a way to test each option";
             }
+            if (!fixedText && asserts(hint, language, NEW_ELIMINATED)) return "the hint rules out every option except the correct one; talk only about the student's choice and how to test an option";
             if (!fixedText && v.options.some((o) => g.missedOptions.includes(o.id) && namesCopiedOption(hint, visible, o, rest, language))) {
                 return "the hint writes a word that only the correct option has; quote only the question and the student's choice, and say why that choice does not fit";
             }
@@ -711,9 +758,15 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
         case "ORDER": {
             if (SWAPPED.test(hint)) return "the hint says which items are swapped, which tells how to fix the order; say only that an item is not in the right place";
             // Vị trí và đầu/cuối xét cả gợi ý: câu sau hay nói bằng đại từ ("Try putting it at the beginning", eval 12/12).
-            if (ORDINAL.test(hint) || PLACE_IT.test(hint) || IT_GOES.test(hint)) return "the hint says at which position an item goes; say only that an item is in the wrong place";
+            if (ORDINAL.test(hint) || PLACE_IT.test(hint) || IT_GOES.test(hint) || (!fixedText && asserts(hint, language, NEW_POSITION))) return "the hint says at which position an item goes; say only that an item is in the wrong place";
             const named = v.items.filter((it) => namedItem(hint, it.text, language));
             if (!named.length) return null;
+            for (const x of fixedText ? [] : claims(hint, language)) {
+                const inX = v.items.filter((it) => namedItem(x, it.text, language));
+                const rest = withoutQuotes(x);
+                if (v.items.length > 2 && FIRST_LAST_NEW.test(rest) && (inX.includes(v.items[0]!) || inX.includes(v.items.at(-1)!))) return "the hint says which item is first or last; ask the student to find it instead";
+                if (SEQUENCE_NEW.test(rest) && v.items.some((it, i) => i > 0 && inX.includes(it) && inX.includes(v.items[i - 1]!))) return "the hint says which step comes right before or after another; let the student work out the order";
+            }
             if (ORDINAL.test(hint)) return "the hint says at which position an item goes; say only that an item is in the wrong place";
             if (v.items.length > 2 && FIRST_LAST.test(hint) && (named.includes(v.items[0]!) || named.includes(v.items.at(-1)!))) {
                 return "the hint says which item is first or last; ask the student to find it instead";
@@ -741,7 +794,7 @@ export function findLeak(hint: string, v: View, g: Grade, language = "", p?: Pre
             }
             // Câu hỏi dẫn dắt "Em tìm xem bài có nhắc tới … không?" là đúng kiểu gợi ý cần (review 12/12); khẳng định mới là lộ.
             const statements = sentences(hint.normalize("NFC")).filter((x) => !/(?:\?|(?<![\p{L}])(?:không|chưa)\s*(?:nhé|nha|nhỉ)?\s*[.!]?)\s*$/iu.test(x.trim()) || /\b(?:true|false|not[\s_-]*given)\b/iu.test(x));
-            if (q.kind === "TFNG" && statements.some((x) => TFNG_VERDICT.test(x))) {
+            if (q.kind === "TFNG" && (statements.some((x) => TFNG_VERDICT.test(x)) || (!fixedText && asserts(hint.replace(OWN_ANSWER, " "), language, NEW_VERDICT, OPEN)))) {
                 return "the hint gives the verdict (true, false, not given, or whether the passage says it); only send the student to look for that idea in the passage";
             }
             return quotesPassage(hint, v.passage, visible) ? "the hint copies a long piece of the passage; point to where to look in your own words" : null;
@@ -828,6 +881,7 @@ export function gapLeak(hint: string, p: PreparedHint): string | null {
         // Tiếng Anh: "N more/less" phải đi với than/from/of hay hết vế ("one more look", "one more step" là câu thường; review 21/12).
         // Tiếng Việt: phải nói so với đáp án ("hơn đáp án (đúng) 1") hoặc em là chủ ngữ ("em thừa 2"): "nhiều hơn một viên", "con kém ba", "kém năm phút" là câu thường.
         const re = new RegExp(String.raw`(?<![\p{L}\d])(?:off by ${n}|${n} (?:less|more|fewer|lower|higher|smaller|bigger|too many|too few|too high|too low|too big|too small|away|short)(?=\s+(?:than|from|of)(?!\p{L})|\s*(?:[.,!?;:)]|$))|(?:(?:em|bạn)\s+(?:(?:đang|bị|còn|đã)\s+)?(?:thừa|thiếu|lệch|dư)|(?:thừa|thiếu|lệch|hơn|kém|dư)\s+(?:đáp án|kết quả|số đúng)(?:\s+đúng)?)\s+${n})(?![\p{L}\d])(?!\s*(?:time|try|chút|ít|xíu|tí|lần|bước|chữ|ý|phần|điều)(?!\p{L}))`, "u");
+        if (newLanguage(p.input.language) && new RegExp(String.raw`(?:多|(?<!至)少|差)了?\s*${gap}(?!\d)|(?<![\p{L}\d])(?:(?:il te manque|il y a|tu as) ${gap} (?:de trop|de moins|de plus)|il te manque ${gap}|te (?:sobran?|faltan?) ${gap}|(?:kelebihan|kekurangan|lebih|kurang) ${gap})(?!\d)`, "u").test(text)) return "the hint says how far the student's answer is from the correct one; never state that difference";
         const m = text.match(re);
         if (m && !visible.includes(m[0])) return "the hint says how far the student's answer is from the right one, which gives the answer away; only ask the student to count or work it out again";
     }
@@ -865,6 +919,54 @@ const TYPE_TEMPLATES: Record<string, Partial<Record<View["type"] | "unreadable",
         MCQ: "Read the question again slowly, then check each option against what the question asks.",
         unreadable: "Open your project again, save it, then tap Hint again.",
     },
+    zh: {
+        APP_BUILDER: "再读一遍题目，试着加上还缺的那个积木吧。",
+        BLOCK_STAGE: "再读一遍题目，试着加上还缺的那个积木吧。",
+        BLOCK_JR: "再读一遍题目，试着加上还缺的那个积木吧。",
+        MATCH: "再看看你连好的每一对，哪一对不合适就换一个试试。",
+        ORDER: "想一想哪件事要最先做，然后一步一步重新排好。",
+        PASSAGE: "再读一遍文章里和这个问题有关的部分，仔细比一比。",
+        DIALOGUE: "再读一遍对方刚说的话，选出能回答它的那一句。",
+        FILL_BLANK: "再读一遍整个句子，看看空前后的字和数，然后再试一次。",
+        MCQ: "慢慢再读一遍问题，然后逐个看看每个选项是不是符合问题的要求。",
+        unreadable: "重新打开你的作品，保存好，然后再点一次提示。",
+    },
+    fr: {
+        APP_BUILDER: "Relis la consigne et essaie d'ajouter le bloc qui manque.",
+        BLOCK_STAGE: "Relis la consigne et essaie d'ajouter le bloc qui manque.",
+        BLOCK_JR: "Relis la consigne et essaie d'ajouter le bloc qui manque.",
+        MATCH: "Regarde encore chaque paire que tu as faite ; si deux éléments ne vont pas ensemble, essaie une autre paire.",
+        ORDER: "Demande-toi ce qu'il faut faire avant tout le reste, puis remets les étapes dans l'ordre une par une.",
+        PASSAGE: "Relis la partie du texte qui parle de cette question et compare bien.",
+        DIALOGUE: "Relis ce que ton partenaire vient de dire et choisis la phrase qui lui répond.",
+        FILL_BLANK: "Relis toute la phrase, regarde les mots et les nombres autour du trou, puis essaie encore.",
+        MCQ: "Relis lentement la question, puis compare chaque choix à ce qu'elle demande.",
+        unreadable: "Ouvre à nouveau ton projet, enregistre-le, puis demande encore un indice.",
+    },
+    es: {
+        APP_BUILDER: "Lee otra vez la tarea y prueba a añadir el bloque que falta.",
+        BLOCK_STAGE: "Lee otra vez la tarea y prueba a añadir el bloque que falta.",
+        BLOCK_JR: "Lee otra vez la tarea y prueba a añadir el bloque que falta.",
+        MATCH: "Mira otra vez cada pareja que hiciste; si dos no van juntas, prueba con otra.",
+        ORDER: "Piensa qué hay que hacer antes que todo lo demás y luego ordena los pasos uno por uno.",
+        PASSAGE: "Lee otra vez la parte del texto que habla de esta pregunta y compara con cuidado.",
+        DIALOGUE: "Lee otra vez lo que tu compañero acaba de decir y elige la frase que le responde.",
+        FILL_BLANK: "Lee otra vez toda la frase, mira las palabras y los números que rodean el hueco e inténtalo de nuevo.",
+        MCQ: "Lee otra vez la pregunta despacio y comprueba cada opción con lo que se pide.",
+        unreadable: "Abre otra vez tu proyecto, guárdalo y pide otra pista.",
+    },
+    id: {
+        APP_BUILDER: "Baca lagi tugasnya, lalu coba tambahkan blok yang masih kurang.",
+        BLOCK_STAGE: "Baca lagi tugasnya, lalu coba tambahkan blok yang masih kurang.",
+        BLOCK_JR: "Baca lagi tugasnya, lalu coba tambahkan blok yang masih kurang.",
+        MATCH: "Lihat lagi setiap pasangan yang kamu buat; kalau ada yang tidak cocok, coba pasangan lain.",
+        ORDER: "Pikirkan apa yang harus dilakukan paling awal, lalu urutkan lagi langkahnya satu per satu.",
+        PASSAGE: "Baca lagi bagian teks yang membahas pertanyaan ini, lalu bandingkan dengan teliti.",
+        DIALOGUE: "Baca lagi apa yang baru saja dikatakan temanmu, lalu pilih kalimat yang menjawabnya.",
+        FILL_BLANK: "Baca lagi seluruh kalimat, lihat kata dan angka di sekitar bagian kosong, lalu coba lagi.",
+        MCQ: "Baca lagi pertanyaannya pelan-pelan, lalu periksa setiap pilihan dengan apa yang ditanyakan.",
+        unreadable: "Buka lagi proyekmu, simpan, lalu minta petunjuk sekali lagi.",
+    },
 };
 
 // Chưa làm bài: không nói "cặp em đã nối", "so lại".
@@ -883,6 +985,34 @@ const EARLY_TEMPLATES: Record<string, Partial<Record<View["type"], string>>> = {
         DIALOGUE: "Read what your partner just said and pick the reply that answers it.",
         FILL_BLANK: "Read the whole sentence, look at the words and numbers around the blank, then think about what goes in it.",
     },
+    zh: {
+        MATCH: "先把两列都读完，再从你最有把握的那一对开始。",
+        ORDER: "想一想哪件事要最先做，然后一步一步排好。",
+        PASSAGE: "找到文章里和这个问题有关的部分，仔细读一读。",
+        DIALOGUE: "读一读对方刚说的话，选出能回答它的那一句。",
+        FILL_BLANK: "读完整个句子，看看空前后的字和数，再想想该填什么。",
+    },
+    fr: {
+        MATCH: "Lis d'abord les deux colonnes, puis commence par la paire qui te semble la plus facile.",
+        ORDER: "Demande-toi ce qu'il faut faire avant tout le reste, puis mets les étapes dans l'ordre une par une.",
+        PASSAGE: "Trouve la partie du texte qui parle de cette question et lis-la avec attention.",
+        DIALOGUE: "Lis ce que ton partenaire vient de dire et choisis la phrase qui lui répond.",
+        FILL_BLANK: "Lis toute la phrase, regarde les mots et les nombres autour du trou, puis réfléchis à ce qu'il faut y mettre.",
+    },
+    es: {
+        MATCH: "Lee antes las dos columnas y empieza por la pareja que veas más clara.",
+        ORDER: "Piensa qué hay que hacer antes que todo lo demás y luego ordena los pasos uno por uno.",
+        PASSAGE: "Busca la parte del texto que habla de esta pregunta y léela con cuidado.",
+        DIALOGUE: "Lee lo que tu compañero acaba de decir y elige la frase que le responde.",
+        FILL_BLANK: "Lee toda la frase, mira las palabras y los números que rodean el hueco y piensa qué va ahí.",
+    },
+    id: {
+        MATCH: "Baca dulu kedua kolom, lalu mulai dari pasangan yang paling kamu yakini.",
+        ORDER: "Pikirkan apa yang harus dilakukan paling awal, lalu urutkan langkahnya satu per satu.",
+        PASSAGE: "Cari bagian teks yang membahas pertanyaan ini, lalu baca dengan teliti.",
+        DIALOGUE: "Baca apa yang baru saja dikatakan temanmu, lalu pilih kalimat yang menjawabnya.",
+        FILL_BLANK: "Baca seluruh kalimat, lihat kata dan angka di sekitar bagian kosong, lalu pikirkan apa isinya.",
+    },
 };
 
 // Câu trọng âm, phát âm: "đọc lại câu hỏi, xét từng lựa chọn" không giúp được gì (prod 27/12: 4/7 gợi ý bậc 3 câu trọng âm ra câu đó).
@@ -892,6 +1022,10 @@ const SOUND_QUESTION = /phát âm(?!\s+thanh)|pron(?:ou|u)nc|(?<!\p{L})(?:vowel|
 const LISTEN_TEMPLATES: Record<string, [string, string]> = {
     vi: ["Em đọc chậm từng từ, mỗi âm tiết vỗ tay một cái, ghi lại cái vỗ nào em đọc mạnh nhất rồi mới chọn nhé.", "Em đọc to từng từ thật chậm, chỉ nghe phần đề hỏi, rồi so các từ với nhau nhé."],
     en: ["Say each word slowly and clap once for each beat. Write down which clap is the loudest in each word, then choose.", "Say each word aloud slowly, listen only to the part the question asks about, then compare the words."],
+    zh: ["慢慢读每个单词，每个音节拍一下手，记下哪一下读得最重，然后再选。", "把每个单词慢慢大声读出来，只听题目问的那个部分，然后互相比一比。"],
+    fr: ["Dis chaque mot lentement et tape une fois dans tes mains par syllabe. Note la syllabe la plus forte de chaque mot, puis choisis.", "Dis chaque mot lentement à voix haute, écoute seulement la partie demandée, puis compare les mots."],
+    es: ["Di cada palabra despacio y da una palmada por sílaba. Anota qué palmada suena más fuerte en cada palabra y luego elige.", "Di cada palabra despacio en voz alta, escucha solo la parte que se pregunta y compara las palabras."],
+    id: ["Ucapkan setiap kata pelan-pelan dan tepuk tangan sekali untuk tiap suku kata. Catat tepukan yang paling keras di setiap kata, lalu pilih.", "Ucapkan setiap kata pelan-pelan dengan suara keras, dengarkan hanya bagian yang ditanyakan, lalu bandingkan kata-katanya."],
 };
 
 /** Câu mẫu an toàn theo loại bài, dùng khi model 2 lần đều hỏng. */
@@ -945,20 +1079,31 @@ export function nearMissHint(p: PreparedHint): string | null {
     return selected ? selected.replace("{where}", where) : null;
 }
 
+/** Câu của `oneWrongHint` ở bốn tiếng mới: mục ORDER sai chỗ, cặp MATCH sai, mục MATCH chưa nối. */
+const ONE_WRONG_NEW: Record<NewLanguage, [string, string, string]> = {
+    zh: ['"{x}"还不在正确的位置。想一想，它应该放在哪里？', '"{x}"连得还不对。再读一读"{x}"，找出更适合它的那一项。', '你还没有连"{x}"。读一读它，找出适合它的那一项。'],
+    fr: ['"{x}" n\'est pas encore à la bonne place. Réfléchis à la place qui lui convient.', '"{x}" n\'est pas encore bien relié. Relis "{x}", puis cherche ce qui lui va mieux.', 'Tu n\'as pas encore relié "{x}". Relis bien, puis cherche ce qui lui va.'],
+    es: ['"{x}" todavía no está en el lugar correcto. Piensa dónde debería ir.', 'La pareja de "{x}" todavía no es correcta. Lee otra vez "{x}" y busca lo que le va mejor.', 'Todavía no has unido "{x}". Lee otra vez y busca su pareja.'],
+    id: ['"{x}" belum di tempat yang tepat. Coba pikirkan di mana seharusnya.', 'Pasangan untuk "{x}" belum tepat. Baca lagi "{x}", lalu cari yang lebih cocok.', '"{x}" belum punya pasangan. Baca lagi, lalu cari yang cocok.'],
+};
 /** Gợi ý ORDER/MATCH bậc 2 chỉ nêu một phần sai, không tiết lộ chỗ đúng. */
 export function oneWrongHint(p: PreparedHint): string | null {
     const lang = primaryLang(p.input.language);
-    if ((lang !== "vi" && lang !== "en") || p.input.hint_level !== 2) return null;
+    const other = newLanguage(lang);
+    if ((lang !== "vi" && lang !== "en" && !other) || p.input.hint_level !== 2) return null;
     const id = p.grade.wrong[0];
     if (!id) return null;
+    const say = (which: 0 | 1 | 2, item: string) => ONE_WRONG_NEW[other!][which].replaceAll("{x}", () => item);
     if (p.view.type === "ORDER") {
         const item = p.view.items.find((x) => x.id === id)?.text;
+        if (item && other) return say(0, item);
         return item ? (lang === "vi" ? `"${item}" chưa đúng chỗ. Em nghĩ xem nó nên đứng ở đâu nhé.` : `"${item}" is not in the right place yet. Think about where it should go.`) : null;
     }
     if (p.view.type !== "MATCH" || !("pairs" in p.answer)) return null;
     const pair = p.view.pairs.find((x) => x.id === id);
     if (!pair) return null;
     const matched = p.answer.pairs[pair.id] !== undefined;
+    if (other) return say(matched ? 1 : 2, pair.left);
     if (lang === "vi") return matched
         ? `Cặp của "${pair.left}" chưa khớp. Em đọc lại "${pair.left}" rồi tìm mục hợp với nó hơn nhé.`
         : `Em chưa nối "${pair.left}". Em đọc lại "${pair.left}" rồi tìm mục hợp với nó nhé.`;
@@ -1160,13 +1305,14 @@ export function buildHintMessages(p: PreparedHint): LlmMessage[] {
         { role: "system", content: HINT_PROMPT },
         {
             role: "user",
-            content: `<data type="hint_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite the level ${input.hint_level} hint in ${languageName(input.language)}. Return only the JSON object.`,
+            content: `<data type="hint_input">${JSON.stringify(data).replace(/</g, "\\u003c")}</data>\nWrite the level ${input.hint_level} hint in ${languageName(input.language)}.${languageNote(input.language, "learner")}${"project" in a ? blockNote(input.language) : ""} Return only the JSON object.`,
         },
     ];
 }
 
 // Câu có hình model không xem được: gợi ý không được nói "mình không nhìn thấy hình" (user 09/12: nói cho khéo, dẫn học sinh tự nhìn hình).
 const BLIND = /(?:mình|tôi|cô|thầy|AI)\s+(?:không|chưa|ko)\s+(?:thể\s+)?(?:nhìn\s+)?(?:thấy|xem|nghe)(?:\s+được)?\s+(?:hình|ảnh|bức|tranh|biểu đồ|đồ thị|đoạn|âm thanh)|(?:^|[.!?]\s*)(?:không|chưa)\s+(?:có|thấy|xem được)\s+(?:hình|ảnh)|\b(?:I|we)\s+(?:can(?:no|['’])t|cannot|can\s+not|could(?:n['’]t|\s+not)|don['’]t|do\s+not)\s+(?:see|view|hear|look\s+at|access)\s+(?:the\s+|this\s+|that\s+|your\s+|any\s+)?(?:picture|image|photo|chart|graph|diagram|drawing|figure|audio|recording|sound)s?\b|\bwithout\s+seeing\s+(?:the\s+)?(?:picture|image|photo|chart|graph|diagram|drawing|figure)/iu;
+const BLIND_NEW = /看不到|看不见|无法看到|听不到|(?<!\p{L})(?:je ne (?:peux pas |vois pas|entends pas)|no puedo (?:ver|oír|escuchar)|aku tidak (?:bisa|dapat) (?:melihat|mendengar)|saya tidak (?:bisa|dapat) (?:melihat|mendengar))(?!\p{L})/iu;
 
 // Gợi ý chính tả hỏi/ngã: model hay "dạy" mẹo giọng đọc sai (prod 09/12: "giọng bị thắt lại ở giữa thì là dấu hỏi", thật ra là ngã;
 // nhiều vùng đọc hỏi/ngã như nhau). Câu nhắc dấu hỏi/ngã mà tả giọng/cách đọc → làm lại.
@@ -1192,6 +1338,13 @@ const toneLesson = (v: View) => v.type === "FILL_BLANK" && v.blanks.every((b, i)
         && b.answers.every((a) => HOI_NGA.test(a.normalize("NFD")) && dropHoiNga(a) === dropHoiNga(shown));
 });
 
+// {n}: danh sách ô, mỗi ô viết theo mẫu thứ ba, nối bằng mẫu thứ tư ("le trou 1 et le trou 2").
+const TONE_LESSON_NEW: Record<NewLanguage, [string, string, string, string]> = {
+    zh: ["再检查一下{n}的声调符号。", '看看{n}：照着括号里的字母写，再想一想要用 "dấu hỏi" 还是 "dấu ngã"。', "第#个空", "和"],
+    fr: ["Vérifie encore la marque de ton dans {n}.", 'Regarde {n} : recopie les lettres entre parenthèses, puis choisis "dấu hỏi" ou "dấu ngã".', "le trou #", " et "],
+    es: ["Revisa otra vez la marca de tono en {n}.", 'Mira {n}: copia las letras del paréntesis y elige "dấu hỏi" o "dấu ngã".', "el hueco #", " y "],
+    id: ["Periksa lagi tanda nada di {n}.", 'Lihat {n}: salin huruf di dalam kurung, lalu pilih "dấu hỏi" atau "dấu ngã".', "bagian kosong #", " dan "],
+};
 /**
  * Bài luyện dấu (tiếng Việt): server tự viết gợi ý theo vị trí ô, không gọi model. Model nhỏ hay giải nghĩa sai từ trong ngoặc
  * ("võng" → "cái giường nhỏ", prod 10/12) dù đã cấm và chặn từng kiểu; với bài chỉ chọn dấu, gợi ý đúng chỉ là "ô nào, hỏi hay ngã".
@@ -1199,7 +1352,16 @@ const toneLesson = (v: View) => v.type === "FILL_BLANK" && v.blanks.every((b, i)
 export function toneLessonHint(p: PreparedHint): string | null {
     const { view: v, answer: a, grade: g } = p;
     const lang = primaryLang(p.input.language);
-    if ((lang !== "vi" && lang !== "en") || v.type !== "FILL_BLANK" || !("blanks" in a) || !g.wrongBlanks.length || !toneLesson(v)) return null;
+    if (v.type !== "FILL_BLANK" || !("blanks" in a) || !g.wrongBlanks.length || !toneLesson(v)) return null;
+    const other = newLanguage(lang);
+    // Để model viết thì nó tả giọng lên xuống ("un sonido que sube o baja", đo 28/12), đúng thứ đã cấm ở tiếng Việt.
+    if (other) {
+        const [first, more, blank, and] = TONE_LESSON_NEW[other];
+        const blanks = g.wrongBlanks.map((n) => blank.replace("#", String(n)));
+        const list = blanks.length > 1 ? `${blanks.slice(0, -1).join(other === "zh" ? "、" : ", ")}${and}${blanks.at(-1)}` : blanks[0]!;
+        return (p.input.hint_level === 1 ? first : more).replace("{n}", list);
+    }
+    if (lang !== "vi" && lang !== "en") return null;
     const ns = g.wrongBlanks;
     const many = ns.length > 1;
     const list = many ? `${ns.slice(0, -1).join(", ")} ${lang === "vi" ? "và" : "and"} ${ns.at(-1)}` : `${ns[0]}`;
@@ -1231,17 +1393,25 @@ const remember = (key: string, value: { hint: string; model: string }) => {
 
 // Em chưa làm bài mà gợi ý nói em làm sai hay "em đã nối/chọn/xếp" là bịa (eval 22/12: MATCH bậc 2 "Cặp của 'cat' chưa khớp").
 const CLAIMS_ATTEMPT = /(?<![\p{L}])(?:chưa khớp|sai rồi|em (?:đã|vừa) (?:nối|chọn|xếp|điền|viết|trả lời)|đã (?:nối|chọn|xếp|điền) (?:đúng|chính xác)|kiểm tra lại (?:cặp|câu trả lời))(?![\p{L}])|\b(?:your (?:answer|choice|match|order)\b[^.!?]{0,30}\b(?:is|was|isn't)|you (?:have )?(?:matched|chose|picked|answered))\b/iu;
-export const claimsAttempt = (hint: string) => CLAIMS_ATTEMPT.test(hint.normalize("NFC"));
+const CLAIMS_ATTEMPT_NEW = /你的(?:答案|选择)[^。！？]{0,10}(?:不对|错|正确)|你(?:选|填|连|排)(?:了|错)|(?<!\p{L})(?:(?:ta réponse|ton choix)[^.!?,;]{0,30}(?:n'est|est|ne)|tu as (?:choisi|relié|écrit|mis|placé|répondu)|tu (?:respuesta|elección)[^.!?]{0,30}(?:es|no|está)|(?:elegiste|escribiste|uniste|pusiste|respondiste)|(?:jawaban|pilihan)mu[^.!?,;]{0,30}(?:belum|salah|kurang|tidak|hampir)|kamu (?:memilih|menulis|menghubungkan|menaruh))(?!\p{L})/iu;
+export const claimsAttempt = (hint: string, language = "") => CLAIMS_ATTEMPT.test(hint.normalize("NFC")) || (newLanguage(language) !== null && CLAIMS_ATTEMPT_NEW.test(straight(hint).normalize("NFC")));
 
+const EARLY_LABELS: Record<string, [string, string]> = {
+    vi: ["Câu 1: ", "Lượt trả lời đầu tiên: "],
+    en: ["Question 1: ", "Your first reply: "],
+    zh: ["第1题：", "你的第一句回答："],
+    fr: ["Question 1 : ", "Ta première réponse : "],
+    es: ["Pregunta 1: ", "Tu primera respuesta: "],
+    id: ["Pertanyaan 1: ", "Jawaban pertamamu: "],
+};
 /** Chưa làm thì server không biết em đang ở câu nào: bài đọc, hội thoại nhiều câu được gợi ý câu đầu, nói rõ để em khỏi áp vào câu khác. */
 function earlyLabel(p: PreparedHint): string {
     const v = p.view;
     if (!("unanswered" in p.answer)) return "";
     const many = v.type === "PASSAGE" ? v.questions.length > 1 : v.type === "DIALOGUE" && v.turns.filter((t) => t.student).length > 1;
     if (!many) return "";
-    const vi = primaryLang(p.input.language) === "vi";
-    if (v.type === "PASSAGE") return vi ? "Câu 1: " : "Question 1: ";
-    return vi ? "Lượt trả lời đầu tiên: " : "Your first reply: ";
+    const lang = primaryLang(p.input.language);
+    return (EARLY_LABELS[lang] ?? EARLY_LABELS.en!)[v.type === "PASSAGE" ? 0 : 1];
 }
 
 /** Gọi model, thử lại 1 lần kèm lý do nếu gợi ý lộ đáp án / sai luật; vẫn sai → câu mẫu theo loại (loại chưa có câu mẫu → 422). Lỗi gọi LLM ném thẳng ra (route trả 502). */
@@ -1266,8 +1436,11 @@ export async function generateHint(p: PreparedHint, signal?: AbortSignal) {
             if (/\{\{\d+\}\}/.test(hint)) throw new Error('the hint shows a {{n}} placeholder; call it "the blank" instead');
             const script = scriptProblem(hint, p.input.language) ?? vietnameseProblem(hint, p.input.language); // Qwen hay chen chữ Trung vào gợi ý tiếng Việt.
             if (script) throw new Error(script);
-            if ("unanswered" in p.answer && claimsAttempt(hint)) throw new Error("the student has not answered yet; never say anything is wrong or talk about what the student did");
-            if (BLIND.test(hint)) throw new Error("the hint says you cannot see the picture or recording; never mention that, guide the student to look at (or listen to) the right part of it again");
+            const lang = newLanguage(p.input.language);
+            const spoken = lang && (wrongLanguage(hint, lang) ?? wrongAddress(hint, lang, "learner"));
+            if (spoken) throw new Error(spoken);
+            if ("unanswered" in p.answer && claimsAttempt(hint, p.input.language)) throw new Error("the student has not answered yet; never say anything is wrong or talk about what the student did");
+            if (BLIND.test(hint) || (lang && BLIND_NEW.test(hint))) throw new Error("the hint says you cannot see the picture or recording; never mention that, guide the student to look at (or listen to) the right part of it again");
             if (tonedAnswer(p.view) && describesToneSound(hint)) throw new Error("the hint describes how a tone mark sounds (voice, pitch or reading aloud); such tips are often wrong, so never describe the sound of a mark: quote the words around the blank and ask the student to check its mark");
             if (tonedAnswer(p.view) && assertsMark(hint)) throw new Error("the hint says which mark (dấu hỏi or dấu ngã) or which letter a blank needs, which gives the answer away; ask whether each blank needs dấu hỏi or dấu ngã and let the student choose");
             // Kiểm cả chữ gốc (đọc được phân số LaTeX) lẫn chữ học sinh thấy ("$\\frac{1}{2}$" hiện ra là "1/2", trùng lựa chọn đúng).
