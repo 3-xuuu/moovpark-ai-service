@@ -1571,6 +1571,28 @@ const oneSentence = (items: string[]) => /^["“‘']?[\p{Lu}\d]/u.test(items[0]
     && (items.filter((t) => !/\s/.test(t)).length > items.length / 2 || items.slice(1).every((t) => /^\p{Ll}|^I(?!\p{L})/u.test(t)));
 /** Giờ trên đồng hồ ("7:00", "seven o'clock", "lúc 6 giờ", "18 giờ: …"); số thập phân ("đợi (0.15) giây") và khoảng thời gian ("trong 2 giờ", "24 giờ đầu") thì không. */
 const CLOCK = /(?<![\d.,:])(?:[01]?\d|2[0-3]):[0-5]\d(?![\d:])|\b\d{1,2}(?:\.[0-5]\d)? ?[ap]\.?m\b|\bo['’]clock\b|\b(?:half past|quarter (?:past|to)) (?:\d|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)|(?:^|(?<!\p{L})(?:lúc|vào|từ|đúng|đến) )(?:[01]?\d|2[0-4]) ?(?:giờ(?! (?:đầu|sau|tiếp))|h(?!\p{L}))/iu;
+/**
+ * Câu chủ đề bài ORDER bảo xếp ("Arranging words to form: It was very windy yesterday", "Sentence structure: arranging words to form 'They found gold in the cave'").
+ * Prod 29/12: 8/16 bài sắp xếp lạc chủ đề là bài nêu sẵn câu mà model xếp câu khác. Chỉ nhận khi chủ đề nói về từ/câu và câu viết hoa đầu, từ 3 chữ, không "...", "+", "/".
+ */
+// Luật ngữ pháp sau dấu hai chấm ("Word order: Adverbs go before the main verb") không phải câu cần xếp.
+const GRAMMAR_TERM = /(?<!\p{L})(?:verbs?|nouns?|adjectives?|adverbs?|subjects?|objects?|pronouns?|prepositions?|clauses?)(?!\p{L})/iu;
+export function orderTarget(topic: string): string | null {
+    const t = topic.normalize("NFC");
+    // Chỉ chủ đề xếp chữ của MỘT câu: "câu chuyện", "từ năm", "Sequencing sentences" (xếp nhiều câu) không tính (review 29/12).
+    if (!/(?<!\p{L})(?:arrang|re-?order|order|unscrambl|put|build|form)\w*\s+(?:[\p{L}-]+\s+){0,2}?(?:words?|sentence|question)\b|\bunscrambl\w*\s+sentences\b|\bsentence\s+(?:structure|building)\b|\bword\s+order\b|xếp\s+(?:các\s+)?từ(?!\p{L})(?!(?:\s+\p{L}+){1,3}\s+(?:đến|tới|sang)(?!\p{L}))/iu.test(t)) return null;
+    const quoted = [...t.matchAll(/['‘"“]([^'’"”]+)['’"”]/gu)].map((m) => m[1]!);
+    const tail = t.includes(":") ? t.slice(t.lastIndexOf(":") + 1) : "";
+    const found = [...new Set([...quoted, tail].map((c) => c.trim()).filter((c) => {
+        const ws = c.split(/\s+/);
+        const list = c.split(",").length >= 3 && c.split(",").filter((x) => x.trim().split(/\s+/).length === 1).length > c.split(",").length / 2;
+        // Tên bài viết hoa từng chữ ("Making A Cup Of Tea") hay danh sách chữ ("Lan, đi, học, em") không phải câu.
+        return /^\p{Lu}/u.test(c) && ws.length >= 3 && !/\.\.\.|…|[+/]/.test(c) && ws.filter((w) => /^\p{Lu}/u.test(w)).length * 2 <= ws.length && !list && !GRAMMAR_TERM.test(c);
+    }))];
+    return found.length === 1 ? found[0]! : null;
+}
+/** Chỉ chữ và số: "What | 's" hay "‘It | is | hot’" vẫn khớp "What's", "It is hot". */
+const orderWords = (s: string) => s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 const SEQUENCED = /^(?:first|then|next|after that|finally|đầu tiên|sau đó|tiếp theo|cuối cùng)(?!\p{L})/iu;
 /** Câu ghép: đổi hai vế ("I couldn't read" / "When I was three") vẫn ra câu đúng. */
 const CLAUSE = /^(?:when|if|because|after|before|while|although|since|until)\b/i;
@@ -4420,6 +4442,11 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const items = (c.items as { text: string }[]).map((x) => x.text);
         const timed = items.filter((t) => CLOCK.test(t)).length;
         if (timed && timed < items.length && items.every((t) => t.trim().split(/\s+/).length > 2) && items.filter((t) => SEQUENCED.test(t)).length < items.length / 2) return soft("only some items have a clock time. If the items are what somebody does in a day, write a clock time in every item, each later than the one before; otherwise keep the items as they are and add no times");
+    }
+    if (type === "ORDER") {
+        const target = orderTarget(input.topic ?? "");
+        const items = (c.items as { text: string }[]).map((x) => x.text);
+        if (target && orderWords(items.join(" ")) !== orderWords(target)) return soft(`the topic asks to put the words of the sentence "${target}" in order: the items must be exactly the words of that sentence (one word per item, or short chunks), in its order, and nothing else; do not write a different sentence or steps`);
     }
     if (type === "ORDER" && (c.items as unknown[]).length < 3 && asked === null) return soft("an ORDER activity needs at least 3 items forming a real sequence (steps, events in time, stages of a process, words of a sentence); write 3 or more");
     // Bộ TFNG kiểu IELTS luôn có đủ 3 đáp án; model gần như không bao giờ tự viết câu NOT_GIVEN dù giáo viên gõ "khong co thong tin" (test file thật 2026-12-01).
