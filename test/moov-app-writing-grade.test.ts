@@ -1,7 +1,7 @@
 import Fastify from "fastify";
 import { APIError, BadRequestError } from "openai";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildWritingMessages, combine, copiedShare, countWords, feedbackProblem, givenWordsFound, gradeWriting, ieltsLevel, locate, placeCorrections, readGrade, slightlyShort, totalOf, writingGradeIssue, WRITING_RUBRICS, type Read, type WritingGradeRequestT } from "../src/evaluation/writing-grade.js";
+import { buildWritingMessages, combine, copiedShare, countWords, feedbackProblem, givenWordsFound, gradeWriting, ieltsLevel, locate, placeCorrections, readFeedback, readGrade, slightlyShort, totalOf, writingGradeIssue, WRITING_RUBRICS, type Read, type WritingGradeRequestT } from "../src/evaluation/writing-grade.js";
 import { VI_MARKS } from "../src/evaluation/activity-generate.js";
 import { wrongAddress, wrongLanguage } from "../src/evaluation/reply-language.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
@@ -824,5 +824,22 @@ describe("writing-grade: hàm nhỏ", () => {
         expect(totalOf([c(5), c(null), c(3)], key)).toEqual({ total: null, cefr: null });
         expect(totalOf([c(3), c(2), c(3)], key).cefr).toEqual({ level: "A1", is_estimate: true });
         expect(totalOf([c(3), c(3), c(3)], key).cefr).toEqual({ level: "A2", is_estimate: true });
+    });
+});
+
+describe("bốn tiếng mới: bộ kiểm ngôn ngữ và câu nêu điểm (review issue 22)", () => {
+    it("chữ có ở cả fr và es không làm đổi tiếng", () => {
+        expect(wrongLanguage("Tu es très créatif !", "fr")).toBeNull();
+        expect(wrongLanguage("Bravo, tu es clair.", "fr")).toBeNull();
+        expect(wrongLanguage("Le escribes a tu amigo.", "es")).toBeNull();
+        expect(wrongLanguage("Tu es très créatif, et tu as bien relu le texte.", "es")).not.toBeNull();
+    });
+    it("bỏ ý nêu điểm ở tiếng mới khi còn ý khác", () => {
+        const f = readFeedback({ summary: "Bien.", strengths: ["Tu as obtenu un score de 6.", "Tes phrases sont claires."], next_steps: ["Kamu mendapat nilai 6.", "Periksa ejaan."] });
+        expect(f.strengths).toEqual(["Tes phrases sont claires."]);
+        expect(f.next_steps).toEqual(["Periksa ejaan."]);
+        // "points" là ý của đề, không phải điểm: giữ.
+        expect(readFeedback({ summary: "Good.", strengths: ["You covered all 3 points.", "Clear."], next_steps: ["Tu as traité les 3 points.", "Relis."] })).toMatchObject({ strengths: ["You covered all 3 points.", "Clear."], next_steps: ["Tu as traité les 3 points.", "Relis."] });
+        expect(readFeedback({ summary: "Bien.", strengths: ["Tu as 6/10.", "Bon travail."], next_steps: ["Relis."] }).strengths).toEqual(["Bon travail."]);
     });
 });

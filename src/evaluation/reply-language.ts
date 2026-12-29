@@ -45,6 +45,10 @@ const COMMON: Record<"en" | "fr" | "es" | "id", Set<string>> = {
     es: new Set("el los las y es una para con del lo se su sus qué cuál no por pero más cada está son hay como cómo mira lee piensa otra vez al tu tú te".split(" ")),
     id: new Set("yang dan di ini itu kamu untuk dengan adalah ke dari pada tidak bisa akan coba sudah ada apa juga lagi anda anak lihat baca setiap atau mana dulu bagian".split(" ")),
 };
+// Chỉ đếm chữ riêng một tiếng: "tu", "es", "le" có ở cả fr và es ("Tu es très créatif" từng bị coi là tiếng Tây Ban Nha).
+const OWN = Object.fromEntries(
+    (Object.keys(COMMON) as (keyof typeof COMMON)[]).map((l) => [l, new Set([...COMMON[l]].filter((w) => !(Object.keys(COMMON) as (keyof typeof COMMON)[]).some((o) => o !== l && COMMON[o].has(w))))]),
+) as Record<keyof typeof COMMON, Set<string>>;
 const VI_LETTERS = /[ăđơưạảấầẩẫậắằẳẵặẹẻẽếềểễệỉịọỏốồổỗộớờởỡợụủứừửữựỳỷỹỵ]/iu;
 const HAN = /\p{Script=Han}/gu;
 const KANA_HANGUL = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
@@ -71,7 +75,7 @@ export function wrongLanguage(text: string, lang: NewLanguage): string | null {
         return !own.match(HAN) || own.split(/[.!?。！？\n]+/u).some(wrong) ? again : null;
     }
     if (own.match(HAN) || words(own).filter((w) => VI_LETTERS.test(w)).length >= 2) return again;
-    const score = (ws: string[], l: keyof typeof COMMON) => ws.filter((w) => COMMON[l].has(w)).length;
+    const score = (ws: string[], l: keyof typeof COMMON) => ws.filter((w) => OWN[l].has(w)).length;
     const others = (Object.keys(COMMON) as (keyof typeof COMMON)[]).filter((l) => l !== lang);
     const wrong = (s: string) => {
         const ws = words(s);

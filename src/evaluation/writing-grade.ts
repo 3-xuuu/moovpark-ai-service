@@ -318,14 +318,14 @@ export function readFeedback(v: unknown): Feedback {
     const summary = clip(text(f.summary), 400);
     if (!summary) throw new Error('"feedback.summary" is missing');
     // Bỏ ý nêu điểm/band khi còn ý khác, khỏi chấm lại cả bài; chỉ có mỗi ý đó thì để feedbackProblem bắt làm lại.
-    const quiet = (items: string[]) => ((kept) => (kept.length ? kept : items))(items.filter((s) => !SCORE_TALK.test(s)));
+    const quiet = (items: string[]) => ((kept) => (kept.length ? kept : items))(items.filter((s) => !SCORE_TALK.test(s) && !SCORE_TALK_NEW.test(s)));
     return { strengths: quiet(list(f.strengths)), next_steps: quiet(list(f.next_steps)), summary };
 }
 // Nhận xét cho học sinh nêu điểm/band (prompt cấm; thử IELTS 24/12: "đạt mức Band 6", "đạt điểm tối đa" ở 4/19 bài).
 // "band" phải kèm số/"score": "age bands" trong biểu đồ, "my favourite band" là chữ thường.
 const SCORE_TALK = /\bbands?\s*(?:\d|scores?\b)|điểm\s+(?:tối\s+đa|tuyệt\s+đối)|\bfull\s+marks\b|\bmaximum\s+(?:score|marks)\b/iu;
 // Cùng việc cho bốn tiếng mới. "puntuación" một mình còn là dấu câu.
-const SCORE_TALK_NEW = /满分|高分|得分|分数(?!据)|\d\s*分(?![钟之])|\bnote\s+maximale|puntuación\s+máxima|\bnota\s+máxima|\bskor\b|\bnilai\s+(?:maksimal|sempurna|penuh|tertinggi)/iu;
+const SCORE_TALK_NEW = /满分|高分|得分|分数(?!据)|\d\s*分(?![钟之])|\bnote\s+maximale|puntuación\s+máxima|\bnota\s+máxima|\bskor\b|\bnilai\s+(?:maksimal|sempurna|penuh|tertinggi)|\b(?:score|note|nota|nilai|skor)\s+(?:de\s+)?\d|\d+\s*\/\s*(?:9|10|20|100)\b/iu;
 /** Ngôn ngữ của lời nhận xét, chấm nói dùng chung (issue 22, 28/12). */
 export const FEEDBACK_LANGUAGES = REPLY_LANGUAGES;
 export type FeedbackLanguage = ReplyLanguage;
