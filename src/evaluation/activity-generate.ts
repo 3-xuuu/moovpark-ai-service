@@ -2760,12 +2760,14 @@ export function typedForms(answer: string, language: string): string[] {
         // "2,5" ↔ "2.5"; "12 cm" ↔ "12cm", "50 %" ↔ "50%"; tách hàng nghìn ("384,000" tiếng Anh, "1.500" tiếng Việt) → "384000".
         const m = /^(-?\d+(?:[.,]\d+)*)\s*(%|°[CF]?|\p{L}[\p{L}²³/]*)?$/u.exec(base);
         if (m) {
-            const group = language === "vi" ? "." : ",";
+            // Tiếng Việt, Pháp, Tây Ban Nha, Indonesia: dấu phẩy là dấu thập phân, dấu chấm tách hàng nghìn.
+            const comma = /^(?:vi|fr|es|id)$/.test(language);
+            const group = comma ? "." : ",";
             // "0.707" là số thập phân, không phải nhóm hàng nghìn ("0707").
             const zero = /^-?0[.,]\d+$/.test(m[1]!);
             const grouped = !zero && new RegExp(`^-?\\d{1,3}(?:\\${group}\\d{3})+$`).test(m[1]!);
             // Đúng 3 chữ số sau dấu ("1,500", "1.500") thì đổi dấu là thành số khác ở ngôn ngữ kia → không đổi.
-            const numbers = grouped ? [m[1]!, m[1]!.replaceAll(group, "")] : zero || (language === "vi" ? /^-?\d+[.,](?!\d{3}$)\d+$/ : /^-?\d+\.(?!\d{3}$)\d+$/).test(m[1]!) ? [m[1]!, m[1]!.replace(/[.,]/, (c) => (c === "," ? "." : ","))] : [m[1]!];
+            const numbers = grouped ? [m[1]!, m[1]!.replaceAll(group, "")] : zero || (comma ? /^-?\d+[.,](?!\d{3}$)\d+$/ : /^-?\d+\.(?!\d{3}$)\d+$/).test(m[1]!) ? [m[1]!, m[1]!.replace(/[.,]/, (c) => (c === "," ? "." : ","))] : [m[1]!];
             for (const n of numbers) forms.push(...(m[2] ? [`${n} ${m[2]}`, `${n}${m[2]}`] : [n]));
         }
     }
@@ -5074,7 +5076,7 @@ export async function unseenStory(activity: Activity, usage: { promptTokens: num
     }
 }
 
-const WORD_BOX_LABEL: Record<string, string> = { en: "Use each word once", vi: "Dùng mỗi từ một lần" };
+const WORD_BOX_LABEL: Record<string, string> = { en: "Use each word once", vi: "Dùng mỗi từ một lần", zh: "每个词只用一次", fr: "Utilise chaque mot une seule fois", es: "Usa cada palabra una sola vez", id: "Gunakan setiap kata satu kali" };
 const WORD_BOX = new RegExp(`^(?:${Object.values(WORD_BOX_LABEL).join("|")}): [^\\n]*\\n\\n`, "u");
 /** Câu điền bỏ khung từ (`withWordBox`): gợi ý, dịch và so câu trùng chỉ xét phần câu. */
 export const withoutWordBox = (text: string) => text.replace(WORD_BOX, "");

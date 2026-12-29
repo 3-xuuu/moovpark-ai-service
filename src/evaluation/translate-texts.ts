@@ -4,7 +4,7 @@ import { TRANSLATE_TEXTS_PROMPT } from "../prompt/builder.js";
 import { AiActionError } from "../billing/charged.js";
 import { checkTranslation, translatePending, TranslationCache, type EngineOptions } from "../translation/engine.js";
 import { Glossary, glossaryFor, glossaryMisses } from "../translation/glossary.js";
-import { TRANSLATION_INVALID } from "./translate.js";
+import { languageIssue, TRANSLATION_INVALID } from "./translate.js";
 
 /**
  * translate-texts — dịch chữ RỜI của một khóa (tên khóa, mô tả, tên chương, tên bài học) khi giáo viên thêm ngôn ngữ cho khóa ở Moov App Studio. Miễn phí như mọi tính năng AI của Moov App.
@@ -12,8 +12,10 @@ import { TRANSLATION_INVALID } from "./translate.js";
  */
 export const TranslateTextsRequest = Type.Object(
     {
-        // ja/ko/zh: khối "dịch" của Sân khấu Khối và Translator của Xưởng App (BE 12/12 mục 8.4); dịch khoá chỉ dùng vi/en.
-        target_language: Type.Union(["vi", "en", "ja", "ko", "zh"].map((l) => Type.Literal(l))),
+        // ja/ko: khối "dịch" của Sân khấu Khối và Translator của Xưởng App (BE 12/12 mục 8.4); dịch khoá dùng vi, en, zh, fr, es, id.
+        target_language: Type.Union(["vi", "en", "ja", "ko", "zh", "fr", "es", "id"].map((l) => Type.Literal(l))),
+        // Tiếng của chữ gốc (issue 22). Thiếu thì model tự nhận ra như trước (chữ em gõ trong dự án là tiếng gì cũng được).
+        source_language: Type.Optional(Type.Union([Type.Literal("vi"), Type.Literal("en")])),
         texts: Type.Array(
             Type.Object(
                 {
@@ -39,10 +41,12 @@ const DEFAULT_MAX = 200;
 const UNTRANSLATABLE = "[untranslatable]";
 // Model có khi ghi dấu này khác chữ hoa/thường hay thêm dấu câu ("[Untranslatable].") → vẫn là "không dịch được", không phải bản dịch (review 12/12).
 const isUntranslatable = (s: string) => /^[\s\p{P}]*untranslatable[\s\p{P}]*$/iu.test(s);
-const LANGUAGE: Record<string, string> = { vi: "Vietnamese", en: "English", ja: "Japanese", ko: "Korean", zh: "Simplified Chinese" };
+const LANGUAGE: Record<string, string> = { vi: "Vietnamese", en: "English", ja: "Japanese", ko: "Korean", zh: "Simplified Chinese", fr: "French", es: "Spanish", id: "Indonesian" };
 
 /** Lỗi đầu vào theo hợp đồng (400), null nếu hợp lệ. */
 export function validateTextsInput(input: TranslateTextsRequestT): { code: string; message: string } | null {
+    const pair = languageIssue(input, false);
+    if (pair) return pair;
     const keys = new Set<string>();
     let total = 0;
     for (const t of input.texts) {
@@ -86,9 +90,11 @@ export function checkTranslations(sources: { text: string; max: number }[], tran
  */
 export async function translateTexts(input: TranslateTextsRequestT, signal?: AbortSignal) {
     const target = input.target_language;
+    // Có tiếng gốc thì khoá cache riêng: "chat" tiếng Anh và "chat" không rõ tiếng dịch khác nhau.
+    const pair = input.source_language ? `${input.source_language}>${target}` : target;
     const maxOf = (t: { max?: number }) => t.max ?? DEFAULT_MAX;
     const fresh = (text: string, max: number) => {
-        const hit = cache.get(cacheKey(target, text, input.glossary));
+        const hit = cache.get(cacheKey(pair, text, input.glossary));
         // Ô lấy từ cache được dịch cho request khác có thể trần cao hơn: dài quá trần của request này thì coi như chưa có và dịch lại.
         // Dấu "không dịch được" dài 16 ký tự, không phải bản dịch nên không xét trần (review 12/12: max 10 thành 422).
         return hit && (isUntranslatable(hit.text) || hit.text.length <= max) ? hit : undefined;
@@ -105,7 +111,7 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
         purpose: "translate",
         prompt: TRANSLATE_TEXTS_PROMPT,
         // Chữ em gõ trong dự án có thể là bất kỳ ngôn ngữ nào: model tự nhận ra, chỉ gợi ý ngôn ngữ hay gặp.
-        sourceName: `${target === "vi" ? "English" : target === "en" ? "Vietnamese" : "Vietnamese, English"} or another language (detect it from each text)`,
+        sourceName: input.source_language ? LANGUAGE[input.source_language]! : `${target === "vi" ? "English" : target === "en" ? "Vietnamese" : "Vietnamese, English"} or another language (detect it from each text)`,
         targetName: LANGUAGE[target]!,
         glossary: input.glossary,
         batchItems: BATCH_ITEMS,
@@ -116,7 +122,7 @@ export async function translateTexts(input: TranslateTextsRequestT, signal?: Abo
             return !isUntranslatable(translated) && translated.length > max ? `exceeds ${max} characters; shorten it` : null;
         },
     };
-    const { model, usage, lastError, calls } = await translatePending(opts, pending, cache, (text) => cacheKey(target, text, input.glossary), signal);
+    const { model, usage, lastError, calls } = await translatePending(opts, pending, cache, (text) => cacheKey(pair, text, input.glossary), signal);
     const translations: { key: string; text: string }[] = [];
     const skipped: string[] = [];
     for (const t of input.texts) {
