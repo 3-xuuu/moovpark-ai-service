@@ -1,7 +1,9 @@
 import Fastify from "fastify";
 import { APIError, BadRequestError } from "openai";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { buildWritingMessages, combine, copiedShare, countWords, givenWordsFound, gradeWriting, ieltsLevel, locate, placeCorrections, readGrade, slightlyShort, totalOf, writingGradeIssue, WRITING_RUBRICS, type Read, type WritingGradeRequestT } from "../src/evaluation/writing-grade.js";
+import { buildWritingMessages, combine, copiedShare, countWords, feedbackProblem, givenWordsFound, gradeWriting, ieltsLevel, locate, placeCorrections, readFeedback, readGrade, slightlyShort, totalOf, writingGradeIssue, WRITING_RUBRICS, type Read, type WritingGradeRequestT } from "../src/evaluation/writing-grade.js";
+import { VI_MARKS } from "../src/evaluation/activity-generate.js";
+import { wrongAddress, wrongLanguage } from "../src/evaluation/reply-language.js";
 import { registerMoovAppRoutes } from "../src/http/moov-app.js";
 import { runFree } from "../src/http/run-free.js";
 import { logger } from "../src/logger.js";
@@ -208,6 +210,39 @@ describe("writing/grade: output model sai thì sửa hoặc làm lại", () => {
             expect([b.status, b.criteria.map((c) => c.score)]).toEqual(["GRADED", [0, 0]]);
         }
         expect(asked()).toBe(0);
+    });
+
+    it("feedback_language zh, fr, es, id: cả nhận xét và lý do ra đúng tiếng; viết tiếng Anh hay xưng hô trang trọng thì làm lại", async () => {
+        const gateway = await import("../src/llm/gateway.js");
+        const spy = vi.spyOn(gateway, "streamChat");
+        for (const [feedback_language, name, line, you] of [["zh", "Simplified Chinese", "你的回答很清楚。", "你"], ["fr", "French", "Ta réponse est claire.", "tu"], ["es", "Spanish", "Tú escribes con frases claras.", "tú"], ["id", "Indonesian", "Jawaban kamu sudah jelas.", "kamu"]] as const) {
+            for (const [mark, calls, says] of [["", 3, ""], ["[wg-english-feedback]", 6, `write reason, explanation and all feedback in ${name}`], ["[wg-english-reason]", 6, `write every "reason" in ${name}`], ["[wg-formal]", 6, `Address the student as "${you}"`]] as const) {
+                spy.mockClear();
+                const b = await ok({ ...base, feedback_language, answer_text: `${SAMPLE} ${mark}` });
+                expect([b.feedback.summary, b.criteria.map((c) => c.reason), spy.mock.calls.length], `${feedback_language} ${mark}`).toEqual([line, Array(3).fill(line), calls]);
+                if (says) expect(String(spy.mock.calls.at(-1)![0].messages.at(-1)!.content)).toContain(says);
+                expect(String(spy.mock.calls[0]![0].messages[1]!.content)).toMatch(new RegExp(`feedback" in ${name}\\. Address the student as "${you}"`));
+            }
+        }
+        expect((await grade({ ...base, feedback_language: "zh-CN" })).statusCode).toBe(400);
+    });
+
+    it("zh, fr, es, id: câu do code viết đúng tiếng, gọi thân mật, không nêu điểm trong lời nhận xét", async () => {
+        const ielts = { ...base, rubric: "IELTS_GENERAL", task_type: "IELTS_TASK_2", min_words: 250, prompt_text: "Should children learn to cook?" };
+        const movers = { ...base, rubric: "CAMBRIDGE_A1_MOVERS", task_type: "MOVERS_WRITE_SENTENCE", min_words: null, visual_facts: "A boy and a dog.", sibling_answer: "The boy is happy.", answer_text: "The boy is happy." };
+        for (const lang of ["zh", "fr", "es", "id"] as const) {
+            const bodies = [{ ...base, answer_text: "" }, { ...base, answer_text: base.prompt_text }, { ...base, answer_text: "Theo em, trẻ em nên học nấu ăn vì nó giúp các em tự lập và biết giúp đỡ bố mẹ." }, { ...base, answer_text: `${SAMPLE} [wg-blocked]` }, movers, { ...ielts, answer_text: "Children should cook at home." }, { ...ielts, answer_text: `${Array(230).fill("word").join(" ")}.` }];
+            for (const body of bodies) {
+                const b = await ok({ ...body, feedback_language: lang });
+                for (const s of [...b.feedback.next_steps, b.feedback.summary, ...b.criteria.map((c) => c.reason)]) expect([wrongLanguage(s, lang), wrongAddress(s, lang, "learner"), VI_MARKS.test(s) && lang === "id"], `${lang}: ${s}`).toEqual([null, null, false]);
+                expect(feedbackProblem(b.feedback, lang), lang).toBeNull();
+            }
+            expect(feedbackProblem({ strengths: [], next_steps: [], summary: { zh: "你得了满分。", fr: "Tu as la note maximale.", es: "Tienes la puntuación máxima.", id: "Kamu mendapat nilai sempurna." }[lang] }, lang)).toMatch(/must not mention scores/);
+        }
+        // Câu đúng từng bị bắt nhầm khi đo thật 28/12.
+        for (const [lang, summary] of [["es", "Revisa la puntuación de tus frases."], ["es", "Practica escribir un 'overview' (resumen general) después de la introducción, sin dar números específicos, solo la tendencia principal."], ["fr", "Tu as bien identifié le lieu de rendez-vous et l'activité principale."], ["fr", "Tu as bien décrit ce que vous allez faire ensemble."], ["id", "Pastikan jawabanmu memiliki minimal 20 kata agar ceritanya lebih jelas."], ["zh", "你的回答涵盖了大部分数据。"], ["zh", "出现了一些搭配错误（most high, most low）和拼写错误（develop instead of developed, they instead of their）。"]] as const)
+            expect(feedbackProblem({ strengths: [], next_steps: [], summary }, lang), summary).toBeNull();
+        expect(feedbackProblem({ strengths: [], next_steps: [], summary: "这篇作文达到了雅思写作 6 分的水平。" }, "zh")).toMatch(/must not mention scores/);
     });
 
     it("feedback_language en mà model viết tiếng Việt: làm lại, lượt cuối vẫn sai thì vẫn trả (lỗi mềm)", async () => {
@@ -789,5 +824,22 @@ describe("writing-grade: hàm nhỏ", () => {
         expect(totalOf([c(5), c(null), c(3)], key)).toEqual({ total: null, cefr: null });
         expect(totalOf([c(3), c(2), c(3)], key).cefr).toEqual({ level: "A1", is_estimate: true });
         expect(totalOf([c(3), c(3), c(3)], key).cefr).toEqual({ level: "A2", is_estimate: true });
+    });
+});
+
+describe("bốn tiếng mới: bộ kiểm ngôn ngữ và câu nêu điểm (review issue 22)", () => {
+    it("chữ có ở cả fr và es không làm đổi tiếng", () => {
+        expect(wrongLanguage("Tu es très créatif !", "fr")).toBeNull();
+        expect(wrongLanguage("Bravo, tu es clair.", "fr")).toBeNull();
+        expect(wrongLanguage("Le escribes a tu amigo.", "es")).toBeNull();
+        expect(wrongLanguage("Tu es très créatif, et tu as bien relu le texte.", "es")).not.toBeNull();
+    });
+    it("bỏ ý nêu điểm ở tiếng mới khi còn ý khác", () => {
+        const f = readFeedback({ summary: "Bien.", strengths: ["Tu as obtenu un score de 6.", "Tes phrases sont claires."], next_steps: ["Kamu mendapat nilai 6.", "Periksa ejaan."] });
+        expect(f.strengths).toEqual(["Tes phrases sont claires."]);
+        expect(f.next_steps).toEqual(["Periksa ejaan."]);
+        // "points" là ý của đề, không phải điểm: giữ.
+        expect(readFeedback({ summary: "Good.", strengths: ["You covered all 3 points.", "Clear."], next_steps: ["Tu as traité les 3 points.", "Relis."] })).toMatchObject({ strengths: ["You covered all 3 points.", "Clear."], next_steps: ["Tu as traité les 3 points.", "Relis."] });
+        expect(readFeedback({ summary: "Bien.", strengths: ["Tu as 6/10.", "Bon travail."], next_steps: ["Relis."] }).strengths).toEqual(["Bon travail."]);
     });
 });

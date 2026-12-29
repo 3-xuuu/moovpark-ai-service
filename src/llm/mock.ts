@@ -507,9 +507,17 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
         codes.TOEIC_SW = [["HOLISTIC", input.task_type === "TOEIC_W_PICTURE_SENTENCE" ? 3 : input.task_type === "TOEIC_W_WRITTEN_REQUEST" ? 4 : 5]];
         const offTopic = answer.includes("[wg-off-topic]") || answer.includes("[wg-off-topic-noquote]");
         const vi = (input.feedback_language === "Vietnamese" && !answer.includes("[wg-english-feedback]")) || answer.includes("[wg-vietnamese-feedback]");
+        // Bốn tiếng mới: mọi chữ là một câu của tiếng đó; [wg-english-feedback] lượt đầu viết tiếng Anh, [wg-formal] lượt đầu xưng hô trang trọng.
+        const formal = answer.includes("[wg-formal]") && !retry;
+        const added = answer.includes("[wg-english-feedback]") && !retry ? undefined : ({
+            "Simplified Chinese": formal ? "您的回答很清楚。" : "你的回答很清楚。",
+            French: formal ? "Votre réponse est claire." : "Ta réponse est claire.",
+            Spanish: formal ? "Usted escribe con frases claras." : "Tú escribes con frases claras.",
+            Indonesian: formal ? "Jawaban Anda sudah jelas." : "Jawaban kamu sudah jelas.",
+        } as Record<string, string>)[input.feedback_language ?? ""];
         const quote = answer.includes("[wg-bad-quote]") || (answer.includes("[wg-bad-quote-once]") && !retry) ? "words the learner never wrote" : `"${answer.split(/\s+/).slice(0, 4).join(" ")}"`;
         const criteria = (codes[input.rubric ?? ""] ?? []).filter((_, i) => !(answer.includes("[wg-missing]") && !retry && i === 0))
-            .map(([code, max], i) => ({ code, evidence: /\[wg-(?:off-topic|one)-noquote\]/.test(answer) && i === 0 ? [] : [quote], reason: vi && !(answer.includes("[wg-english-reason]") && !retry) ? "Bài đủ ý, còn vài lỗi nhỏ." : "Covers the task with a few small errors.", score: answer.includes("[wg-seed-score]") ? Math.min(max, (p.seed ?? 1) - 1) : answer.includes("[wg-null]") && i === 0 ? null : answer.includes("[wg-incomprehensible]") && code === "COMPREHENSIBLE" ? 0 : answer.includes("[wg-flags]") ? String(Math.max(1, max - 1)) : offTopic ? max : Math.max(1, max - 1) }));
+            .map(([code, max], i) => ({ code, evidence: /\[wg-(?:off-topic|one)-noquote\]/.test(answer) && i === 0 ? [] : [quote], reason: added && !(answer.includes("[wg-english-reason]") && !retry) ? added : vi && !(answer.includes("[wg-english-reason]") && !retry) ? "Bài đủ ý, còn vài lỗi nhỏ." : "Covers the task with a few small errors.", score: answer.includes("[wg-seed-score]") ? Math.min(max, (p.seed ?? 1) - 1) : answer.includes("[wg-null]") && i === 0 ? null : answer.includes("[wg-incomprehensible]") && code === "COMPREHENSIBLE" ? 0 : answer.includes("[wg-flags]") ? String(Math.max(1, max - 1)) : offTopic ? max : Math.max(1, max - 1) }));
         const corrections = [
             ...(answer.includes("want play") ? [{ original: "want play", suggestion: "want to play", type: "MISSING_WORD", explanation: vi ? "Sau want cần có to." : "Use to after want." }] : []),
             ...(answer.includes("buyed") ? [{ original: "buyed", suggestion: "bought", type: "VERB_TENSE", explanation: vi ? "Quá khứ của buy là bought." : "The past of buy is bought." }] : []),
@@ -526,7 +534,9 @@ export async function mockStream(p: StreamParams): Promise<StreamResult> {
                     criteria,
                     flags: offTopic ? ["OFF_TOPIC"] : answer.includes("[wg-flags]") ? ["SENSITIVE_CONTENT", "MADE_UP_FLAG"] : [],
                     confidence: "HIGH",
-                    feedback: vi
+                    feedback: added
+                        ? { strengths: [added], next_steps: [added], summary: added }
+                        : vi
                         ? { strengths: ["Em trả lời đủ ý của đề.", "Em có lời chào.", "Em viết rõ ràng.", "Thừa một ý."], next_steps: ["Ôn quá khứ của động từ bất quy tắc."], summary: answer.includes("[wg-band-talk]") && !retry ? "Bài của em đạt band 6." : answer.includes("[wg-age-bands]") ? "Em so sánh rõ các age bands trong biểu đồ." : "Bài của em rõ ràng. Em sửa vài lỗi nhỏ là bài sẽ hay hơn." }
                         : { strengths: ["You answered every point."], next_steps: ["Practise irregular past verbs."], summary: "Your writing is clear. Fix a few small errors to make it even better." },
                 });
