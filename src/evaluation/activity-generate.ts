@@ -1593,6 +1593,28 @@ export function orderTarget(topic: string): string | null {
 }
 /** Chỉ chữ và số: "What | 's" hay "‘It | is | hot’" vẫn khớp "What's", "It is hot". */
 const orderWords = (s: string) => s.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+/**
+ * Tiêu đề nêu sẵn đáp án ("What is a library?" cho câu hỏi đáp án "a library", "Past Simple: Went and Bought" cho bài điền went/bought, "Order the words: We walked along the beach"):
+ * soạn lại khoá Explorer 29/12 ~50/717 bài. Tiêu đề so sánh ("Was or Were?", "Sea vs See") và chữ giáo viên đã ghi trong chủ đề thì không tính.
+ */
+const TITLE_LEAK = "the title";
+// shortcut: độ dài tối thiểu 3 tính theo ký tự, gần như không bắt được tiếng Trung (chữ 2 ký tự, không cách); cần thì tách từ CJK riêng.
+export function titleAnswer(type: string, title: string, content: Record<string, unknown>, topic: string): string | null {
+    const norm = (s: string) => ` ${s.normalize("NFC").toLowerCase().replace(/[’']/g, "'").replace(/(?<!\p{L})'|'(?!\p{L})|[^\p{L}\p{N}']+/gu, " ").replace(/\s+/g, " ").trim()} `;
+    const t = norm(title);
+    if (/ (?:or|vs|versus|hay|hoặc|o|ou|atau) /.test(t) || /还是|或/.test(title)) return null;
+    const answers = type === "MCQ" ? (content.options as { text: string; correct: boolean }[]).filter((o) => o.correct).map((o) => o.text)
+        : type === "FILL_BLANK" ? (content.blanks as { answers: string[] }[]).map((b) => b.answers[0] ?? "")
+        : type === "ORDER" ? [(content.items as { text: string }[]).map((i) => i.text).join(" ")] : [];
+    if (type === "MCQ" && (content.options as { text: string; correct: boolean }[]).some((o) => !o.correct && norm(o.text).trim().length >= 2 && t.includes(norm(o.text)))) return null;
+    // Đáp án chỉ là số ("100" trong "Số trong phạm vi 100", "1/2", "7:00") thường là tên phạm vi bài học, không tính.
+    const shown = [...new Set(answers.filter((a) => !/^[\d\s.,/:]+$/.test(a.trim()) && norm(a).trim().length >= 2 && t.includes(norm(a))).map(norm))];
+    // Bài điền mà tiêu đề kể từ hai đáp án trở lên ("Play, Go, Do") thì như khung từ, không lộ ô nào.
+    if (type === "FILL_BLANK" && shown.length >= 2) return null;
+    // Bài điền luyện đúng chữ giáo viên ghi trong chủ đề ("Complete the sentence with 'went'") thì chữ đó là bài học, không tính. Câu hỏi
+    // định nghĩa ("Definition of 'uncle'" → "Who is your uncle?") và câu ORDER thì vẫn lộ: học sinh không thấy chủ đề.
+    return shown.find((a) => a.trim().length >= 3 && (type !== "FILL_BLANK" || !norm(topic).includes(a)))?.trim() ?? null;
+}
 const SEQUENCED = /^(?:first|then|next|after that|finally|đầu tiên|sau đó|tiếp theo|cuối cùng)(?!\p{L})/iu;
 /** Câu ghép: đổi hai vế ("I couldn't read" / "When I was three") vẫn ra câu đúng. */
 const CLAUSE = /^(?:when|if|because|after|before|while|although|since|until)\b/i;
@@ -4694,6 +4716,9 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     // Trình bày (emoji) xếp cuối cùng: lỗi nhẹ nhất, không được che các lỗi mềm ở trên.
     const emoji = emojiProblem(type, c);
     if (emoji) return soft(emoji);
+    // Cuối cùng: chỉ đổi tiêu đề, nên bản sửa bài ORDER mơ hồ vẫn được dùng khi chỉ còn lỗi này (review 29/12).
+    const leaked = titleAnswer(type, title, c, input.topic ?? "");
+    if (leaked) return soft(`${TITLE_LEAK} "${title}" gives away the answer "${leaked}": write a title that names the skill or the topic without any answer`);
     return null;
 }
 
@@ -5787,7 +5812,8 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             if (fixed && items.length === before.length) writtenItems.set(fixed.content, writtenItems.get(activity.content) ?? before.length);
             // Giáo viên dặn số bước, hay tên bài ghi số bước ("5 bước rửa tay") thì không bớt mục.
             const counted = fixed && items.length !== before.length && (activity.title.toLowerCase().match(/\p{L}+|\d+/gu) ?? []).some((w) => (NUMBER_WORDS[w] ?? Number(w)) === before.length);
-            const usable = fixed && !counted && !contentProblem(input, fixed.type, fixed.title, fixed.content);
+            const remains = fixed && contentProblem(input, fixed.type, fixed.title, fixed.content);
+            const usable = fixed && !counted && (!remains || remains.message.startsWith(TITLE_LEAK));
             if (doubt) logger.warn({ why: (sure ?? doubt).why, repaired: !!usable }, "ORDER still disputed after retry");
             if (usable) {
                 if (activity === fallback) fallback = fixed;
