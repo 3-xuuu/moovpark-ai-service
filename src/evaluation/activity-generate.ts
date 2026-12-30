@@ -1419,6 +1419,10 @@ const computedMcq = new WeakSet<object>();
 const withPicture = new WeakSet<object>();
 /** Bài có ảnh chung (khối IMAGE ở `prompt`/`blocks`). Đọc theo hình dạng: các bước kiểm sau khi gắn ảnh chép content sang object mới (review 30/12). */
 const hasPicture = (c: Record<string, unknown>) => withPicture.has(c) || [c.prompt, c.blocks].some((v) => Array.isArray(v) && v.some((b) => (b as { type?: unknown } | null)?.type === "IMAGE"));
+/** Bài có ảnh riêng ở lựa chọn/câu hỏi con/mục (gắn thử trước `contentProblem`, hoặc đã gắn thật ở các bước kiểm sau). */
+const withPartPicture = new WeakSet<object>();
+type Parts = { imageMediaId?: unknown; options?: { imageMediaId?: unknown }[] }[];
+const hasPartPicture = (c: Record<string, unknown>) => withPartPicture.has(c) || [c.questions, c.options, c.items].some((v) => Array.isArray(v) && (v as Parts).some((x) => x?.imageMediaId || x?.options?.some((o) => o?.imageMediaId)));
 export const settledByCode = (content: object) => computedMcq.has(content);
 
 function shuffle<T>(xs: T[], rng: () => number): T[] {
@@ -2343,13 +2347,14 @@ const PICTURE_REF = /\b(?:in|on|at|from) the (?:picture|pictures|image|drawing)(
  * làm được bài. Có hình = hàng ≥ 2 icon giống nhau, dòng chỉ có ≥ 2 icon (khác loại, cách nhau) ở đề hoặc lựa chọn, hay ảnh tài liệu. Câu "bao nhiêu 🍎"
  * (icon đứng ngay sau từ hỏi, thay vật phải đếm) cũng là đếm hình; "Con gà 🐔 có mấy chân?" là câu kiến thức, không tính.
  */
-export function missingPicture(question: string, explanation: string, options: string[] = [], hasImage = false): string | null {
+export function missingPicture(question: string, explanation: string, options: string[] = [], hasImage = false, partImage = false): string | null {
     const picture = (line: string) => rowRuns(line).length > 0 || (pictureLine(line) && emojiStats(line).count >= 2);
     if (hasImage || [question, ...options].some((t) => t.split("\n").some(picture))) return null;
     const q = question.normalize("NFC");
     // Đề đã có số ("Mẹ có 6 🍎, chia cho 3 bạn. Mỗi bạn được bao nhiêu 🍎?") là bài tính bằng số, icon chỉ thay tên vật.
     const counting = !/\d/.test(q) && new RegExp(String.raw`(?:how many|bao nhiêu|bao nhieu|(?<!\p{L})mấy)[ \t]*${ICON}`, "iu").test(q);
-    if (!counting && !PICTURE_REF.test(`${q}\n${explanation.normalize("NFC")}`) && !lookAtThing(q)) return null;
+    // Ảnh ở lựa chọn ("Look at the pictures and choose") chỉ đỡ câu nhắc hình, không đỡ câu đếm: hình đếm phải nằm ở đề.
+    if (!counting && (partImage || !PICTURE_REF.test(`${q}\n${explanation.normalize("NFC")}`))) return null;
     return "the question or explanation talks about a picture the child must look at, but no picture is drawn: put the emoji the child must count on their own line under the question (at most 10, for example 🍎🍎🍎🍎🍎), or give the numbers in words and never mention a picture";
 }
 
@@ -2359,7 +2364,7 @@ const LOOK_AT_PICTURE = /\blook(?: carefully| closely)? at (?:the|a|this|these|t
 const OWN_PICTURE = /\b(?:draw|drew|drawn)\b|\b(?:take|took) (?:a |some )?(?:photo|picture)s?\b|\bphotos? you took\b|(?<!\p{L})(?:em|bạn) (?:tự )?vẽ(?!\p{L})|(?<!\p{L})vẽ (?:một )?(?:bức )?tranh(?!\p{L})/iu;
 // "Look at the family on the beach. What are they doing?" (issue 25, đề thi Starters): bảo nhìn người/vật/cảnh là nhìn hình. Nhìn phần chữ của bài
 // ("Look at the underlined word", "Look at these numbers") không tính.
-const TEXT_THING = /^(?:words?|sentences?|texts?|passages?|tables?|lists?|questions?|examples?|box(?:es)?|numbers?|letters?|codes?|programs?|blocks?|grids?|maps?|charts?|clocks?|dialogues?|conversations?|stor(?:y|ies)|poems?|patterns?|answers?|options?|choices?|lines?|paragraphs?|titles?|emails?|notes?|messages?|instructions?|rules?|steps?|order|spelling|verbs?|nouns?|adjectives?|phrases?|underlined|bold|following|first|second|last|next|above|below|gaps?|blanks?|screen|stage|sprites?|robot|menu|calendar|timetable|schedule|cards?|sequences?|information|advert(?:isement)?s?|notices?|invitations?|posters?|situations?|data|board|weather)$/i;
+const TEXT_THING = /^(?:words?|sentences?|texts?|passages?|tables?|lists?|questions?|examples?|box(?:es)?|numbers?|letters?|codes?|programs?|blocks?|grids?|maps?|charts?|clocks?|dialogues?|conversations?|stor(?:y|ies)|poems?|patterns?|answers?|options?|choices?|lines?|paragraphs?|titles?|emails?|notes?|messages?|instructions?|rules?|steps?|order|spelling|verbs?|nouns?|adjectives?|phrases?|underlined|bold|following|first|second|last|next|above|below|gaps?|blanks?|screen|stage|sprites?|robot|menu|calendar|timetable|schedule|cards?|sequences?|information|advert(?:isement)?s?|notices?|invitations?|posters?|situations?|data|board|weather|equations?|fractions?|expressions?|sums?|calculations?|problems?|results?|values?)$/i;
 function lookAtThing(t: string): string | null {
     const m = /(?:^|[.!?]\s+|\n\s*)(look (?:carefully |closely )?at (?:the|this|these|that) ((?:[\p{L}'-]+ ?){1,3}))/iu.exec(t.normalize("NFC"));
     return m && !m[2]!.trim().split(/\s+/).some((w) => TEXT_THING.test(w)) ? m[1]!.trim() : null;
@@ -4569,7 +4574,8 @@ export function contentProblem(input: ActivityGenerateRequestT, type: SupportedT
         if (ref) return soft(`this is an exam question drawn at random, so it must stand alone: do not refer to another question or part (found "${ref}"); restate whatever it needs inside this question`);
     }
     if (type === "LISTENING") {
-        const problem = listeningProblem(c, hasPicture(c));
+        // shortcut: ảnh ở một câu hỏi con tha câu nhắc hình ở mọi câu của bài; ghép theo từng câu nếu đo thấy câu không ảnh nhắc hình lọt.
+        const problem = listeningProblem(c, hasPicture(c) || hasPartPicture(c));
         if (problem) return soft(problem);
     } else if (type !== "PASSAGE") {
         const texts = [title, ...(typeof c.explanation === "string" ? [c.explanation] : []), ...learnerTexts(type, c), ...(type === "CONTENT" ? (c.blocks as { markdown: string }[]).map((b) => b.markdown) : [])];
@@ -4705,8 +4711,12 @@ export function contentProblem(input: ActivityGenerateRequestT, type: SupportedT
         const blocks = (Array.isArray(c.prompt) ? c.prompt : []) as { type?: string; markdown?: string }[];
         const question = [...blocks.map((b) => b.markdown ?? ""), typeof c.text === "string" ? c.text : ""].join("\n");
         const options = Array.isArray(c.options) ? (c.options as { text?: unknown }[]).map((o) => String(o?.text ?? "")) : [];
-        const missing = missingPicture(question, String(c.explanation ?? ""), options, hasPicture(c) || hasMediaMark(question));
+        const missing = missingPicture(question, String(c.explanation ?? ""), options, hasPicture(c) || hasMediaMark(question), hasPartPicture(c));
         if (missing) return soft(missing);
+        // Đề trắc nghiệm "Look at the family on the beach. What are they doing?" (issue 25) không có hình thì em không trả lời được. Bài điền không xét:
+        // "Look at the boys. They {{1}} (play) football." là câu luyện, phần sau đã đủ để điền (review 30/12).
+        const look = type === "MCQ" && !hasPicture(c) && !hasPartPicture(c) && !hasMediaMark(question) ? lookAtThing(question) : null;
+        if (look) return soft(`the question asks the learner to look at something ("${look}"), but no picture comes with it: say in words what the learner needs to know, or ask something they can answer without a picture`);
     }
     if (type === "TALK") {
         // Dòng gợi ý từ vựng không phải câu hỏi.
@@ -4732,7 +4742,7 @@ export function contentProblem(input: ActivityGenerateRequestT, type: SupportedT
     }
     // Dạng khác (issue 25: đề thi Starters "Look at the family on the beach" mà không có hình): lời dặn bảo nhìn hình thì bài phải có hình. Chỉ xét lời dặn
     // (tên bài, `prompt`, trang lý thuyết, câu hỏi bài đọc): lời nhân vật ("Look at that dog!"), câu luyện nói, thẻ từ ("in the picture") là nội dung bài. Bài lập trình nói về sân khấu app vẽ sẵn: không xét.
-    if (["ORDER", "DIALOGUE", "SPEAKING", "CONTENT", "PASSAGE", "MATCH", "FLASHCARD"].includes(type) && !hasPicture(c)) {
+    if (["ORDER", "DIALOGUE", "SPEAKING", "CONTENT", "PASSAGE", "MATCH", "FLASHCARD"].includes(type) && !hasPicture(c) && !(type === "PASSAGE" && hasPartPicture(c))) {
         const lines = (v: unknown) => (Array.isArray(v) ? (v as { markdown?: unknown }[]).map((b) => b?.markdown).filter((t): t is string => typeof t === "string") : []);
         const asks = type === "PASSAGE" ? (c.questions as { prompt?: unknown }[]).map((q) => q.prompt).filter((t): t is string => typeof t === "string") : [];
         const shown = [title, ...lines(c.prompt), ...(type === "CONTENT" ? lines(c.blocks) : []), ...asks];
@@ -4812,7 +4822,7 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     try {
         const trial = structuredClone(content);
         // Chỉ ảnh chung đầu bài: ảnh của một lựa chọn/câu hỏi con không làm câu "How many 🍎?" hay lời dặn "nhìn tranh" có hình (review 30/12).
-        if (attachMedia(type, o, trial, labels) > 0 && hasPicture(trial)) withPicture.add(content);
+        if (attachMedia(type, o, trial, labels) > 0) (hasPicture(trial) ? withPicture : withPartPicture).add(content);
     } catch {
         // Đề chỉ có dấu ảnh: lỗi đó báo ở bước gắn ảnh thật bên dưới.
     }
@@ -5014,7 +5024,7 @@ export function repairOrder(items: OrderItem[], quick: OrderIssue, sure: OrderIs
         if (steps && !phrase && last && text.length <= 300 && sure.swaps.some((p) => p.includes(it) && p.includes(last.at(-1)!))) last.push(it);
         else kept.push([it]);
     }
-    const fixed = kept.map((group) => (group.length === 1 ? group[0]! : { id: group[0]!.id, text: group.map((x, i) => (i < group.length - 1 ? x.text.trim().replace(/[.;,]$/, "") : x.text)).join("; ") }));
+    const fixed = kept.map((group) => (group.length === 1 ? group[0]! : { ...group[0]!, text: group.map((x, i) => (i < group.length - 1 ? x.text.trim().replace(/[.;,]$/, "") : x.text)).join("; ") }));
     return fixed.length < 3 || (fixed.length === items.length && fixed.every((it, i) => it === items[i])) ? null : fixed;
 }
 /** Lượt nghĩ kỹ của bài sắp xếp mất 19 giây ở giữa (đo 40 bài, không giới hạn), chỉ chạy một lần khi bài soạn lại vẫn bị nghi. */
@@ -5925,7 +5935,8 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             }
         }
         // Hội thoại: bỏ lựa chọn "sai" mà cũng đáp đúng; lượt chỉ còn một lựa chọn thì làm lại một lần, lượt cuối giữ nguyên lượt đó.
-        if (activity.type === "DIALOGUE" && !checkedDialogue.has(activity)) {
+        // Có ảnh: câu hỏi có thể về điều trong ảnh ("What colour is the car?"), lượt kiểm không thấy ảnh sẽ bỏ nhầm câu đáp đúng.
+        if (activity.type === "DIALOGUE" && !checkedDialogue.has(activity) && !hasPicture(activity.content)) {
             checkedDialogue.add(activity);
             const disputes = await disputedReplies(activity.content, input, usage, signal);
             if (disputes.length) {

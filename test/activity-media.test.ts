@@ -194,7 +194,12 @@ describe("T7: gắn ảnh tài liệu vào bài", () => {
         const look = { title: "Beach fun", question: "Look at the family on the beach. What are they doing?", multiple: false, explanation: "They are swimming.", options: [{ text: "Swimming", correct: true }, { text: "Cooking", correct: false }, { text: "Reading", correct: false }] };
         const en = (t: string) => of({ requested_type: t, subject: "English", content_language: "en", instruction_language: "en", topic: "At the beach", source: null, available_media: [{ mediaId: B, kind: "IMAGE", description: "A family playing on a sunny beach.", source_ref: "img-2" }] });
         const e = thrown(() => toActivity({ ...en("MCQ"), available_media: [] }, look, () => 0));
-        expect([e.soft, e.message]).toEqual([true, expect.stringMatching(/no picture is drawn/)]);
+        expect([e.soft, e.message]).toEqual([true, expect.stringMatching(/no picture comes with it/)]);
+        // Ảnh ở lựa chọn: "Look at the pictures" có hình (review 30/12).
+        const optionPics = { ...look, question: "Look at the pictures. Which one is a family on the beach?", options: [{ text: "This one", correct: true, image: "m1" }, { text: "That one", correct: false }, { text: "The other one", correct: false }] };
+        expect(() => toActivity(en("MCQ"), optionPics, () => 0)).not.toThrow();
+        // Câu luyện "Look at the boys. They …" ở bài điền: phần sau đủ để điền, không cần hình.
+        expect(() => toActivity({ ...en("FILL_BLANK"), available_media: [], topic: "Present continuous" }, { title: "What are they doing?", text: "Look at the boys. They {{1}} (play) football now.", blanks: [{ answers: ["are playing"] }], explanation: "Now → present continuous: are playing." })).not.toThrow();
         expect(() => toActivity(en("MCQ"), { ...look, question: "Look at the family on the beach. What are they doing?\n\n[IMAGE m1]" }, () => 0)).not.toThrow();
         // ORDER không có lời dặn riêng: chỉ tên bài là lời dặn, mục là nội dung em sắp xếp.
         const raw = { title: "Look at the family on the beach", items: ["the children swim", "they eat lunch", "they go home"], explanation: "First swim, then lunch, then home." };
