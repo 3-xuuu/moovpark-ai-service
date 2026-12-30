@@ -270,7 +270,8 @@ export async function codeTextProblem(content: CodeTextContent, signal?: AbortSi
             corrected.add(edit.id);
         }
         blocks.forEach((markdown, i) => {
-            if (content.prompt?.[i]) content.prompt[i]!.markdown = markdown;
+            // Khối IMAGE (ảnh tài liệu đầu đề) không có chữ: không thêm `markdown` vào nó.
+            if (content.prompt?.[i] && typeof content.prompt[i]!.markdown === "string") content.prompt[i]!.markdown = markdown;
         });
         if (corrected.size) logger.warn({ tests: [...corrected], total: content.tests.length }, "CODE_TEXT task example outputs corrected from the sample solution");
     }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildActivityMessages, toActivity, type ActivityGenerateRequestT } from "../src/evaluation/activity-generate.js";
+import { buildActivityMessages, contentProblem as contentProblemFor, toActivity, type ActivityGenerateRequestT } from "../src/evaluation/activity-generate.js";
 import type { Activity } from "../src/evaluation/activity-generate.js";
 import { mediaLabels, sourceWithImages } from "../src/evaluation/activity-media.js";
 import { docLang } from "../src/evaluation/source-images.js";
@@ -38,15 +38,15 @@ describe("T7: gắn ảnh tài liệu vào bài", () => {
         expect(mediaLabels([{ mediaId: A, kind: "image", description: " ", source_ref: null }])).toEqual([]);
     });
 
-    it("model thấy nhãn + mô tả, không thấy mediaId; loại không có chỗ ảnh thì không gửi ảnh và xoá dấu", () => {
+    it("model thấy nhãn + mô tả, không thấy mediaId; dạng có ảnh chung (issue 25) được dặn ghi \"image\" ở gốc JSON", () => {
         const user = buildActivityMessages(base)[1]!.content as string;
         expect(user).toContain('"available_images":[{"id":"m1"');
         expect(user).toContain("[IMAGE m1]");
         expect(user).not.toContain(A);
         expect(user).toMatch(/attach every listed picture that clearly shows/);
         const fill = buildActivityMessages(of({ requested_type: "FILL_BLANK" }))[1]!.content as string;
-        expect(fill).not.toContain("available_images");
-        expect(fill).not.toMatch(/\[(IMAGE|ẢNH)/);
+        expect(fill).toContain('"available_images":[{"id":"m1"');
+        expect(fill).toMatch(/"image": "m1" at the top level of the JSON/);
     });
 
     it("CONTENT: dòng [IMAGE m2] thành khối IMAGE đúng chỗ; nhãn bịa / dùng lần hai → lỗi mềm (làm lại), bài lượt cuối bỏ dấu đó", () => {
@@ -170,5 +170,49 @@ describe("T7: gắn ảnh tài liệu vào bài", () => {
         expect(user).not.toContain("0912345678");
         expect(user).not.toContain("co.lan@truong.vn");
         expect(buildActivityMessages(of({ requested_type: "PASSAGE" }))[1]!.content as string).toMatch(/\[IMAGE m1\]" in the passage/);
+    });
+
+    it("issue 25: ảnh chung đầu prompt (FILL_BLANK), ảnh lựa chọn MCQ sau khi xáo, mục ORDER", () => {
+        const fill = toActivity(of({ requested_type: "FILL_BLANK" }), { title: "Nhân vật trên sân khấu", text: "Chú {{1}} đứng giữa sân khấu.", blanks: [{ answers: ["mèo"] }], explanation: "Chú mèo là nhân vật có sẵn.", image: "m2" });
+        expect(fill.content.prompt).toEqual([{ type: "IMAGE", mediaId: B, alt: media[1]!.description }]);
+        expect(toActivity(of({ requested_type: "FILL_BLANK" }), { title: "Nhân vật trên sân khấu", text: "Chú {{1}} đứng giữa sân khấu.", blanks: [{ answers: ["mèo"] }], explanation: "Chú mèo là nhân vật có sẵn." }).content.prompt).toBeUndefined();
+        const mcq = toActivity(of({ requested_type: "MCQ" }), {
+            title: "Nhân vật", question: "Nhân vật nào có sẵn trên sân khấu?", multiple: false, explanation: "Chú mèo là nhân vật có sẵn.",
+            options: [{ text: "Mèo", correct: true, image: "m2" }, { text: "Chó", correct: false }, { text: "Khối", correct: false, image: "m1" }],
+        }, () => 0.99);
+        const opts = mcq.content.options as { text: string; imageMediaId?: string }[];
+        expect(opts.find((o) => o.text === "Mèo")!.imageMediaId).toBe(B);
+        expect(opts.find((o) => o.text === "Khối")!.imageMediaId).toBe(A);
+        expect("imageMediaId" in opts.find((o) => o.text === "Chó")!).toBe(false);
+        const order = toActivity(of({ requested_type: "ORDER", subject: "Tin học" }), {
+            title: "Thứ tự", items: [{ text: "Kéo khối di chuyển vào vùng lập trình", image: "m1" }, { text: "Bấm vào chú mèo" }, { text: "Xem chú mèo đi tới" }], explanation: "Kéo khối trước, bấm mèo rồi xem mèo đi.",
+        });
+        expect((order.content.items as { imageMediaId?: string }[])[0]!.imageMediaId).toBe(A);
+    });
+
+    it("issue 25: chữ bảo nhìn hình mà bài không có ảnh → lỗi mềm ở mọi dạng; có \"image\" thì qua", () => {
+        const look = { title: "Beach fun", question: "Look at the family on the beach. What are they doing?", multiple: false, explanation: "They are swimming.", options: [{ text: "Swimming", correct: true }, { text: "Cooking", correct: false }, { text: "Reading", correct: false }] };
+        const en = (t: string) => of({ requested_type: t, subject: "English", content_language: "en", instruction_language: "en", topic: "At the beach", source: null, available_media: [{ mediaId: B, kind: "IMAGE", description: "A family playing on a sunny beach.", source_ref: "img-2" }] });
+        const e = thrown(() => toActivity({ ...en("MCQ"), available_media: [] }, look, () => 0));
+        expect([e.soft, e.message]).toEqual([true, expect.stringMatching(/no picture comes with it/)]);
+        // Ảnh ở lựa chọn: "Look at the pictures" có hình (review 30/12).
+        const optionPics = { ...look, question: "Look at the pictures. Which one is a family on the beach?", options: [{ text: "This one", correct: true, image: "m1" }, { text: "That one", correct: false }, { text: "The other one", correct: false }] };
+        expect(() => toActivity(en("MCQ"), optionPics, () => 0)).not.toThrow();
+        // Câu luyện "Look at the boys. They …" ở bài điền: phần sau đủ để điền, không cần hình.
+        expect(() => toActivity({ ...en("FILL_BLANK"), available_media: [], topic: "Present continuous" }, { title: "What are they doing?", text: "Look at the boys. They {{1}} (play) football now.", blanks: [{ answers: ["are playing"] }], explanation: "Now → present continuous: are playing." })).not.toThrow();
+        expect(() => toActivity(en("MCQ"), { ...look, question: "Look at the family on the beach. What are they doing?\n\n[IMAGE m1]" }, () => 0)).not.toThrow();
+        // ORDER không có lời dặn riêng: chỉ tên bài là lời dặn, mục là nội dung em sắp xếp.
+        const raw = { title: "Look at the family on the beach", items: ["the children swim", "they eat lunch", "they go home"], explanation: "First swim, then lunch, then home." };
+        const o = thrown(() => toActivity({ ...en("ORDER"), available_media: [] }, raw));
+        expect([o.soft, o.message]).toEqual([true, expect.stringMatching(/no picture comes with this activity.*Look at the family/)]);
+        const pictured = toActivity(en("ORDER"), { ...raw, image: "m1" });
+        expect((pictured.content.prompt as { type: string }[])[0]!.type).toBe("IMAGE");
+        // Review 30/12: các bước kiểm sau chép content sang object mới; bản chép vẫn được coi là có ảnh.
+        expect(contentProblemFor(en("ORDER"), "ORDER", raw.title, { ...pictured.content })).toBeNull();
+        // Báo nhầm review bắt: mục ORDER, chữ "board/cards/sequence", lời nhân vật.
+        for (const items of [["Look at the family on the beach", "find the children", "say what they do"], ["Look at the underlined word", "read it aloud", "write it down"]])
+            expect(() => toActivity({ ...en("ORDER"), available_media: [] }, { ...raw, title: "Beach day", items })).not.toThrow();
+        for (const title of ["Look at the board", "Look at the cards", "Look at the sequence", "Mum said: Look at the sea"])
+            expect(() => toActivity({ ...en("ORDER"), available_media: [] }, { ...raw, title, items: ["the children swim", "they eat lunch", "they go home"] })).not.toThrow();
     });
 });
