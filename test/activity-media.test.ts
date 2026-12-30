@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildActivityMessages, toActivity, type ActivityGenerateRequestT } from "../src/evaluation/activity-generate.js";
+import { buildActivityMessages, contentProblem as contentProblemFor, toActivity, type ActivityGenerateRequestT } from "../src/evaluation/activity-generate.js";
 import type { Activity } from "../src/evaluation/activity-generate.js";
 import { mediaLabels, sourceWithImages } from "../src/evaluation/activity-media.js";
 import { docLang } from "../src/evaluation/source-images.js";
@@ -196,10 +196,18 @@ describe("T7: gắn ảnh tài liệu vào bài", () => {
         const e = thrown(() => toActivity({ ...en("MCQ"), available_media: [] }, look, () => 0));
         expect([e.soft, e.message]).toEqual([true, expect.stringMatching(/no picture is drawn/)]);
         expect(() => toActivity(en("MCQ"), { ...look, question: "Look at the family on the beach. What are they doing?\n\n[IMAGE m1]" }, () => 0)).not.toThrow();
-        const raw = { title: "Beach fun", items: ["Look at the family on the beach", "find the children", "say what they do"], explanation: "First look, then find them, then say." };
+        // ORDER không có lời dặn riêng: chỉ tên bài là lời dặn, mục là nội dung em sắp xếp.
+        const raw = { title: "Look at the family on the beach", items: ["the children swim", "they eat lunch", "they go home"], explanation: "First swim, then lunch, then home." };
         const o = thrown(() => toActivity({ ...en("ORDER"), available_media: [] }, raw));
         expect([o.soft, o.message]).toEqual([true, expect.stringMatching(/no picture comes with this activity.*Look at the family/)]);
-        expect((toActivity(en("ORDER"), { ...raw, image: "m1" }).content.prompt as { type: string }[])[0]!.type).toBe("IMAGE");
-        expect(() => toActivity({ ...en("ORDER"), available_media: [] }, { ...raw, items: ["Look at the underlined word", "read it aloud", "write it down"] })).not.toThrow();
+        const pictured = toActivity(en("ORDER"), { ...raw, image: "m1" });
+        expect((pictured.content.prompt as { type: string }[])[0]!.type).toBe("IMAGE");
+        // Review 30/12: các bước kiểm sau chép content sang object mới; bản chép vẫn được coi là có ảnh.
+        expect(contentProblemFor(en("ORDER"), "ORDER", raw.title, { ...pictured.content })).toBeNull();
+        // Báo nhầm review bắt: mục ORDER, chữ "board/cards/sequence", lời nhân vật.
+        for (const items of [["Look at the family on the beach", "find the children", "say what they do"], ["Look at the underlined word", "read it aloud", "write it down"]])
+            expect(() => toActivity({ ...en("ORDER"), available_media: [] }, { ...raw, title: "Beach day", items })).not.toThrow();
+        for (const title of ["Look at the board", "Look at the cards", "Look at the sequence", "Mum said: Look at the sea"])
+            expect(() => toActivity({ ...en("ORDER"), available_media: [] }, { ...raw, title, items: ["the children swim", "they eat lunch", "they go home"] })).not.toThrow();
     });
 });
