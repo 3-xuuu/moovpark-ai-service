@@ -1,7 +1,8 @@
 /**
  * T7: gắn ảnh của tài liệu giáo viên (BE gửi `available_media`, ảnh lấy từ `sources/extract?images=1`) vào bài sinh ra.
  * Model chỉ thấy nhãn ngắn m1, m2… kèm mô tả (không thấy mediaId thật nên không chép sai/bịa được); server đổi nhãn → mediaId.
- * Chỗ gắn theo hợp đồng moov-app: khối IMAGE trong `blocks`/`prompt`, `imageMediaId` của thẻ FLASHCARD, `leftImageMediaId` của cặp MATCH.
+ * Chỗ gắn theo hợp đồng moov-app: khối IMAGE trong `blocks`/`prompt`, `imageMediaId` của thẻ FLASHCARD, `leftImageMediaId` của cặp MATCH;
+ * issue 25 (30/12): ảnh chung đầu `prompt` cho các dạng ở `PROMPT_IMAGE`, `imageMediaId` của lựa chọn MCQ, mục ORDER, câu hỏi con và lựa chọn của PASSAGE/LISTENING.
  */
 
 export interface MediaItem {
@@ -27,7 +28,11 @@ const BLOCK_FIELDS: Record<string, { field: string; max: number }> = {
     NUMERIC: { field: "prompt", max: 10 },
     WRITING: { field: "prompt", max: 10 },
 };
-export const MEDIA_TYPES = new Set([...Object.keys(BLOCK_FIELDS), "FLASHCARD", "MATCH"]);
+// Một ảnh chung cho cả bài: model ghi "image": "mN" ở gốc JSON, server đặt khối IMAGE đầu `content.prompt` (moov-app có ô này cho các dạng dưới, issue 25).
+const PROMPT_IMAGE = new Set(["FILL_BLANK", "ORDER", "DIALOGUE", "LISTENING", "SPEAKING", "TALK", "CODE_GRID", "CODE_TEXT", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"]);
+export const MEDIA_TYPES = new Set([...Object.keys(BLOCK_FIELDS), ...PROMPT_IMAGE, "FLASHCARD", "MATCH"]);
+// Trần khối của `prompt` ở moov-app (mọi dạng trong PROMPT_IMAGE).
+const PROMPT_MAX = 10;
 // moov-app lưu mediaId kiểu UUID: mã khác làm BE từ chối cả bài.
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const REF = /^img-\d+$/;
@@ -63,12 +68,18 @@ export function sourceWithImages(text: string | null, labels: MediaLabel[]): str
 /** Dữ liệu ảnh gửi model + câu dặn cách gắn (đặt ở lượt user: phần system giữ tĩnh để cache). */
 export function imagesForModel(type: string, labels: MediaLabel[]): { data: { id: string; shows: string | null }[]; rule: string } | null {
     if (!labels.length || !MEDIA_TYPES.has(type)) return null;
+    const top = `"image": "m1" at the top level of the JSON (one picture shown above the whole activity) when the activity is about something that picture shows`;
+    const option = `"image": "m2" on an option the picture shows, written as {"text": "…", "correct": false, "image": "m2"}`;
+    const questions = `"image": "m2" on a question about something a picture shows, or on an option the picture shows ({"text": "…", "correct": false, "image": "m3"})`;
     const where =
         type === "FLASHCARD" ? `"image": "m1" on each card whose word a listed picture clearly shows`
         : type === "MATCH" ? `"left_image": "m1" on each pair whose left side a listed picture clearly shows (the picture must not show the right side's words)`
         : type === "CONTENT" ? `lines of their own "[IMAGE m1]" in the blocks, right after the text each picture illustrates`
-        : type === "PASSAGE" ? `lines of their own "[IMAGE m1]" in the passage, right after the text each picture illustrates`
-        : `one line of its own "[IMAGE m1]" in the question when the question is about something a listed picture shows (for example ask what the picture shows; the picture must not have the answer written on it)`;
+        : type === "PASSAGE" ? `lines of their own "[IMAGE m1]" in the passage, right after the text each picture illustrates, and ${questions}`
+        : type === "ORDER" ? `${top}, or "image": "m2" on an item the picture shows, written as {"text": "…", "image": "m2"}`
+        : type === "LISTENING" ? `${top}, or ${questions}`
+        : PROMPT_IMAGE.has(type) ? top
+        : `one line of its own "[IMAGE m1]" in the question when the question is about something a listed picture shows (for example ask what the picture shows; the picture must not have the answer written on it)${type === "MCQ" ? `, or ${option}` : ""}`;
     return {
         data: labels.map((l) => ({ id: l.label, shows: l.description })),
         rule:
@@ -141,7 +152,7 @@ export function mediaProblem(type: string, content: Record<string, unknown>, lab
     const stray = texts(content, new Set([field ?? "", "explanation"])).map((s) => ANY_MARK.exec(s)?.[0]).find(Boolean);
     if (stray) {
         if (place) return `a picture mark appears outside ${place} (found "${stray}"): put "[IMAGE mN]" lines only in ${place}, never in options, answers or other fields`;
-        if (type === "FLASHCARD" || type === "MATCH") return `do not write picture marks in the text (found "${stray}"): give a picture only in the ${type === "FLASHCARD" ? `"image"` : `"left_image"`} field`;
+        if (MEDIA_TYPES.has(type)) return `do not write picture marks in the text (found "${stray}"): give a picture only in the ${type === "MATCH" ? `"left_image"` : `"image"`} field`;
         return `this activity has no place for pictures: remove "${stray}" and do not refer to a picture`;
     }
     if (!spec || !Array.isArray(content[field!])) return null;
@@ -162,14 +173,27 @@ export function mediaProblem(type: string, content: Record<string, unknown>, lab
     return null;
 }
 
-const imageId = (v: unknown, byLabel: Map<string, MediaLabel>, used: Set<string>): string | null => {
+const pick = (v: unknown, byLabel: Map<string, MediaLabel>, used: Set<string>): MediaLabel | null => {
     // Model hay chép nguyên dạng trong source_text: "[IMAGE m1]", "IMAGE m1".
     const label = typeof v === "string" ? /(?<![\p{L}\p{N}])m\d+(?![\p{L}\p{N}])/iu.exec(v)?.[0].toLowerCase() : undefined;
     const hit = label ? byLabel.get(label) : undefined;
     if (!hit || used.has(hit.label)) return null;
     used.add(hit.label);
-    return hit.mediaId;
+    return hit;
 };
+const imageId = (v: unknown, byLabel: Map<string, MediaLabel>, used: Set<string>): string | null => pick(v, byLabel, used)?.mediaId ?? null;
+const rawList = (v: unknown): Record<string, unknown>[] => (Array.isArray(v) ? v : []).map((x) => (x && typeof x === "object" ? (x as Record<string, unknown>) : { text: x }));
+const key = (v: unknown) => (typeof v === "string" ? v.normalize("NFC").trim().toLowerCase() : "");
+/** Ảnh từng mục: tìm mục đã dựng theo chữ (server xáo lựa chọn, gộp mảnh ORDER, bỏ câu con nên không theo vị trí); mục đổi chữ thì mất ảnh. */
+function itemImages(items: unknown, raw: unknown, textField: string, byLabel: Map<string, MediaLabel>, used: Set<string>): void {
+    if (!Array.isArray(items)) return;
+    for (const r of rawList(raw)) {
+        if (r.image === undefined || r.image === null) continue;
+        const item = (items as Record<string, unknown>[]).find((x) => !x.imageMediaId && key(x[textField]) && key(x[textField]) === key(r[textField]));
+        const id = item ? imageId(r.image, byLabel, used) : null;
+        if (id) item!.imageMediaId = id;
+    }
+}
 
 /**
  * Gắn ảnh vào `content` đã dựng (gọi sau mọi bước xử lý chữ). `raw` = output model (để đọc "image"/"left_image").
@@ -203,6 +227,18 @@ export function attachMedia(type: string, raw: Record<string, unknown>, content:
     }
     if (type === "MATCH" && Array.isArray(raw.pairs)) {
         (content.pairs as { leftImageMediaId: string | null }[]).forEach((p, i) => { p.leftImageMediaId = imageId((raw.pairs as { left_image?: unknown }[])[i]?.left_image, byLabel, used); });
+    }
+    if (PROMPT_IMAGE.has(type)) {
+        const prompt = Array.isArray(content.prompt) ? (content.prompt as Block[]) : [];
+        const hit = prompt.length < PROMPT_MAX ? pick(raw.image, byLabel, used) : null;
+        if (hit) content.prompt = [{ type: "IMAGE", mediaId: hit.mediaId, alt: hit.description?.slice(0, 200) ?? null }, ...prompt];
+    }
+    if (type === "MCQ") itemImages(content.options, raw.options, "text", byLabel, used);
+    if (type === "ORDER") itemImages(content.items, raw.items, "text", byLabel, used);
+    if ((type === "PASSAGE" || type === "LISTENING") && Array.isArray(content.questions)) {
+        itemImages(content.questions, raw.questions, "prompt", byLabel, used);
+        const rq = rawList(raw.questions);
+        for (const q of content.questions as Record<string, unknown>[]) itemImages(q.options, rq.find((r) => key(r.prompt) === key(q.prompt))?.options, "text", byLabel, used);
     }
     scrubMarks(content);
     return used.size;

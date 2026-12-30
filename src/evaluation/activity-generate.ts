@@ -1415,6 +1415,8 @@ function pairsExplanation(pairs: { left: string; right: string }[], explanation:
 const repairedPairs = new WeakMap<object, { note: string; before: number; clash: boolean }>();
 /** Câu MCQ mà code đã tính ra đúng lựa chọn đánh dấu (wrongMcqAnswer): chắc hơn model → khỏi qua lượt kiểm `disputedOptions`. */
 const computedMcq = new WeakSet<object>();
+// Bài sẽ có ảnh tài liệu (thử gắn trên bản sao trước contentProblem): ảnh ở trường "image" không để lại dấu trong chữ, nên luật "nhắc hình mà không có hình" phải hỏi ở đây.
+const withPicture = new WeakSet<object>();
 export const settledByCode = (content: object) => computedMcq.has(content);
 
 function shuffle<T>(xs: T[], rng: () => number): T[] {
@@ -2345,7 +2347,7 @@ export function missingPicture(question: string, explanation: string, options: s
     const q = question.normalize("NFC");
     // Đề đã có số ("Mẹ có 6 🍎, chia cho 3 bạn. Mỗi bạn được bao nhiêu 🍎?") là bài tính bằng số, icon chỉ thay tên vật.
     const counting = !/\d/.test(q) && new RegExp(String.raw`(?:how many|bao nhiêu|bao nhieu|(?<!\p{L})mấy)[ \t]*${ICON}`, "iu").test(q);
-    if (!counting && !PICTURE_REF.test(`${q}\n${explanation.normalize("NFC")}`)) return null;
+    if (!counting && !PICTURE_REF.test(`${q}\n${explanation.normalize("NFC")}`) && !lookAtThing(q)) return null;
     return "the question or explanation talks about a picture the child must look at, but no picture is drawn: put the emoji the child must count on their own line under the question (at most 10, for example 🍎🍎🍎🍎🍎), or give the numbers in words and never mention a picture";
 }
 
@@ -2353,10 +2355,19 @@ export function missingPicture(question: string, explanation: string, options: s
 // Đề bảo em vẽ/chụp ("Draw a picture of your family… in the picture", "tranh em vẽ") thì tranh là của em: không tính. Chỉ đúng các cụm này: "take a look", "tranh vẽ" là nhìn tranh có sẵn (review 25/12).
 const LOOK_AT_PICTURE = /\blook(?: carefully| closely)? at (?:the|a|this|these|that) (?:[\p{L}'-]+ ){0,2}(?:picture|image|photo|scene|drawing)s?\b/iu;
 const OWN_PICTURE = /\b(?:draw|drew|drawn)\b|\b(?:take|took) (?:a |some )?(?:photo|picture)s?\b|\bphotos? you took\b|(?<!\p{L})(?:em|bạn) (?:tự )?vẽ(?!\p{L})|(?<!\p{L})vẽ (?:một )?(?:bức )?tranh(?!\p{L})/iu;
-export const writingPicture = (task: string) => {
-    const t = task.normalize("NFC");
-    return !OWN_PICTURE.test(t) && (PICTURE_REF.test(t) || LOOK_AT_PICTURE.test(t));
-};
+// "Look at the family on the beach. What are they doing?" (issue 25, đề thi Starters): bảo nhìn người/vật/cảnh là nhìn hình. Nhìn phần chữ của bài
+// ("Look at the underlined word", "Look at these numbers") không tính.
+const TEXT_THING = /^(?:words?|sentences?|texts?|passages?|tables?|lists?|questions?|examples?|box(?:es)?|numbers?|letters?|codes?|programs?|blocks?|grids?|maps?|charts?|clocks?|dialogues?|conversations?|stor(?:y|ies)|poems?|patterns?|answers?|options?|choices?|lines?|paragraphs?|titles?|emails?|notes?|messages?|instructions?|rules?|steps?|order|spelling|verbs?|nouns?|adjectives?|phrases?|underlined|bold|following|first|second|last|next|above|below|gaps?|blanks?|screen|stage|sprites?|robot|menu|calendar|timetable|schedule)$/i;
+function lookAtThing(t: string): string | null {
+    const m = /(?:^|[.!?:]\s+|\n\s*)(look (?:carefully |closely )?at (?:the|this|these|that) ((?:[\p{L}'-]+ ?){1,3}))/iu.exec(t.normalize("NFC"));
+    return m && !m[2]!.trim().split(/\s+/).some((w) => TEXT_THING.test(w)) ? m[1]!.trim() : null;
+}
+/** Cụm chữ bảo nhìn hình có sẵn ("in the picture", "Look at the family on the beach", "nhìn tranh"); hình em tự vẽ/chụp không tính. */
+export function pictureTalk(text: string): string | null {
+    const t = text.normalize("NFC");
+    return OWN_PICTURE.test(t) ? null : PICTURE_REF.exec(t)?.[0] ?? LOOK_AT_PICTURE.exec(t)?.[0] ?? lookAtThing(t);
+}
+export const writingPicture = (task: string) => pictureTalk(task) !== null;
 
 // Nhãn câu mẫu phải rõ là ví dụ: "Example ideas (you can choose):", "Example (format):" là gợi ý ý/khuôn, không phải câu để chép (review 25/12).
 const EXAMPLE_LABEL = /^(?:examples?(?:\s+(?:sentences?|answers?|starts?|openings?|ideas?))?|for example|e\.g\.|ví dụ(?:\s+câu)?|câu mẫu)(?:\s*\((?:do not|don't|không) [^)]*\))?\s*:\s*(.*)$/iu;
@@ -3424,12 +3435,12 @@ const SHAPE = "(?! (?:tròn|vuông|tam giác|chữ nhật|thoi|bình hành|thang
 const LOOK_REF = new RegExp(`(?<![\\p{L}])(?:(?:look at|in) (?:the|this) (?:picture|photo)s?|look at (?:the|this) (?:table|chart|map)|in the (?:table|chart)|nhìn (?:vào )?(?:bức )?(?:tranh|hình)${SHAPE}|trong (?:bức )?tranh|trong hình${SHAPE})(?![\\p{L}])`, "iu");
 
 /** LISTENING: lỗi mềm khi câu hỏi bảo đọc bài, hay lời băng/câu hỏi nhắc hình học sinh không thấy. */
-function listeningProblem(c: Record<string, unknown>): string | null {
+function listeningProblem(c: Record<string, unknown>, pictured = false): string | null {
     const prompts = (c.questions as { prompt: string }[]).map((q) => q.prompt);
     const read = prompts.map((p) => READ_REF.exec(p)?.[0]).find(Boolean);
     if (read) return `the learner only listens to the script and never reads it: do not write "${read}" in a question; say what the speakers say or what the learner hears`;
     // Lời băng: chỉ dòng người dẫn (speaker null) kiểu lời dặn đề thi; nhân vật nói "Look at this photo!" với nhau là chuyện thường.
-    const look = [...(c.script as { speaker: string | null; text: string }[]).filter((l) => l.speaker === null).map((l) => l.text), ...prompts].map((t) => LOOK_REF.exec(t)?.[0]).find(Boolean);
+    const look = pictured ? undefined : [...(c.script as { speaker: string | null; text: string }[]).filter((l) => l.speaker === null).map((l) => l.text), ...prompts].map((t) => LOOK_REF.exec(t)?.[0]).find(Boolean);
     if (look) return `no picture, photo, table or map comes with this listening activity, so do not mention one ("${look}"); say in words what the speakers see`;
     return null;
 }
@@ -4552,7 +4563,7 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         if (ref) return soft(`this is an exam question drawn at random, so it must stand alone: do not refer to another question or part (found "${ref}"); restate whatever it needs inside this question`);
     }
     if (type === "LISTENING") {
-        const problem = listeningProblem(c);
+        const problem = listeningProblem(c, withPicture.has(c));
         if (problem) return soft(problem);
     } else if (type !== "PASSAGE") {
         const texts = [title, ...(typeof c.explanation === "string" ? [c.explanation] : []), ...learnerTexts(type, c), ...(type === "CONTENT" ? (c.blocks as { markdown: string }[]).map((b) => b.markdown) : [])];
@@ -4688,13 +4699,13 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
         const blocks = (Array.isArray(c.prompt) ? c.prompt : []) as { type?: string; markdown?: string }[];
         const question = [...blocks.map((b) => b.markdown ?? ""), typeof c.text === "string" ? c.text : ""].join("\n");
         const options = Array.isArray(c.options) ? (c.options as { text?: unknown }[]).map((o) => String(o?.text ?? "")) : [];
-        const missing = missingPicture(question, String(c.explanation ?? ""), options, blocks.some((b) => b.type === "IMAGE") || hasMediaMark(question));
+        const missing = missingPicture(question, String(c.explanation ?? ""), options, withPicture.has(c) || blocks.some((b) => b.type === "IMAGE") || hasMediaMark(question));
         if (missing) return soft(missing);
     }
     if (type === "TALK") {
         // Dòng gợi ý từ vựng không phải câu hỏi.
         const question = (c.prompt as { markdown: string }[]).at(-1)!.markdown.replace(/\n+\W*useful words\b[^\n]*/i, "");
-        if (writingPicture(question) || /\b(?:the|this|these|following)\s+(?:\w+\s+)?(?:picture|photo|image|drawing)s?\b/i.test(question)) return soft("the question asks the learner to look at a picture, but no picture comes with it: ask about the learner's own life, experience or opinion instead");
+        if (!withPicture.has(c) && (writingPicture(question) || /\b(?:the|this|these|following)\s+(?:\w+\s+)?(?:picture|photo|image|drawing)s?\b/i.test(question))) return soft("the question asks the learner to look at a picture, but no picture comes with it: ask about the learner's own life, experience or opinion instead");
         if (c.taskType === "IELTS_PART_2" ? !/^\W*describe\b/i.test(question) || question.includes("?") : (question.match(/\?/g) ?? []).length > 2) {
             return soft(c.taskType === "IELTS_PART_2" ? '"question" must be the topic line of the card only, starting with "Describe"; the points go in "cues"' : "the learner records one short answer: ask one question, with at most one short follow-up such as \"Why?\"");
         }
@@ -4709,9 +4720,15 @@ function contentProblem(input: ActivityGenerateRequestT, type: SupportedType, ti
     if (type === "WRITING") {
         const blocks = (Array.isArray(c.prompt) ? c.prompt : []) as { type?: string; markdown?: string }[];
         const task = blocks.map((b) => b.markdown ?? "").join("\n");
-        if (!blocks.some((b) => b.type === "IMAGE") && !hasMediaMark(task) && writingPicture(task)) {
+        if (!withPicture.has(c) && !blocks.some((b) => b.type === "IMAGE") && !hasMediaMark(task) && writingPicture(task)) {
             return soft('the task asks the learner to look at a picture, but no picture comes with it: never mention a picture, scene or photo; ask the learner to write about their own or an imagined place, people or things instead (for example "Imagine your kitchen at home.")');
         }
+    }
+    // Dạng khác (issue 25: đề thi Starters "Look at the family on the beach" mà không có hình): chữ bảo nhìn hình thì bài phải có hình. Bài lập trình nói về sân khấu/robot app vẽ sẵn: không xét.
+    if (!["MCQ", "NUMERIC", "FILL_BLANK", "TALK", "WRITING", "LISTENING", "CODE_GRID", "CODE_TEXT", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"].includes(type) && !withPicture.has(c)) {
+        const shown = [...learnerTexts(type, c), ...[c.prompt, c.blocks].flatMap((v) => (Array.isArray(v) ? (v as { markdown?: unknown }[]).map((b) => String(b.markdown ?? "")) : []))];
+        const said = shown.some(hasMediaMark) ? null : shown.filter((t) => typeof t === "string").map(pictureTalk).find(Boolean);
+        if (said) return soft(`no picture comes with this activity, but the text asks the learner to look at one ("${said}"): never mention a picture, scene or photo; say in words what the learner needs to know`);
     }
     // Trình bày (emoji) xếp cuối cùng: lỗi nhẹ nhất, không được che các lỗi mềm ở trên.
     const emoji = emojiProblem(type, c);
@@ -4783,6 +4800,11 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     }
     const labels = mediaLabels(input.available_media, input.source?.text);
     const media = mediaProblem(type, content, labels);
+    try {
+        if (attachMedia(type, o, structuredClone(content), labels) > 0) withPicture.add(content);
+    } catch {
+        // Đề chỉ có dấu ảnh: lỗi đó báo ở bước gắn ảnh thật bên dưới.
+    }
     const found = contentProblem(input, type, title, content as C) ?? (media ? { message: media, soft: true } : null) ?? (type === "PASSAGE" ? passageLengthProblem(input, content as C) : null);
     const repaired = repairedPairs.get(content)?.note;
     // Bài dự phòng vẫn là bản đã xoá icon ("Có 12 chiếc."): câu cụt nhẹ hơn để bé đếm cả icon trong câu.
