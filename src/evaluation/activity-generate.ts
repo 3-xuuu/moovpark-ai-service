@@ -5047,6 +5047,29 @@ export async function disputedOptions(content: Record<string, unknown>, input: P
     }
 }
 
+/**
+ * DIALOGUE: mỗi lượt STUDENT qua lượt kiểm trắc nghiệm `disputedOptions` (đề = lời thoại tới đó, không gửi tài liệu). Chỉ trả lựa chọn đánh dấu sai mà cũng đáp
+ * được ("How about lemonade?" – "Yes, please." lẫn "That sounds fun!"; soạn lại khoá Explorer 29/12: 9/67 bài). Kiểm cho đáp án đánh dấu là sai thì bỏ qua: chưa chắc bên nào.
+ */
+export async function disputedReplies(content: Record<string, unknown>, input: Parameters<typeof disputedOptions>[1], usage: Parameters<typeof disputedOptions>[2], signal?: AbortSignal) {
+    const turns = content.turns as { id: string; speaker: string; text: string | null; options: McqOption[] }[];
+    const name = String(content.partnerName ?? "Partner");
+    const checks = turns.map(async (t, i) => {
+        if (t.speaker !== "STUDENT") return [];
+        const said = turns.slice(0, i).map((x) => (x.speaker === "PARTNER" ? `${name}: ${x.text}` : `Learner: ${x.options.find((o) => o.correct)?.text ?? ""}`));
+        const question = `A short conversation in class. The lines so far:\n${said.join("\n")}\n\nWhat can the learner say next?`;
+        // Môn phải giải (khoa học, Toán) thì lượt kiểm sẽ "tự giải" lời thoại: kiểm như môn ngôn ngữ. Bước kiểm lỗi thì không chặn bài (review 29/12).
+        const found = await disputedOptions({ prompt: [{ type: "TEXT", markdown: question }], options: t.options }, { ...input, subject: "English", source: undefined }, usage, signal).catch((error: unknown) => {
+            if (signal?.aborted) throw error;
+            logger.warn({ error: String(error), turn: t.id }, "DIALOGUE reply check failed");
+            return [] as Awaited<ReturnType<typeof disputedOptions>>;
+        });
+        // Kiểm cho cả đáp án đánh dấu là sai: chưa chắc bên nào, bỏ lựa chọn khác thì có thể không còn câu đúng.
+        return found.some((o) => o.correct) ? [] : found.map((o) => ({ ...o, turn: t.id }));
+    });
+    return (await Promise.all(checks)).flat();
+}
+
 /** Đúng cái học sinh đọc và đáp án mong đợi, cho lượt kiểm `unseenStory`; null = dạng không kiểm, hay đề có ảnh (lượt kiểm không thấy ảnh). */
 function learnerView(activity: Activity): { exercise: unknown; answer: unknown } | null {
     const c = activity.content;
@@ -5441,6 +5464,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
     let fallbackBanked = false;
     const checkedBlanks = new WeakSet<Activity>();
     const checkedMcq = new WeakSet<Activity>();
+    const checkedDialogue = new WeakSet<Activity>();
     const checkedMatch = new WeakSet<Activity>();
     const cleanMatch = new WeakSet<Activity>();
     const checkedNumber = new WeakSet<Activity>();
@@ -5835,6 +5859,30 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
                     lastError = "MCQ options still disputed after retry";
                     break;
                 }
+            }
+        }
+        // Hội thoại: bỏ lựa chọn "sai" mà cũng đáp đúng; lượt chỉ còn một lựa chọn thì làm lại một lần, lượt cuối giữ nguyên lượt đó.
+        if (activity.type === "DIALOGUE" && !checkedDialogue.has(activity)) {
+            checkedDialogue.add(activity);
+            const disputes = await disputedReplies(activity.content, input, usage, signal);
+            if (disputes.length) {
+                const turns = activity.content.turns as { id: string; options: McqOption[] }[];
+                const left = (t: { id: string; options: McqOption[] }) => t.options.length - disputes.filter((d) => d.turn === t.id).length;
+                const dropped = disputes.filter((d) => left(turns.find((t) => t.id === d.turn)!) >= 2);
+                // Lời giải là chuỗi bắt buộc: bỏ các câu nhắc lựa chọn đã bỏ, bỏ hết thì giữ nguyên.
+                const told = String(activity.content.explanation).split(/(?<=[.!?])\s+/).filter((x) => !dropped.some((d) => x.toLowerCase().includes(d.text.toLowerCase())));
+                const fixed: Activity = { ...activity, content: { ...activity.content, explanation: told.length ? told.join(" ") : activity.content.explanation, turns: turns.map((t) => (left(t) >= 2 ? { ...t, options: t.options.filter((o) => !dropped.some((d) => d.turn === t.id && d.id === o.id)) } : t)) } };
+                checkedDialogue.add(fixed);
+                const stuck = disputes.filter((d) => left(turns.find((t) => t.id === d.turn)!) < 2);
+                logger.warn({ attempt, disputes: disputes.map((d) => ({ turn: d.turn, text: d.text, why: d.why })), stuck: stuck.length }, "DIALOGUE replies disputed");
+                if (stuck.length && attempt < last && !mcqRetried) {
+                    mcqRetried = true;
+                    lastError = `in the STUDENT turns, a learner could also pick ${stuck.map((d) => `"${d.text}" (${d.why})`).join(", ")} and be right, but it is marked wrong. Replace each with a reply that clearly does not fit what the partner just said (it answers a different question), and give that turn 3 options`;
+                    if (activity !== fallback) lastOutput = result.content;
+                    if (!fallback || fallbackSoft) [fallback, fallbackSoft] = [fixed, true];
+                    continue;
+                }
+                activity = fixed;
             }
         }
         // Bài ghép cặp có các cặp nối chéo vẫn đúng hay có cặp sai → làm lại; lượt cuối giữ mỗi nhóm một cặp, bỏ cặp sai. Còn dưới 2 cặp, hay giáo viên dặn đúng số cặp, thì trả nguyên.
