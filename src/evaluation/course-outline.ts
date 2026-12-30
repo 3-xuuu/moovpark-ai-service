@@ -18,10 +18,8 @@ import { markTerms } from "./vi-word-banks.js";
  */
 
 const Nullable = <T extends TSchema>(schema: T) => Type.Optional(Type.Union([schema, Type.Null()]));
-/** Dạng dàn bài được dùng: mọi dạng AI sinh được, trừ WRITING (chỉ bài học EXAM, dàn bài mới làm STANDARD). */
-// LISTENING chưa có dòng gợi ý trong prompt dàn bài (course-outline-plan): thêm khi moov-app có dạng bài nghe.
-// TALK: chỉ khoá tiếng Anh, giáo viên chọn dạng đề ở từng bài.
-export const OUTLINE_TYPES = SUPPORTED_TYPES.filter((t) => t !== "WRITING" && t !== "LISTENING" && t !== "TALK");
+/** Dạng dàn bài: mọi dạng `activities/generate` soạn được (issue 24 hộp thư, 30/12). TALK chỉ cho khoá tiếng Anh (`effectiveTypes`). */
+export const OUTLINE_TYPES = SUPPORTED_TYPES;
 /** BE không gửi activity_types → 5 dạng cũ: Studio chỉ mở dạng mới khi AI báo xong (hợp đồng V2 trang 2). */
 const DEFAULT_OUTLINE_TYPES = ["MCQ", "FILL_BLANK", "MATCH", "ORDER", "FLASHCARD"] as const;
 const ActivityType = Type.Union(OUTLINE_TYPES.map((t) => Type.Literal(t)));
@@ -166,10 +164,12 @@ function teacherTypes(input: CourseOutlineRequestT): readonly string[] {
 function effectiveTypes(input: CourseOutlineRequestT): readonly string[] {
     const teacher = teacherTypes(input);
     const blocked = blockedTypes(input);
+    // TALK chỉ chấm được tiếng Anh: `activities/generate` trả 400 với khoá ngôn ngữ khác, nên không đưa vào dàn bài.
+    if (!/^en(?![a-z])/i.test(input.content_language)) blocked.add("TALK");
     const effective = teacher.filter((type) => !blocked.has(type));
     // Lọc hết thì giữ lựa chọn giáo viên, trừ bài dự án khối sai phần mềm (khoá Scratch 3 mà chỉ chọn BLOCK_JR): bài đó học sinh không làm được.
     if (effective.length) return effective;
-    const kept = teacher.filter((type) => !(type.startsWith("BLOCK_") && blocked.has(type)));
+    const kept = teacher.filter((type) => !((type.startsWith("BLOCK_") || type === "TALK") && blocked.has(type)));
     return kept.length ? kept : ["MCQ"];
 }
 
@@ -753,13 +753,15 @@ export function toPlans(input: CourseOutlineRequestT, raw: unknown, ns: number[]
             const entry = obj(a, `lesson ${n} plan[${k}]`);
             // Dạng ngoài danh sách: lỗi mềm (làm lại một lượt, lượt cuối giữ bản đã đổi dạng dự phòng). Live 28/12, 500 bài học: một mục "CONTENT" sau
             // lượt làm lại làm hỏng cả dàn bài (422) dù 62 lượt kia đều tốt.
-            if (typeof entry.type !== "string" || !teacher.includes(entry.type)) {
-                offList ||= `lesson ${n} plan[${k}].type ${JSON.stringify(entry.type)} is not allowed; use only ${teacher.join(", ")}`;
+            // Dạng giáo viên chọn mà khoá chặn (khối sai phần mềm, TALK khoá không phải tiếng Anh) thì đổi im lặng; ngoài cả hai danh sách mới bắt soạn lại.
+            if (typeof entry.type !== "string" || !(teacher.includes(entry.type) || allowed.includes(entry.type))) {
+                offList ||= `lesson ${n} plan[${k}].type ${JSON.stringify(entry.type)} is not allowed; use only ${allowed.join(", ")}`;
             }
             // Dạng giáo viên cho nhưng không hợp phần mềm của khóa → đổi, không bắt làm lại. Giáo viên chỉ chọn dạng lập trình thì `allowed` giữ nguyên, không đổi.
             // topic đi thẳng vào `topic` của /activities/generate (trần 300) → cùng trần.
             const topic = str(plain(entry.topic), `lesson ${n} plan[${k}].topic`, 300);
-            const fallback = allowed.includes("MCQ") ? "MCQ" : allowed.find((t) => !["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR", "ORDER"].includes(t));
+            // Dạng thay: bài luyện chữ trước, rồi mới tới dạng khác (CONTENT chỉ một bài đầu, TALK/LISTENING/WRITING đổi hẳn kỹ năng).
+            const fallback = ["MCQ", "FILL_BLANK", "MATCH", "FLASHCARD"].find((t) => allowed.includes(t)) ?? allowed.find((t) => !["CODE_TEXT", "CODE_GRID", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR", "ORDER"].includes(t));
             const type = typeof entry.type !== "string" || !allowed.includes(entry.type) ? (fallback ?? allowed[0]!) : entry.type === "ORDER" && isListOrder(topic) && fallback ? fallback : entry.type;
             if (type !== entry.type) replacements++;
             return { type: type as ActivityTypeT, topic };
