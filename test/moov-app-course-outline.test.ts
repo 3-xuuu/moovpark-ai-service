@@ -194,7 +194,8 @@ describe("bước 2: kế hoạch bài tập", () => {
         expect(data(String(appUser?.content)).activity_types).not.toContain("CODE_GRID");
         const python = { ...base, topic: "Python basics", activity_types: [...OUTLINE_TYPES] };
         const [, pythonUser] = buildPlanMessages(python, toSkeleton(python, skeleton()), [1]);
-        expect(data(String(pythonUser?.content)).activity_types).toEqual(OUTLINE_TYPES.filter((t) => !t.startsWith("BLOCK_")));
+        // Khoá base viết tiếng Việt: TALK (chỉ chấm tiếng Anh) cũng bị bỏ.
+        expect(data(String(pythonUser?.content)).activity_types).toEqual(OUTLINE_TYPES.filter((t) => !t.startsWith("BLOCK_") && t !== "TALK"));
         // Bài dự án khối: Scratch 3 → BLOCK_STAGE, ScratchJr → BLOCK_JR, không lẫn.
         expect(data(String(user?.content)).activity_types).toContain("BLOCK_STAGE");
         expect(data(String(user?.content)).activity_types).not.toContain("BLOCK_JR");
@@ -567,6 +568,28 @@ describe("input", () => {
 });
 
 describe("POST /api/moov-app/courses/outline", () => {
+    it("issue 24: nhận LISTENING, WRITING, TALK; TALK chỉ cho khoá tiếng Anh; bỏ trống vẫn 5 dạng cũ", async () => {
+        const app = Fastify();
+        registerMoovAppRoutes(app);
+        const post = (payload: unknown) => app.inject({ method: "POST", url: "/api/moov-app/courses/outline", headers: { "x-ai-service-key": process.env.AI_SERVICE_KEY ?? "" }, payload: payload as object });
+        for (const content_language of ["en", "vi"]) {
+            const r = await post({ ...base, content_language, activity_types: ["LISTENING", "WRITING", "TALK"] });
+            expect(r.statusCode).toBe(200);
+            const types = new Set((r.json().outline.modules as { lessons: { plan: { type: string }[] }[] }[]).flatMap((m) => m.lessons.flatMap((l) => l.plan.map((p) => p.type))));
+            expect(types.has("TALK")).toBe(content_language === "en");
+        }
+        // Khoá tiếng Việt chỉ chọn TALK: không đưa TALK vào dàn bài, và không tốn lượt soạn lại (review 30/12: "use only TALK" rồi đổi lại MCQ).
+        const gateway = await import("../src/llm/gateway.js");
+        const calls = vi.spyOn(gateway, "streamChat");
+        const only = await post({ ...base, activity_types: ["TALK"] });
+        const asked = calls.mock.calls.map((c) => String(c[0].messages.at(-1)!.content));
+        calls.mockRestore();
+        expect(asked.length).toBeGreaterThan(0);
+        expect(asked.some((m) => m.includes("is not allowed"))).toBe(false);
+        expect(only.statusCode).toBe(200);
+        expect(JSON.stringify(only.json().outline)).not.toContain('"TALK"');
+    });
+
     it("gate key, 400 theo hợp đồng, 200 đúng số lượng (kể cả nhiều lượt bước 2), 422", async () => {
         const app = Fastify();
         registerMoovAppRoutes(app);
@@ -575,7 +598,7 @@ describe("POST /api/moov-app/courses/outline", () => {
         const post = (payload: unknown) => app.inject({ method: "POST", url, headers, payload: payload as object });
 
         expect((await app.inject({ method: "POST", url, payload: base })).statusCode).toBe(401);
-        for (const payload of [{ ...base, modules: 31 }, { ...base, activity_types: ["WRITING"] }, { ...base, lesson_kind: "EXAM" }]) {
+        for (const payload of [{ ...base, modules: 31 }, { ...base, activity_types: ["ESSAY"] }, { ...base, lesson_kind: "EXAM" }]) {
             const r = await post(payload);
             expect(r.statusCode).toBe(400);
             expect(r.json().error.code).toBe("INVALID_REQUEST");
