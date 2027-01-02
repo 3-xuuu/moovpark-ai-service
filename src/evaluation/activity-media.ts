@@ -85,6 +85,8 @@ export function imagesForModel(type: string, labels: MediaLabel[]): { data: { id
         rule:
             `available_images lists pictures from the teacher's material ("[IMAGE mN]" in source_text marks where each one sits). ` +
             `Learners understand better with them: attach every listed picture that clearly shows what the learner reads at that point (the exact thing, step or screen), as ${where}. ` +
+            // Live 30/12: thẻ từ "Things and animals" lấy từ trong chữ (horse, duck) dù tài liệu có ảnh robot, cá sấu, ếch: ảnh nằm ở trang khác chữ nên model bỏ qua.
+            `The pictures are part of the material even when the text never names them: when the topic fits, choose the words, things and questions the pictures show (a card, pair, option or question for each fitting picture) so they can be attached. ` +
             `Skip decorations, logos, photos of people and pictures that only loosely fit. Use only listed ids, each at most once, and put picture marks nowhere else. ` +
             `With a picture attached the text may say to look at it; never refer to a picture you did not attach.`,
     };

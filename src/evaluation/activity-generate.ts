@@ -9,7 +9,7 @@ import { logger } from "../logger.js";
 import { checkDesign, checkRubric, countAppBlocks } from "./app-builder.js";
 import { blockList, blockNamesPrompt, checkJrRubric, checkStageRubric, JR_OFF_FEATURE, nameBlocks, rawBlockName, rubricBlocks } from "./block-projects.js";
 import { codeTextProblem } from "./code-text.js";
-import { attachMedia, hasMediaMark, imagesForModel, mediaLabels, mediaProblem, sourceWithImages, stripMarks, type MediaItem } from "./activity-media.js";
+import { attachMedia, hasMediaMark, imagesForModel, MEDIA_TYPES, mediaLabels, mediaProblem, sourceWithImages, stripMarks, type MediaItem } from "./activity-media.js";
 import { PROMPT_RECENT, recentActivities, rememberActivity } from "./recent-activities.js";
 import { ALL_BLOCKS, checkProgram, checkRows, coinsIn, countBlocks, describeProgram, MAX_BLOCKS, faceForIf, flipRows, nameGridBlocks, padRows, repairGrid, runGrid, setCoins, solveGrid, solveWithIf, toProgram, type BlockType, type GridNode } from "./code-grid.js";
 import { bareLatexToPlain, latexToPlain, SUBSCRIPT, SUPERSCRIPT } from "./latex-plain.js";
@@ -1417,6 +1417,9 @@ const repairedPairs = new WeakMap<object, { note: string; before: number; clash:
 const computedMcq = new WeakSet<object>();
 // Bài sẽ có ảnh tài liệu (thử gắn trên bản sao trước contentProblem): ảnh ở trường "image" không để lại dấu trong chữ, nên luật "nhắc hình mà không có hình" phải hỏi ở đây.
 const withPicture = new WeakSet<object>();
+/** Chủ đề/lời dặn nói tới hình. Tiếng Việt chỉ các cụm chắc chắn ("tranh luận", "ảnh hưởng" không tính). */
+const PICTURE_TOPIC = /\b(?:pictures?|photos?|images?)\b|\blook and (?:read|write|choose|tick|match|say)\b|(?<!\p{L})(?:bức tranh|nhìn tranh|xem tranh|theo tranh|tranh vẽ|hình ảnh|nhìn hình|xem hình)(?!\p{L})/iu;
+const CODE_TYPES = new Set(["CODE_GRID", "CODE_TEXT", "APP_BUILDER", "BLOCK_STAGE", "BLOCK_JR"]);
 /** Bài có ảnh chung (khối IMAGE ở `prompt`/`blocks`). Đọc theo hình dạng: các bước kiểm sau khi gắn ảnh chép content sang object mới (review 30/12). */
 const hasPicture = (c: Record<string, unknown>) => withPicture.has(c) || [c.prompt, c.blocks].some((v) => Array.isArray(v) && v.some((b) => (b as { type?: unknown } | null)?.type === "IMAGE"));
 /** Bài có ảnh riêng ở lựa chọn/câu hỏi con/mục (gắn thử trước `contentProblem`, hoặc đã gắn thật ở các bước kiểm sau). */
@@ -4819,14 +4822,19 @@ export function toActivity(input: ActivityGenerateRequestT, raw: unknown, rng: (
     }
     const labels = mediaLabels(input.available_media, input.source?.text);
     const media = mediaProblem(type, content, labels);
+    let attached = 0;
     try {
         const trial = structuredClone(content);
+        attached = attachMedia(type, o, trial, labels);
         // Chỉ ảnh chung đầu bài: ảnh của một lựa chọn/câu hỏi con không làm câu "How many 🍎?" hay lời dặn "nhìn tranh" có hình (review 30/12).
-        if (attachMedia(type, o, trial, labels) > 0) (hasPicture(trial) ? withPicture : withPartPicture).add(content);
+        if (attached > 0) (hasPicture(trial) ? withPicture : withPartPicture).add(content);
     } catch {
         // Đề chỉ có dấu ảnh: lỗi đó báo ở bước gắn ảnh thật bên dưới.
     }
-    const found = contentProblem(input, type, title, content as C) ?? (media ? { message: media, soft: true } : null) ?? (type === "PASSAGE" ? passageLengthProblem(input, content as C) : null);
+    // Chủ đề/lời dặn đòi hình ("spell the word for the picture", "words and pictures") mà tài liệu có ảnh, bài lại không gắn cái nào (live 30/12: 0/6 bài kiểu này có ảnh).
+    const wantsPicture = attached === 0 && labels.length > 0 && MEDIA_TYPES.has(type) && !CODE_TYPES.has(type) && PICTURE_TOPIC.test(`${input.topic ?? ""}\n${teacherInstructions(input.instructions)}`.normalize("NFC"));
+    const found = contentProblem(input, type, title, content as C) ?? (media ? { message: media, soft: true } : null) ?? (type === "PASSAGE" ? passageLengthProblem(input, content as C) : null)
+        ?? (wantsPicture ? { message: "the topic asks for pictures and available_images has pictures from the material: build the activity on the listed pictures that fit and attach them as the image rule says; if none fits, do not mention pictures", soft: true } : null);
     const repaired = repairedPairs.get(content)?.note;
     // Bài dự phòng vẫn là bản đã xoá icon ("Có 12 chiếc."): câu cụt nhẹ hơn để bé đếm cả icon trong câu.
     const noun = nouns.length ? `name the thing in words after the number (found "${nouns[0]}"): emoji in a sentence are removed because the picture row already shows them, so write for example "12 chiếc bánh quy"` : undefined;
