@@ -198,8 +198,12 @@ describe("T7: gắn ảnh tài liệu vào bài", () => {
         expect(() => toActivity(en("Words and pictures: animals"), { ...cards, cards: [{ ...cards.cards[0], image: "m1" }, ...cards.cards.slice(1)] })).not.toThrow();
         expect(() => toActivity(en("Words and pictures: animals", false), cards)).not.toThrow();
         expect(() => toActivity(en("Animals"), cards)).not.toThrow();
-        // "tranh luận", "ảnh hưởng" không phải hình.
-        expect(() => toActivity(en("Tranh luận: ảnh hưởng của mạng xã hội"), cards)).not.toThrow();
+        // "tranh luận", "ảnh hưởng", "hình ảnh" (hình tượng trong bài văn) không phải hình; giáo viên dặn không dùng hình thì thôi.
+        for (const topic of ["Tranh luận: ảnh hưởng của mạng xã hội", "Hình ảnh người lính trong bài thơ Đồng chí", "Animals, no pictures", "Con vật (không dùng tranh)"])
+            expect(() => toActivity(en(topic), cards)).not.toThrow();
+        // Lời dặn giáo viên cũng tính; lượt làm lại không xét (review 02/01).
+        expect(thrown(() => toActivity({ ...en("Animals"), instructions: "Nhìn tranh và viết tên con vật" }, cards)).message).toMatch(/topic asks for pictures/);
+        expect(() => toActivity(en("Words and pictures: animals"), cards, Math.random, false)).not.toThrow();
     });
 
     it("issue 25: chữ bảo nhìn hình mà bài không có ảnh → lỗi mềm ở mọi dạng; có \"image\" thì qua", () => {
