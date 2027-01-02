@@ -190,6 +190,22 @@ describe("T7: gắn ảnh tài liệu vào bài", () => {
         expect((order.content.items as { imageMediaId?: string }[])[0]!.imageMediaId).toBe(A);
     });
 
+    it("chủ đề đòi hình mà tài liệu có ảnh, bài không gắn ảnh nào → lỗi mềm; gắn rồi, không có ảnh hay chủ đề thường thì qua", () => {
+        const en = (topic: string, media = true) => of({ requested_type: "FLASHCARD", subject: "English", content_language: "en", instruction_language: "en", topic, source: null, available_media: media ? [{ mediaId: B, kind: "IMAGE", description: "A cartoon green crocodile.", source_ref: "img-2" }] : [] });
+        const cards = { title: "Animals", cards: [{ front: "crocodile", back: "a big green animal with many teeth" }, { front: "frog", back: "a small green animal that jumps" }, { front: "duck", back: "a bird that swims and says quack" }] };
+        const e = thrown(() => toActivity(en("Words and pictures: animals"), cards));
+        expect([e.soft, e.message]).toEqual([true, expect.stringMatching(/topic asks for pictures/)]);
+        expect(() => toActivity(en("Words and pictures: animals"), { ...cards, cards: [{ ...cards.cards[0], image: "m1" }, ...cards.cards.slice(1)] })).not.toThrow();
+        expect(() => toActivity(en("Words and pictures: animals", false), cards)).not.toThrow();
+        expect(() => toActivity(en("Animals"), cards)).not.toThrow();
+        // "tranh luận", "ảnh hưởng", "hình ảnh" (hình tượng trong bài văn) không phải hình; giáo viên dặn không dùng hình thì thôi.
+        for (const topic of ["Tranh luận: ảnh hưởng của mạng xã hội", "Hình ảnh người lính trong bài thơ Đồng chí", "Animals, no pictures", "Con vật (không dùng tranh)"])
+            expect(() => toActivity(en(topic), cards)).not.toThrow();
+        // Lời dặn giáo viên cũng tính; lượt làm lại không xét (review 02/01).
+        expect(thrown(() => toActivity({ ...en("Animals"), instructions: "Nhìn tranh và viết tên con vật" }, cards)).message).toMatch(/topic asks for pictures/);
+        expect(() => toActivity(en("Words and pictures: animals"), cards, Math.random, false)).not.toThrow();
+    });
+
     it("issue 25: chữ bảo nhìn hình mà bài không có ảnh → lỗi mềm ở mọi dạng; có \"image\" thì qua", () => {
         const look = { title: "Beach fun", question: "Look at the family on the beach. What are they doing?", multiple: false, explanation: "They are swimming.", options: [{ text: "Swimming", correct: true }, { text: "Cooking", correct: false }, { text: "Reading", correct: false }] };
         const en = (t: string) => of({ requested_type: t, subject: "English", content_language: "en", instruction_language: "en", topic: "At the beach", source: null, available_media: [{ mediaId: B, kind: "IMAGE", description: "A family playing on a sunny beach.", source_ref: "img-2" }] });
