@@ -4911,6 +4911,35 @@ async function disputedTfng(activity: Activity, usage: { promptTokens: number; c
 }
 
 type McqOption = { id: string; text: string; correct: boolean };
+/**
+ * PASSAGE/LISTENING: câu trắc nghiệm qua lượt kiểm `disputedOptions` như bài MCQ (26/12), đề = bài đọc/lời băng + câu hỏi (học sinh có đọc/nghe nó, nên không gửi
+ * làm `source`). Trả câu có lựa chọn lệch (đánh dấu sai mà cũng đúng, hay đáp án đánh dấu không đúng). Câu/lựa chọn có ảnh riêng bỏ qua: lượt kiểm không thấy ảnh.
+ * Lỗi của lượt kiểm không chặn bài.
+ */
+export async function disputedReadingMcq(activity: Activity, input: Parameters<typeof disputedOptions>[1], usage: Parameters<typeof disputedOptions>[2], signal?: AbortSignal) {
+    type Q = { id: string; kind: string; prompt: string; options: (McqOption & { imageMediaId?: string })[] | null; imageMediaId?: string };
+    const c = activity.content as { blocks?: { markdown?: string }[]; script?: { speaker: string | null; text: string }[]; questions: Q[] };
+    const mcq = c.questions.filter((q) => q.kind === "MCQ" && q.options?.length && !q.imageMediaId && !q.options.some((o) => o.imageMediaId));
+    // Bài đọc có khối ảnh: câu có thể hỏi điều trong ảnh mà lượt kiểm không thấy (review 02/01).
+    if (!mcq.length || (c.blocks ?? []).some((b) => (b as { type?: string }).type !== "TEXT")) return [];
+    const passage = c.script
+        ? `The learner listens to this recording:\n${c.script.map((l) => (l.speaker ? `${l.speaker}: ${l.text}` : l.text)).join("\n")}`
+        : `The learner reads this text:\n${(c.blocks ?? []).map((b) => b.markdown).filter((t): t is string => typeof t === "string").join("\n\n")}`;
+    const checks = mcq.map(async (q) => {
+        const found = await disputedOptions({ prompt: [{ type: "TEXT", markdown: `${passage}\n\nQuestion about it: ${q.prompt}` }], options: q.options! }, { ...input, source: undefined }, usage, signal).catch((error: unknown) => {
+            if (signal?.aborted) throw error;
+            logger.warn({ err: String(error).slice(0, 200) }, "reading MCQ check failed");
+            return [];
+        });
+        return found.length ? [{ id: q.id, why: found.map((o) => `option "${o.text}" ${o.correct ? "is marked right but is not" : "is also right"}${o.why ? ` (${o.why})` : ""}`).join("; ") }] : [];
+    });
+    return (await Promise.all(checks)).flat();
+}
+/** Câu TFNG và câu trắc nghiệm của bài đọc/bài nghe mà lượt kiểm ra đáp án khác. */
+async function readingDisputes(activity: Activity, input: Parameters<typeof disputedOptions>[1], usage: Parameters<typeof disputedOptions>[2], signal: AbortSignal | undefined, withMcq: boolean) {
+    const [tfng, mcq] = await Promise.all([disputedTfng(activity, usage, signal), withMcq ? disputedReadingMcq(activity, input, usage, signal) : []]);
+    return { tfng, mcq, ids: [...tfng.map((d) => d.id), ...mcq.map((d) => d.id)] };
+}
 const SOLVE_MAX_TOKENS = 1500;
 // "Lý", "Hoá", "Sinh" đứng một mình chỉ tính ở đầu tên: "Tâm lý", "Văn hoá", "Địa lý" không phải; "Hoa ngữ", "Lý thuyết âm nhạc", "Sinh hoạt" cũng không.
 const SOLVED_SUBJECT = /\b(?:physics|chemistry|biology|sciences?|vat l[iy]|hoa hoc|sinh hoc|khoa hoc|khtn|stem|algebra|geometry|calculus|dai so|hinh hoc|giai tich|so hoc)\b|^(?:mon )?(?:l[iy]|hoa|sinh)\b(?! (?:ngu|thuyet|hoat|ton))/;
@@ -6019,17 +6048,24 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             lastOutput = result.content;
             continue;
         }
-        let disputes = activity.type === "PASSAGE" || activity.type === "LISTENING" ? await disputedTfng(activity, usage, signal) : [];
+        const noDisputes = { tfng: [] as Awaited<ReturnType<typeof disputedTfng>>, mcq: [] as Awaited<ReturnType<typeof disputedReadingMcq>>, ids: [] as string[] };
+        // Kiểm câu trắc nghiệm: môn phải giải (Toán, khoa học) mỗi câu tới ~35 giây (giải nhanh + giải có suy nghĩ), nên chỉ khi còn hơn nửa hạn chờ (review 02/01).
+        const mcqTime = () => Date.now() - started < config.chat.activityGenerateDeadlineMs / 2;
+        let disputes = activity.type === "PASSAGE" || activity.type === "LISTENING" ? await readingDisputes(activity, input, usage, signal, mcqTime()) : noDisputes;
         // Lượt đầu chỉ lệch độ dài mà câu nào cũng rõ: hơn lượt soạn lại phải bỏ câu, có khi thành 422 (review 28/12).
-        if (disputes.length && attempt >= last && fallback && fallback !== activity && fallbackOffLength && !(await disputedTfng(fallback, usage, signal)).length) {
-            logger.warn({ disputes }, "PASSAGE TFNG disputed after the length rewrite, first activity returned");
+        if (disputes.ids.length && attempt >= last && fallback && fallback !== activity && fallbackOffLength && !(await readingDisputes(fallback, input, usage, signal, mcqTime())).ids.length) {
+            logger.warn({ disputes }, "PASSAGE questions disputed after the length rewrite, first activity returned");
             activity = fallback;
-            disputes = [];
+            disputes = noDisputes;
         }
-        const disputed = disputes.map((d) => d.id);
+        const disputed = disputes.ids;
         if (disputed.length) {
             const text = activity.type === "LISTENING" ? "script" : "passage";
-            lastError = `a careful reader gets a different answer for TFNG question ${disputed.join(", ")}; rewrite each of these statements so the ${text} clearly gives its answer (FALSE only when the ${text} states the opposite, NOT_GIVEN when it does not say), or fix the answer`;
+            lastError = [
+                disputes.tfng.length ? `a careful reader gets a different answer for TFNG question ${disputes.tfng.map((d) => d.id).join(", ")}; rewrite each of these statements so the ${text} clearly gives its answer (FALSE only when the ${text} states the opposite, NOT_GIVEN when it does not say), or fix the answer` : "",
+                // 26/12 (MCQ): thay lựa chọn lệch, đừng đổi câu hỏi sang "chọn câu đúng nhất" (vẫn mơ hồ).
+                disputes.mcq.length ? `in multiple-choice question ${disputes.mcq.map((d) => `${d.id}: ${d.why}`).join("; ")}; change those options so exactly the marked ones are right by the ${text}, or fix which option is marked` : "",
+            ].filter(Boolean).join("; also ");
             // Bài dự phòng (lượt trước) thì lastOutput vẫn là output của chính nó.
             if (activity !== fallback) lastOutput = result.content;
             if (attempt < last) continue;
@@ -6042,23 +6078,23 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             if (recheck) {
                 // Trước khi 422: model sửa câu lệch thêm một lượt nếu các lượt trước chưa tốn nửa hạn chờ (eval 25/12: 2/14 bài IELTS 10 câu hỏng ở đây).
                 if (!disputeRetried && Date.now() - started < config.chat.activityGenerateDeadlineMs / 2) {
-                    logger.warn({ disputes, reason: recheck.message }, "PASSAGE TFNG still disputed and the passage fails the re-check after dropping, one more attempt");
+                    logger.warn({ disputes, reason: recheck.message }, "PASSAGE questions still disputed and the passage fails the re-check after dropping, one more attempt");
                     disputeRetried = true;
                     last++;
                     if (activity === fallback) fallback = undefined;
                     continue;
                 }
-                lastError = `after dropping disputed TFNG questions: ${recheck.message}`;
+                lastError = `after dropping disputed questions: ${recheck.message}`;
                 break;
             }
-            logger.warn({ disputes }, "PASSAGE TFNG answers still disputed after retry, questions dropped");
+            logger.warn({ disputes }, "PASSAGE answers still disputed after retry, questions dropped");
             activity = dropped;
         }
         // Lượt thêm chỉ để cứu bài khỏi 422: bài còn lỗi contentProblem (vd model xoá câu lệch → thiếu câu, thiếu NOT_GIVEN) thì vẫn 422 như khi chưa có lượt thêm (luật BE L2, review 25/12).
         if (disputeRetried) {
             const problem = contentProblem(input, activity.type, activity.title, activity.content);
             if (problem) {
-                lastError = `after one more attempt for disputed TFNG questions: ${problem.message}`;
+                lastError = `after one more attempt for disputed questions: ${problem.message}`;
                 break;
             }
         }
