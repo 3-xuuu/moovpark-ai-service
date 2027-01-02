@@ -4669,7 +4669,7 @@ describe("hợp đồng V2: 6 dạng mới + trường mới của FLASHCARD", (
         try {
             await expect(generateActivity(ofType("PASSAGE", { instructions: "[tfng-dispute] 3 câu hỏi" }))).rejects.toMatchObject({
                 status: 422,
-                message: expect.stringContaining("after one more attempt for disputed TFNG questions: the teacher asked for 3"),
+                message: expect.stringContaining("after one more attempt for disputed questions: the teacher asked for 3"),
             });
             expect(n).toBe(5); // không còn câu TFNG nên lượt sinh thứ 3 không cần kiểm
         } finally {
@@ -6035,6 +6035,56 @@ describe("disputedReadingMcq: câu trắc nghiệm trong bài đọc/bài nghe",
             expect(sent[0]).toContain("Tom: I drink milk.");
         } finally {
             spy.mockRestore();
+        }
+    });
+});
+
+describe("PASSAGE: câu trắc nghiệm lệch trong luồng soạn bài", () => {
+    // Lượt kiểm luôn thấy "Blue" cũng đúng cho câu "Which color does Mia like?" (đáp án Yellow).
+    const spyChecks = async (blueRight: (n: number) => boolean) => {
+        const gateway = await import("../src/llm/gateway.js");
+        const { mockStream } = await import("../src/llm/mock.js");
+        let checks = 0;
+        const writes: string[] = [];
+        const spy = vi.spyOn(gateway, "streamChat").mockImplementation(async (p) => {
+            if (!mcqCheck(p)) {
+                if (!p.messages.some((m) => String(m.content).includes("tfng_check_input"))) writes.push(String(p.messages.at(-1)!.content));
+                return mockStream(p);
+            }
+            const data = JSON.parse(/<data type="mcq_check_input">(.*)<\/data>/s.exec(String(p.messages[1]!.content))![1]!) as { options: { id: string; text: string }[] };
+            const blue = blueRight(checks++);
+            return { content: JSON.stringify({ options: data.options.map((o) => ({ id: o.id, why: "x", verdict: o.text === "Yellow" || (blue && o.text === "Blue") ? "right" : "wrong" })) }), usage: { promptTokens: 1, completionTokens: 1 }, model: "test" } as never;
+        });
+        return { spy, writes, checks: () => checks };
+    };
+
+    it("lệch → soạn lại kèm lời nhắn; vẫn lệch → bỏ câu đó", async () => {
+        const { spy, writes, checks } = await spyChecks(() => true);
+        try {
+            const { activity } = await generateActivity(ofType("PASSAGE", { instructions: null }));
+            expect((activity.content.questions as { id: string }[]).map((q) => q.id)).toEqual(["q2", "q3"]);
+            expect(activity.content.explanation).toBeNull();
+            expect(writes).toHaveLength(2);
+            expect(writes[1]).toMatch(/in multiple-choice question q1: option "Blue" is also right \(x\)/);
+            expect(checks()).toBe(2);
+        } finally {
+            spy.mockRestore();
+        }
+    });
+
+    it("lượt làm lại hết lệch → giữ đủ câu; giáo viên đòi đủ số câu mà bỏ thì thiếu → 422", async () => {
+        const fixed = await spyChecks((n) => n === 0);
+        try {
+            const { activity } = await generateActivity(ofType("PASSAGE", { instructions: null }));
+            expect((activity.content.questions as unknown[]).length).toBe(3);
+        } finally {
+            fixed.spy.mockRestore();
+        }
+        const stuck = await spyChecks(() => true);
+        try {
+            await expect(generateActivity(ofType("PASSAGE", { instructions: "3 câu hỏi" }))).rejects.toMatchObject({ status: 422 });
+        } finally {
+            stuck.spy.mockRestore();
         }
     });
 });

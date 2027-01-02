@@ -4920,12 +4920,14 @@ export async function disputedReadingMcq(activity: Activity, input: Parameters<t
     type Q = { id: string; kind: string; prompt: string; options: (McqOption & { imageMediaId?: string })[] | null; imageMediaId?: string };
     const c = activity.content as { blocks?: { markdown?: string }[]; script?: { speaker: string | null; text: string }[]; questions: Q[] };
     const mcq = c.questions.filter((q) => q.kind === "MCQ" && q.options?.length && !q.imageMediaId && !q.options.some((o) => o.imageMediaId));
-    if (!mcq.length) return [];
+    // Bài đọc có khối ảnh: câu có thể hỏi điều trong ảnh mà lượt kiểm không thấy (review 02/01).
+    if (!mcq.length || (c.blocks ?? []).some((b) => (b as { type?: string }).type !== "TEXT")) return [];
     const passage = c.script
         ? `The learner listens to this recording:\n${c.script.map((l) => (l.speaker ? `${l.speaker}: ${l.text}` : l.text)).join("\n")}`
         : `The learner reads this text:\n${(c.blocks ?? []).map((b) => b.markdown).filter((t): t is string => typeof t === "string").join("\n\n")}`;
     const checks = mcq.map(async (q) => {
         const found = await disputedOptions({ prompt: [{ type: "TEXT", markdown: `${passage}\n\nQuestion about it: ${q.prompt}` }], options: q.options! }, { ...input, source: undefined }, usage, signal).catch((error: unknown) => {
+            if (signal?.aborted) throw error;
             logger.warn({ err: String(error).slice(0, 200) }, "reading MCQ check failed");
             return [];
         });
@@ -4934,8 +4936,8 @@ export async function disputedReadingMcq(activity: Activity, input: Parameters<t
     return (await Promise.all(checks)).flat();
 }
 /** Câu TFNG và câu trắc nghiệm của bài đọc/bài nghe mà lượt kiểm ra đáp án khác. */
-async function readingDisputes(activity: Activity, input: Parameters<typeof disputedOptions>[1], usage: Parameters<typeof disputedOptions>[2], signal?: AbortSignal) {
-    const [tfng, mcq] = await Promise.all([disputedTfng(activity, usage, signal), disputedReadingMcq(activity, input, usage, signal)]);
+async function readingDisputes(activity: Activity, input: Parameters<typeof disputedOptions>[1], usage: Parameters<typeof disputedOptions>[2], signal: AbortSignal | undefined, withMcq: boolean) {
+    const [tfng, mcq] = await Promise.all([disputedTfng(activity, usage, signal), withMcq ? disputedReadingMcq(activity, input, usage, signal) : []]);
     return { tfng, mcq, ids: [...tfng.map((d) => d.id), ...mcq.map((d) => d.id)] };
 }
 const SOLVE_MAX_TOKENS = 1500;
@@ -6047,9 +6049,11 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
             continue;
         }
         const noDisputes = { tfng: [] as Awaited<ReturnType<typeof disputedTfng>>, mcq: [] as Awaited<ReturnType<typeof disputedReadingMcq>>, ids: [] as string[] };
-        let disputes = activity.type === "PASSAGE" || activity.type === "LISTENING" ? await readingDisputes(activity, input, usage, signal) : noDisputes;
+        // Kiểm câu trắc nghiệm: môn phải giải (Toán, khoa học) mỗi câu tới ~35 giây (giải nhanh + giải có suy nghĩ), nên chỉ khi còn hơn nửa hạn chờ (review 02/01).
+        const mcqTime = () => Date.now() - started < config.chat.activityGenerateDeadlineMs / 2;
+        let disputes = activity.type === "PASSAGE" || activity.type === "LISTENING" ? await readingDisputes(activity, input, usage, signal, mcqTime()) : noDisputes;
         // Lượt đầu chỉ lệch độ dài mà câu nào cũng rõ: hơn lượt soạn lại phải bỏ câu, có khi thành 422 (review 28/12).
-        if (disputes.ids.length && attempt >= last && fallback && fallback !== activity && fallbackOffLength && !(await readingDisputes(fallback, input, usage, signal)).ids.length) {
+        if (disputes.ids.length && attempt >= last && fallback && fallback !== activity && fallbackOffLength && !(await readingDisputes(fallback, input, usage, signal, mcqTime())).ids.length) {
             logger.warn({ disputes }, "PASSAGE questions disputed after the length rewrite, first activity returned");
             activity = fallback;
             disputes = noDisputes;
@@ -6090,7 +6094,7 @@ async function writeActivity(input: ActivityGenerateRequestT, usage: { promptTok
         if (disputeRetried) {
             const problem = contentProblem(input, activity.type, activity.title, activity.content);
             if (problem) {
-                lastError = `after one more attempt for disputed TFNG questions: ${problem.message}`;
+                lastError = `after one more attempt for disputed questions: ${problem.message}`;
                 break;
             }
         }
